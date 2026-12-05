@@ -1,0 +1,75 @@
+# Authentication flows
+
+Endpoints and verification steps of the auth flows. The client signing code is in
+`src/lib/auth/{signed-envelope,signed-request,signature,vault}.ts`.
+
+## Signed request envelope (v2)
+
+Every mutation is signed by the client (`postSigned`) and verified by `signedRoute`
+(`src/lib/auth/signed-route.ts`). The signed message is the JSON string, fields in this fixed order:
+
+```
+{ domain: "antigone-pay", v: 2, method, path, ts, nonce, bodySha256 }
+```
+
+- `domain` is the domain separation tag: the same mnemonic may be used in Antigone, and the tag stops a
+  signature made for one app from verifying in the other.
+- `path` is pathname + query string exactly as sent; `bodySha256` is the hex SHA-256 of the raw body.
+- Headers: `x-request-signature` (Schnorr, hex), `x-request-timestamp` (ms), `x-request-nonce`.
+  (`x-gateway-signature` is reserved for outbound webhooks.)
+
+`signedRoute({ schema, signer, handler })` pipeline and status codes:
+
+1. Auth gating by signer: `session` (no session → 401), `admin` (no session → 401, not admin → 403),
+   `body-pubkey` (the `pubkey` field of the JSON body, for pre-session routes such as register).
+2. Missing headers or non-integer timestamp → 401.
+3. Invalid JSON → 400; missing `pubkey` for `body-pubkey` → 400.
+4. Freshness: older than `SIGNED_REQUEST_TTL_MS` (120 s) or more than `SIGNED_REQUEST_CLOCK_SKEW_MS`
+   (5 s) in the future → 401.
+5. The server rebuilds the envelope from the request itself and verifies the Schnorr signature
+   (also covers a tampered body, path or method) → 401 when invalid.
+6. A `SignedAction` row is inserted. Its unique `nonce` is the anti-replay store, written only after a
+   valid signature, kept forever → replay 409.
+7. The body is validated with the Zod schema → 422; then the handler runs.
+
+`raw` mode (`body: "raw"`, size-capped, 413) exists for non-JSON uploads. Evidence rows are returned
+to clients through `toSignedActionRecord` and re-verified with `verifySignedAction`.
+
+## Registration — `POST /api/auth/register`
+
+`signedRoute` with signer `body-pubkey`; the client signs with the freshly derived key (no session yet).
+
+1. Envelope verified against the body `pubkey` (see above); a replayed old registration → 409, so it
+   cannot revert a username.
+2. Body `{ pubkey, username }` validated with `registerSchema` (`username` ≥ 2 chars) → 422.
+3. In-memory rate limit, 5/min per IP (falls back to the pubkey) → 429.
+4. `upsert` of the `Account` by `pubkey`; DB error → 500.
+
+Used both by account creation (generated mnemonic) and restore (provided mnemonic).
+
+## Challenge — `POST /api/auth/challenge`
+
+1. Body `{ pubkey }` validated with `challengeSchema`; invalid → 400.
+2. In-memory rate limit, 10/min per pubkey → 429 (does not survive restarts or scale across instances).
+3. Generates a 32-byte hex `nonce`, expiry 30 seconds.
+4. Deletes expired challenges, then `upsert` of the `Challenge` by pubkey.
+5. Returns the saved `Challenge` (`{ pubkey, nonce, expiry }`).
+
+## Login — NextAuth `[...nextauth]`
+
+The client obtains a nonce, signs `"${nonce} ${pubkey}"` (plain Schnorr, not the envelope) and calls
+`signIn("credentials", …)`. `authorize()` in `src/lib/auth-options.ts`:
+
+1. `loginSchema` validates `{ pubkey, nonce, signature }`.
+2. Loads the `Challenge` by nonce; checks existence, matching pubkey, not expired.
+3. Verifies the Schnorr signature.
+4. Deletes the challenge (single use; second attempt → "Challenge already consumed").
+5. Requires an existing `Account` ("Account not found" otherwise).
+
+## Session
+
+- `CredentialsProvider`, `jwt` strategy, 24 h. `NEXTAUTH_SECRET` is read by NextAuth at runtime.
+- `jwt` callback copies `pubkey`/`username` and sets `isAdmin = (getAdminPubkey() === pubkey)` on every
+  call (always false when `ADMIN_PUBKEY` is missing or invalid).
+- `session` callback exposes `session.user = { pubkey, username, isAdmin }`.
+- `src/proxy.ts` reads the JWT with `getToken` to gate pages (see [../auth.md](../auth.md)).

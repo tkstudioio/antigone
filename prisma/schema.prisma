@@ -5,3 +5,36 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+model Account {
+  pubkey    String   @id @map("pubkey")
+  username  String   @map("username")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+
+  @@map("account")
+}
+
+model Challenge {
+  nonce  String   @id @map("nonce")
+  pubkey String   @unique @map("pubkey")
+  expiry DateTime @map("expiry") @db.Timestamp(6)
+
+  @@map("challenge")
+}
+
+// Evidence of every signed mutation. The unique nonce is the anti-replay store.
+model SignedAction {
+  id         Int      @id @default(autoincrement()) @map("id")
+  pubkey     String   @map("pubkey")
+  method     String   @map("method")
+  path       String   @map("path")
+  ts         BigInt   @map("ts")
+  nonce      String   @unique @map("nonce")
+  bodySha256 String   @map("body_sha256")
+  body       String?  @map("body")
+  signature  String   @map("signature")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+
+  @@index([pubkey], name: "idx_signed_action_pubkey")
+  @@map("signed_action")
+}

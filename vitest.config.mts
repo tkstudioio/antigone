@@ -1,7 +1,11 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
-const alias = { "@": fileURLToPath(new URL("./src", import.meta.url)) };
+const alias = {
+  "@": fileURLToPath(new URL("./src", import.meta.url)),
+  // Next.js resolves `server-only` itself; there is no such package for vitest.
+  "server-only": fileURLToPath(new URL("./src/test/empty.ts", import.meta.url)),
+};
 
 export default defineConfig({
   test: {
