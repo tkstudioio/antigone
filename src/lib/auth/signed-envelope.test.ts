@@ -3,6 +3,7 @@ import {
   bodySha256Hex,
   canonicalSignedMessage,
   NONCE_HEADER,
+  NONCE_PATTERN,
   SIGNATURE_HEADER,
   TIMESTAMP_HEADER,
 } from "@/lib/auth/signed-envelope";
@@ -44,5 +45,14 @@ describe("signed envelope", () => {
       "x-request-timestamp",
       "x-request-nonce",
     ]);
+  });
+});
+
+describe("NONCE_PATTERN", () => {
+  it("accepts what the client generates (crypto.randomUUID) and rejects junk", () => {
+    expect(NONCE_PATTERN.test(crypto.randomUUID())).toBe(true);
+    for (const bad of ["short", "a".repeat(65), "has space ok", "semi;colon", ""]) {
+      expect(NONCE_PATTERN.test(bad)).toBe(false);
+    }
   });
 });

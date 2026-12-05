@@ -8,7 +8,7 @@ import { backend } from "@/lib/backend";
 import { derivePubkey, mnemonicToPrivateKey } from "@/lib/utils";
 import useProfileStore from "@/stores/profile";
 import { StoredAccount } from "@/types/account";
-import { passphraseSchema } from "@/validators";
+import { passphraseSchema, usernameSchema } from "@/validators";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation } from "@tanstack/react-query";
 import { signIn } from "next-auth/react";
@@ -93,9 +93,7 @@ export function useLoginMutation() {
 
 // Account creation is a wizard: username → seed phrase backup (+ optional check) → passphrase.
 // Nothing is registered or stored until the last step, because the key depends on the passphrase.
-const createUsernameSchema = z.object({
-  username: z.string().min(6, "Username must be at least 6 characters"),
-});
+const createUsernameSchema = z.object({ username: usernameSchema });
 
 type CreateUsernameSchema = z.infer<typeof createUsernameSchema>;
 
@@ -178,7 +176,7 @@ export function useSeedVerifyForm(count: number) {
 
 const restoreAccountSchema = z
   .object({
-    username: z.string().min(1, "Username required"),
+    username: usernameSchema,
     mnemonic: z.string().min(1, "Mnemonic required"),
     passphrase: passphraseSchema,
     confirmPassphrase: z.string(),

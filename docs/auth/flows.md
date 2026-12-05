@@ -22,17 +22,24 @@ Every mutation is signed by the client (`postSigned`) and verified by `signedRou
 
 1. Auth gating by signer: `session` (no session → 401), `admin` (no session → 401, not admin → 403),
    `body-pubkey` (the `pubkey` field of the JSON body, for pre-session routes such as register).
-2. Missing headers or non-integer timestamp → 401.
-3. Invalid JSON → 400; missing `pubkey` for `body-pubkey` → 400.
-4. Freshness: older than `SIGNED_REQUEST_TTL_MS` (120 s) or more than `SIGNED_REQUEST_CLOCK_SKEW_MS`
+2. Missing headers, a nonce that does not match `NONCE_PATTERN` (`^[A-Za-z0-9_-]{8,64}$`; the client
+   sends `crypto.randomUUID()`) or a non-integer timestamp → 401.
+3. Body size cap: JSON bodies default to 32 KiB (`DEFAULT_JSON_MAX_BYTES`, overridable per route with
+   `maxBytes`), checked on `Content-Length` and on the bytes actually read → 413.
+4. Invalid JSON → 400; for `body-pubkey`, a `pubkey` that is not a compressed lowercase-hex key
+   (`pubkeySchema`, `^0[23][0-9a-f]{64}$`) → 400.
+5. Freshness: older than `SIGNED_REQUEST_TTL_MS` (120 s) or more than `SIGNED_REQUEST_CLOCK_SKEW_MS`
    (5 s) in the future → 401.
-5. The server rebuilds the envelope from the request itself and verifies the Schnorr signature
+6. The server rebuilds the envelope from the request itself and verifies the Schnorr signature
    (also covers a tampered body, path or method) → 401 when invalid.
-6. A `SignedAction` row is inserted. Its unique `nonce` is the anti-replay store, written only after a
-   valid signature, kept forever → replay 409.
-7. The body is validated with the Zod schema → 422; then the handler runs.
+7. A `SignedAction` row is inserted. Its unique `nonce` is the anti-replay store, written only after a
+   valid signature, kept forever → replay 409. Nothing is written before steps 1–6 pass.
+8. The body is validated with the Zod schema → 422; then the handler runs.
 
-`raw` mode (`body: "raw"`, size-capped, 413) exists for non-JSON uploads. Evidence rows are returned
+`raw` mode (`body: "raw"`, mandatory `maxBytes`, 413) exists for non-JSON uploads.
+
+Every pubkey accepted from a client (challenge, login, register, `body-pubkey`) goes through
+`pubkeySchema` in `src/validators/index.ts`: 33-byte compressed secp256k1, lowercase hex. Evidence rows are returned
 to clients through `toSignedActionRecord` and re-verified with `verifySignedAction`.
 
 ## Registration — `POST /api/auth/register`
@@ -41,7 +48,8 @@ to clients through `toSignedActionRecord` and re-verified with `verifySignedActi
 
 1. Envelope verified against the body `pubkey` (see above); a replayed old registration → 409, so it
    cannot revert a username.
-2. Body `{ pubkey, username }` validated with `registerSchema` (`username` ≥ 2 chars) → 422.
+2. Body `{ pubkey, username }` validated with `registerSchema` (`pubkeySchema`; `usernameSchema`:
+   trimmed, 2..32 chars, the same rule the create and restore forms use) → 422.
 3. In-memory rate limit, 5/min per IP (falls back to the pubkey) → 429.
 4. `upsert` of the `Account` by `pubkey`; DB error → 500.
 
@@ -49,7 +57,7 @@ Used both by account creation (generated mnemonic) and restore (provided mnemoni
 
 ## Challenge — `POST /api/auth/challenge`
 
-1. Body `{ pubkey }` validated with `challengeSchema`; invalid → 400.
+1. Body `{ pubkey }` validated with `challengeSchema` (`pubkeySchema`); invalid → 400.
 2. In-memory rate limit, 10/min per pubkey → 429 (does not survive restarts or scale across instances).
 3. Generates a 32-byte hex `nonce`, expiry 30 seconds.
 4. Deletes expired challenges, then `upsert` of the `Challenge` by pubkey.
@@ -62,7 +70,7 @@ Schnorr, not the envelope; domain-tagged so a login signature made for Antigone 
 helper in `signed-envelope.ts`, check in `login-signature.ts`) and calls
 `signIn("credentials", …)`. `authorize()` in `src/lib/auth-options.ts`:
 
-1. `loginSchema` validates `{ pubkey, nonce, signature }`.
+1. `loginSchema` validates `{ pubkey, nonce, signature }` (`pubkey` with `pubkeySchema`).
 2. Loads the `Challenge` by nonce; checks existence, matching pubkey, not expired.
 3. Verifies the Schnorr signature.
 4. Deletes the challenge (single use; second attempt → "Challenge already consumed").

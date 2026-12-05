@@ -11,19 +11,32 @@ export const passphraseSchema = z
     `The passphrase must be at least ${MIN_PASSPHRASE_LENGTH} characters`
   );
 
+/** Compressed secp256k1 pubkey, lowercase hex (33 bytes): the only accepted form for an identity. */
+export const pubkeySchema = z.string().regex(/^0[23][0-9a-f]{64}$/, "Invalid public key");
+
+export const USERNAME_MIN_LENGTH = 2;
+export const USERNAME_MAX_LENGTH = 32;
+
+/** Username rule shared by the create/restore forms and the register endpoint. */
+export const usernameSchema = z
+  .string()
+  .trim()
+  .min(USERNAME_MIN_LENGTH, `Username must be at least ${USERNAME_MIN_LENGTH} characters`)
+  .max(USERNAME_MAX_LENGTH, `Username must be at most ${USERNAME_MAX_LENGTH} characters`);
+
 export const loginSchema = z.object({
-  pubkey: z.string().min(1),
+  pubkey: pubkeySchema,
   nonce: z.string().min(1),
   signature: z.string().min(1),
 });
 
 export const challengeSchema = z.object({
-  pubkey: z.string().min(1),
+  pubkey: pubkeySchema,
 });
 
 export const registerSchema = z.object({
-  pubkey: z.string().min(1),
-  username: z.string().min(2),
+  pubkey: pubkeySchema,
+  username: usernameSchema,
 });
 
 /** `https:` only, except `http:` for local development targets. */

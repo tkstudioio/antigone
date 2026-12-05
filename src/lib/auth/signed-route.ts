@@ -11,12 +11,14 @@ import {
   bodySha256Hex,
   canonicalSignedMessage,
   NONCE_HEADER,
+  NONCE_PATTERN,
   SIGNATURE_HEADER,
   SIGNED_REQUEST_CLOCK_SKEW_MS,
   SIGNED_REQUEST_TTL_MS,
   TIMESTAMP_HEADER,
 } from "@/lib/auth/signed-envelope";
 import { toXOnly } from "@/lib/utils";
+import { pubkeySchema } from "@/validators";
 
 /**
  * The single server-side entry point for signed mutations. A route exports
@@ -79,8 +81,13 @@ type JsonOptions<TSchema extends z.ZodType, TSigner extends SignedSigner> = {
    * that carry secrets in plaintext; only the hash is stored then.
    */
   storeBody?: boolean;
+  /** Body size cap (default `DEFAULT_JSON_MAX_BYTES`), same checks as raw mode; 413 beyond it. */
+  maxBytes?: number;
   handler: (ctx: SignedJsonContext<TSchema, TSigner>) => Promise<Response> | Response;
 };
+
+/** Default cap for signed JSON bodies: far above any settings/key body, far below abuse. */
+export const DEFAULT_JSON_MAX_BYTES = 32 * 1024;
 
 type RawOptions<TSigner extends Exclude<SignedSigner, "body-pubkey">> = {
   body: "raw";
@@ -115,7 +122,7 @@ async function verifySignedRequest(
     signer: SignedSigner;
     mode: "json" | "raw";
     storeBody: boolean;
-    maxBytes?: number;
+    maxBytes: number;
     maxBytesMessage?: string;
   }
 ): Promise<{ ok: true; value: Verified } | { ok: false; response: Response }> {
@@ -140,20 +147,22 @@ async function verifySignedRequest(
   if (!signature || !tsHeader || !nonce) {
     return { ok: false, response: fail(401, "Missing signature") };
   }
+  // The nonce becomes a unique DB key: only a short, plain token is accepted.
+  if (!NONCE_PATTERN.test(nonce)) {
+    return { ok: false, response: fail(401, "Invalid request nonce") };
+  }
   const ts = Number(tsHeader);
   if (!Number.isSafeInteger(ts)) {
     return { ok: false, response: fail(401, "Request timestamp out of range") };
   }
 
-  // 3. Raw body (size-capped for raw mode).
-  if (opts.maxBytes != null) {
-    const declared = Number(req.headers.get("content-length") ?? "0");
-    if (declared > opts.maxBytes) {
-      return { ok: false, response: fail(413, opts.maxBytesMessage ?? "Request body too large") };
-    }
+  // 3. Raw body, size-capped in both modes (declared length first, then the bytes actually read).
+  const declared = Number(req.headers.get("content-length") ?? "0");
+  if (declared > opts.maxBytes) {
+    return { ok: false, response: fail(413, opts.maxBytesMessage ?? "Request body too large") };
   }
   const bytes = new Uint8Array(await req.arrayBuffer());
-  if (opts.maxBytes != null && bytes.length > opts.maxBytes) {
+  if (bytes.length > opts.maxBytes) {
     return { ok: false, response: fail(413, opts.maxBytesMessage ?? "Request body too large") };
   }
 
@@ -172,11 +181,11 @@ async function verifySignedRequest(
   // 5. Resolve the signer pubkey.
   let pubkey: string;
   if (signer === "body-pubkey") {
-    const candidate = (json as { pubkey?: unknown } | null)?.pubkey;
-    if (typeof candidate !== "string" || candidate.length === 0) {
+    const candidate = pubkeySchema.safeParse((json as { pubkey?: unknown } | null)?.pubkey);
+    if (!candidate.success) {
       return { ok: false, response: fail(400, "Invalid request body") };
     }
-    pubkey = candidate;
+    pubkey = candidate.data;
   } else {
     pubkey = session!.user.pubkey;
   }
@@ -272,6 +281,7 @@ export function signedRoute(
       signer: options.signer,
       mode: "json",
       storeBody: options.storeBody ?? true,
+      maxBytes: options.maxBytes ?? DEFAULT_JSON_MAX_BYTES,
     });
     if (!result.ok) return result.response;
     const { session, pubkey, action, json } = result.value;

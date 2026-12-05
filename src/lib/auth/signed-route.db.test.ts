@@ -9,11 +9,12 @@ const ctx = { params: Promise.resolve({}) };
 type Db = typeof import("@/db").db;
 let db: Db;
 let route: (req: ReturnType<typeof signedRequest>, c: typeof ctx) => Promise<Response>;
+let signedRoute: typeof import("@/lib/auth/signed-route").signedRoute;
 
 beforeAll(async () => {
   process.env.NEXTAUTH_SECRET = "test-secret";
   ({ db } = await import("@/db"));
-  const { signedRoute } = await import("@/lib/auth/signed-route");
+  ({ signedRoute } = await import("@/lib/auth/signed-route"));
   route = signedRoute({
     schema: z.object({ pubkey: z.string(), note: z.string() }),
     signer: "body-pubkey",
@@ -67,5 +68,49 @@ describe("signedRoute (body-pubkey)", () => {
       ctx
     );
     expect(res.status).toBe(401);
+  });
+});
+
+describe("signedRoute limits (nothing is stored before they pass)", () => {
+  it("rejects a JSON body over the default 32 KiB cap with 413", async () => {
+    const { privateKey, pubkey } = testKey();
+    const nonce = crypto.randomUUID();
+    const body = { pubkey, note: "x".repeat(33 * 1024) };
+    const res = await route(signedRequest({ privateKey, path: PATH, body, nonce }), ctx);
+    expect(res.status).toBe(413);
+    expect(await db.signedAction.count({ where: { nonce } })).toBe(0);
+  });
+
+  it("checks the bytes actually read when Content-Length is missing", async () => {
+    const { privateKey, pubkey } = testKey();
+    const nonce = crypto.randomUUID();
+    const req = signedRequest({ privateKey, path: PATH, body: { pubkey, note: "x" }, nonce });
+    req.headers.delete("content-length");
+    const small = signedRoute({
+      schema: z.object({ pubkey: z.string(), note: z.string() }),
+      signer: "body-pubkey",
+      maxBytes: 8,
+      handler: () => Response.json({ ok: true }),
+    });
+    expect((await small(req, ctx)).status).toBe(413);
+    expect(await db.signedAction.count({ where: { nonce } })).toBe(0);
+  });
+
+  it("rejects a malformed nonce with 401", async () => {
+    const { privateKey, pubkey } = testKey();
+    const nonce = "bad nonce!";
+    const body = { pubkey, note: "x" };
+    const res = await route(signedRequest({ privateKey, path: PATH, body, nonce }), ctx);
+    expect(res.status).toBe(401);
+    expect(await db.signedAction.count({ where: { nonce } })).toBe(0);
+  });
+
+  it("rejects a malformed body pubkey with 400 before storing anything", async () => {
+    const { privateKey, pubkey } = testKey();
+    const nonce = crypto.randomUUID();
+    const body = { pubkey: pubkey.toUpperCase(), note: "x" };
+    const res = await route(signedRequest({ privateKey, path: PATH, body, nonce }), ctx);
+    expect(res.status).toBe(400);
+    expect(await db.signedAction.count({ where: { nonce } })).toBe(0);
   });
 });

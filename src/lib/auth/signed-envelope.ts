@@ -34,6 +34,9 @@ export const SIGNATURE_HEADER = "x-request-signature";
 export const TIMESTAMP_HEADER = "x-request-timestamp";
 export const NONCE_HEADER = "x-request-nonce";
 
+/** Accepted nonce format (the client sends `crypto.randomUUID()`); anything else is rejected. */
+export const NONCE_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+
 /**
  * Message signed for the login challenge. Domain-tagged like the request envelope, so a challenge
  * signature made for one app (same mnemonic in Antigone) cannot log in to the other.
