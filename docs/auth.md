@@ -6,8 +6,28 @@ in the browser from a BIP39 mnemonic + passphrase and **never leaves the client*
 
 ## Pages
 
-The UI (`(auth)/login`, `create`, `restore`) lands in Task 1.4 (Phase 1). Until then the server side
-is complete: the endpoints below and the page gate in `src/proxy.ts`.
+| Route      | Page (`src/app/(auth)/…`) | Component                                                                      |
+| ---------- | ------------------------- | ------------------------------------------------------------------------------ |
+| `/create`  | `create/page.tsx`         | `CreateAccountWizard`: username → seed backup → verify (optional) → passphrase |
+| `/login`   | `login/page.tsx`          | `AccountListItem` (per local account) + `LoginActions`                         |
+| `/restore` | `restore/page.tsx`        | inline form (seed phrase, passphrase, username)                                |
+
+`(auth)/layout.tsx` redirects signed-in users to `/dashboard`. After login the user lands on
+`/dashboard` (`(merchant)/dashboard`, placeholder `DashboardWelcome` with `AccountPubkeyCard` and
+sign out until Phase 2). `UnlockDialog` (global, in `AppProviders`) restores the in-memory key after a
+reload; see [auth/keys-vault.md](./auth/keys-vault.md).
+
+### Client to API
+
+| Action          | Hook (`src/hooks/accounts.ts`)             | Endpoint                                                             |
+| --------------- | ------------------------------------------ | -------------------------------------------------------------------- |
+| Create account  | `useCreateAccountMutation`                 | `POST /api/auth/register` (`postSigned`)                             |
+| Restore account | `useRestoreAccountMutation`                | `POST /api/auth/register` (`postSigned`; idempotent re-registration) |
+| Login           | `useLoginMutation`                         | `POST /api/auth/challenge`, then NextAuth `signIn("credentials")`    |
+| Sign out        | `DashboardWelcome` (`clear()` + `signOut`) | NextAuth `signout`                                                   |
+
+Local accounts (`useAccountsList`, `useRemoveAccount`) only touch `localStorage`. Login signs
+`loginChallengeMessage(nonce, pubkey)` (domain-tagged).
 
 ## Server pieces
 
@@ -37,6 +57,7 @@ Session shape: `{ pubkey, username, isAdmin }` (`session.user`).
 ## Sub-flows (L3)
 
 - **[auth/flows.md](./auth/flows.md)** — register, challenge, login, session, signed requests.
+- **[auth/keys-vault.md](./auth/keys-vault.md)**: passphrase, local vault, unlock after reload.
 
 ## Independence from Arkade
 

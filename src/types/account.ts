@@ -7,9 +7,8 @@ export type EncryptedVault = {
 };
 
 /**
- * Account as persisted in `localStorage["accounts"]`.
- * Never holds the plaintext mnemonic or the passphrase: only public data
- * (`username`, `pubkey`) and the encrypted mnemonic.
+ * Account as persisted in `localStorage["accounts"]`. Never holds the plaintext mnemonic or the
+ * passphrase: only the public data (`username`, `pubkey`) and the encrypted mnemonic.
  */
 export type StoredAccount = {
   username: string;
@@ -18,7 +17,7 @@ export type StoredAccount = {
 };
 
 /**
- * Unlocked account, kept **in memory only** after the passphrase is entered.
+ * Unlocked account, kept **in memory only** (profile store) after the passphrase is entered.
  * `privateKey` is the hex key derived from mnemonic + passphrase.
  */
 export type UnlockedAccount = {

@@ -1,5 +1,15 @@
 import { z } from "zod";
 
+export const MIN_PASSPHRASE_LENGTH = 8;
+
+/** Passphrase field shared by the create/restore account forms. */
+export const passphraseSchema = z
+  .string()
+  .min(
+    MIN_PASSPHRASE_LENGTH,
+    `The passphrase must be at least ${MIN_PASSPHRASE_LENGTH} characters`
+  );
+
 export const loginSchema = z.object({
   pubkey: z.string().min(1),
   nonce: z.string().min(1),

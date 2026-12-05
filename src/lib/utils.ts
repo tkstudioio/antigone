@@ -1,7 +1,11 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { HDKey } from "@scure/bip32";
-import { mnemonicToSeedSync, validateMnemonic as _validateMnemonic } from "@scure/bip39";
+import {
+  generateMnemonic as _generateMnemonic,
+  mnemonicToSeedSync,
+  validateMnemonic as _validateMnemonic,
+} from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
@@ -38,4 +42,9 @@ export function validateMnemonic(mnemonic: string): boolean {
 /** Compressed (33-byte) secp256k1 pubkey, hex. */
 export function derivePubkey(privateKey: string): string {
   return bytesToHex(secp256k1.getPublicKey(hex.decode(privateKey), true));
+}
+
+/** New random BIP39 mnemonic (12 words by default). */
+export function generateMnemonic(wordCount: 12 | 24 = 12): string {
+  return _generateMnemonic(wordlist, wordCount === 12 ? 128 : 256);
 }

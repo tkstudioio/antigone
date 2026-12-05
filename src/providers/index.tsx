@@ -3,6 +3,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
 import { ThemeProvider } from "next-themes";
+import { SessionProvider } from "next-auth/react";
+import { UnlockDialog } from "@/components/unlock-dialog";
 import { ToastContainer } from "react-toastify";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
@@ -15,12 +17,15 @@ export function AppProviders({ children }: { children: ReactNode }) {
   return (
     <ThemeProvider attribute="class" defaultTheme="dark" enableSystem disableTransitionOnChange>
       <QueryClientProvider client={queryClient}>
-        <NuqsAdapter>
-          <TooltipProvider>
-            {children}
-            <ToastContainer />
-          </TooltipProvider>
-        </NuqsAdapter>
+        <SessionProvider>
+          <NuqsAdapter>
+            <TooltipProvider>
+              {children}
+              <UnlockDialog />
+              <ToastContainer />
+            </TooltipProvider>
+          </NuqsAdapter>
+        </SessionProvider>
       </QueryClientProvider>
     </ThemeProvider>
   );

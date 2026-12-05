@@ -19,7 +19,7 @@ function Logo({ variant = "wordmark", className, ...props }: LogoProps) {
       viewBox={`0 0 ${art.w} ${art.h}`}
       fill="currentColor"
       role="img"
-      aria-label="Antigone"
+      aria-label="Antigone Pay"
       className={cn("h-7 w-auto shrink-0", className)}
       {...props}
     >
