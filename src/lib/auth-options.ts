@@ -2,9 +2,7 @@ import { loginSchema } from "@/validators";
 import type { AuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import { db } from "@/db";
-import { schnorr } from "@noble/curves/secp256k1.js";
-import { hex } from "@scure/base";
-import { toXOnly } from "./utils";
+import { verifyLoginSignature } from "@/lib/auth/login-signature";
 import { getAdminPubkey } from "@/lib/backend/admin-key";
 
 // NextAuth reads NEXTAUTH_SECRET itself at runtime (JWT session signing); nothing is needed at
@@ -37,18 +35,7 @@ export const authOptions: AuthOptions = {
           throw new Error("Challenge expired");
         }
 
-        let isValid = false;
-        try {
-          isValid = schnorr.verify(
-            hex.decode(signature),
-            new TextEncoder().encode(`${nonce} ${pubkey}`),
-            toXOnly(hex.decode(pubkey))
-          );
-        } catch {
-          isValid = false;
-        }
-
-        if (!isValid) {
+        if (!verifyLoginSignature(nonce, pubkey, signature)) {
           throw new Error("Invalid signature");
         }
 

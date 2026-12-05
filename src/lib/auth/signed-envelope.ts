@@ -34,6 +34,14 @@ export const SIGNATURE_HEADER = "x-request-signature";
 export const TIMESTAMP_HEADER = "x-request-timestamp";
 export const NONCE_HEADER = "x-request-nonce";
 
+/**
+ * Message signed for the login challenge. Domain-tagged like the request envelope, so a challenge
+ * signature made for one app (same mnemonic in Antigone) cannot log in to the other.
+ */
+export function loginChallengeMessage(nonce: string, pubkey: string): string {
+  return `${SIGNED_ENVELOPE_DOMAIN}:login ${nonce} ${pubkey}`;
+}
+
 /** Hex SHA-256 of the raw request body bytes (empty body hashes the empty string). */
 export function bodySha256Hex(body: Uint8Array): string {
   return bytesToHex(sha256(body));

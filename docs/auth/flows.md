@@ -57,7 +57,9 @@ Used both by account creation (generated mnemonic) and restore (provided mnemoni
 
 ## Login — NextAuth `[...nextauth]`
 
-The client obtains a nonce, signs `"${nonce} ${pubkey}"` (plain Schnorr, not the envelope) and calls
+The client obtains a nonce, signs `loginChallengeMessage(nonce, pubkey)` = `"antigone-pay:login ${nonce} ${pubkey}"` (plain
+Schnorr, not the envelope; domain-tagged so a login signature made for Antigone cannot log in here,
+helper in `signed-envelope.ts`, check in `login-signature.ts`) and calls
 `signIn("credentials", …)`. `authorize()` in `src/lib/auth-options.ts`:
 
 1. `loginSchema` validates `{ pubkey, nonce, signature }`.
