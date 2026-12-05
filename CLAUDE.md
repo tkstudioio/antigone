@@ -1,0 +1,113 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+> **HARD RULE — English only.** Everything you _write_ — code, comments, identifiers, documentation,
+> file content — must be in **English**, no exceptions. You may _converse_ with the user in the
+> language they use, but every produced artifact is English-only.
+
+## Project
+
+Antigone Pay (working name) — a Stripe/SumUp-like payment gateway on **Arkade** (Bitcoin layer 2).
+Merchants add "pay with Bitcoin" through a REST API and a hosted checkout page; every payment sits in
+its own Arkade covenant contract whose spending rules (payee, amounts, dispute window, gateway fee)
+are enforced by the script. The gateway never holds funds or private keys, and a malicious or
+compromised gateway server can at worst refuse service.
+
+The rule that wins every trade-off: **self-custody, transparency, no trust in the gateway** — the
+server never trusts the client, and the client never trusts the server for anything about funds.
+
+Design spec: `docs/superpowers/specs/2026-12-05-arkade-payment-gateway-design.md` (actors and keys,
+the payment contract, flows, data model, risks R0–R4 to retire in the phase-0 spike — R0, SDK
+support for compiler 0.1.0 artifacts, blocks everything else).
+
+Status: fresh Next.js 16 scaffold. The app is built by porting from Antigone (see below).
+
+### Planned structure
+
+Domains are route groups under `src/app/`, each paired with its API routes and backend logic:
+
+- **`(auth)`** — passwordless merchant/admin auth (Schnorr challenge–response, key derived in the browser).
+- **`(checkout)`** — hosted pay page `/pay/[id]` and receipt `/receipt/[id]`.
+- **`(merchant)`** — merchant dashboard: payments, payout address, webhook, API keys.
+- **`(admin)`** — owner area: disputes with E2E chat and verdict, fee percentage, merchants.
+
+Request path (same as Antigone): thin server-component **page** → client **table/component**
+(`src/components/`) → **hook** (`src/hooks/`) using the `backend` axios client → **API route**
+(`src/app/api/`) → **backend module** (`src/lib/backend/query-*.ts` reads, `mutations-*.ts` writes)
+→ Prisma (`src/db/`). Mutations are signed (`postSigned` → `signedRoute`); reads and writes share Zod
+schemas in `src/validators/`. Public merchant API under `/api/v1/` (API-key auth).
+
+## Antigone (source project)
+
+Antigone lives in the sibling folder `../antigone` (marketplace with Arkade escrow). Much of this
+project is ported from it — before building auth, signing, E2E chat, client-side verification,
+storage or UI, **read the Antigone implementation and docs first** and port instead of rewriting:
+
+- Orientation: `../antigone/CLAUDE.md`; flow docs: `../antigone/docs/README.md` (3-level map).
+- What to port and what not: section 9 of the design spec.
+- Antigone uses `@arkade-os/sdk` 0.4.x: a reference for ideas, **not for APIs** (this project
+  requires SDK ≥ 0.5.8 for Arkade Script covenants).
+
+## Documentation
+
+Same 3-level layout as Antigone: this file (L1) keeps orientation; **L2** files `docs/<domain>.md`
+carry pages, entities and `resource→endpoint→backend` tables; **L3** files `docs/<area>/*.md` carry
+the mechanics. Planned: `auth.md`, `checkout.md`, `merchant.md`, `admin.md` and cross-cutting
+`contract.md`, `crypto.md`, `data.md`, `lifecycle.md`, `glossary.md`. Create each one when its domain
+is built, and reference it here with `@docs/<file>.md`.
+
+**Always update the documentation.** Whenever you change a flow — pages, API endpoints, backend
+functions, hooks, the payment lifecycle, or anything else the docs describe — update the relevant file
+**at the right level** in the same change. Code and docs must never drift.
+
+## Commands
+
+```bash
+pnpm dev              # Next dev server
+pnpm build            # next build
+pnpm lint             # ESLint (flat config, eslint.config.mjs)
+pnpm format           # prettier --write . (also runs on staged files via lint-staged/husky)
+```
+
+Node `v22.22.2` (`.nvmrc`). Package manager: **pnpm only** (pinned via `packageManager`; settings live
+in `pnpm-workspace.yaml`, not in `package.json`). Dependency build scripts are blocked unless listed
+under `allowBuilds`. Git hooks (husky): pre-commit runs `lint-staged`, pre-push runs `pnpm lint`.
+
+## Conventions
+
+- **Arkade SDK only** for everything Bitcoin (`@arkade-os/sdk` ≥ 0.5.8; covenants written in `.ark`
+  and compiled with `arkadec` 0.1.0 — see the Arkade contract skills). Use current Arkade
+  terminology (operator, batch swap, Arkade address, Arkade transaction).
+- **Amounts are integer satoshi**, displayed as `"1,234 sats"` via `formatPrice()`; never floats or fiat.
+- Network: mutinynet operator `https://mutinynet.arkade.sh`, emulator
+  `https://emulator.mutinynet.arkade.sh`. Mainnet later, behind config.
+- Frontend: authoritative skill `.claude/skills/fe-patterns/SKILL.md` — read it before building any
+  page, table or hook.
+- Commits: Conventional Commits via the `conventional-commit-message-generator` skill. **Never** add
+  AI co-author trailers (`Co-Authored-By: Claude …`, `Generated with …`) to commits or PRs. Never push.
+
+## .claude tooling
+
+- `agents/` — `planner` (writes `.claude/tasks/<slug>.md`), `developer` (executes a task file),
+  `versioner` (commit + version bump, never pushes, requires confirmation).
+- `skills/fe-patterns` — frontend conventions (rigid).
+- `skills/{shadcn-ui,tanstack-query,react-hook-form,conventional-commit-message-generator}` — domain skills.
+- `skills/{arkade-product,writing-arkade-contracts,covenant-viz,arkade-contract,arkade-product-ui,arkade-regtest}`
+  — Arkade contract workflow, in that order (from `arkade-os/skills`, SDK ≥ 0.5.8, `arkadec` 0.1.0).
+- `skills/arkade` — frozen copy of the retired upstream SDK guide (wallet, Lightning, swaps,
+  terminology); predates SDK 0.5, verify APIs before use.
+- Vendored third-party skills (`neon`, `neon-postgres` and the `arkade-os/skills` set) are tracked in
+  `skills-lock.json`: update them with `pnpm dlx skills update -p`, do not hand-edit.
+- `tasks/` — planner output (gitignored). `tasks/_antigone/` holds Antigone's untrusted-server
+  roadmap (already implemented there), kept as reference.
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+# This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->

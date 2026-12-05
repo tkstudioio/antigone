@@ -1,0 +1,7 @@
+.next
+out
+build
+node_modules
+*.db
+drizzle
+pnpm-lock.yaml

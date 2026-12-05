@@ -1,0 +1,65 @@
+{
+  "skills": {
+    "arkade-contract": {
+      "commit": "9bf1f0af98a87f3ed8a8ef1f078498ec0442581c",
+      "computedHash": "72fe08a355cb27ba6cdb8855595267b4c7de7491a6440d715a9f25b4daf634e1",
+      "installMode": "copy",
+      "skillPath": "skills/arkade-contract/SKILL.md",
+      "source": "arkade-os/skills",
+      "sourceType": "github"
+    },
+    "arkade-product": {
+      "commit": "9bf1f0af98a87f3ed8a8ef1f078498ec0442581c",
+      "computedHash": "fd3fb934d0a7a27656d5711b2d8a4db456dd099f20ff579cdce1f1d0a9355fd8",
+      "installMode": "copy",
+      "skillPath": "skills/arkade-product/SKILL.md",
+      "source": "arkade-os/skills",
+      "sourceType": "github"
+    },
+    "arkade-product-ui": {
+      "commit": "9bf1f0af98a87f3ed8a8ef1f078498ec0442581c",
+      "computedHash": "32e6161cd31840252de777386466d09b53d02cdb6096e5440e67badb31a9f755",
+      "installMode": "copy",
+      "skillPath": "skills/arkade-product-ui/SKILL.md",
+      "source": "arkade-os/skills",
+      "sourceType": "github"
+    },
+    "arkade-regtest": {
+      "commit": "9bf1f0af98a87f3ed8a8ef1f078498ec0442581c",
+      "computedHash": "387c45a5e2cc4bd57ad847962dba02dd4849e3a76a3534f4b3cdee5695a29f9a",
+      "installMode": "copy",
+      "skillPath": "skills/arkade-regtest/SKILL.md",
+      "source": "arkade-os/skills",
+      "sourceType": "github"
+    },
+    "covenant-viz": {
+      "commit": "9bf1f0af98a87f3ed8a8ef1f078498ec0442581c",
+      "computedHash": "001b5d7281fa1536a64571ade2666ad63fb69f6de3f2ede2ab608c03d7fefeac",
+      "installMode": "copy",
+      "skillPath": "skills/covenant-viz/SKILL.md",
+      "source": "arkade-os/skills",
+      "sourceType": "github"
+    },
+    "neon": {
+      "computedHash": "",
+      "skillPath": "skills/neon/SKILL.md",
+      "source": "neondatabase/agent-skills",
+      "sourceType": "github"
+    },
+    "neon-postgres": {
+      "computedHash": "",
+      "skillPath": "skills/neon-postgres/SKILL.md",
+      "source": "neondatabase/agent-skills",
+      "sourceType": "github"
+    },
+    "writing-arkade-contracts": {
+      "commit": "9bf1f0af98a87f3ed8a8ef1f078498ec0442581c",
+      "computedHash": "91c2e73c0a6fda8576bdc0c78b06a05e805dd9919b0ea8288ab4a632f86f1bc6",
+      "installMode": "copy",
+      "skillPath": "skills/writing-arkade-contracts/SKILL.md",
+      "source": "arkade-os/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
