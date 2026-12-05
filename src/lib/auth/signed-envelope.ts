@@ -15,6 +15,13 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 
 export const SIGNED_ENVELOPE_VERSION = 2;
 
+/**
+ * Domain separation tag, first field of the signed message. Keys are derived exactly like in
+ * Antigone, so the same mnemonic may be used in both apps; the tag stops a signature made for
+ * one app from verifying in the other.
+ */
+export const SIGNED_ENVELOPE_DOMAIN = "antigone-pay";
+
 /** Max age (ms) a signed request may have before it is rejected as stale. */
 export const SIGNED_REQUEST_TTL_MS = 120_000;
 
@@ -41,6 +48,7 @@ export function canonicalSignedMessage(params: {
   bodySha256: string;
 }): string {
   return JSON.stringify({
+    domain: SIGNED_ENVELOPE_DOMAIN,
     v: SIGNED_ENVELOPE_VERSION,
     method: params.method,
     path: params.path,

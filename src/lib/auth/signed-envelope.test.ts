@@ -17,8 +17,19 @@ describe("signed envelope", () => {
       bodySha256: "ab".repeat(32),
     });
     expect(message).toBe(
-      `{"v":2,"method":"POST","path":"/api/payments?x=1","ts":1700000000000,"nonce":"n-1","bodySha256":"${"ab".repeat(32)}"}`
+      `{"domain":"antigone-pay","v":2,"method":"POST","path":"/api/payments?x=1","ts":1700000000000,"nonce":"n-1","bodySha256":"${"ab".repeat(32)}"}`
     );
+  });
+
+  it("differs from Antigone's format via domain separation", () => {
+    const message = canonicalSignedMessage({
+      method: "POST",
+      path: "/api/x",
+      ts: 1,
+      nonce: "n",
+      bodySha256: "00",
+    });
+    expect(message.startsWith('{"domain":"antigone-pay","v":2,')).toBe(true);
   });
 
   it("bodySha256Hex hashes the empty body", () => {
