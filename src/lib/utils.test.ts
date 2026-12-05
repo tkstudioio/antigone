@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatPrice } from "./format";
+import { formatPrice } from "./utils";
 
 describe("formatPrice", () => {
   it("formats satoshi with thousands separators and a sats suffix", () => {
