@@ -13,18 +13,18 @@ in the browser from a BIP39 mnemonic + passphrase and **never leaves the client*
 | `/restore` | `restore/page.tsx`        | inline form (seed phrase, passphrase, username)                                |
 
 `(auth)/layout.tsx` redirects signed-in users to `/dashboard`. After login the user lands on
-`/dashboard` (`(merchant)/dashboard`, placeholder `DashboardWelcome` with `AccountPubkeyCard` and
-sign out until Phase 2). `UnlockDialog` (global, in `AppProviders`) restores the in-memory key after a
+`/dashboard` (`(merchant)/dashboard`, placeholder `DashboardWelcome` with `AccountPubkeyCard`; sign out lives in the
+`MerchantSidebar`). `UnlockDialog` (global, in `AppProviders`) restores the in-memory key after a
 reload; see [auth/keys-vault.md](./auth/keys-vault.md).
 
 ### Client to API
 
-| Action          | Hook (`src/hooks/accounts.ts`)             | Endpoint                                                             |
-| --------------- | ------------------------------------------ | -------------------------------------------------------------------- |
-| Create account  | `useCreateAccountMutation`                 | `POST /api/auth/register` (`postSigned`)                             |
-| Restore account | `useRestoreAccountMutation`                | `POST /api/auth/register` (`postSigned`; idempotent re-registration) |
-| Login           | `useLoginMutation`                         | `POST /api/auth/challenge`, then NextAuth `signIn("credentials")`    |
-| Sign out        | `DashboardWelcome` (`clear()` + `signOut`) | NextAuth `signout`                                                   |
+| Action          | Hook (`src/hooks/accounts.ts`)            | Endpoint                                                             |
+| --------------- | ----------------------------------------- | -------------------------------------------------------------------- |
+| Create account  | `useCreateAccountMutation`                | `POST /api/auth/register` (`postSigned`)                             |
+| Restore account | `useRestoreAccountMutation`               | `POST /api/auth/register` (`postSigned`; idempotent re-registration) |
+| Login           | `useLoginMutation`                        | `POST /api/auth/challenge`, then NextAuth `signIn("credentials")`    |
+| Sign out        | `MerchantSidebar` (`clear()` + `signOut`) | NextAuth `signout`                                                   |
 
 Local accounts (`useAccountsList`, `useRemoveAccount`) only touch `localStorage`. Login signs
 `loginChallengeMessage(nonce, pubkey)` (domain-tagged).
