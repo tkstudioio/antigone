@@ -94,7 +94,7 @@ function WebhookSecret({ hasSecret }: { hasSecret: boolean }) {
 
 /** Webhook URL editing plus the signing secret (reveal and rotate). */
 export function WebhookSettingsCard() {
-  const { query, merchant, current, integrity } = useMerchantSettings();
+  const { query, merchant, current, view } = useMerchantSettings();
   const form = useWebhookForm(current);
   const save = useSaveMerchantSettings();
 
@@ -104,6 +104,20 @@ export function WebhookSettingsCard() {
       <Alert action="negative">
         <AlertTitle>Could not load your settings</AlertTitle>
       </Alert>
+    );
+  }
+
+  if (view?.status === "unverified") {
+    return (
+      <>
+        <SettingsIntegrityBanner view={view} />
+        <Alert action="muted">
+          <AlertTitle>Re-enter your settings first</AlertTitle>
+          <AlertDescription>
+            Open Settings and sign your payout address again, then come back to set the webhook.
+          </AlertDescription>
+        </Alert>
+      </>
     );
   }
 
@@ -124,7 +138,7 @@ export function WebhookSettingsCard() {
 
   return (
     <>
-      {integrity && !integrity.ok && <SettingsIntegrityBanner reason={integrity.reason} />}
+      {view?.status === "mismatch" && <SettingsIntegrityBanner view={view} />}
       <Card>
         <CardHeader>
           <CardTitle>Webhook</CardTitle>

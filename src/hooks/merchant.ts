@@ -10,11 +10,7 @@ import * as z from "zod";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { postSigned, requestSigned } from "@/lib/auth/signed-request";
 import { backend } from "@/lib/backend";
-import {
-  checkMerchantSettingsIntegrity,
-  verifyMerchantSettings,
-  type MerchantSettings,
-} from "@/lib/merchant/settings";
+import { settingsFormPrefill, type MerchantSettings } from "@/lib/merchant/settings";
 import useProfileStore from "@/stores/profile";
 import { merchantSettingsSchema } from "@/validators";
 
@@ -49,8 +45,9 @@ export function useMerchantSettingsQuery() {
 
 /**
  * The settings state the dashboard works with. The server's columns are never trusted on their own:
- * the signed record is re-verified here and compared with them (`integrity`). Forms start from the
- * VERIFIED signed settings when available, so saving again re-signs what the merchant last approved.
+ * the signed record is re-verified here and compared with them (`view`). Forms start from the
+ * VERIFIED signed settings only; when verification fails they start empty and the stored values
+ * are shown read-only in the banner.
  */
 export function useMerchantSettings() {
   const query = useMerchantSettingsQuery();
@@ -59,20 +56,20 @@ export function useMerchantSettings() {
   const { merchant, action } = query.data ?? { merchant: null, action: null };
 
   return useMemo(() => {
-    const verified = pubkey && action ? verifyMerchantSettings(action, pubkey) : null;
-    const integrity =
-      merchant && pubkey ? checkMerchantSettingsIntegrity(merchant, action, pubkey) : null;
-    const current: MerchantSettings | null =
-      verified?.ok === true
-        ? verified.settings
-        : merchant
-          ? {
-              displayName: merchant.displayName,
-              payoutAddress: merchant.payoutAddress,
-              webhookUrl: merchant.webhookUrl,
-            }
-          : null;
-    return { query, merchant, current, integrity };
+    const view = pubkey
+      ? settingsFormPrefill(
+          merchant && {
+            displayName: merchant.displayName,
+            payoutAddress: merchant.payoutAddress,
+            webhookUrl: merchant.webhookUrl,
+          },
+          action,
+          pubkey
+        )
+      : null;
+    // `current` is only ever a verified signed body (or null): forms never prefill from the
+    // untrusted stored columns.
+    return { query, merchant, current: view?.prefill ?? null, view };
   }, [query, merchant, action, pubkey]);
 }
 

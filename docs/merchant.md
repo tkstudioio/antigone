@@ -41,8 +41,12 @@ never trusts the stored columns:
 - `checkMerchantSettingsIntegrity(stored, record, merchantPubkey)` compares `displayName`,
   `payoutAddress` and `webhookUrl` against the **signed** body. Any failed verification or mismatch
   shows `SettingsIntegrityBanner` (destructive alert).
-- Forms start from the verified signed settings, so saving again re-signs what the merchant last
-  approved and overwrites a tampered row.
+- `settingsFormPrefill(stored, record, pubkey)` decides what may pre-fill the forms. Only a
+  **verified signed body** ever does: on a mismatch the form shows the signed values and the banner
+  says so (saving re-signs them and overwrites the tampered row). When the record is forged or
+  missing (`unverified`) nothing is pre-filled, the banner reads "Signature invalid: re-enter your
+  settings" and lists the stored values read-only as untrusted "what the server claims"; the
+  Webhooks page asks to re-enter the settings first.
 
 The checkout page (Phase 2) must apply the same rule to the payout address.
 

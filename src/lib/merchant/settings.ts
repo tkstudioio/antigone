@@ -35,6 +35,43 @@ const FIELD_LABELS: Record<keyof MerchantSettings, string> = {
   webhookUrl: "webhook URL",
 };
 
+export type SettingsFormPrefill =
+  /** No merchant row yet: empty form. */
+  | { status: "none"; prefill: null }
+  /** Stored columns match the verified signed body. */
+  | { status: "ok"; prefill: MerchantSettings }
+  /** Signature valid but the stored columns differ: prefill from the SIGNED body. */
+  | { status: "mismatch"; prefill: MerchantSettings; reason: string }
+  /** Signature invalid or record missing: prefill NOTHING; `claimed` is for display only. */
+  | { status: "unverified"; prefill: null; reason: string; claimed: MerchantSettings };
+
+/**
+ * Decide which values may pre-fill the settings forms. Only values from a VERIFIED signed body are
+ * ever used; the stored columns of an unverifiable record are untrusted and are returned as
+ * `claimed` for read-only display, so the merchant can never re-sign an attacker's values by
+ * pressing save.
+ */
+export function settingsFormPrefill(
+  stored: StoredSettings | null,
+  record: SignedActionRecord | null | undefined,
+  merchantPubkey: string
+): SettingsFormPrefill {
+  if (!stored) return { status: "none", prefill: null };
+  const verified = verifyMerchantSettings(record, merchantPubkey);
+  if (!verified.ok) {
+    return {
+      status: "unverified",
+      prefill: null,
+      claimed: stored,
+      reason: `Signature invalid: ${verified.reason}`,
+    };
+  }
+  const integrity = checkMerchantSettingsIntegrity(stored, record, merchantPubkey);
+  return integrity.ok
+    ? { status: "ok", prefill: verified.settings }
+    : { status: "mismatch", prefill: verified.settings, reason: integrity.reason };
+}
+
 /**
  * Compare the settings columns the server returned against the signed body. Any failed verification
  * or any differing field means the stored state is not what the merchant signed.

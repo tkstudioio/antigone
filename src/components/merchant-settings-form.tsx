@@ -25,7 +25,7 @@ import {
 
 /** Display name + payout address. Saves the full settings body (webhook URL carried over). */
 export function MerchantSettingsForm() {
-  const { query, merchant, current, integrity } = useMerchantSettings();
+  const { query, merchant, current, view } = useMerchantSettings();
   const form = useMerchantProfileForm(current);
   const save = useSaveMerchantSettings();
 
@@ -43,7 +43,9 @@ export function MerchantSettingsForm() {
 
   return (
     <>
-      {integrity && !integrity.ok && <SettingsIntegrityBanner reason={integrity.reason} />}
+      {(view?.status === "mismatch" || view?.status === "unverified") && (
+        <SettingsIntegrityBanner view={view} />
+      )}
       {!merchant && (
         <Alert action="muted">
           <AlertTitle>Payout address required</AlertTitle>

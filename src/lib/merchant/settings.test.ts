@@ -7,6 +7,7 @@ import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelop
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import {
   checkMerchantSettingsIntegrity,
+  settingsFormPrefill,
   MERCHANT_SETTINGS_PATH,
   verifyMerchantSettings,
   type MerchantSettings,
@@ -105,5 +106,60 @@ describe("checkMerchantSettingsIntegrity", () => {
     expect(check({ ...stored, webhookUrl: null }, rec).ok).toBe(false);
     expect(check({ ...stored, displayName: "Evil" }, rec).ok).toBe(false);
     expect(check(stored, record(keypair(), settings)).ok).toBe(false);
+  });
+});
+
+describe("forged records", () => {
+  const evil = { ...settings, payoutAddress: address(9) };
+
+  // The record claims the merchant as author, but another key produced the signature.
+  const forgedSignature = () => record(keypair(), settings, { pubkey: merchant.pubkey });
+  // Body edited after signing; hash and signature left untouched.
+  const editedBody = () => record(merchant, settings, { body: JSON.stringify(evil) });
+
+  it("rejects a signature made by another key under the merchant pubkey", () => {
+    const res = verifyMerchantSettings(forgedSignature(), merchant.pubkey);
+    expect(res.ok).toBe(false);
+    expect(!res.ok && res.reason).toMatch(/signature is not valid/i);
+  });
+
+  it("rejects a body edited after signing (hash mismatch)", () => {
+    const res = verifyMerchantSettings(editedBody(), merchant.pubkey);
+    expect(res.ok).toBe(false);
+    expect(!res.ok && res.reason).toMatch(/does not match the signed hash/i);
+  });
+
+  it("integrity check fails when the body was edited and the hash left unchanged", () => {
+    expect(checkMerchantSettingsIntegrity(evil, editedBody(), merchant.pubkey).ok).toBe(false);
+  });
+});
+
+describe("settingsFormPrefill", () => {
+  const rec = record(merchant, settings);
+  const run = (stored: MerchantSettings | null, r: SignedActionRecord | null) =>
+    settingsFormPrefill(stored, r, merchant.pubkey);
+
+  it("has nothing to show for a merchant with no row", () => {
+    expect(run(null, null)).toEqual({ status: "none", prefill: null });
+  });
+
+  it("prefills from the signed body when everything matches", () => {
+    expect(run(settings, rec)).toEqual({ status: "ok", prefill: settings });
+  });
+
+  it("prefills from the SIGNED body, not the stored columns, on a mismatch", () => {
+    const res = run({ ...settings, payoutAddress: address(9) }, rec);
+    expect(res.status).toBe("mismatch");
+    expect(res.prefill).toEqual(settings);
+  });
+
+  it("prefills nothing and exposes the claimed values when the record is forged or missing", () => {
+    const stored = { ...settings, payoutAddress: address(9) };
+    for (const r of [record(keypair(), settings, { pubkey: merchant.pubkey }), null]) {
+      const res = run(stored, r);
+      expect(res.status).toBe("unverified");
+      expect(res.prefill).toBeNull();
+      expect(res.status === "unverified" && res.claimed).toEqual(stored);
+    }
   });
 });
