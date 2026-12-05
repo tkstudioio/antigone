@@ -12,6 +12,7 @@ model Account {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamp(6)
 
   merchant Merchant?
+  apiKeys  ApiKey[]
 
   @@map("account")
 }
@@ -61,4 +62,22 @@ model Merchant {
   settingsAction SignedAction @relation(fields: [settingsActionId], references: [id])
 
   @@map("merchant")
+}
+
+// Merchant API key. Only the sha256 of the secret is stored; `prefix` (first 12 chars of the secret)
+// is the lookup handle. The secret itself is shown once at creation and never persisted.
+model ApiKey {
+  id             Int       @id @default(autoincrement()) @map("id")
+  merchantPubkey String    @map("merchant_pubkey")
+  prefix         String    @unique @map("prefix")
+  hash           String    @map("hash")
+  name           String    @map("name")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
+  lastUsedAt     DateTime? @map("last_used_at") @db.Timestamp(6)
+  revokedAt      DateTime? @map("revoked_at") @db.Timestamp(6)
+
+  account Account @relation(fields: [merchantPubkey], references: [pubkey])
+
+  @@index([merchantPubkey], name: "idx_api_key_merchant")
+  @@map("api_key")
 }

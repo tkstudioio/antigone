@@ -8,12 +8,12 @@ the layout, the settings (payout address, display name, webhook) and, in Task 1.
 `src/app/(merchant)/layout.tsx` wraps every page in `MerchantSidebar` (Dashboard, Settings, Webhooks,
 API keys, sign out).
 
-| Route        | Page                     | Component                                                        |
-| ------------ | ------------------------ | ---------------------------------------------------------------- |
-| `/dashboard` | `dashboard/page.tsx`     | `DashboardWelcome` (placeholder until Phase 2)                   |
-| `/settings`  | `settings/page.tsx`      | `MerchantSettingsForm`: display name + payout address            |
-| `/webhooks`  | `webhooks/page.tsx`      | `WebhookSettingsCard`: webhook URL, reveal and rotate the secret |
-| `/api-keys`  | not built yet (Task 1.6) | —                                                                |
+| Route        | Page                 | Component                                                        |
+| ------------ | -------------------- | ---------------------------------------------------------------- |
+| `/dashboard` | `dashboard/page.tsx` | `DashboardWelcome` (placeholder until Phase 2)                   |
+| `/settings`  | `settings/page.tsx`  | `MerchantSettingsForm`: display name + payout address            |
+| `/webhooks`  | `webhooks/page.tsx`  | `WebhookSettingsCard`: webhook URL, reveal and rotate the secret |
+| `/api-keys`  | `api-keys/page.tsx`  | `ApiKeysTable` + `CreateApiKeyDialog`, revoke via `AlertDialog`  |
 
 ## Entities
 
@@ -59,12 +59,34 @@ and replaced by a signed `POST` (rotate, refused with 409 when no URL is set).
 
 ## Resource to endpoint to backend
 
-| Resource      | Hook (`src/hooks/merchant.ts`)                        | Endpoint                               | Backend                                          |
-| ------------- | ----------------------------------------------------- | -------------------------------------- | ------------------------------------------------ |
-| Read settings | `useMerchantSettings` (`useMerchantSettingsQuery`)    | `GET /api/merchant/settings` (session) | `getMerchantSettings` (`query-merchant.ts`)      |
-| Save settings | `useSaveMerchantSettings` (`requestSigned("PUT", …)`) | `PUT /api/merchant/settings` (signed)  | `saveMerchantSettings` (`mutations-merchant.ts`) |
-| Reveal secret | `useRevealWebhookSecret`                              | `GET /api/merchant/webhook-secret`     | `getWebhookSecret` (`query-merchant.ts`)         |
-| Rotate secret | `useRotateWebhookSecret` (`postSigned`)               | `POST /api/merchant/webhook-secret`    | `rotateWebhookSecret` (`mutations-merchant.ts`)  |
+| Resource      | Hook (`src/hooks/merchant.ts`)                        | Endpoint                                           | Backend                                          |
+| ------------- | ----------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------ |
+| Read settings | `useMerchantSettings` (`useMerchantSettingsQuery`)    | `GET /api/merchant/settings` (session)             | `getMerchantSettings` (`query-merchant.ts`)      |
+| Save settings | `useSaveMerchantSettings` (`requestSigned("PUT", …)`) | `PUT /api/merchant/settings` (signed)              | `saveMerchantSettings` (`mutations-merchant.ts`) |
+| Reveal secret | `useRevealWebhookSecret`                              | `GET /api/merchant/webhook-secret`                 | `getWebhookSecret` (`query-merchant.ts`)         |
+| Rotate secret | `useRotateWebhookSecret` (`postSigned`)               | `POST /api/merchant/webhook-secret`                | `rotateWebhookSecret` (`mutations-merchant.ts`)  |
+| List keys     | `useApiKeysQuery` (`src/hooks/api-keys.ts`)           | `GET /api/merchant/api-keys` (session)             | `listApiKeys` (`query-api-keys.ts`)              |
+| Create key    | `useCreateApiKey` (`postSigned`)                      | `POST /api/merchant/api-keys` (signed)             | `createApiKey` (`mutations-api-keys.ts`)         |
+| Revoke key    | `useRevokeApiKey` (`postSigned`)                      | `POST /api/merchant/api-keys/[id]/revoke` (signed) | `revokeApiKey` (`mutations-api-keys.ts`)         |
+
+## API keys
+
+`ApiKey` (`api_key` table): `id`, `merchantPubkey` (FK `Account`), `prefix` (unique), `hash`, `name`,
+`createdAt`, `lastUsedAt?`, `revokedAt?`. The secret is `sk_` + 32 random bytes (base64url), `prefix`
+is its first 12 characters (the lookup handle) and `hash` its sha256 hex. **Only the hash is stored**;
+the secret is returned once by the create `POST` and shown once in the dialog (copy button, "you
+won't see it again"). The signed create body is just `{ name }` (1..64), so the stored
+`SignedAction` evidence never holds a secret. Only an account session is needed to create a key
+(settings may come later; Phase 2 enforces them at payment creation). At most 10 active keys per
+merchant (409 beyond that). Revoke is idempotent (the first `revokedAt` is kept) and answers 404 for
+an unknown id or another merchant's key. The list never returns `hash`.
+
+**Auth rule for `/api/v1`** (`authenticateApiKey(authorization)` in `src/lib/api-keys.ts`): parse
+`Authorization: Bearer sk_…`, look up by prefix, compare the sha256 with `timingSafeEqual`. It returns
+`null` for a missing/malformed header, unknown prefix, wrong secret or revoked key (route answers
+401); `{ merchantPubkey, suspended: true }` for a key of a suspended merchant (route answers 403, and
+`lastUsedAt` is not touched); otherwise `{ merchantPubkey, suspended: false }` and `lastUsedAt` is
+updated.
 
 ## Arkade addresses
 

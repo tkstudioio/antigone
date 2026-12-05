@@ -58,3 +58,13 @@ export type MerchantSettings = z.infer<typeof merchantSettingsSchema>;
 
 /** Body of the signed `POST /api/merchant/webhook-secret` (rotate): nothing but the signature. */
 export const rotateWebhookSecretSchema = z.object({});
+
+export const MAX_ACTIVE_API_KEYS = 10;
+
+/** Body of the signed `POST /api/merchant/api-keys`. The secret is never part of any body. */
+export const createApiKeySchema = z.object({
+  name: z.string().trim().min(1, "Enter a name").max(64, "At most 64 characters"),
+});
+
+/** Body of the signed `POST /api/merchant/api-keys/[id]/revoke`: nothing but the signature. */
+export const revokeApiKeySchema = z.object({});
