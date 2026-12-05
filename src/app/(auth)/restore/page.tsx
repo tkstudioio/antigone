@@ -1,6 +1,8 @@
 "use client";
 
 import { Controller } from "react-hook-form";
+import { TriangleAlert } from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -122,6 +124,19 @@ export default function RestorePage() {
             )}
           />
         </FieldGroup>
+
+        {mutation.isError && (
+          <Alert action="negative" role="alert">
+            <TriangleAlert />
+            <AlertTitle>Account not restored</AlertTitle>
+            <AlertDescription>
+              {mutation.error instanceof Error
+                ? mutation.error.message
+                : "Something went wrong. Try again."}
+            </AlertDescription>
+          </Alert>
+        )}
+
         <Button
           type="submit"
           size="lg"

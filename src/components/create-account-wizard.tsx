@@ -122,7 +122,7 @@ function UsernameStep({ onSubmit }: { onSubmit: (username: string) => void }) {
                   <FieldError errors={[fieldState.error]} />
                 ) : (
                   <FieldDescription>
-                    At least 6 characters. Others see it on your listings.
+                    At least 6 characters. Shown in your merchant dashboard.
                   </FieldDescription>
                 )}
               </Field>
