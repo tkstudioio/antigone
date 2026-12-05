@@ -1,0 +1,18 @@
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+function num(name: string, fallback: number): number {
+  const value = Number(process.env[name]);
+  return process.env[name] && Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+export const config = {
+  network: "mutinynet" as const,
+  operatorUrl: process.env.ARK_OPERATOR_URL || "https://mutinynet.arkade.sh",
+  emulatorUrl: process.env.ARK_EMULATOR_URL || "https://emulator.mutinynet.arkade.sh",
+  checkoutTtlMs: num("CHECKOUT_TTL_MINUTES", 30) * MINUTE,
+  disputeWindowMs: num("DISPUTE_WINDOW_DAYS", 7) * DAY,
+  arbitrationMs: num("ARBITRATION_DAYS", 3) * DAY,
+  renewWindowMs: num("RENEW_WINDOW_HOURS", 24) * HOUR,
+};

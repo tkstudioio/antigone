@@ -48,3 +48,6 @@ docs/superpowers/
 *.crt
 *storybook.log
 storybook-static
+
+# local embedded postgres data (pnpm db:start)
+/.pgdata/

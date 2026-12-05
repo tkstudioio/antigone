@@ -65,7 +65,12 @@ functions, hooks, the payment lifecycle, or anything else the docs describe — 
 
 ```bash
 pnpm dev              # Next dev server
-pnpm build            # next build
+pnpm build            # prisma generate + migrate deploy + next build (needs DATABASE_URL)
+pnpm test             # vitest unit project (*.test.ts, excluding *.db.test.ts)
+pnpm test:db          # vitest db project (*.db.test.ts); boots a throwaway embedded Postgres on :5434
+pnpm db:start         # local dev Postgres (embedded, no Docker): data in .pgdata/, port 5433, foreground
+pnpm db:migrate:dev   # prisma migrate dev (create/apply a migration locally)
+pnpm db:generate      # prisma generate
 pnpm lint             # ESLint (flat config, eslint.config.mjs)
 pnpm format           # prettier --write . (also runs on staged files via lint-staged/husky)
 ```

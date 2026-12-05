@@ -1,3 +1,8 @@
 allowBuilds:
   sharp: false
   unrs-resolver: false
+  prisma: true
+  "@prisma/engines": true
+  "@prisma/client": true
+  esbuild: true
+  "@embedded-postgres/windows-x64": true
