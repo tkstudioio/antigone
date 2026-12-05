@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isArkadeAddress } from "@/lib/ark/address";
 
 export const MIN_PASSPHRASE_LENGTH = 8;
 
@@ -24,3 +25,36 @@ export const registerSchema = z.object({
   pubkey: z.string().min(1),
   username: z.string().min(2),
 });
+
+/** `https:` only, except `http:` for local development targets. */
+function isAllowedWebhookUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    if (url.protocol === "https:") return true;
+    return (
+      url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1")
+    );
+  } catch {
+    return false;
+  }
+}
+
+export const arkadeAddressSchema = z
+  .string()
+  .refine((value) => isArkadeAddress(value), "Enter a valid Arkade address for this network");
+
+/** Body of the signed `PUT /api/merchant/settings`: the whole settings state, every time. */
+export const merchantSettingsSchema = z.object({
+  displayName: z.string().trim().min(1, "Enter a display name").max(64, "At most 64 characters"),
+  payoutAddress: arkadeAddressSchema,
+  webhookUrl: z
+    .string()
+    .max(2048)
+    .refine(isAllowedWebhookUrl, "Use an https URL (http is only allowed for localhost)")
+    .nullable(),
+});
+
+export type MerchantSettings = z.infer<typeof merchantSettingsSchema>;
+
+/** Body of the signed `POST /api/merchant/webhook-secret` (rotate): nothing but the signature. */
+export const rotateWebhookSecretSchema = z.object({});
