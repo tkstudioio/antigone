@@ -1,0 +1,37 @@
+import { describe, expect, it } from "vitest";
+import {
+  bodySha256Hex,
+  canonicalSignedMessage,
+  NONCE_HEADER,
+  SIGNATURE_HEADER,
+  TIMESTAMP_HEADER,
+} from "@/lib/auth/signed-envelope";
+
+describe("signed envelope", () => {
+  it("canonicalSignedMessage is byte-stable", () => {
+    const message = canonicalSignedMessage({
+      method: "POST",
+      path: "/api/payments?x=1",
+      ts: 1700000000000,
+      nonce: "n-1",
+      bodySha256: "ab".repeat(32),
+    });
+    expect(message).toBe(
+      `{"v":2,"method":"POST","path":"/api/payments?x=1","ts":1700000000000,"nonce":"n-1","bodySha256":"${"ab".repeat(32)}"}`
+    );
+  });
+
+  it("bodySha256Hex hashes the empty body", () => {
+    expect(bodySha256Hex(new Uint8Array())).toBe(
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+  });
+
+  it("uses the neutral header names", () => {
+    expect([SIGNATURE_HEADER, TIMESTAMP_HEADER, NONCE_HEADER]).toEqual([
+      "x-request-signature",
+      "x-request-timestamp",
+      "x-request-nonce",
+    ]);
+  });
+});
