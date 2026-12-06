@@ -21,7 +21,10 @@ function under(pathname: string, prefix: string): boolean {
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
-/** Endpoints that are legitimately unsigned (login challenge–response and NextAuth internals). */
+/**
+ * Endpoints that are legitimately unsigned: login challenge–response, NextAuth internals and the
+ * API-key-authenticated public API.
+ */
 const UNSIGNED_EXACT_PATHS = new Set([
   "/api/auth/challenge",
   "/api/auth/signout",
@@ -29,7 +32,12 @@ const UNSIGNED_EXACT_PATHS = new Set([
   "/api/auth/csrf",
   "/api/auth/session",
 ]);
-const UNSIGNED_PATH_PREFIXES = ["/api/auth/callback/"];
+const UNSIGNED_PATH_PREFIXES = [
+  "/api/auth/callback/",
+  // Public merchant API (Phase 2): server-to-server calls authenticated by a Bearer API key
+  // (`authenticateApiKey`), not by a browser signature. Each route does its own auth.
+  "/api/v1/",
+];
 
 function isUnsignedAllowed(pathname: string): boolean {
   return (

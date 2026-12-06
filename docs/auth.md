@@ -53,7 +53,8 @@ Session shape: `{ pubkey, username, isAdmin }` (`session.user`).
 - Unauthenticated or non-admin → redirect to `/login`.
 - Everything else is public: `/`, `/login`, `/create`, `/restore`, `/pay/*`, `/receipt/*`.
 - `/api/*` is not session-gated here: each route does its own auth. The proxy only requires the three
-  signature headers on every mutating `/api/*` request (except the login endpoints), fail-closed.
+  signature headers on every mutating `/api/*` request, fail-closed, except the login endpoints and
+  the public API `/api/v1/*` (Bearer API-key auth in each route, Phase 2).
   `signedRoute` then enforces the nonce format, a 32 KiB default JSON body cap and the pubkey format
   before anything is stored (see [auth/flows.md](./auth/flows.md)).
 

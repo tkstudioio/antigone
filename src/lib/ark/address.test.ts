@@ -17,6 +17,10 @@ describe("isArkadeAddress", () => {
     expect(isArkadeAddress(mainnet, "bitcoin")).toBe(true);
   });
 
+  it("rejects an address with a version other than 0", () => {
+    expect(isArkadeAddress(new ArkAddress(server, taproot, "tark", 1).encode())).toBe(false);
+  });
+
   it("rejects an onchain address and garbage", () => {
     expect(isArkadeAddress("tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx")).toBe(false);
     expect(isArkadeAddress("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", "bitcoin")).toBe(false);

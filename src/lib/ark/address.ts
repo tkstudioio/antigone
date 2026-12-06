@@ -5,12 +5,14 @@ import { config } from "@/lib/config";
 type NetworkName = keyof typeof networks;
 
 /**
- * True when `value` decodes as an Arkade address (bech32m, version 0) whose prefix belongs to
- * `network` (`tark` for mutinynet, `ark` for mainnet). Onchain addresses and garbage are rejected.
+ * True when `value` decodes as an Arkade address (bech32m) with version 0 and a prefix that belongs
+ * to `network` (`tark` for mutinynet, `ark` for mainnet). Other versions, onchain addresses and
+ * garbage are rejected.
  */
 export function isArkadeAddress(value: string, network: NetworkName = config.network): boolean {
   try {
-    return ArkAddress.decode(value).hrp === networks[network].hrp;
+    const decoded = ArkAddress.decode(value);
+    return decoded.version === 0 && decoded.hrp === networks[network].hrp;
   } catch {
     return false;
   }

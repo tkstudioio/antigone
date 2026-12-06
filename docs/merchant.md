@@ -110,7 +110,8 @@ updated.
 ## Arkade addresses
 
 `src/lib/ark/address.ts`: `isArkadeAddress(value, network)` decodes with the SDK's `ArkAddress.decode`
-and checks the prefix of the network (`tark` for mutinynet, `ark` for mainnet); `addressToScript`
+and checks the address version (0) and the prefix of the network (`tark` for mutinynet, `ark` for
+mainnet); `addressToScript`
 returns the hex `pkScript` (used by the payment contract in Phase 2). Onchain addresses are rejected.
 
 ## Environment

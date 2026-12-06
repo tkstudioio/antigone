@@ -21,7 +21,9 @@ Design spec: `docs/superpowers/specs/2026-12-05-arkade-payment-gateway-design.md
 the payment contract, flows, data model, risks R0–R4 to retire in the phase-0 spike — R0, SDK
 support for compiler 0.1.0 artifacts, blocks everything else).
 
-Status: fresh Next.js 16 scaffold. The app is built by porting from Antigone (see below).
+Status: Phase 1 (merchant onboarding) done — passwordless auth, signed merchant settings and webhook
+(verified in the browser against the browser's own key), API keys. Next: Phase 2 (payments,
+checkout). The app is built by porting from Antigone (see below).
 
 ### Planned structure
 
