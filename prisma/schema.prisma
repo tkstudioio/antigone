@@ -38,14 +38,17 @@ model SignedAction {
   signature  String   @map("signature")
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamp(6)
 
-  merchantSettings Merchant[]
+  merchantSettings Merchant[] @relation("MerchantSettingsAction")
+  merchantWebhooks Merchant[] @relation("MerchantWebhookAction")
 
   @@index([pubkey], name: "idx_signed_action_pubkey")
   @@map("signed_action")
 }
 
 // One row per merchant account. `settingsActionId` points at the signed PUT that produced the
-// current displayName / payoutAddress / webhookUrl; clients re-verify it and compare (spec 7.1).
+// current displayName / payoutAddress, `webhookActionId` at the one that produced webhookUrl
+// (separate, so the public settings evidence never reveals the webhook); clients re-verify each
+// and compare (spec 7.1).
 model Merchant {
   pubkey           String    @id @map("pubkey")
   displayName      String    @map("display_name")
@@ -54,12 +57,14 @@ model Merchant {
   // AES-256-GCM (AT_REST_KEY), base64. Created with the first webhookUrl, kept when it is cleared.
   webhookSecretEnc String?   @map("webhook_secret_enc")
   settingsActionId Int       @map("settings_action_id")
+  webhookActionId  Int?      @map("webhook_action_id")
   suspendedAt      DateTime? @map("suspended_at") @db.Timestamp(6)
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
   updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamp(6)
 
-  account        Account      @relation(fields: [pubkey], references: [pubkey])
-  settingsAction SignedAction @relation(fields: [settingsActionId], references: [id])
+  account        Account       @relation(fields: [pubkey], references: [pubkey])
+  settingsAction SignedAction  @relation("MerchantSettingsAction", fields: [settingsActionId], references: [id])
+  webhookAction  SignedAction? @relation("MerchantWebhookAction", fields: [webhookActionId], references: [id])
 
   @@map("merchant")
 }

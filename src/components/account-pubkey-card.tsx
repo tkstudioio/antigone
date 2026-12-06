@@ -1,23 +1,28 @@
 "use client";
 
-import { useSession } from "next-auth/react";
 import { toast } from "react-toastify";
 import { CopyIcon } from "lucide-react";
 
 import { Card, CardContent } from "@/components/ui/card";
 import { Identicon } from "@/components/identicon";
 import { InputGroup, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import { useMerchantKey } from "@/hooks/accounts";
+import useProfileStore from "@/stores/profile";
 
-/** Shows the logged-in user's public key (from the NextAuth session) with a copy action. */
+/**
+ * Shows the public key of the key held in THIS browser (derived from the private key, not the
+ * pubkey the server reports) with a copy action. Nothing while the key is locked.
+ */
 export function AccountPubkeyCard() {
-  const { data: session } = useSession();
-  const pubkey = session?.user.pubkey;
+  const key = useMerchantKey();
+  const username = useProfileStore((s) => s.account?.username);
 
-  if (!pubkey) return null;
+  if (!key) return null;
+  const { pubkey } = key;
 
   async function copyPubkey() {
     try {
-      await navigator.clipboard.writeText(pubkey!);
+      await navigator.clipboard.writeText(pubkey);
       toast.success("Public key copied");
     } catch {
       toast.error("Failed to copy the public key");
@@ -30,7 +35,7 @@ export function AccountPubkeyCard() {
         <div className="flex min-w-0 flex-1 items-center gap-4">
           <Identicon value={pubkey} size={48} />
           <div className="min-w-0 space-y-0.5">
-            <p className="truncate text-base font-semibold">{session.user.username}</p>
+            <p className="truncate text-base font-semibold">{username}</p>
             <p className="text-sm text-muted-foreground">
               Your public key: the only thing the server knows about you.
             </p>

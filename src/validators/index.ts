@@ -56,18 +56,26 @@ export const arkadeAddressSchema = z
   .string()
   .refine((value) => isArkadeAddress(value), "Enter a valid Arkade address for this network");
 
-/** Body of the signed `PUT /api/merchant/settings`: the whole settings state, every time. */
+/**
+ * Body of the signed `PUT /api/merchant/settings`: the whole public settings state, every time.
+ * Its evidence is what the checkout shows buyers, so it never carries the webhook URL.
+ */
 export const merchantSettingsSchema = z.object({
   displayName: z.string().trim().min(1, "Enter a display name").max(64, "At most 64 characters"),
   payoutAddress: arkadeAddressSchema,
-  webhookUrl: z
-    .string()
-    .max(2048)
-    .refine(isAllowedWebhookUrl, "Use an https URL (http is only allowed for localhost)")
-    .nullable(),
 });
 
 export type MerchantSettings = z.infer<typeof merchantSettingsSchema>;
+
+export const webhookUrlSchema = z
+  .string()
+  .max(2048)
+  .refine(isAllowedWebhookUrl, "Use an https URL (http is only allowed for localhost)");
+
+/** Body of the signed `PUT /api/merchant/webhook`: the webhook URL, or `null` to turn it off. */
+export const merchantWebhookSchema = z.object({ webhookUrl: webhookUrlSchema.nullable() });
+
+export type MerchantWebhook = z.infer<typeof merchantWebhookSchema>;
 
 /** Body of the signed `POST /api/merchant/webhook-secret` (rotate): nothing but the signature. */
 export const rotateWebhookSecretSchema = z.object({});

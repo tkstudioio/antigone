@@ -22,12 +22,15 @@ import {
   useSaveMerchantSettings,
   type ProfileFormValues,
 } from "@/hooks/merchant";
+import { SETTINGS_FIELD_LABELS } from "@/lib/merchant/settings";
 
-/** Display name + payout address. Saves the full settings body (webhook URL carried over). */
+/** Display name + payout address: the whole signed settings body. */
 export function MerchantSettingsForm() {
-  const { query, merchant, current, view } = useMerchantSettings();
-  const form = useMerchantProfileForm(current);
+  const { query, merchant, settings: view } = useMerchantSettings();
+  const form = useMerchantProfileForm(view?.prefill ?? null);
   const save = useSaveMerchantSettings();
+  // Signing cannot work (locked) or would sign for the wrong identity.
+  const blocked = view?.status === "locked" || view?.status === "identity-mismatch";
 
   if (query.isLoading) return <Skeleton className="h-72 w-full" />;
   if (query.isError) {
@@ -38,14 +41,11 @@ export function MerchantSettingsForm() {
     );
   }
 
-  const onSubmit = (values: ProfileFormValues) =>
-    save.mutate({ ...values, webhookUrl: current?.webhookUrl ?? null });
+  const onSubmit = (values: ProfileFormValues) => save.mutate(values);
 
   return (
     <>
-      {(view?.status === "mismatch" || view?.status === "unverified") && (
-        <SettingsIntegrityBanner view={view} />
-      )}
+      <SettingsIntegrityBanner view={view} labels={SETTINGS_FIELD_LABELS} />
       {!merchant && (
         <Alert action="muted">
           <AlertTitle>Payout address required</AlertTitle>
@@ -105,7 +105,7 @@ export function MerchantSettingsForm() {
           </form>
         </CardContent>
         <CardFooter>
-          <Button type="submit" form="merchant-settings" disabled={save.isPending}>
+          <Button type="submit" form="merchant-settings" disabled={save.isPending || blocked}>
             {save.isPending ? "Signing…" : "Sign and save"}
           </Button>
         </CardFooter>

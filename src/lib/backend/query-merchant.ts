@@ -5,8 +5,9 @@ import { decryptString } from "@/lib/crypto/symmetric";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
 
 /**
- * The stored merchant columns plus the signed action that should have produced them. The client
- * verifies the record and compares it with the columns; the encrypted secret never leaves here.
+ * The stored merchant columns plus the signed actions that should have produced them (settings and
+ * webhook, kept apart). The client verifies each record and compares it with the columns; the
+ * encrypted secret never leaves here.
  */
 export async function getMerchantSettings(pubkey: string) {
   const row = await db.merchant.findUnique({
@@ -19,14 +20,16 @@ export async function getMerchantSettings(pubkey: string) {
       webhookSecretEnc: true,
       suspendedAt: true,
       settingsAction: { select: SIGNED_ACTION_SELECT },
+      webhookAction: { select: SIGNED_ACTION_SELECT },
     },
   });
-  if (!row) return { merchant: null, action: null };
+  if (!row) return { merchant: null, settingsAction: null, webhookAction: null };
 
-  const { settingsAction, webhookSecretEnc, ...merchant } = row;
+  const { settingsAction, webhookAction, webhookSecretEnc, ...merchant } = row;
   return {
     merchant: { ...merchant, hasWebhookSecret: webhookSecretEnc != null },
-    action: toSignedActionRecord(settingsAction),
+    settingsAction: toSignedActionRecord(settingsAction),
+    webhookAction: toSignedActionRecord(webhookAction),
   };
 }
 

@@ -1,63 +1,111 @@
+import type { z } from "zod";
 import { verifySignedAction, type SignedActionRecord } from "@/lib/auth/verify-signed-action";
-import { merchantSettingsSchema, type MerchantSettings } from "@/validators";
+import {
+  merchantSettingsSchema,
+  merchantWebhookSchema,
+  type MerchantSettings,
+  type MerchantWebhook,
+} from "@/validators";
 
 // NO server-only import: the dashboard re-runs these checks in the browser on what the server
 // returned, so a tampered database row or a lying API response is flagged instead of trusted.
 
-export type { MerchantSettings };
+export type { MerchantSettings, MerchantWebhook };
 
 export const MERCHANT_SETTINGS_PATH = "/api/merchant/settings";
+export const MERCHANT_WEBHOOK_PATH = "/api/merchant/webhook";
 
-export type VerifiedSettings =
-  { ok: true; settings: MerchantSettings } | { ok: false; reason: string };
+export type Verified<T> = { ok: true; body: T } | { ok: false; reason: string };
+
+function verifyPut<T>(
+  record: SignedActionRecord | null | undefined,
+  merchantPubkey: string,
+  path: string,
+  schema: z.ZodType<T>
+): Verified<T> {
+  const result = verifySignedAction(
+    record,
+    { pubkey: merchantPubkey, method: "PUT", path },
+    schema
+  );
+  return result.ok ? { ok: true, body: result.body } : { ok: false, reason: result.message };
+}
 
 /**
- * Verify that `record` is a settings change really signed by the merchant (author, method `PUT`,
- * path, hash, Schnorr signature) and return the settings from its SIGNED body.
+ * Verify that `record` is a settings change really signed by `merchantPubkey` (author, method
+ * `PUT`, path, hash, Schnorr signature) and return the settings from its SIGNED body.
  */
 export function verifyMerchantSettings(
   record: SignedActionRecord | null | undefined,
   merchantPubkey: string
-): VerifiedSettings {
-  const result = verifySignedAction(
-    record,
-    { pubkey: merchantPubkey, method: "PUT", path: MERCHANT_SETTINGS_PATH },
-    merchantSettingsSchema
-  );
-  return result.ok ? { ok: true, settings: result.body } : { ok: false, reason: result.message };
+): Verified<MerchantSettings> {
+  return verifyPut(record, merchantPubkey, MERCHANT_SETTINGS_PATH, merchantSettingsSchema);
 }
 
-export type StoredSettings = MerchantSettings;
+/** Same as `verifyMerchantSettings`, for the webhook action (`PUT /api/merchant/webhook`). */
+export function verifyMerchantWebhook(
+  record: SignedActionRecord | null | undefined,
+  merchantPubkey: string
+): Verified<MerchantWebhook> {
+  return verifyPut(record, merchantPubkey, MERCHANT_WEBHOOK_PATH, merchantWebhookSchema);
+}
 
-const FIELD_LABELS: Record<keyof MerchantSettings, string> = {
+/**
+ * The two identities an integrity check looks at. The expected signer is ALWAYS `browserPubkey`,
+ * derived from the private key held in this browser; `sessionPubkey` is only what the server says.
+ */
+export type SignerKeys = { browserPubkey: string | null; sessionPubkey: string };
+
+export const SETTINGS_FIELD_LABELS: Record<keyof MerchantSettings, string> = {
   displayName: "display name",
   payoutAddress: "payout address",
+};
+
+export const WEBHOOK_FIELD_LABELS: Record<keyof MerchantWebhook, string> = {
   webhookUrl: "webhook URL",
 };
 
-export type SettingsFormPrefill =
-  /** No merchant row yet: empty form. */
+export type SignedPrefill<T> =
+  /** No key unlocked on this device: nothing can be verified, prefill nothing. */
+  | { status: "locked"; prefill: null }
+  /** The server's session reports another pubkey than the browser key: prefill nothing. */
+  | { status: "identity-mismatch"; prefill: null; reason: string }
+  /** Nothing stored yet: empty form. */
   | { status: "none"; prefill: null }
   /** Stored columns match the verified signed body. */
-  | { status: "ok"; prefill: MerchantSettings }
+  | { status: "ok"; prefill: T }
   /** Signature valid but the stored columns differ: prefill from the SIGNED body. */
-  | { status: "mismatch"; prefill: MerchantSettings; reason: string }
+  | { status: "mismatch"; prefill: T; reason: string }
   /** Signature invalid or record missing: prefill NOTHING; `claimed` is for display only. */
-  | { status: "unverified"; prefill: null; reason: string; claimed: MerchantSettings };
+  | { status: "unverified"; prefill: null; reason: string; claimed: T };
+
+export type SettingsFormPrefill = SignedPrefill<MerchantSettings>;
+export type WebhookFormPrefill = SignedPrefill<MerchantWebhook>;
 
 /**
- * Decide which values may pre-fill the settings forms. Only values from a VERIFIED signed body are
- * ever used; the stored columns of an unverifiable record are untrusted and are returned as
- * `claimed` for read-only display, so the merchant can never re-sign an attacker's values by
- * pressing save.
+ * Decide which values may pre-fill a form. Only values from a body VERIFIED against the browser's
+ * own key are ever used; the stored columns of an unverifiable record are untrusted and are
+ * returned as `claimed` for read-only display, so the merchant can never re-sign an attacker's
+ * values by pressing save.
  */
-export function settingsFormPrefill(
-  stored: StoredSettings | null,
+function signedPrefill<T extends Record<string, unknown>>(
+  stored: T | null,
   record: SignedActionRecord | null | undefined,
-  merchantPubkey: string
-): SettingsFormPrefill {
+  keys: SignerKeys,
+  verify: (record: SignedActionRecord | null | undefined, pubkey: string) => Verified<T>,
+  labels: Record<keyof T, string>
+): SignedPrefill<T> {
+  if (!keys.browserPubkey) return { status: "locked", prefill: null };
+  if (keys.sessionPubkey !== keys.browserPubkey) {
+    return {
+      status: "identity-mismatch",
+      prefill: null,
+      reason: "The server reports a different account than the key unlocked in this browser.",
+    };
+  }
   if (!stored) return { status: "none", prefill: null };
-  const verified = verifyMerchantSettings(record, merchantPubkey);
+
+  const verified = verify(record, keys.browserPubkey);
   if (!verified.ok) {
     return {
       status: "unverified",
@@ -66,33 +114,34 @@ export function settingsFormPrefill(
       reason: `Signature invalid: ${verified.reason}`,
     };
   }
-  const integrity = checkMerchantSettingsIntegrity(stored, record, merchantPubkey);
-  return integrity.ok
-    ? { status: "ok", prefill: verified.settings }
-    : { status: "mismatch", prefill: verified.settings, reason: integrity.reason };
+  const differing = (Object.keys(labels) as (keyof T)[]).filter(
+    (key) => stored[key] !== verified.body[key]
+  );
+  if (differing.length === 0) return { status: "ok", prefill: verified.body };
+  return {
+    status: "mismatch",
+    prefill: verified.body,
+    reason: `The stored ${differing.map((key) => labels[key]).join(", ")} differs from what you signed.`,
+  };
+}
+
+/** Prefill decision for the settings form (display name + payout address). */
+export function settingsFormPrefill(
+  stored: MerchantSettings | null,
+  record: SignedActionRecord | null | undefined,
+  keys: SignerKeys
+): SettingsFormPrefill {
+  return signedPrefill(stored, record, keys, verifyMerchantSettings, SETTINGS_FIELD_LABELS);
 }
 
 /**
- * Compare the settings columns the server returned against the signed body. Any failed verification
- * or any differing field means the stored state is not what the merchant signed.
+ * Prefill decision for the webhook form. Pass `stored = null` when there is neither a URL nor a
+ * webhook action (never configured); a stored URL without a verifiable action is `unverified`.
  */
-export function checkMerchantSettingsIntegrity(
-  stored: StoredSettings,
+export function webhookFormPrefill(
+  stored: MerchantWebhook | null,
   record: SignedActionRecord | null | undefined,
-  merchantPubkey: string
-): { ok: true } | { ok: false; reason: string } {
-  const verified = verifyMerchantSettings(record, merchantPubkey);
-  if (!verified.ok)
-    return { ok: false, reason: `Signed settings cannot be verified: ${verified.reason}` };
-
-  const differing = (Object.keys(FIELD_LABELS) as (keyof MerchantSettings)[]).filter(
-    (key) => stored[key] !== verified.settings[key]
-  );
-  if (differing.length > 0) {
-    return {
-      ok: false,
-      reason: `The stored ${differing.map((key) => FIELD_LABELS[key]).join(", ")} differs from what you signed.`,
-    };
-  }
-  return { ok: true };
+  keys: SignerKeys
+): WebhookFormPrefill {
+  return signedPrefill(stored, record, keys, verifyMerchantWebhook, WEBHOOK_FIELD_LABELS);
 }

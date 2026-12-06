@@ -36,18 +36,25 @@ The tab cache is written by `setAccount` (login and manual unlock alike) and cle
 (sign out).
 
 `UnlockDialog` (`src/components/unlock-dialog.tsx`, mounted globally in `AppProviders`) runs when the
-NextAuth session is authenticated but no `account` is in memory:
+NextAuth session is authenticated. Every comparison uses the pubkey **derived from the private key**
+(`pubkeyOf`), never the stored `pubkey` label:
 
+- **Key in memory, same identity as the session**: nothing to do.
+- **Key in memory, different identity** (the session pubkey is not the unlocked key's): a
+  non-dismissable "Identity mismatch" dialog offers to unlock the session's account (when it is on
+  this device; this clears the in-memory key) or to sign out. It never proceeds silently.
 - **Cache matches the session pubkey** (reload or navigation with the tab open): the account is
   rehydrated silently, no passphrase prompt, no dialog flash.
 - **No valid cache** (new tab, browser restarted, or cache of another account): the dialog asks for
-  the passphrase, decrypts the vault, re-derives the key and calls `setAccount`. It cannot be
-  dismissed: the alternative is "Sign out".
+  the passphrase, decrypts the vault, re-derives the key, checks that it derives the session pubkey
+  and calls `setAccount`. It cannot be dismissed: the alternative is "Sign out".
 - **No local account matches the session** (account removed from this device): nothing is shown.
 - On `unauthenticated` (logout, expired session) the tab cache is cleared.
 
-Signed mutations (`postSigned`) need `account.privateKey`, so they are unavailable until the account
-is unlocked.
+Hooks read the key through `useMerchantKey()` (`src/hooks/accounts.ts`): `{ pubkey, privateKey }`
+with the derived pubkey, or `null` while locked. Signed mutations (`signingKey(key)` → `postSigned`)
+are unavailable until the account is unlocked, and every integrity check expects that pubkey as the
+signer (see [../merchant.md](../merchant.md)).
 
 > **Security:** the private key sits in `sessionStorage` in cleartext, scoped to the tab, never sent
 > to the server, deleted when the tab closes. The exposure is equivalent to what already exists in

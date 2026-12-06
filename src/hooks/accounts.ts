@@ -13,6 +13,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation } from "@tanstack/react-query";
 import { signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
+import { useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "react-toastify";
 import { useLocalStorage } from "usehooks-ts";
@@ -29,6 +30,36 @@ export function useAccountsList(): StoredAccount[] {
   const [accounts] = useLocalStorage<StoredAccount[]>(ACCOUNTS_STORAGE_KEY, []);
   // Discard entries without an encrypted vault (unreadable).
   return accounts.filter((account) => Boolean(account?.vault));
+}
+
+export type MerchantKey = { pubkey: string; privateKey: string };
+
+/** Compressed pubkey of a private key, or null for a corrupt one. */
+export function pubkeyOf(privateKey: string): string | null {
+  try {
+    return derivePubkey(privateKey);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The key held in THIS browser, or null when none is unlocked. The pubkey is derived from the
+ * private key, never read from the server (or the stored label): it is the expected signer of
+ * every integrity check, whatever the session claims.
+ */
+export function useMerchantKey(): MerchantKey | null {
+  const privateKey = useProfileStore((s) => s.account?.privateKey);
+  return useMemo(() => {
+    const pubkey = privateKey ? pubkeyOf(privateKey) : null;
+    return privateKey && pubkey ? { pubkey, privateKey } : null;
+  }, [privateKey]);
+}
+
+/** The private key to sign with; throws a user-facing error when the key is locked. */
+export function signingKey(key: MerchantKey | null): string {
+  if (!key) throw new Error("Unlock your account to sign this change");
+  return key.privateKey;
 }
 
 export function useRemoveAccount() {

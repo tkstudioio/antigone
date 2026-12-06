@@ -1,9 +1,19 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { signOut, useSession } from "next-auth/react";
 import { PassphraseDialog } from "@/components/passphrase-dialog";
-import { useAccountsList } from "@/hooks/accounts";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { pubkeyOf, useAccountsList } from "@/hooks/accounts";
 import useProfileStore from "@/stores/profile";
 import { clearUnlockedAccount, readUnlockedAccount } from "@/lib/auth/session-vault";
 import { decryptMnemonic } from "@/lib/auth/vault";
@@ -13,12 +23,16 @@ import { mnemonicToPrivateKey } from "@/lib/utils";
  * Restores the in-memory identity after a reload. When the session is authenticated but the key is
  * not in memory: rehydrate it from the tab cache if it matches the session, otherwise ask for the
  * passphrase (decrypts the stored mnemonic, derives the key with the passphrase as 13th word).
- * Renders nothing when there is nothing to unlock.
+ * Every comparison uses the pubkey DERIVED from the private key, never a stored label. When the
+ * unlocked key is not the session's identity it never proceeds silently: it asks to sign out or
+ * to unlock the right account. Renders nothing when there is nothing to do.
  */
 export function UnlockDialog() {
   const { data: session, status } = useSession();
   const account = useProfileStore((s) => s.account);
   const setAccount = useProfileStore((s) => s.setAccount);
+  const clear = useProfileStore((s) => s.clear);
+  const queryClient = useQueryClient();
   const accounts = useAccountsList();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,15 +45,49 @@ export function UnlockDialog() {
     if (!sessionPubkey || account) return;
     const cached = readUnlockedAccount();
     if (!cached) return;
-    if (cached.pubkey === sessionPubkey) setAccount(cached);
+    if (pubkeyOf(cached.privateKey) === sessionPubkey) setAccount(cached);
     else clearUnlockedAccount();
   }, [status, sessionPubkey, account, setAccount]);
 
-  if (!sessionPubkey || account) return null;
-  // Matching cache: the effect above is rehydrating it, no dialog (no flash).
-  if (readUnlockedAccount()?.pubkey === sessionPubkey) return null;
-
+  if (!sessionPubkey) return null;
   const lockedAccount = accounts.find((a) => a.pubkey === sessionPubkey);
+
+  const handleSignOut = async () => {
+    clear();
+    queryClient.clear();
+    await signOut({ callbackUrl: "/login" });
+  };
+
+  if (account) {
+    if (pubkeyOf(account.privateKey) === sessionPubkey) return null;
+    return (
+      <AlertDialog open onOpenChange={() => {}}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Identity mismatch</AlertDialogTitle>
+            <AlertDialogDescription>
+              The key unlocked in this browser is not the account the server says you are signed in
+              as. Nothing will be verified or signed until this is resolved.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            {lockedAccount && (
+              <AlertDialogAction variant="outline" onClick={clear}>
+                Unlock {lockedAccount.username}
+              </AlertDialogAction>
+            )}
+            <AlertDialogAction action="negative" onClick={() => void handleSignOut()}>
+              Sign out
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    );
+  }
+
+  // Matching cache: the effect above is rehydrating it, no dialog (no flash).
+  const cached = readUnlockedAccount();
+  if (cached && pubkeyOf(cached.privateKey) === sessionPubkey) return null;
   if (!lockedAccount) return null;
 
   const handleSubmit = async (passphrase: string) => {
@@ -48,7 +96,10 @@ export function UnlockDialog() {
     try {
       const mnemonic = await decryptMnemonic(lockedAccount.vault, passphrase);
       const privateKey = mnemonicToPrivateKey(mnemonic, passphrase);
-      setAccount({ username: lockedAccount.username, pubkey: lockedAccount.pubkey, privateKey });
+      const pubkey = pubkeyOf(privateKey);
+      if (pubkey !== sessionPubkey)
+        throw new Error("This unlocks a different key than your account");
+      setAccount({ username: lockedAccount.username, pubkey, privateKey });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Wrong passphrase");
     } finally {
@@ -69,7 +120,7 @@ export function UnlockDialog() {
       error={error}
       onSubmit={handleSubmit}
       secondaryLabel="Sign out"
-      onSecondary={() => void signOut({ callbackUrl: "/login" })}
+      onSecondary={() => void handleSignOut()}
     />
   );
 }

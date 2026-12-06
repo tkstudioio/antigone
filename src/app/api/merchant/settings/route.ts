@@ -4,13 +4,15 @@ import { saveMerchantSettings } from "@/lib/backend/mutations-merchant";
 import { getMerchantSettings } from "@/lib/backend/query-merchant";
 import { merchantSettingsSchema } from "@/validators";
 
+// Returns the stored columns plus BOTH signed records (settings and webhook) for the browser to verify.
 export async function GET() {
   const auth = await requireSessionRoute();
   if (!auth.ok) return auth.response;
   return Response.json(await getMerchantSettings(auth.session.user.pubkey));
 }
 
-// The signed body is the evidence of the whole settings state, so every save sends all fields.
+// The signed body is the evidence of the whole public settings state, so every save sends all
+// fields. The webhook URL is NOT part of it (see `PUT /api/merchant/webhook`).
 export const PUT = signedRoute({
   schema: merchantSettingsSchema,
   signer: "session",

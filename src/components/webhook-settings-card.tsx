@@ -24,10 +24,11 @@ import {
   useMerchantSettings,
   useRevealWebhookSecret,
   useRotateWebhookSecret,
-  useSaveMerchantSettings,
+  useSaveMerchantWebhook,
   useWebhookForm,
   type WebhookFormValues,
 } from "@/hooks/merchant";
+import { WEBHOOK_FIELD_LABELS } from "@/lib/merchant/settings";
 
 function WebhookSecret({ hasSecret }: { hasSecret: boolean }) {
   const [secret, setSecret] = useState<string | null>(null);
@@ -94,9 +95,11 @@ function WebhookSecret({ hasSecret }: { hasSecret: boolean }) {
 
 /** Webhook URL editing plus the signing secret (reveal and rotate). */
 export function WebhookSettingsCard() {
-  const { query, merchant, current, view } = useMerchantSettings();
-  const form = useWebhookForm(current);
-  const save = useSaveMerchantSettings();
+  const { query, merchant, webhook: view } = useMerchantSettings();
+  const form = useWebhookForm(view?.prefill ?? null);
+  const save = useSaveMerchantWebhook();
+  // Signing cannot work (locked) or would sign for the wrong identity.
+  const blocked = view?.status === "locked" || view?.status === "identity-mismatch";
 
   if (query.isLoading) return <Skeleton className="h-72 w-full" />;
   if (query.isError) {
@@ -107,38 +110,23 @@ export function WebhookSettingsCard() {
     );
   }
 
-  if (view?.status === "unverified") {
-    return (
-      <>
-        <SettingsIntegrityBanner view={view} />
-        <Alert action="muted">
-          <AlertTitle>Re-enter your settings first</AlertTitle>
-          <AlertDescription>
-            Open Settings and sign your payout address again, then come back to set the webhook.
-          </AlertDescription>
-        </Alert>
-      </>
-    );
-  }
-
-  if (!current) {
+  if (!merchant) {
     return (
       <Alert action="muted">
         <AlertTitle>Set a payout address first</AlertTitle>
         <AlertDescription>
-          Webhooks are saved together with your business settings. Add your payout address in
-          Settings, then come back here.
+          Add your payout address in Settings, then come back here to set the webhook.
         </AlertDescription>
       </Alert>
     );
   }
 
   const onSubmit = ({ webhookUrl }: WebhookFormValues) =>
-    save.mutate({ ...current, webhookUrl: webhookUrl === "" ? null : webhookUrl });
+    save.mutate({ webhookUrl: webhookUrl === "" ? null : webhookUrl });
 
   return (
     <>
-      {view?.status === "mismatch" && <SettingsIntegrityBanner view={view} />}
+      <SettingsIntegrityBanner view={view} labels={WEBHOOK_FIELD_LABELS} />
       <Card>
         <CardHeader>
           <CardTitle>Webhook</CardTitle>
@@ -167,12 +155,12 @@ export function WebhookSettingsCard() {
                   </Field>
                 )}
               />
-              <WebhookSecret hasSecret={merchant?.hasWebhookSecret ?? false} />
+              <WebhookSecret hasSecret={merchant.hasWebhookSecret} />
             </FieldGroup>
           </form>
         </CardContent>
         <CardFooter>
-          <Button type="submit" form="webhook-settings" disabled={save.isPending}>
+          <Button type="submit" form="webhook-settings" disabled={save.isPending || blocked}>
             {save.isPending ? "Signing…" : "Sign and save"}
           </Button>
         </CardFooter>

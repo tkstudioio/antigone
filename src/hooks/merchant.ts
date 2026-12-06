@@ -7,34 +7,34 @@ import { useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "react-toastify";
 import * as z from "zod";
+import { signingKey, useMerchantKey } from "@/hooks/accounts";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { postSigned, requestSigned } from "@/lib/auth/signed-request";
 import { backend } from "@/lib/backend";
-import { settingsFormPrefill, type MerchantSettings } from "@/lib/merchant/settings";
-import useProfileStore from "@/stores/profile";
-import { merchantSettingsSchema } from "@/validators";
+import {
+  settingsFormPrefill,
+  webhookFormPrefill,
+  type MerchantSettings,
+  type MerchantWebhook,
+} from "@/lib/merchant/settings";
+import { merchantSettingsSchema, webhookUrlSchema } from "@/validators";
 
-type StoredMerchant = MerchantSettings & {
-  pubkey: string;
-  hasWebhookSecret: boolean;
-  suspendedAt: string | null;
-};
+type StoredMerchant = MerchantSettings &
+  MerchantWebhook & {
+    pubkey: string;
+    hasWebhookSecret: boolean;
+    suspendedAt: string | null;
+  };
 
 type MerchantSettingsResponse =
-  | { merchant: StoredMerchant; action: SignedActionRecord | null }
-  | { merchant: null; action: null };
+  | {
+      merchant: StoredMerchant;
+      settingsAction: SignedActionRecord | null;
+      webhookAction: SignedActionRecord | null;
+    }
+  | { merchant: null; settingsAction: null; webhookAction: null };
 
 const SETTINGS_KEY = ["merchant", "settings"] as const;
-
-function usePrivateKey(): string {
-  const privateKey = useProfileStore((s) => s.account?.privateKey);
-  return privateKey ?? "";
-}
-
-function requireKey(privateKey: string): string {
-  if (!privateKey) throw new Error("Unlock your account to sign this change");
-  return privateKey;
-}
 
 export function useMerchantSettingsQuery() {
   return useQuery({
@@ -44,48 +44,50 @@ export function useMerchantSettingsQuery() {
 }
 
 /**
- * The settings state the dashboard works with. The server's columns are never trusted on their own:
- * the signed record is re-verified here and compared with them (`view`). Forms start from the
- * VERIFIED signed settings only; when verification fails they start empty and the stored values
- * are shown read-only in the banner.
+ * The merchant state the dashboard works with. The server's columns are never trusted on their
+ * own: each signed record (settings, webhook) is re-verified here against the key held in THIS
+ * browser (`useMerchantKey`), never against the pubkey the session reports. Forms start from a
+ * VERIFIED signed body only (`settings.prefill`, `webhook.prefill`); otherwise they start empty.
+ * The views are null while the session is still loading.
  */
 export function useMerchantSettings() {
   const query = useMerchantSettingsQuery();
+  const key = useMerchantKey();
   const { data: session } = useSession();
-  const pubkey = session?.user.pubkey;
-  const { merchant, action } = query.data ?? { merchant: null, action: null };
+  const sessionPubkey = session?.user.pubkey;
+  const browserPubkey = key?.pubkey ?? null;
+  const data = query.data;
 
   return useMemo(() => {
-    const view = pubkey
-      ? settingsFormPrefill(
-          merchant && {
-            displayName: merchant.displayName,
-            payoutAddress: merchant.payoutAddress,
-            webhookUrl: merchant.webhookUrl,
-          },
-          action,
-          pubkey
-        )
-      : null;
-    // `current` is only ever a verified signed body (or null): forms never prefill from the
-    // untrusted stored columns.
-    return { query, merchant, current: view?.prefill ?? null, view };
-  }, [query, merchant, action, pubkey]);
+    const merchant = data?.merchant ?? null;
+    if (!sessionPubkey) return { query, merchant, settings: null, webhook: null };
+
+    const keys = { browserPubkey, sessionPubkey };
+    const settings = settingsFormPrefill(
+      merchant && { displayName: merchant.displayName, payoutAddress: merchant.payoutAddress },
+      data?.settingsAction,
+      keys
+    );
+    // Never configured (no URL, no action) is "none"; a URL without a verifiable action is not.
+    const webhook = webhookFormPrefill(
+      merchant && (merchant.webhookUrl != null || data?.webhookAction)
+        ? { webhookUrl: merchant.webhookUrl }
+        : null,
+      data?.webhookAction,
+      keys
+    );
+    return { query, merchant, settings, webhook };
+  }, [query, data, sessionPubkey, browserPubkey]);
 }
 
 export function useSaveMerchantSettings() {
-  const privateKey = usePrivateKey();
+  const key = useMerchantKey();
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationKey: ["merchant", "save-settings"],
     mutationFn: async (values: MerchantSettings) =>
-      requestSigned<MerchantSettingsResponse>(
-        "PUT",
-        "/merchant/settings",
-        values,
-        requireKey(privateKey)
-      ),
+      requestSigned<MerchantSettingsResponse>("PUT", "/merchant/settings", values, signingKey(key)),
     onSuccess: (data) => {
       queryClient.setQueryData(SETTINGS_KEY, data);
       toast.success("Settings saved");
@@ -94,17 +96,29 @@ export function useSaveMerchantSettings() {
   });
 }
 
-// Settings page: only the fields it edits; the webhook URL is carried over from the current state.
-const profileFormSchema = merchantSettingsSchema.pick({ displayName: true, payoutAddress: true });
-export type ProfileFormValues = z.infer<typeof profileFormSchema>;
+export function useSaveMerchantWebhook() {
+  const key = useMerchantKey();
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationKey: ["merchant", "save-webhook"],
+    mutationFn: async (values: MerchantWebhook) =>
+      requestSigned<MerchantSettingsResponse>("PUT", "/merchant/webhook", values, signingKey(key)),
+    onSuccess: (data) => {
+      queryClient.setQueryData(SETTINGS_KEY, data);
+      toast.success("Webhook saved");
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not save"),
+  });
+}
+
+export type ProfileFormValues = MerchantSettings;
 
 export function useMerchantProfileForm(current: MerchantSettings | null) {
   return useForm<ProfileFormValues>({
     defaultValues: { displayName: "", payoutAddress: "" },
-    values: current
-      ? { displayName: current.displayName, payoutAddress: current.payoutAddress }
-      : undefined,
-    resolver: zodResolver(profileFormSchema),
+    values: current ?? undefined,
+    resolver: zodResolver(merchantSettingsSchema),
   });
 }
 
@@ -114,15 +128,13 @@ const webhookFormSchema = z.object({
 });
 export type WebhookFormValues = z.infer<typeof webhookFormSchema>;
 
-export function useWebhookForm(current: MerchantSettings | null) {
+export function useWebhookForm(current: MerchantWebhook | null) {
   return useForm<WebhookFormValues>({
     defaultValues: { webhookUrl: "" },
     values: current ? { webhookUrl: current.webhookUrl ?? "" } : undefined,
     resolver: zodResolver(
       webhookFormSchema.refine(
-        (v) =>
-          v.webhookUrl === "" ||
-          merchantSettingsSchema.shape.webhookUrl.safeParse(v.webhookUrl).success,
+        (v) => v.webhookUrl === "" || webhookUrlSchema.safeParse(v.webhookUrl).success,
         { path: ["webhookUrl"], message: "Use an https URL (http is only allowed for localhost)" }
       )
     ),
@@ -140,13 +152,13 @@ export function useRevealWebhookSecret() {
 }
 
 export function useRotateWebhookSecret() {
-  const privateKey = usePrivateKey();
+  const key = useMerchantKey();
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationKey: ["merchant", "rotate-webhook-secret"],
     mutationFn: async () =>
-      postSigned<{ ok: true }>("/merchant/webhook-secret", {}, requireKey(privateKey)),
+      postSigned<{ ok: true }>("/merchant/webhook-secret", {}, signingKey(key)),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: SETTINGS_KEY });
       toast.success("Webhook secret rotated");

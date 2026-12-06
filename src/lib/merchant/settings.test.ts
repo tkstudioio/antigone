@@ -6,13 +6,15 @@ import { signMessage } from "@/lib/auth/signature";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import {
-  checkMerchantSettingsIntegrity,
-  settingsFormPrefill,
   MERCHANT_SETTINGS_PATH,
+  MERCHANT_WEBHOOK_PATH,
+  settingsFormPrefill,
   verifyMerchantSettings,
+  verifyMerchantWebhook,
+  webhookFormPrefill,
   type MerchantSettings,
 } from "@/lib/merchant/settings";
-import { merchantSettingsSchema } from "@/validators";
+import { merchantSettingsSchema, merchantWebhookSchema } from "@/validators";
 
 const address = (fill: number) =>
   new ArkAddress(new Uint8Array(32).fill(2), new Uint8Array(32).fill(fill), "tark").encode();
@@ -25,11 +27,12 @@ function keypair() {
 function record(
   signer: ReturnType<typeof keypair>,
   body: unknown,
-  over: Partial<SignedActionRecord> = {}
+  over: Partial<SignedActionRecord> = {},
+  path = MERCHANT_SETTINGS_PATH
 ): SignedActionRecord {
   const text = JSON.stringify(body);
   const bodySha256 = bodySha256Hex(new TextEncoder().encode(text));
-  const base = { method: "PUT", path: MERCHANT_SETTINGS_PATH, ts: 1700000000000, nonce: "n-1" };
+  const base = { method: "PUT", path, ts: 1700000000000, nonce: "n-1" };
   return {
     id: 1,
     pubkey: signer.pubkey,
@@ -42,24 +45,30 @@ function record(
 }
 
 const merchant = keypair();
-const settings = { displayName: "Shop", payoutAddress: address(3), webhookUrl: null };
+const settings: MerchantSettings = { displayName: "Shop", payoutAddress: address(3) };
+/** The browser holds the merchant key and the session agrees. */
+const keys = { browserPubkey: merchant.pubkey, sessionPubkey: merchant.pubkey };
 
-describe("merchantSettingsSchema", () => {
-  it("validates name, address and webhook url", () => {
+describe("merchantSettingsSchema / merchantWebhookSchema", () => {
+  it("validates name and address", () => {
     expect(merchantSettingsSchema.safeParse(settings).success).toBe(true);
     expect(merchantSettingsSchema.safeParse({ ...settings, displayName: "" }).success).toBe(false);
     expect(merchantSettingsSchema.safeParse({ ...settings, payoutAddress: "x" }).success).toBe(
       false
     );
+  });
+
+  it("validates the webhook url", () => {
     for (const [url, ok] of [
       ["https://shop.example/hook", true],
       ["http://localhost:3000/hook", true],
       ["http://127.0.0.1/hook", true],
+      [null, true],
       ["http://shop.example/hook", false],
       ["ftp://shop.example", false],
       ["nonsense", false],
     ] as const) {
-      expect(merchantSettingsSchema.safeParse({ ...settings, webhookUrl: url }).success).toBe(ok);
+      expect(merchantWebhookSchema.safeParse({ webhookUrl: url }).success).toBe(ok);
     }
   });
 });
@@ -68,13 +77,12 @@ describe("verifyMerchantSettings", () => {
   it("returns the settings of a record signed by the merchant", () => {
     expect(verifyMerchantSettings(record(merchant, settings), merchant.pubkey)).toEqual({
       ok: true,
-      settings,
+      body: settings,
     });
   });
 
   it("fails when signed by another key", () => {
-    const res = verifyMerchantSettings(record(keypair(), settings), merchant.pubkey);
-    expect(res.ok).toBe(false);
+    expect(verifyMerchantSettings(record(keypair(), settings), merchant.pubkey).ok).toBe(false);
   });
 
   it("fails on a wrong method, wrong path, malformed body or no record", () => {
@@ -84,60 +92,39 @@ describe("verifyMerchantSettings", () => {
     expect(check(record(merchant, { displayName: "" }))).toBe(false);
     expect(check(null)).toBe(false);
   });
-});
 
-describe("checkMerchantSettingsIntegrity", () => {
-  const rec = record(merchant, { ...settings, webhookUrl: "https://shop.example/hook" });
-  const stored: MerchantSettings = { ...settings, webhookUrl: "https://shop.example/hook" };
-  const check = (s: MerchantSettings, r: SignedActionRecord | null) =>
-    checkMerchantSettingsIntegrity(s, r, merchant.pubkey);
-
-  it("is ok when the stored columns match the signed body", () => {
-    expect(check(stored, rec)).toEqual({ ok: true });
-  });
-
-  it("flags a stored payoutAddress that differs from the signed body", () => {
-    const res = check({ ...stored, payoutAddress: address(9) }, rec);
-    expect(res.ok).toBe(false);
-    expect(!res.ok && res.reason).toMatch(/payout address/i);
-  });
-
-  it("flags a differing webhookUrl and displayName, and a failed verification", () => {
-    expect(check({ ...stored, webhookUrl: null }, rec).ok).toBe(false);
-    expect(check({ ...stored, displayName: "Evil" }, rec).ok).toBe(false);
-    expect(check(stored, record(keypair(), settings)).ok).toBe(false);
+  it("does not accept a webhook record as settings (or vice versa)", () => {
+    const hook = record(merchant, { webhookUrl: null }, {}, MERCHANT_WEBHOOK_PATH);
+    expect(verifyMerchantSettings(hook, merchant.pubkey).ok).toBe(false);
+    expect(verifyMerchantWebhook(record(merchant, settings), merchant.pubkey).ok).toBe(false);
   });
 });
 
 describe("forged records", () => {
   const evil = { ...settings, payoutAddress: address(9) };
 
-  // The record claims the merchant as author, but another key produced the signature.
-  const forgedSignature = () => record(keypair(), settings, { pubkey: merchant.pubkey });
-  // Body edited after signing; hash and signature left untouched.
-  const editedBody = () => record(merchant, settings, { body: JSON.stringify(evil) });
-
   it("rejects a signature made by another key under the merchant pubkey", () => {
-    const res = verifyMerchantSettings(forgedSignature(), merchant.pubkey);
+    const forged = record(keypair(), settings, { pubkey: merchant.pubkey });
+    const res = verifyMerchantSettings(forged, merchant.pubkey);
     expect(res.ok).toBe(false);
     expect(!res.ok && res.reason).toMatch(/signature is not valid/i);
   });
 
   it("rejects a body edited after signing (hash mismatch)", () => {
-    const res = verifyMerchantSettings(editedBody(), merchant.pubkey);
+    const edited = record(merchant, settings, { body: JSON.stringify(evil) });
+    const res = verifyMerchantSettings(edited, merchant.pubkey);
     expect(res.ok).toBe(false);
     expect(!res.ok && res.reason).toMatch(/does not match the signed hash/i);
-  });
-
-  it("integrity check fails when the body was edited and the hash left unchanged", () => {
-    expect(checkMerchantSettingsIntegrity(evil, editedBody(), merchant.pubkey).ok).toBe(false);
   });
 });
 
 describe("settingsFormPrefill", () => {
   const rec = record(merchant, settings);
-  const run = (stored: MerchantSettings | null, r: SignedActionRecord | null) =>
-    settingsFormPrefill(stored, r, merchant.pubkey);
+  const run = (
+    stored: MerchantSettings | null,
+    r: SignedActionRecord | null,
+    k: { browserPubkey: string | null; sessionPubkey: string } = keys
+  ) => settingsFormPrefill(stored, r, k);
 
   it("has nothing to show for a merchant with no row", () => {
     expect(run(null, null)).toEqual({ status: "none", prefill: null });
@@ -151,6 +138,11 @@ describe("settingsFormPrefill", () => {
     const res = run({ ...settings, payoutAddress: address(9) }, rec);
     expect(res.status).toBe("mismatch");
     expect(res.prefill).toEqual(settings);
+    expect(res.status === "mismatch" && res.reason).toMatch(/payout address/i);
+  });
+
+  it("flags a differing display name", () => {
+    expect(run({ ...settings, displayName: "Evil" }, rec).status).toBe("mismatch");
   });
 
   it("prefills nothing and exposes the claimed values when the record is forged or missing", () => {
@@ -161,5 +153,65 @@ describe("settingsFormPrefill", () => {
       expect(res.prefill).toBeNull();
       expect(res.status === "unverified" && res.claimed).toEqual(stored);
     }
+  });
+
+  it("prefills nothing when the session reports another pubkey than the browser key", () => {
+    // A malicious server: it reports the attacker's pubkey and a record the attacker signed.
+    const attacker = keypair();
+    const evil = { ...settings, payoutAddress: address(9) };
+    const res = run(evil, record(attacker, evil), {
+      browserPubkey: merchant.pubkey,
+      sessionPubkey: attacker.pubkey,
+    });
+    expect(res.status).toBe("identity-mismatch");
+    expect(res.prefill).toBeNull();
+  });
+
+  it("checks against the browser key, never the session pubkey", () => {
+    const attacker = keypair();
+    const evil = { ...settings, payoutAddress: address(9) };
+    // Even with a matching session claim, a record not signed by the browser key never verifies.
+    const res = run(evil, record(attacker, evil), {
+      browserPubkey: merchant.pubkey,
+      sessionPubkey: merchant.pubkey,
+    });
+    expect(res.status).toBe("unverified");
+    expect(res.prefill).toBeNull();
+  });
+
+  it("prefills nothing when no key is unlocked on this device", () => {
+    const res = run(settings, rec, { browserPubkey: null, sessionPubkey: merchant.pubkey });
+    expect(res).toEqual({ status: "locked", prefill: null });
+  });
+});
+
+describe("webhookFormPrefill", () => {
+  const hook = { webhookUrl: "https://shop.example/hook" };
+  const rec = record(merchant, hook, {}, MERCHANT_WEBHOOK_PATH);
+
+  it("prefills from the signed webhook action", () => {
+    expect(webhookFormPrefill(hook, rec, keys)).toEqual({ status: "ok", prefill: hook });
+  });
+
+  it("flags a stored url that differs from the signed one", () => {
+    const res = webhookFormPrefill({ webhookUrl: "https://evil.example" }, rec, keys);
+    expect(res.status).toBe("mismatch");
+    expect(res.prefill).toEqual(hook);
+  });
+
+  it("is unverified when a url is stored without a webhook action", () => {
+    const res = webhookFormPrefill(hook, null, keys);
+    expect(res.status).toBe("unverified");
+    expect(res.prefill).toBeNull();
+  });
+
+  it("applies the same identity and lock rules", () => {
+    const other = keypair().pubkey;
+    expect(
+      webhookFormPrefill(hook, rec, { browserPubkey: merchant.pubkey, sessionPubkey: other }).status
+    ).toBe("identity-mismatch");
+    expect(
+      webhookFormPrefill(hook, rec, { browserPubkey: null, sessionPubkey: merchant.pubkey }).status
+    ).toBe("locked");
   });
 });

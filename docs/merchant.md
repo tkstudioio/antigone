@@ -11,51 +11,69 @@ API keys, sign out).
 | Route        | Page                 | Component                                                        |
 | ------------ | -------------------- | ---------------------------------------------------------------- |
 | `/dashboard` | `dashboard/page.tsx` | `DashboardWelcome` (placeholder until Phase 2)                   |
-| `/settings`  | `settings/page.tsx`  | `MerchantSettingsForm`: display name + payout address            |
+| `/settings`  | `settings/page.tsx`  | `MerchantSettingsForm`: display name + payout address (signed)   |
 | `/webhooks`  | `webhooks/page.tsx`  | `WebhookSettingsCard`: webhook URL, reveal and rotate the secret |
 | `/api-keys`  | `api-keys/page.tsx`  | `ApiKeysTable` + `CreateApiKeyDialog`, revoke via `AlertDialog`  |
 
 ## Entities
 
 `Merchant` (`merchant` table): `pubkey` (PK, FK `Account`), `displayName`, `payoutAddress` (Arkade
-address), `webhookUrl?`, `webhookSecretEnc?`, `settingsActionId` (FK `SignedAction`), `suspendedAt?`.
-The row is created by the first `PUT` (upsert); a merchant with no row sees an empty form and a hint
-that a payout address is required before accepting payments.
+address), `webhookUrl?`, `webhookSecretEnc?`, `settingsActionId` (FK `SignedAction`),
+`webhookActionId?` (FK `SignedAction`), `suspendedAt?`. The row is created by the first settings
+`PUT` (upsert); a merchant with no row sees an empty form and a hint that a payout address is
+required before accepting payments.
 
-## Signed settings and the integrity check
+## Signed settings, signed webhook and the integrity check
 
-Every settings change is a **signed action** by the merchant key (`PUT /api/merchant/settings`
-through `signedRoute`, signer `session`). The signed body is the **whole** settings state
-(`merchantSettingsSchema`: `displayName` 1..64, `payoutAddress` valid Arkade address for the
-configured network, `webhookUrl` `https:` or `http:` only for `localhost`/`127.0.0.1`, or `null`), so
-both pages send all fields on every save. The handler stores the columns and points
-`settingsActionId` at the evidence row.
+Two independent **signed actions** by the merchant key (`signedRoute`, signer `session`), each with
+its own evidence column:
+
+| Action   | Endpoint                     | Signed body (schema)                                                                                                          | Evidence           |
+| -------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| Settings | `PUT /api/merchant/settings` | `{ displayName, payoutAddress }` (`merchantSettingsSchema`: name 1..64, Arkade address of the configured network)             | `settingsActionId` |
+| Webhook  | `PUT /api/merchant/webhook`  | `{ webhookUrl: string \| null }` (`merchantWebhookSchema`: `https:`, or `http:` only for `localhost`/`127.0.0.1`; null = off) | `webhookActionId`  |
+
+They are split because the settings evidence is what the checkout (Phase 2) shows buyers to prove
+the payout address; it must never reveal the webhook URL. The webhook `PUT` answers 409 when the
+merchant has no settings row yet. Each handler stores its columns and points its evidence column at
+the request's `SignedAction` row.
 
 An API-key leak or a malicious server must not be able to redirect payouts unnoticed, so the client
-never trusts the stored columns:
+never trusts the stored columns **nor the pubkey the server reports**:
 
-- `GET /api/merchant/settings` returns the stored columns **and** the signed action record.
-- `useMerchantSettings` re-runs `verifyMerchantSettings(record, merchantPubkey)` in the browser
-  (`src/lib/merchant/settings.ts`, no server-only imports): signer is the merchant, method `PUT`, path
-  `/api/merchant/settings`, body hash, Schnorr signature, body parses with `merchantSettingsSchema`.
-- `checkMerchantSettingsIntegrity(stored, record, merchantPubkey)` compares `displayName`,
-  `payoutAddress` and `webhookUrl` against the **signed** body. Any failed verification or mismatch
-  shows `SettingsIntegrityBanner` (destructive alert).
-- `settingsFormPrefill(stored, record, pubkey)` decides what may pre-fill the forms. Only a
-  **verified signed body** ever does: on a mismatch the form shows the signed values and the banner
-  says so (saving re-signs them and overwrites the tampered row). When the record is forged or
-  missing (`unverified`) nothing is pre-filled, the banner reads "Signature invalid: re-enter your
-  settings" and lists the stored values read-only as untrusted "what the server claims"; the
-  Webhooks page asks to re-enter the settings first.
+- `GET /api/merchant/settings` returns the stored columns **and** both signed records
+  (`settingsAction`, `webhookAction`).
+- The expected signer is the key held in **this browser**: `useMerchantKey()` (`src/hooks/accounts.ts`)
+  returns `{ pubkey, privateKey }` with the pubkey **derived from the private key**, or `null` when
+  no key is unlocked. The session pubkey is only compared with it.
+- `settingsFormPrefill` / `webhookFormPrefill(stored, record, { browserPubkey, sessionPubkey })`
+  (`src/lib/merchant/settings.ts`, no server-only imports) decide what may pre-fill each form:
+  - `locked` (no unlocked key) → nothing pre-filled, banner "Unlock your key to verify";
+  - `identity-mismatch` (session pubkey ≠ browser pubkey) → nothing pre-filled, destructive
+    "Identity mismatch" banner, save disabled;
+  - `none` → empty form (no settings row; for the webhook: no URL and no action);
+  - otherwise `verifyMerchantSettings` / `verifyMerchantWebhook` re-verify the record against the
+    browser pubkey (method `PUT`, path, body hash, Schnorr signature, body parses with the schema):
+    `ok` pre-fills the signed body; `mismatch` (stored columns differ) pre-fills the **signed** body
+    and says so (saving re-signs it and overwrites the tampered row); `unverified` (forged or
+    missing record, e.g. a stored URL without a webhook action) pre-fills nothing and lists the
+    stored values read-only as untrusted "what the server claims".
+- `SettingsIntegrityBanner` renders every non-`ok` state on the Settings and Webhooks pages.
+- `UnlockDialog` compares the pubkey derived from the unlocked key with the session pubkey; when
+  they differ it shows an "Identity mismatch" dialog (unlock the right account, or sign out) instead
+  of proceeding. The dashboard's `AccountPubkeyCard` shows the browser's key.
+
+**Known limit (rollback):** the browser cannot detect the server serving an **older**, validly
+signed settings or webhook record; detection is planned for Phase 2.
 
 The checkout page (Phase 2) must apply the same rule to the payout address.
 
 ## Webhook secret
 
-`whsec_` + 32 random bytes (base64url), created the first time `webhookUrl` is set, stored only
-encrypted (`webhookSecretEnc`, AES-256-GCM with `AT_REST_KEY`, `src/lib/crypto/symmetric.ts`).
-Clearing the URL keeps the secret (no surprise rotation). It is revealed only by the session `GET`
-and replaced by a signed `POST` (rotate, refused with 409 when no URL is set).
+`whsec_` + 32 random bytes (base64url), created by the first webhook `PUT` that sets a URL, stored
+only encrypted (`webhookSecretEnc`, AES-256-GCM with `AT_REST_KEY`, `src/lib/crypto/symmetric.ts`).
+A webhook `PUT` with `null` keeps the secret (no surprise rotation). It is revealed only by the
+session `GET` and replaced by a signed `POST` (rotate, refused with 409 when no URL is set).
 
 ## Resource to endpoint to backend
 
@@ -63,6 +81,7 @@ and replaced by a signed `POST` (rotate, refused with 409 when no URL is set).
 | ------------- | ----------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------ |
 | Read settings | `useMerchantSettings` (`useMerchantSettingsQuery`)    | `GET /api/merchant/settings` (session)             | `getMerchantSettings` (`query-merchant.ts`)      |
 | Save settings | `useSaveMerchantSettings` (`requestSigned("PUT", …)`) | `PUT /api/merchant/settings` (signed)              | `saveMerchantSettings` (`mutations-merchant.ts`) |
+| Save webhook  | `useSaveMerchantWebhook` (`requestSigned("PUT", …)`)  | `PUT /api/merchant/webhook` (signed)               | `saveMerchantWebhook` (`mutations-merchant.ts`)  |
 | Reveal secret | `useRevealWebhookSecret`                              | `GET /api/merchant/webhook-secret`                 | `getWebhookSecret` (`query-merchant.ts`)         |
 | Rotate secret | `useRotateWebhookSecret` (`postSigned`)               | `POST /api/merchant/webhook-secret`                | `rotateWebhookSecret` (`mutations-merchant.ts`)  |
 | List keys     | `useApiKeysQuery` (`src/hooks/api-keys.ts`)           | `GET /api/merchant/api-keys` (session)             | `listApiKeys` (`query-api-keys.ts`)              |
