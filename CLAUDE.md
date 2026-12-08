@@ -58,7 +58,7 @@ Same 3-level layout as Antigone: this file (L1) keeps orientation; **L2** files 
 carry pages, entities and `resource→endpoint→backend` tables; **L3** files `docs/<area>/*.md` carry
 the mechanics. Planned: `auth.md`, `checkout.md`, `merchant.md`, `admin.md` and cross-cutting
 `contract.md`, `crypto.md`, `data.md`, `lifecycle.md`, `glossary.md`. Create each one when its domain
-is built, and reference it here with `@docs/<file>.md`. Built so far: @docs/auth.md, @docs/merchant.md.
+is built, and reference it here with `@docs/<file>.md`. Built so far: @docs/auth.md, @docs/merchant.md, @docs/admin.md.
 
 **Always update the documentation.** Whenever you change a flow — pages, API endpoints, backend
 functions, hooks, the payment lifecycle, or anything else the docs describe — update the relevant file

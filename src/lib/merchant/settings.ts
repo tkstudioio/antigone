@@ -88,7 +88,7 @@ export type WebhookFormPrefill = SignedPrefill<MerchantWebhook>;
  * returned as `claimed` for read-only display, so the merchant can never re-sign an attacker's
  * values by pressing save.
  */
-function signedPrefill<T extends Record<string, unknown>>(
+export function signedPrefill<T extends Record<string, unknown>>(
   stored: T | null,
   record: SignedActionRecord | null | undefined,
   keys: SignerKeys,
