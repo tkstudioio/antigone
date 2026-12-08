@@ -9,12 +9,18 @@ function continues either contract except `renew`, which moves the same coin int
 
 A direct send to either address is a second coin beside the payment. Each function spends exactly
 one coin (`tx.numInputs == 1`) and is written against that coin's value, called V below
-(`tx.input.current.value`): a coin below `amount` is bounced, a coin at or above it is settled, and
-an overpaid coin returns the surplus V − `amount` to the buyer when it is above 330 sats (a surplus
-of 330 or less goes to the merchant). The `.ark` files write these formulas:
+(`tx.input.current.value`). A coin is **funded** when it is short of `amount` by at most what
+renewals may have taken out of it, `RENEWALS` (4) × `maxRenewFee`. A funded coin is settled
+(`release`, `claim`) or disputed; a coin that is not funded is bounced. The two are exact
+complements, so every coin is one or the other. An overpaid coin returns the surplus V − `amount` to
+the buyer when it is above 330 sats (a surplus of 330 or less goes to the merchant); a coin short by
+renewal fees pays the merchant less (the merchant bears renewal costs). The `.ark` files write these
+formulas:
 
-- settlement (`release`, `claim`): merchant ≥ `amount − fee`, fee ≥ `fee`, buyer ≥ V − `amount` when
-  that is above 330; otherwise merchant ≥ V − `fee`, fee ≥ `fee`;
+- funded: `amount − V ≤ RENEWALS × maxRenewFee`; bounce: not funded;
+- settlement (`release`, `claim`), the merchant getting at least min(V, `amount`) − `fee`: when
+  V − `amount` > 330, merchant ≥ `amount − fee`, fee ≥ `fee`, buyer ≥ V − `amount`; otherwise
+  merchant ≥ V − `fee`, fee ≥ `fee`;
 - arbitration: merchant = `merchantShare` (0 or above 330, at most `amount − fee`), buyer =
   V − `fee` − `merchantShare` (0 or above 330), fee ≥ `fee`;
 - renewal: the renewed output + `maxRenewFee` ≥ V.
@@ -42,7 +48,7 @@ contract PaymentOpen(int amount, int fee, pubkey merchantPk, pubkey buyerPk, pub
 
 | Parameter           | Bound as                                                                                    |
 | ------------------- | ------------------------------------------------------------------------------------------- |
-| `amount`            | Sats the buyer pays. Below it the coin bounces; the settlement pays out of it.              |
+| `amount`            | Sats the buyer pays. Short of it beyond the renewal budget the coin bounces.                |
 | `fee`               | Sats the gateway owner earns on settlement, out of the merchant's amount.                   |
 | `merchantPk`        | Signs `release` with the buyer and `refund` alone; co-signs `exit`.                         |
 | `buyerPk`           | Signs `release` with the merchant and `dispute` alone; co-signs `exit`.                     |
@@ -53,7 +59,7 @@ contract PaymentOpen(int amount, int fee, pubkey merchantPk, pubkey buyerPk, pub
 | `claimAt`           | T, Unix seconds on the operator's clock: `dispute` before it, `claim` after it.             |
 | `arbitrateBy`       | T2, passed to `PaymentDisputed`.                                                            |
 | `renewalWindow`     | Seconds before the coin's batch expiry from which `renew` is allowed.                       |
-| `maxRenewFee`       | Sats one renewal may take out of the coin.                                                  |
+| `maxRenewFee`       | Sats one renewal may take out of the coin; `funded` tolerates `RENEWALS` (4) of them.       |
 | `paymentRef`        | `sha256(merchantPk ‖ paymentId ‖ reference ‖ nonce)`: makes the address this payment's own. |
 
 `dispute` pays the `PaymentDisputed` address of the same thirteen arguments, which the next coin
@@ -100,12 +106,13 @@ same-name tapscript replaces that leaf and names the keys that must sign.
 The settlement transaction, signed by the merchant and the buyer (`merchantPk`, `buyerPk`,
 `tweak(operator, release)`).
 
-- `tx.numInputs == 1`; V ≥ `amount`
+- `tx.numInputs == 1`; `funded(value)`: `amount - value <= RENEWALS * maxRenewFee`
 - `tx.outputs[0].script == merchantScript`; `tx.outputs[1].script == feeScript`,
   `tx.outputs[1].value >= fee`
 - surplus V − `amount` > 330: `tx.numOutputs == 5`, `tx.outputs[0].value >= amount - fee`,
   `tx.outputs[2].script == buyerRefundScript`, `tx.outputs[2].value >= surplus`
-- otherwise: `tx.numOutputs == 4`, `tx.outputs[0].value >= value - fee`
+- otherwise (surplus at or below 330, or a coin short by renewal fees): `tx.numOutputs == 4`,
+  `tx.outputs[0].value >= value - fee`
 
 **claim**() `Arkade Script`
 
@@ -128,15 +135,15 @@ The whole coin back to the buyer, no fee, signed by the merchant (`merchantPk`,
 Freezes the payment into `PaymentDisputed`, signed by the buyer (`buyerPk`, `tweak(operator, dispute)`).
 
 - `tx.numInputs == 1`, `tx.numOutputs == 3`
-- `!checkTime(claimAt)` (before T); V ≥ `amount`
+- `!checkTime(claimAt)` (before T); `funded(value)`
 - `tx.outputs[0].script == new PaymentDisputed(...)` with every constructor argument,
   `tx.outputs[0].value >= value`
 
 **bounce**() `Arkade Script`
 
-Returns an underpaid coin. No person signs (`<OPERATOR_KEY:bounce>`); the cron submits it.
+Returns a coin that is not funded. No person signs (`<OPERATOR_KEY:bounce>`); the cron submits it.
 
-- `tx.input.current.value < amount`
+- `!funded(tx.input.current.value)`: the exact complement of the settlement's check
 - `tx.numInputs == 1`, `tx.numOutputs == 3`
 - `tx.outputs[0].script == buyerRefundScript`, `tx.outputs[0].value >= tx.input.current.value`
 
@@ -197,13 +204,14 @@ The same function as `PaymentOpen.renew`.
 The same leaf as `PaymentOpen.exit`.
 
 Enforced: one coin per spend; the exact output count; every payout's script and minimum value; the
-fee on every settlement and arbitration; T and T2 on the operator's clock; renewal only near expiry,
-to the same script, within `maxRenewFee`.
+fee on every settlement and arbitration; every coin either settles or bounces, never both; T and T2
+on the operator's clock; renewal only near expiry, to the same script, within `maxRenewFee`.
 
 Not claimed: the operator's liveness and clock (it can accept `claim` or `fallback` early); the
-arbiter's honesty within the split; a renewal fee above 0 when the operator starts charging (a coin
-that drops below `amount` then settles only by `bounce`, `refund` or `dispute`); the outputs of
-`exit`.
+arbiter's honesty within the split; a coin renewed for a fee more than `RENEWALS` times (it then
+bounces); that the buyer paid the full `amount` (a coin short by up to `RENEWALS × maxRenewFee`
+settles, so the server marks a payment paid only when the coin it first sees is at least `amount`);
+the outputs of `exit`.
 
 ## Transactions
 
@@ -240,9 +248,10 @@ flowchart LR
 
 ### Release
 
-`PaymentOpen.release` spends the payment, signed by the merchant and the buyer. The merchant gets
-`amount − fee`, the owner `fee`, the buyer a surplus above 330. With a surplus of 330 or less,
-output 2 is absent and output 0 is ≥ V − `fee` (4 outputs).
+`PaymentOpen.release` spends a funded payment, signed by the merchant and the buyer. The picture is
+an overpaid coin: the merchant gets `amount − fee`, the owner `fee`, the buyer a surplus above 330.
+With a surplus of 330 or less, or a coin short of `amount` by renewal fees, output 2 is absent and
+output 0 is ≥ V − `fee` (4 outputs, as in Claim).
 
 ```mermaid
 flowchart LR
@@ -281,15 +290,16 @@ flowchart LR
 
 ### Claim
 
-After T, `PaymentOpen.claim` spends the payment with the outputs of `release`. Nobody signs; the
-gateway's cron submits it. The picture is the exact payment (4 outputs); an overpaid coin adds the
+After T, `PaymentOpen.claim` spends a funded payment with the outputs of `release`. Nobody signs;
+the gateway's cron submits it. The picture is a coin of at most `amount` + 330, including one short
+of `amount` by up to `RENEWALS × maxRenewFee` (4 outputs); a coin overpaid by more than 330 adds the
 buyer's surplus output as in Release.
 
 ```mermaid
 flowchart LR
   subgraph IN["Inputs"]
     direction TB
-    I0(["in 0 · the payment<br/>PaymentOpen.claim · after claimAt"])
+    I0(["in 0 · a funded payment<br/>PaymentOpen.claim · after claimAt"])
   end
   TX(("Claim<br/>tx.numOutputs == 4"))
   subgraph OUT["Outputs"]
@@ -353,14 +363,15 @@ flowchart LR
 
 ### Bounce
 
-A coin below `amount` (an underpayment, or one part of a split payment) goes back to the buyer.
-`PaymentOpen.bounce` spends it; nobody signs, the cron submits it.
+A coin that is not funded, short of `amount` by more than `RENEWALS × maxRenewFee` (an
+underpayment, or one part of a split payment), goes back to the buyer. `PaymentOpen.bounce` spends
+it; nobody signs, the cron submits it. A funded coin is refused here, so it can only settle.
 
 ```mermaid
 flowchart LR
   subgraph IN["Inputs"]
     direction TB
-    I0(["in 0 · a coin below amount<br/>PaymentOpen.bounce"])
+    I0(["in 0 · a coin not funded<br/>PaymentOpen.bounce"])
   end
   TX(("Bounce<br/>tx.numOutputs == 3"))
   subgraph OUT["Outputs"]
@@ -387,8 +398,8 @@ flowchart LR
 
 ### Dispute
 
-Before T, `PaymentOpen.dispute` moves the whole coin to the `PaymentDisputed` address of the same
-arguments, signed by the buyer. The new coin is what Arbitrate, Refund and Fallback spend.
+Before T, `PaymentOpen.dispute` moves a funded coin, whole, to the `PaymentDisputed` address of the
+same arguments, signed by the buyer. The new coin is what Arbitrate, Refund and Fallback spend.
 
 ```mermaid
 flowchart LR

@@ -10,7 +10,8 @@ import "./payment_disputed.ark";
 // tx.numOutputs = payouts + 2. Offchain transactions cost 0 sats, so on the paths nobody signs the
 // minimum payouts add up to the input value: nothing is left for whoever submits the transaction.
 contract PaymentOpen(
-  // Sats the buyer pays for the order: a coin below it is bounced, a coin above it is overpaid.
+  // Sats the buyer pays for the order. A coin short of it by more than the renewal budget
+  // (RENEWALS * maxRenewFee) is bounced; a coin above it is overpaid.
   int          amount,
   // Sats the gateway owner earns on settlement, out of the merchant's amount.
   int          fee,
@@ -32,14 +33,17 @@ contract PaymentOpen(
   int          arbitrateBy,
   // Seconds before the coin's batch expiry from which renew is allowed.
   int          renewalWindow,
-  // Sats a renewal may take out of the coin.
+  // Sats a renewal may take out of the coin; RENEWALS of them are tolerated in `funded`.
   int          maxRenewFee,
   // sha256(merchantPk || paymentId || reference || nonce): binds the address to this payment.
   bytes32      paymentRef
 ) {
   const int DUST = 330;
+  // Renewals a funded coin may have paid for: about three before T2 when the buyer pays with an
+  // old coin, plus one spare. The merchant bears them (spec 6.1).
+  const int RENEWALS = 4;
 
-  // Merchant and buyer agree: the settlement outputs of `settle`.
+  // Merchant and buyer agree on a funded coin: the settlement outputs of `settle`.
   function release() {
     settle();
   }
@@ -48,7 +52,7 @@ contract PaymentOpen(
     require(checkMultisig([merchantPk, buyerPk, tweak(operator, release)], [merchantSig, buyerSig, operatorSig]));
   }
 
-  // Auto-release after T: the same outputs as release, no signature, anyone may submit.
+  // Auto-release of a funded coin after T: the outputs of release, no signature, anyone may submit.
   @allow(unsigned-spend-path, "anyone may submit after T; the outputs pay the merchant, the fee and the surplus, and add up to the coin")
   function claim() {
     require(checkTime(claimAt), "before T");
@@ -73,7 +77,7 @@ contract PaymentOpen(
     require(tx.numOutputs == 3, "outputs");
     require(!checkTime(claimAt), "after T");
     int value = tx.input.current.value;
-    require(value >= amount, "underfunded");
+    require(funded(value), "underfunded");
     require(tx.outputs[0].script == new PaymentDisputed(amount, fee, merchantPk, buyerPk, arbiterPk, merchantScript, buyerRefundScript, feeScript, claimAt, arbitrateBy, renewalWindow, maxRenewFee, paymentRef), "out0 dispute");
     require(tx.outputs[0].value >= value, "full value");
   }
@@ -82,10 +86,11 @@ contract PaymentOpen(
     require(checkMultisig([buyerPk, tweak(operator, dispute)], [buyerSig, operatorSig]));
   }
 
-  // Underpayment or split payment: a coin below amount goes back to the buyer, no signature.
-  @allow(unsigned-spend-path, "only a coin below the amount, and all of it goes to the buyer")
+  // Underpayment or split payment: a coin that is not funded goes back to the buyer, no
+  // signature. The exact complement of `funded`: every coin is either bounced or settled.
+  @allow(unsigned-spend-path, "only a coin short of the amount beyond the renewal budget, and all of it goes to the buyer")
   function bounce() {
-    require(tx.input.current.value < amount, "fully funded");
+    require(!funded(tx.input.current.value), "funded");
     payBuyerEverything();
   }
 
@@ -107,13 +112,22 @@ contract PaymentOpen(
     require(checkMultisig([merchantPk, buyerPk], [merchantSig, buyerSig]));
   }
 
-  // Settlement of a funded coin: the merchant amount - fee, the fee, and a surplus above dust back
-  // to the buyer as [merchant, fee, buyer]; a surplus at or below dust goes to the merchant as
-  // [merchant, fee]. The minimums add up to the coin's value on both layouts.
+  // A coin pays for the order when it is short of amount by at most RENEWALS * maxRenewFee, what
+  // renewals may have taken out of it. Written as a difference of two sat values, so nothing
+  // overflows; a coin at or above amount gives a difference of 0 or less.
+  private function funded(int value) bool {
+    return amount - value <= RENEWALS * maxRenewFee;
+  }
+
+  // Settlement of a funded coin, the merchant getting at least min(value, amount) - fee:
+  // - a surplus value - amount above dust: [merchant >= amount - fee, fee, buyer >= surplus];
+  // - otherwise (a surplus at or below dust, or a coin short by renewal fees):
+  //   [merchant >= value - fee, fee].
+  // The minimums add up to the coin's value on both layouts.
   private function settle() {
     require(tx.numInputs == 1, "one input");
     int value = tx.input.current.value;
-    require(value >= amount, "underfunded");
+    require(funded(value), "underfunded");
     int surplus = value - amount;
     require(tx.outputs[0].script == merchantScript, "out0 merchant");
     require(tx.outputs[1].script == feeScript, "out1 fee");
