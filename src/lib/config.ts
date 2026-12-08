@@ -1,3 +1,5 @@
+import { OPERATOR_URL } from "@/lib/ark/operator";
+
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -9,7 +11,8 @@ function num(name: string, fallback: number): number {
 
 export const config = {
   network: "mutinynet" as const,
-  operatorUrl: process.env.ARK_OPERATOR_URL || "https://mutinynet.arkade.sh",
+  // Read from NEXT_PUBLIC_ARK_OPERATOR_URL so the buyer's browser sees the same operator.
+  operatorUrl: OPERATOR_URL,
   emulatorUrl: process.env.ARK_EMULATOR_URL || "https://emulator.mutinynet.arkade.sh",
   checkoutTtlMs: num("CHECKOUT_TTL_MINUTES", 30) * MINUTE,
   disputeWindowMs: num("DISPUTE_WINDOW_DAYS", 7) * DAY,

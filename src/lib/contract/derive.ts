@@ -1,0 +1,108 @@
+import { Arkade, CSVMultisigTapscript, arkade, networks, type OperatorInfo } from "@arkade-os/sdk";
+import { hex } from "@scure/base";
+import disputedArtifact from "../../../contracts/payment_disputed.artifact.json";
+import openArtifact from "../../../contracts/payment.artifact.json";
+import type { NetworkName } from "@/lib/ark/operator";
+import type { PaymentParams } from "./params";
+
+export type DeriveOperator = {
+  /** 33-byte compressed hex. */
+  signerPubkey: string;
+  /** 33-byte compressed hex; the operator's signer key on mutinynet. */
+  emulatorPubkey: string;
+  /** Unilateral exit delay, seconds. */
+  exitDelay: number;
+  network: NetworkName;
+};
+
+export type DerivedContract = {
+  /** The Arkade address the buyer pays: the open contract. */
+  address: string;
+  /** Its output script, hex `5120…`: store it, never re-derive it in a tick. */
+  script: string;
+  /** The address `dispute` must pay: the disputed contract with the same parameters. */
+  disputeAddress: string;
+  disputeScript: string;
+};
+
+const KEY = /^0[23][0-9a-f]{64}$/;
+const SCRIPT = /^5120[0-9a-f]{64}$/;
+const BYTES32 = /^[0-9a-f]{64}$/;
+
+function field(name: string, value: string, pattern: RegExp): string {
+  if (!pattern.test(value)) throw new Error(`invalid payment parameter ${name}`);
+  return value;
+}
+
+const xOnly = (name: string, value: string) => hex.decode(field(name, value, KEY)).slice(1);
+
+const scriptPubKey = (name: string, value: string) => ({
+  program: hex.decode(field(name, value, SCRIPT)).slice(2),
+  version: BigInt(1), // no BigInt literals: tsconfig targets ES2017
+});
+
+/** The constructor arguments of both contracts, as the SDK takes them. Throws on bad formats. */
+export function toContractArgs(params: PaymentParams) {
+  return {
+    amount: BigInt(params.amount),
+    fee: BigInt(params.fee),
+    merchantPk: xOnly("merchantPk", params.merchantPk),
+    buyerPk: xOnly("buyerPk", params.buyerPk),
+    arbiterPk: xOnly("arbiterPk", params.arbiterPk),
+    merchantScript: scriptPubKey("merchantScript", params.merchantScript),
+    buyerRefundScript: scriptPubKey("buyerRefundScript", params.buyerRefundScript),
+    feeScript: scriptPubKey("feeScript", params.feeScript),
+    claimAt: BigInt(params.claimAt),
+    arbitrateBy: BigInt(params.arbitrateBy),
+    renewalWindow: BigInt(params.renewalWindow),
+    maxRenewFee: BigInt(params.maxRenewFee),
+    paymentRef: hex.decode(field("paymentRef", params.paymentRef, BYTES32)),
+  };
+}
+
+/**
+ * The address and script of a payment's contracts, with the SDK's own classes: the result is
+ * exactly what `client.contract(program, args)` gives a client connected to this operator.
+ *
+ * Async because `Arkade` can only be built through `Arkade.connect`, which awaits the operator's
+ * info. The operator is not contacted here: the info comes from `operator` through a stub
+ * provider, so the buyer's browser derives from numbers it fetched itself and never from the
+ * gateway's word.
+ */
+export async function deriveContract(
+  params: PaymentParams,
+  operator: DeriveOperator
+): Promise<DerivedContract> {
+  const args = toContractArgs(params);
+  const signer = hex.decode(operator.signerPubkey).slice(1);
+  // The SDK validates the operator's checkpoint script at connect; no address depends on it.
+  const checkpoint = CSVMultisigTapscript.encode({
+    timelock: { type: "seconds", value: BigInt(operator.exitDelay) },
+    pubkeys: [signer],
+  });
+  const info = {
+    signerPubkey: operator.signerPubkey,
+    unilateralExitDelay: BigInt(operator.exitDelay),
+    network: operator.network,
+    checkpointTapscript: hex.encode(checkpoint.script),
+    deprecatedSigners: [],
+  } as unknown as OperatorInfo;
+  const client = await Arkade.connect({
+    arkade: { getInfo: async () => info },
+    network: networks[operator.network],
+    emulatorPubkey: operator.emulatorPubkey,
+  });
+
+  const open = arkade.programFromArtifact(openArtifact as never, {
+    contracts: [disputedArtifact as never],
+  });
+  const disputed = arkade.programFromArtifact(disputedArtifact as never);
+  const openContract = client.contract(open, args);
+  const disputedContract = client.contract(disputed, args);
+  return {
+    address: openContract.address,
+    script: hex.encode(openContract.pkScript),
+    disputeAddress: disputedContract.address,
+    disputeScript: hex.encode(disputedContract.pkScript),
+  };
+}
