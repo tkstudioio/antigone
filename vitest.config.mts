@@ -15,7 +15,13 @@ export default defineConfig({
         test: {
           name: "unit",
           include: ["**/*.test.ts"],
-          exclude: ["**/node_modules/**", "**/.next/**", "**/*.db.test.ts"],
+          exclude: [
+            "**/node_modules/**",
+            "**/.next/**",
+            "**/.claude/**",
+            "**/spike/**",
+            "**/*.db.test.ts",
+          ],
         },
       },
       {
@@ -23,7 +29,7 @@ export default defineConfig({
         test: {
           name: "db",
           include: ["**/*.db.test.ts"],
-          exclude: ["**/node_modules/**", "**/.next/**"],
+          exclude: ["**/node_modules/**", "**/.next/**", "**/.claude/**", "**/spike/**"],
           globalSetup: ["./src/test/db-global-setup.ts"],
           // Tests share one database, so run files one at a time.
           fileParallelism: false,
