@@ -167,7 +167,7 @@ importers:
   .:
     dependencies:
       '@arkade-os/sdk':
-        specifier: ^0.5.20
+        specifier: 0.5.20
         version: 0.5.20
       '@hookform/resolvers':
         specifier: ^7.0.12
