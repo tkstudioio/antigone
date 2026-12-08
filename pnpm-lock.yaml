@@ -168,7 +168,7 @@ importers:
     dependencies:
       '@arkade-os/sdk':
         specifier: 0.5.20
-        version: 0.5.20
+        version: 0.5.20(@arkade-os/compiler@0.1.1)
       '@hookform/resolvers':
         specifier: ^7.0.12
         version: 7.0.12(@standard-schema/spec@1.1.0)(ajv-formats@2.1.1(ajv@8.20.0))(ajv@8.20.0)(arktype@2.2.10)(effect@4.1.4)(react-hook-form@7.92.0(@types/react@19.3.3)(react@19.3.1))(typanion@3.14.0)(valibot@1.4.2(typescript@5.9.3))(zod@4.6.7)
@@ -266,6 +266,9 @@ importers:
         specifier: ^5.1.0
         version: 5.1.0(@types/react@19.3.3)(react@19.3.1)
     devDependencies:
+      '@arkade-os/compiler':
+        specifier: 0.1.1
+        version: 0.1.1
       '@tailwindcss/turbopack':
         specifier: 4.3.3
         version: 4.3.3
@@ -332,6 +335,10 @@ packages:
 
   '@ark/util@0.56.9':
     resolution: {integrity: sha512-/yA1me+AMmI75VaQ5owz1A1owopAJ0ZZFXy9SI1Q69kErJfxuglQBYjGeOTFyygJjZ9Rf4UjCtD5XTuEiNiGHw==}
+
+  '@arkade-os/compiler@0.1.1':
+    resolution: {integrity: sha512-EsXlP9zuuedCkt+yHoYnTD4lt9ts7gntrBaFR+A4SGtIf+5+r5hyySUCIDDZsCYfsNxYUiHyVoUDXvFw2TVySQ==}
+    engines: {node: '>=22.12.0'}
 
   '@arkade-os/sdk@0.5.20':
     resolution: {integrity: sha512-bq9zBcV2DxWkPdkBMDvTmBD8jedvDg0UbaGNIyQSTJ3UHZWWaqkmMJHYdJj3PBPDfeFtu67CO6THCA7afqgRSA==}
@@ -5355,7 +5362,9 @@ snapshots:
   '@ark/util@0.56.9':
     optional: true
 
-  '@arkade-os/sdk@0.5.20':
+  '@arkade-os/compiler@0.1.1': {}
+
+  '@arkade-os/sdk@0.5.20(@arkade-os/compiler@0.1.1)':
     dependencies:
       '@bitcoinerlab/descriptors-scure': 3.1.7
       '@marcbachmann/cel-js': 8.0.0
@@ -5369,6 +5378,8 @@ snapshots:
       bip68: 1.0.4
       micro-packed: 0.11.1
       ws-electrumx-client: 1.0.5
+    optionalDependencies:
+      '@arkade-os/compiler': 0.1.1
     transitivePeerDependencies:
       - '@ledgerhq/ledger-bitcoin'
       - bip32

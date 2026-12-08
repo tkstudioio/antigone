@@ -74,6 +74,7 @@ pnpm test:db          # vitest db project (*.db.test.ts); boots a throwaway embe
 pnpm db:start         # local dev Postgres (embedded, no Docker): data in .pgdata/, port 5433, foreground
 pnpm db:migrate:dev   # prisma migrate dev (create/apply a migration locally)
 pnpm db:generate      # prisma generate
+pnpm contract:compile # compile contracts/*.ark into the committed artifacts (see contracts/README.md)
 pnpm lint             # ESLint (flat config, eslint.config.mjs)
 pnpm format           # prettier --write . (also runs on staged files via lint-staged/husky)
 ```
@@ -85,7 +86,8 @@ under `allowBuilds`. Git hooks (husky): pre-commit runs `lint-staged`, pre-push 
 ## Conventions
 
 - **Arkade SDK only** for everything Bitcoin (`@arkade-os/sdk` ≥ 0.5.8; covenants written in `.ark`
-  and compiled with `arkadec` 0.1.0 — see the Arkade contract skills). Use current Arkade
+  and compiled with `arkadec` 0.1.0 — see the Arkade contract skills; the payment covenant and its
+  artifacts live in `contracts/`, never hand-edit an artifact). Use current Arkade
   terminology (operator, batch swap, Arkade address, Arkade transaction).
 - **Amounts are integer satoshi**, displayed as `"1,234 sats"` via `formatPrice()`; never floats or fiat.
 - Network: mutinynet operator `https://mutinynet.arkade.sh`, emulator

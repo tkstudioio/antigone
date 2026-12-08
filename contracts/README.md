@@ -1,0 +1,596 @@
+# Payment covenant
+
+Every Antigone Pay payment is one coin at a `PaymentOpen` address ([`payment.ark`](payment.ark)).
+The buyer funds it; the script decides who gets paid. `release`, `claim`, `refund` and `bounce` spend
+it to its payees. `dispute` spends it into one new coin at a `PaymentDisputed` address
+([`payment_disputed.ark`](payment_disputed.ark)), which only `arbitrate`, `refund`, `fallback`,
+`renew` and `exit` spend. Nothing spends a `PaymentDisputed` coin back into `PaymentOpen`, and no
+function continues either contract except `renew`, which moves the same coin into a new batch.
+
+A direct send to either address is a second coin beside the payment. Each function spends exactly
+one coin (`tx.numInputs == 1`) and is written against that coin's value, called V below
+(`tx.input.current.value`): a coin below `amount` is bounced, a coin at or above it is settled, and
+an overpaid coin returns the surplus V − `amount` to the buyer when it is above 330 sats (a surplus
+of 330 or less goes to the merchant). The `.ark` files write these formulas:
+
+- settlement (`release`, `claim`): merchant ≥ `amount − fee`, fee ≥ `fee`, buyer ≥ V − `amount` when
+  that is above 330; otherwise merchant ≥ V − `fee`, fee ≥ `fee`;
+- arbitration: merchant = `merchantShare` (0 or above 330, at most `amount − fee`), buyer =
+  V − `fee` − `merchantShare` (0 or above 330), fee ≥ `fee`;
+- renewal: the renewed output + `maxRenewFee` ≥ V.
+
+**Output layout.** Every Arkade transaction carries the payouts, then the Arkade Script extension
+output (`OP_RETURN`, value 0), then the P2A anchor (value 0), as measured on mutinynet. The functions
+pin `tx.numOutputs` = payouts + 2. Offchain transactions cost 0 sats, so on the paths nobody signs
+the payout minimums add up to V and no sat is left for whoever submits the transaction.
+
+Compile with `pnpm contract:compile` (`@arkade-os/compiler` 0.1.1 through `@arkade-os/sdk/compiler`);
+it writes [`payment.artifact.json`](payment.artifact.json) and
+[`payment_disputed.artifact.json`](payment_disputed.artifact.json), loaded together with
+`arkade.programFromArtifact(open, { contracts: [disputed] })`. `contracts/artifact.test.ts` checks
+that the committed artifacts are what the sources compile to.
+
+## Contracts
+
+### PaymentOpen
+
+```ark
+contract PaymentOpen(int amount, int fee, pubkey merchantPk, pubkey buyerPk, pubkey arbiterPk,
+  ScriptPubKey merchantScript, ScriptPubKey buyerRefundScript, ScriptPubKey feeScript,
+  int claimAt, int arbitrateBy, int renewalWindow, int maxRenewFee, bytes32 paymentRef)
+```
+
+| Parameter           | Bound as                                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------- |
+| `amount`            | Sats the buyer pays. Below it the coin bounces; the settlement pays out of it.              |
+| `fee`               | Sats the gateway owner earns on settlement, out of the merchant's amount.                   |
+| `merchantPk`        | Signs `release` with the buyer and `refund` alone; co-signs `exit`.                         |
+| `buyerPk`           | Signs `release` with the merchant and `dispute` alone; co-signs `exit`.                     |
+| `arbiterPk`         | Passed to `PaymentDisputed`, where it signs `arbitrate`.                                    |
+| `merchantScript`    | The merchant's payout address (witness program and version).                                |
+| `buyerRefundScript` | The buyer's refund address: refunds, bounces and the surplus.                               |
+| `feeScript`         | The owner's fee address.                                                                    |
+| `claimAt`           | T, Unix seconds on the operator's clock: `dispute` before it, `claim` after it.             |
+| `arbitrateBy`       | T2, passed to `PaymentDisputed`.                                                            |
+| `renewalWindow`     | Seconds before the coin's batch expiry from which `renew` is allowed.                       |
+| `maxRenewFee`       | Sats one renewal may take out of the coin.                                                  |
+| `paymentRef`        | `sha256(merchantPk ‖ paymentId ‖ reference ‖ nonce)`: makes the address this payment's own. |
+
+`dispute` pays the `PaymentDisputed` address of the same thirteen arguments, which the next coin
+spends.
+
+### PaymentDisputed
+
+```ark
+contract PaymentDisputed(int amount, int fee, pubkey merchantPk, pubkey buyerPk, pubkey arbiterPk,
+  ScriptPubKey merchantScript, ScriptPubKey buyerRefundScript, ScriptPubKey feeScript,
+  int claimAt, int arbitrateBy, int renewalWindow, int maxRenewFee, bytes32 paymentRef)
+```
+
+| Parameter           | Bound as                                                                               |
+| ------------------- | -------------------------------------------------------------------------------------- |
+| `amount`            | Bounds `merchantShare` to `amount − fee`: the arbiter cannot give away the surplus.    |
+| `fee`               | Sats `arbitrate` and `fallback` pay the owner.                                         |
+| `merchantPk`        | Signs `refund`; co-signs `exit`.                                                       |
+| `buyerPk`           | Co-signs `exit`.                                                                       |
+| `arbiterPk`         | Signs `arbitrate`.                                                                     |
+| `merchantScript`    | The merchant's payout address.                                                         |
+| `buyerRefundScript` | The buyer's refund address.                                                            |
+| `feeScript`         | The owner's fee address.                                                               |
+| `claimAt`           | Not read (`@allow(unused-parameter)`): kept so both contracts take the same arguments. |
+| `arbitrateBy`       | T2, Unix seconds: `arbitrate` before it, `fallback` after it.                          |
+| `renewalWindow`     | Seconds before the coin's batch expiry from which `renew` is allowed.                  |
+| `maxRenewFee`       | Sats one renewal may take out of the coin.                                             |
+| `paymentRef`        | Same binding as in `PaymentOpen`.                                                      |
+
+## Functions
+
+A `require` checks the transaction. It does not identify who may move the coins.
+
+Every function with Arkade Script and no replacing tapscript emits `<OPERATOR_KEY:fn>`
+(`tweak(operator, fn)`), which the SDK expands to the server plus the function-tweaked emulator
+until the stack supports a single operator key; on mutinynet the operator runs the Arkade Script
+itself. The operator cosigns, and anyone who can build the transaction can pass the `require`s. A
+same-name tapscript replaces that leaf and names the keys that must sign.
+
+### PaymentOpen
+
+**release**() `Arkade Script + Tapscript`
+
+The settlement transaction, signed by the merchant and the buyer (`merchantPk`, `buyerPk`,
+`tweak(operator, release)`).
+
+- `tx.numInputs == 1`; V ≥ `amount`
+- `tx.outputs[0].script == merchantScript`; `tx.outputs[1].script == feeScript`,
+  `tx.outputs[1].value >= fee`
+- surplus V − `amount` > 330: `tx.numOutputs == 5`, `tx.outputs[0].value >= amount - fee`,
+  `tx.outputs[2].script == buyerRefundScript`, `tx.outputs[2].value >= surplus`
+- otherwise: `tx.numOutputs == 4`, `tx.outputs[0].value >= value - fee`
+
+**claim**() `Arkade Script`
+
+The same settlement after T. No person signs: the leaf is `<OPERATOR_KEY:claim>`, and the gateway's
+cron (or anyone) submits it.
+
+- `checkTime(claimAt)`, then the checks of `release`
+
+**refund**() `Arkade Script + Tapscript`
+
+The whole coin back to the buyer, no fee, signed by the merchant (`merchantPk`,
+`tweak(operator, refund)`).
+
+- `sha256(paymentRef) != paymentRef` (always true: it puts `paymentRef` in the script)
+- `tx.numInputs == 1`, `tx.numOutputs == 3`
+- `tx.outputs[0].script == buyerRefundScript`, `tx.outputs[0].value >= tx.input.current.value`
+
+**dispute**() `Arkade Script + Tapscript`
+
+Freezes the payment into `PaymentDisputed`, signed by the buyer (`buyerPk`, `tweak(operator, dispute)`).
+
+- `tx.numInputs == 1`, `tx.numOutputs == 3`
+- `!checkTime(claimAt)` (before T); V ≥ `amount`
+- `tx.outputs[0].script == new PaymentDisputed(...)` with every constructor argument,
+  `tx.outputs[0].value >= value`
+
+**bounce**() `Arkade Script`
+
+Returns an underpaid coin. No person signs (`<OPERATOR_KEY:bounce>`); the cron submits it.
+
+- `tx.input.current.value < amount`
+- `tx.numInputs == 1`, `tx.numOutputs == 3`
+- `tx.outputs[0].script == buyerRefundScript`, `tx.outputs[0].value >= tx.input.current.value`
+
+**renew**() `Arkade Script`
+
+Moves the coin into a new batch. No person signs (`<OPERATOR_KEY:renew>`): anyone registers the
+intent with `arkade.renewProgramContractOutputs`, and the operator checks the script against the
+intent's proof, so an Arkade transaction cannot spend this path.
+
+- `checkTime(this.expiry - renewalWindow)`
+- `tx.proof.field("type") == "register"`, `tx.proof.field("onchain_output_indexes") == "[]"`
+- `tx.outputs[renewed].value + maxRenewFee >= tx.input.current.value`, with
+  `renewed = this.activeInputIndex - 1`
+- `this.tunnel(renewed, {script: true, value: false, assets: true})`: the same script
+
+**exit** `Tapscript only`
+
+The unilateral exit: `older(operatorExitDelay)`, then the merchant and the buyer sign
+(`checkMultisig([merchantPk, buyerPk], ...)`). The outputs are whatever they sign; the fee is not
+enforced.
+
+### PaymentDisputed
+
+**arbitrate**(merchantShare) `Arkade Script + Tapscript`
+
+The arbiter's verdict, signed by the arbiter (`arbiterPk`, `tweak(operator, arbitrate)`).
+`merchantShare` is a witness argument the arbiter chooses.
+
+- `tx.numInputs == 1`; `!checkTime(arbitrateBy)` (before T2)
+- `buyerShare = value - fee - merchantShare`; `merchantShare >= 0 && merchantShare <= amount - fee`;
+  `buyerShare >= 0`
+- `merchantShare == 0 || merchantShare > 330`; `buyerShare == 0 || buyerShare > 330`
+- `merchantShare == 0`: `tx.numOutputs == 4`, out 0 `buyerRefundScript` `== buyerShare`, out 1
+  `feeScript` `>= fee`
+- `buyerShare == 0`: `tx.numOutputs == 4`, out 0 `merchantScript` `== merchantShare`, out 1
+  `feeScript` `>= fee`
+- otherwise: `tx.numOutputs == 5`, out 0 `merchantScript` `== merchantShare`, out 1
+  `buyerRefundScript` `== buyerShare`, out 2 `feeScript` `>= fee`
+
+**refund**() `Arkade Script + Tapscript`
+
+The merchant concedes, signed by the merchant. The same checks as `PaymentOpen.refund`.
+
+**fallback**() `Arkade Script`
+
+The arbiter stayed silent past T2. No person signs (`<OPERATOR_KEY:fallback>`); the cron submits it.
+
+- `tx.numInputs == 1`, `tx.numOutputs == 4`; `checkTime(arbitrateBy)`
+- `tx.outputs[0].script == buyerRefundScript`, `tx.outputs[0].value >= value - fee`
+- `tx.outputs[1].script == feeScript`, `tx.outputs[1].value >= fee`
+
+**renew**() `Arkade Script`
+
+The same function as `PaymentOpen.renew`.
+
+**exit** `Tapscript only`
+
+The same leaf as `PaymentOpen.exit`.
+
+Enforced: one coin per spend; the exact output count; every payout's script and minimum value; the
+fee on every settlement and arbitration; T and T2 on the operator's clock; renewal only near expiry,
+to the same script, within `maxRenewFee`.
+
+Not claimed: the operator's liveness and clock (it can accept `claim` or `fallback` early); the
+arbiter's honesty within the split; a renewal fee above 0 when the operator starts charging (a coin
+that drops below `amount` then settles only by `bounce`, `refund` or `dispute`); the outputs of
+`exit`.
+
+## Transactions
+
+### Funding
+
+The buyer pays `amount` to the `PaymentOpen` address from their own coins. No contract function
+runs. Change goes back to the buyer.
+
+```mermaid
+flowchart LR
+  subgraph IN["Inputs"]
+    direction TB
+    I0["in 0… · the buyer's coins"]
+  end
+  TX(("Pay"))
+  subgraph OUT["Outputs"]
+    direction TB
+    O0(["out 0 · the payment<br/>PaymentOpen · V"])
+    O1["out 1 · change<br/>when there is any"]
+  end
+  I0 --> TX
+  TX --> O0
+  TX --> O1
+
+  classDef default fill:#ffffff,stroke:#d4d4d4,color:#171717,stroke-width:1px
+  classDef entry fill:#f45d3c,stroke:#f45d3c,color:#ffffff,stroke-width:1px
+  classDef muted fill:#f5f5f4,stroke:#a8a29e,color:#171717,stroke-width:1px
+  classDef accent fill:#3d1a9b,stroke:#3d1a9b,color:#ffffff,stroke-width:1px
+  class I0 entry
+  class O1 muted
+  class O0 accent
+  linkStyle default stroke:#737373,stroke-width:1px
+```
+
+### Release
+
+`PaymentOpen.release` spends the payment, signed by the merchant and the buyer. The merchant gets
+`amount − fee`, the owner `fee`, the buyer a surplus above 330. With a surplus of 330 or less,
+output 2 is absent and output 0 is ≥ V − `fee` (4 outputs).
+
+```mermaid
+flowchart LR
+  subgraph IN["Inputs"]
+    direction TB
+    I0(["in 0 · the payment<br/>PaymentOpen.release"])
+  end
+  TX(("Release<br/>tx.numOutputs == 5"))
+  subgraph OUT["Outputs"]
+    direction TB
+    O0(["out 0 · merchantScript<br/>≥ amount − fee"])
+    O1(["out 1 · feeScript<br/>≥ fee"])
+    O2(["out 2 · buyerRefundScript<br/>≥ V − amount, when above 330"])
+    O3["out 3 · extension<br/>OP_RETURN · 0"]
+    O4["out 4 · anchor<br/>P2A · 0"]
+  end
+  I0 --> TX
+  TX --> O0
+  TX --> O1
+  TX --> O2
+  TX --> O3
+  TX --> O4
+  I0 -. "release checks<br/>script + value" .-> O0
+  I0 -. "release checks<br/>script + value" .-> O1
+  I0 -. "release checks<br/>script + value" .-> O2
+
+  classDef default fill:#ffffff,stroke:#d4d4d4,color:#171717,stroke-width:1px
+  classDef entry fill:#f45d3c,stroke:#f45d3c,color:#ffffff,stroke-width:1px
+  classDef muted fill:#f5f5f4,stroke:#a8a29e,color:#171717,stroke-width:1px
+  classDef accent fill:#3d1a9b,stroke:#3d1a9b,color:#ffffff,stroke-width:1px
+  class I0 entry
+  class O3,O4 muted
+  class O0,O1,O2 accent
+  linkStyle default stroke:#737373,stroke-width:1px
+```
+
+### Claim
+
+After T, `PaymentOpen.claim` spends the payment with the outputs of `release`. Nobody signs; the
+gateway's cron submits it. The picture is the exact payment (4 outputs); an overpaid coin adds the
+buyer's surplus output as in Release.
+
+```mermaid
+flowchart LR
+  subgraph IN["Inputs"]
+    direction TB
+    I0(["in 0 · the payment<br/>PaymentOpen.claim · after claimAt"])
+  end
+  TX(("Claim<br/>tx.numOutputs == 4"))
+  subgraph OUT["Outputs"]
+    direction TB
+    O0(["out 0 · merchantScript<br/>≥ V − fee"])
+    O1(["out 1 · feeScript<br/>≥ fee"])
+    O2["out 2 · extension<br/>OP_RETURN · 0"]
+    O3["out 3 · anchor<br/>P2A · 0"]
+  end
+  I0 --> TX
+  TX --> O0
+  TX --> O1
+  TX --> O2
+  TX --> O3
+  I0 -. "claim checks<br/>script + value" .-> O0
+  I0 -. "claim checks<br/>script + value" .-> O1
+
+  classDef default fill:#ffffff,stroke:#d4d4d4,color:#171717,stroke-width:1px
+  classDef entry fill:#f45d3c,stroke:#f45d3c,color:#ffffff,stroke-width:1px
+  classDef muted fill:#f5f5f4,stroke:#a8a29e,color:#171717,stroke-width:1px
+  classDef accent fill:#3d1a9b,stroke:#3d1a9b,color:#ffffff,stroke-width:1px
+  class I0 entry
+  class O2,O3 muted
+  class O0,O1 accent
+  linkStyle default stroke:#737373,stroke-width:1px
+```
+
+### Refund
+
+`PaymentOpen.refund` returns the whole coin to the buyer, signed by the merchant. No fee.
+`PaymentDisputed.refund` is the same transaction on a disputed coin.
+
+```mermaid
+flowchart LR
+  subgraph IN["Inputs"]
+    direction TB
+    I0(["in 0 · the payment<br/>PaymentOpen.refund"])
+  end
+  TX(("Refund<br/>tx.numOutputs == 3"))
+  subgraph OUT["Outputs"]
+    direction TB
+    O0(["out 0 · buyerRefundScript<br/>≥ V"])
+    O1["out 1 · extension<br/>OP_RETURN · 0"]
+    O2["out 2 · anchor<br/>P2A · 0"]
+  end
+  I0 --> TX
+  TX --> O0
+  TX --> O1
+  TX --> O2
+  I0 -. "refund checks<br/>script + value" .-> O0
+
+  classDef default fill:#ffffff,stroke:#d4d4d4,color:#171717,stroke-width:1px
+  classDef entry fill:#f45d3c,stroke:#f45d3c,color:#ffffff,stroke-width:1px
+  classDef muted fill:#f5f5f4,stroke:#a8a29e,color:#171717,stroke-width:1px
+  classDef accent fill:#3d1a9b,stroke:#3d1a9b,color:#ffffff,stroke-width:1px
+  class I0 entry
+  class O1,O2 muted
+  class O0 accent
+  linkStyle default stroke:#737373,stroke-width:1px
+```
+
+### Bounce
+
+A coin below `amount` (an underpayment, or one part of a split payment) goes back to the buyer.
+`PaymentOpen.bounce` spends it; nobody signs, the cron submits it.
+
+```mermaid
+flowchart LR
+  subgraph IN["Inputs"]
+    direction TB
+    I0(["in 0 · a coin below amount<br/>PaymentOpen.bounce"])
+  end
+  TX(("Bounce<br/>tx.numOutputs == 3"))
+  subgraph OUT["Outputs"]
+    direction TB
+    O0(["out 0 · buyerRefundScript<br/>≥ V"])
+    O1["out 1 · extension<br/>OP_RETURN · 0"]
+    O2["out 2 · anchor<br/>P2A · 0"]
+  end
+  I0 --> TX
+  TX --> O0
+  TX --> O1
+  TX --> O2
+  I0 -. "bounce checks<br/>script + value" .-> O0
+
+  classDef default fill:#ffffff,stroke:#d4d4d4,color:#171717,stroke-width:1px
+  classDef entry fill:#f45d3c,stroke:#f45d3c,color:#ffffff,stroke-width:1px
+  classDef muted fill:#f5f5f4,stroke:#a8a29e,color:#171717,stroke-width:1px
+  classDef accent fill:#3d1a9b,stroke:#3d1a9b,color:#ffffff,stroke-width:1px
+  class I0 entry
+  class O1,O2 muted
+  class O0 accent
+  linkStyle default stroke:#737373,stroke-width:1px
+```
+
+### Dispute
+
+Before T, `PaymentOpen.dispute` moves the whole coin to the `PaymentDisputed` address of the same
+arguments, signed by the buyer. The new coin is what Arbitrate, Refund and Fallback spend.
+
+```mermaid
+flowchart LR
+  subgraph IN["Inputs"]
+    direction TB
+    I0(["in 0 · the payment<br/>PaymentOpen.dispute · before claimAt"])
+  end
+  TX(("Dispute<br/>tx.numOutputs == 3"))
+  subgraph OUT["Outputs"]
+    direction TB
+    O0(["out 0 · new PaymentDisputed(...)<br/>≥ V"])
+    O1["out 1 · extension<br/>OP_RETURN · 0"]
+    O2["out 2 · anchor<br/>P2A · 0"]
+  end
+  I0 --> TX
+  TX --> O0
+  TX --> O1
+  TX --> O2
+  I0 -. "dispute checks<br/>script + value" .-> O0
+
+  classDef default fill:#ffffff,stroke:#d4d4d4,color:#171717,stroke-width:1px
+  classDef entry fill:#f45d3c,stroke:#f45d3c,color:#ffffff,stroke-width:1px
+  classDef muted fill:#f5f5f4,stroke:#a8a29e,color:#171717,stroke-width:1px
+  classDef accent fill:#3d1a9b,stroke:#3d1a9b,color:#ffffff,stroke-width:1px
+  class I0 entry
+  class O1,O2 muted
+  class O0 accent
+  linkStyle default stroke:#737373,stroke-width:1px
+```
+
+### Arbitrate
+
+Before T2, `PaymentDisputed.arbitrate` splits the disputed coin, signed by the arbiter. The picture
+is the three-way split; with `merchantShare == 0` the layout is `[buyer, fee]`, with a buyer share
+of 0 it is `[merchant, fee]` (4 outputs each).
+
+```mermaid
+flowchart LR
+  subgraph IN["Inputs"]
+    direction TB
+    I0(["in 0 · the disputed coin<br/>PaymentDisputed.arbitrate · before arbitrateBy"])
+  end
+  TX(("Arbitrate<br/>tx.numOutputs == 5"))
+  subgraph OUT["Outputs"]
+    direction TB
+    O0(["out 0 · merchantScript<br/>== merchantShare"])
+    O1(["out 1 · buyerRefundScript<br/>== V − fee − merchantShare"])
+    O2(["out 2 · feeScript<br/>≥ fee"])
+    O3["out 3 · extension<br/>OP_RETURN · 0"]
+    O4["out 4 · anchor<br/>P2A · 0"]
+  end
+  I0 --> TX
+  TX --> O0
+  TX --> O1
+  TX --> O2
+  TX --> O3
+  TX --> O4
+  I0 -. "arbitrate checks<br/>script + value" .-> O0
+  I0 -. "arbitrate checks<br/>script + value" .-> O1
+  I0 -. "arbitrate checks<br/>script + value" .-> O2
+
+  classDef default fill:#ffffff,stroke:#d4d4d4,color:#171717,stroke-width:1px
+  classDef entry fill:#f45d3c,stroke:#f45d3c,color:#ffffff,stroke-width:1px
+  classDef muted fill:#f5f5f4,stroke:#a8a29e,color:#171717,stroke-width:1px
+  classDef accent fill:#3d1a9b,stroke:#3d1a9b,color:#ffffff,stroke-width:1px
+  class I0 entry
+  class O3,O4 muted
+  class O0,O1,O2 accent
+  linkStyle default stroke:#737373,stroke-width:1px
+```
+
+### Fallback
+
+After T2 with no verdict, `PaymentDisputed.fallback` refunds the buyer all but the fee. Nobody
+signs; the cron submits it.
+
+```mermaid
+flowchart LR
+  subgraph IN["Inputs"]
+    direction TB
+    I0(["in 0 · the disputed coin<br/>PaymentDisputed.fallback · after arbitrateBy"])
+  end
+  TX(("Fallback<br/>tx.numOutputs == 4"))
+  subgraph OUT["Outputs"]
+    direction TB
+    O0(["out 0 · buyerRefundScript<br/>≥ V − fee"])
+    O1(["out 1 · feeScript<br/>≥ fee"])
+    O2["out 2 · extension<br/>OP_RETURN · 0"]
+    O3["out 3 · anchor<br/>P2A · 0"]
+  end
+  I0 --> TX
+  TX --> O0
+  TX --> O1
+  TX --> O2
+  TX --> O3
+  I0 -. "fallback checks<br/>script + value" .-> O0
+  I0 -. "fallback checks<br/>script + value" .-> O1
+
+  classDef default fill:#ffffff,stroke:#d4d4d4,color:#171717,stroke-width:1px
+  classDef entry fill:#f45d3c,stroke:#f45d3c,color:#ffffff,stroke-width:1px
+  classDef muted fill:#f5f5f4,stroke:#a8a29e,color:#171717,stroke-width:1px
+  classDef accent fill:#3d1a9b,stroke:#3d1a9b,color:#ffffff,stroke-width:1px
+  class I0 entry
+  class O2,O3 muted
+  class O0,O1 accent
+  linkStyle default stroke:#737373,stroke-width:1px
+```
+
+### Renew
+
+In the last `renewalWindow` before its batch expires, the coin (open or disputed) is registered in
+a batch swap with `renew`. This is an intent, not an Arkade transaction: input k + 1 of the intent's
+proof is the coin, output k the renewed coin; there is no extension or anchor output. Nobody signs;
+the gateway's tick, the merchant's dashboard or the receipt page submits it. Other inputs and outputs
+of the intent belong to other coins.
+
+```mermaid
+flowchart LR
+  subgraph IN["Inputs"]
+    direction TB
+    I0(["in k + 1 · the coin<br/>PaymentOpen.renew or PaymentDisputed.renew"])
+  end
+  TX(("Renew<br/>batch swap"))
+  subgraph OUT["Outputs"]
+    direction TB
+    O0(["out k · the same script<br/>≥ V − maxRenewFee"])
+  end
+  I0 --> TX
+  TX --> O0
+  I0 -. "renew checks<br/>this.tunnel(renewed, script)" .-> O0
+
+  classDef default fill:#ffffff,stroke:#d4d4d4,color:#171717,stroke-width:1px
+  classDef entry fill:#f45d3c,stroke:#f45d3c,color:#ffffff,stroke-width:1px
+  classDef muted fill:#f5f5f4,stroke:#a8a29e,color:#171717,stroke-width:1px
+  classDef accent fill:#3d1a9b,stroke:#3d1a9b,color:#ffffff,stroke-width:1px
+  class I0 entry
+  class O0 muted
+  linkStyle default stroke:#737373,stroke-width:1px
+```
+
+### Exit
+
+If the operator is gone, the merchant and the buyer together spend the published coin through
+`exit` after `older(operatorExitDelay)`. The script pins no output.
+
+```mermaid
+flowchart LR
+  subgraph IN["Inputs"]
+    direction TB
+    I0(["in 0 · the published coin<br/>PaymentOpen.exit or PaymentDisputed.exit"])
+  end
+  TX(("Exit"))
+  subgraph OUT["Outputs"]
+    direction TB
+    O0["out 0… · what merchant and buyer sign<br/>unconstrained"]
+  end
+  I0 --> TX
+  TX --> O0
+
+  classDef default fill:#ffffff,stroke:#d4d4d4,color:#171717,stroke-width:1px
+  classDef entry fill:#f45d3c,stroke:#f45d3c,color:#ffffff,stroke-width:1px
+  classDef muted fill:#f5f5f4,stroke:#a8a29e,color:#171717,stroke-width:1px
+  classDef accent fill:#3d1a9b,stroke:#3d1a9b,color:#ffffff,stroke-width:1px
+  class I0 entry
+  class O0 muted
+  linkStyle default stroke:#737373,stroke-width:1px
+```
+
+### Rejected: a claim with an extra output
+
+A submitter adds a zero-value `OP_RETURN` output to a claim. Every payout still meets its minimum,
+but `claim` requires `tx.numOutputs == 4` and the operator refuses the spend (on mutinynet:
+`OP_NUMEQUALVERIFY failed`). The picture does not balance on purpose.
+
+```mermaid
+flowchart LR
+  subgraph IN["Inputs"]
+    direction TB
+    I0(["in 0 · the payment<br/>PaymentOpen.claim"])
+  end
+  TX(("rejected<br/>tx.numOutputs == 4"))
+  subgraph OUT["Outputs"]
+    direction TB
+    O0(["out 0 · merchantScript<br/>≥ V − fee"])
+    O1(["out 1 · feeScript<br/>≥ fee"])
+    O2["out 2 · the submitter's OP_RETURN<br/>0"]
+    O3["out 3 · extension<br/>OP_RETURN · 0"]
+    O4["out 4 · anchor<br/>P2A · 0"]
+  end
+  I0 --> TX
+  TX --> O0
+  TX --> O1
+  TX --> O2
+  TX --> O3
+  TX --> O4
+
+  classDef default fill:#ffffff,stroke:#d4d4d4,color:#171717,stroke-width:1px
+  classDef entry fill:#f45d3c,stroke:#f45d3c,color:#ffffff,stroke-width:1px
+  classDef muted fill:#f5f5f4,stroke:#a8a29e,color:#171717,stroke-width:1px
+  classDef accent fill:#3d1a9b,stroke:#3d1a9b,color:#ffffff,stroke-width:1px
+  class I0 entry
+  class O2,O3,O4 muted
+  class O0,O1 accent
+  linkStyle default stroke:#737373,stroke-width:1px
+```

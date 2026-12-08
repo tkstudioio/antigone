@@ -12,6 +12,7 @@
     "test": "vitest run --project unit",
     "test:db": "vitest run --project db --passWithNoTests",
     "derive:pubkey": "tsx src/scripts/derive-pubkey.ts",
+    "contract:compile": "tsx scripts/compile-contract.ts",
     "db:start": "tsx scripts/db-start.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
@@ -62,6 +63,7 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@arkade-os/compiler": "0.1.1",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/pg": "^8.23.1",

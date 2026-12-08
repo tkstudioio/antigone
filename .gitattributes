@@ -1,0 +1,4 @@
+# The payment contract artifacts embed their .ark sources verbatim: keep both byte-stable (LF) on
+# every checkout, or a recompile would differ from the committed artifact.
+contracts/*.ark text eol=lf
+contracts/*.artifact.json text eol=lf

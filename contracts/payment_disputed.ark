@@ -1,0 +1,126 @@
+pragma arkade ^0.1.0;
+
+// A payment the buyer froze with PaymentOpen.dispute. It takes the same constructor arguments as
+// PaymentOpen, so every party re-derives its address from the payment's stored parameters; `claim`
+// is gone, so the dispute stops the auto-release. Spend paths and outputs are drawn in README.md.
+//
+// Output layout of every Arkade transaction (measured on mutinynet): the payouts below, then the
+// Arkade Script extension output (OP_RETURN, value 0), then the P2A anchor (value 0), so
+// tx.numOutputs = payouts + 2. Offchain transactions cost 0 sats, so on the paths nobody signs the
+// minimum payouts add up to the input value: nothing is left for whoever submits the transaction.
+@allow(unused-parameter, "claimAt is PaymentOpen's deadline: kept so both contracts take the same arguments")
+contract PaymentDisputed(
+  // Sats the buyer pays for the order. The arbiter can give the merchant at most amount - fee.
+  int          amount,
+  // Sats the gateway owner earns when the payment settles: arbitrate and fallback pay it.
+  int          fee,
+  // 32-byte x-only keys. The merchant refunds and co-signs the unilateral exit.
+  pubkey       merchantPk,
+  // The buyer co-signs the unilateral exit.
+  pubkey       buyerPk,
+  // The arbiter (gateway owner) splits the payment with arbitrate.
+  pubkey       arbiterPk,
+  // Witness program and version of the merchant's payout address.
+  ScriptPubKey merchantScript,
+  // Witness program and version of the buyer's refund address.
+  ScriptPubKey buyerRefundScript,
+  // Witness program and version of the owner's fee address.
+  ScriptPubKey feeScript,
+  // Unix seconds, PaymentOpen's end of the dispute window. Not read here.
+  int          claimAt,
+  // Unix seconds: the arbiter decides before it, fallback refunds the buyer after it.
+  int          arbitrateBy,
+  // Seconds before the coin's batch expiry from which renew is allowed.
+  int          renewalWindow,
+  // Sats a renewal may take out of the coin.
+  int          maxRenewFee,
+  // sha256(merchantPk || paymentId || reference || nonce): binds the address to this payment.
+  bytes32      paymentRef
+) {
+  const int DUST = 330;
+
+  // The arbiter picks the merchant's share before T2; the buyer gets the rest after the fee. A
+  // share is either 0 (its output is omitted) or above dust. Layouts: [merchant, buyer, fee],
+  // [buyer, fee] or [merchant, fee].
+  function arbitrate(int merchantShare) {
+    require(tx.numInputs == 1, "one input");
+    require(!checkTime(arbitrateBy), "after T2");
+    int value = tx.input.current.value;
+    int buyerShare = value - fee - merchantShare;
+    require(merchantShare >= 0 && merchantShare <= amount - fee, "merchant share");
+    require(buyerShare >= 0, "buyer share");
+    require(merchantShare == 0 || merchantShare > DUST, "merchant dust");
+    require(buyerShare == 0 || buyerShare > DUST, "buyer dust");
+    if (merchantShare == 0) {
+      require(tx.numOutputs == 4, "outputs");
+      require(tx.outputs[0].script == buyerRefundScript, "out0 buyer");
+      require(tx.outputs[0].value == buyerShare, "buyer");
+      require(tx.outputs[1].script == feeScript, "out1 fee");
+      require(tx.outputs[1].value >= fee, "fee");
+    } else if (buyerShare == 0) {
+      require(tx.numOutputs == 4, "outputs");
+      require(tx.outputs[0].script == merchantScript, "out0 merchant");
+      require(tx.outputs[0].value == merchantShare, "merchant");
+      require(tx.outputs[1].script == feeScript, "out1 fee");
+      require(tx.outputs[1].value >= fee, "fee");
+    } else {
+      require(tx.numOutputs == 5, "outputs");
+      require(tx.outputs[0].script == merchantScript, "out0 merchant");
+      require(tx.outputs[0].value == merchantShare, "merchant");
+      require(tx.outputs[1].script == buyerRefundScript, "out1 buyer");
+      require(tx.outputs[1].value == buyerShare, "buyer");
+      require(tx.outputs[2].script == feeScript, "out2 fee");
+      require(tx.outputs[2].value >= fee, "fee");
+    }
+  }
+
+  function arbitrate(signature arbiterSig, signature operatorSig) tapscript {
+    require(checkMultisig([arbiterPk, tweak(operator, arbitrate)], [arbiterSig, operatorSig]));
+  }
+
+  // The merchant concedes: the whole coin back to the buyer, no fee. The paymentRef check is
+  // always true (sha256 has no known fixed point); it puts paymentRef in the script, and so in the
+  // address, which an unread constructor parameter would not reach.
+  function refund() {
+    require(sha256(paymentRef) != paymentRef, "ref");
+    require(tx.numInputs == 1, "one input");
+    require(tx.numOutputs == 3, "outputs");
+    require(tx.outputs[0].script == buyerRefundScript, "out0 buyer");
+    require(tx.outputs[0].value >= tx.input.current.value, "buyer");
+  }
+
+  function refund(signature merchantSig, signature operatorSig) tapscript {
+    require(checkMultisig([merchantPk, tweak(operator, refund)], [merchantSig, operatorSig]));
+  }
+
+  // The arbiter stayed silent past T2: the buyer gets all but the fee.
+  @allow(unsigned-spend-path, "anyone may submit after T2; the outputs pay the buyer and the fee, and add up to the coin")
+  function fallback() {
+    require(tx.numInputs == 1, "one input");
+    require(tx.numOutputs == 4, "outputs");
+    require(checkTime(arbitrateBy), "before T2");
+    int value = tx.input.current.value;
+    require(tx.outputs[0].script == buyerRefundScript, "out0 buyer");
+    require(tx.outputs[0].value >= value - fee, "buyer");
+    require(tx.outputs[1].script == feeScript, "out1 fee");
+    require(tx.outputs[1].value >= fee, "fee");
+  }
+
+  // Keep the coin alive in a new batch: a registered intent only, in the last renewalWindow before
+  // expiry, same script, value minus at most maxRenewFee.
+  @allow(unsigned-spend-path, "anyone may renew; the output keeps the script and the value up to the fee cap")
+  function renew() {
+    require(checkTime(this.expiry - renewalWindow), "too early");
+    require(tx.proof.field("type") == "register", "register only");
+    require(tx.proof.field("onchain_output_indexes") == "[]", "offchain only");
+    int renewed = this.activeInputIndex - 1;
+    require(tx.outputs[renewed].value + maxRenewFee >= tx.input.current.value, "fee cap");
+    require(this.tunnel(renewed, {script: true, value: false, assets: true}), "same script");
+  }
+
+  // Unilateral exit: merchant and buyer together, after the operator's exit delay.
+  function exit(signature merchantSig, signature buyerSig) tapscript {
+    require(older(operatorExitDelay));
+    require(checkMultisig([merchantPk, buyerPk], [merchantSig, buyerSig]));
+  }
+}
