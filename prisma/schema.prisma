@@ -40,6 +40,7 @@ model SignedAction {
 
   merchantSettings Merchant[] @relation("MerchantSettingsAction")
   merchantWebhooks Merchant[] @relation("MerchantWebhookAction")
+  feeSettings      Setting[]  @relation("SettingFeeAction")
 
   @@index([pubkey], name: "idx_signed_action_pubkey")
   @@map("signed_action")
@@ -85,4 +86,18 @@ model ApiKey {
 
   @@index([merchantPubkey], name: "idx_api_key_merchant")
   @@map("api_key")
+}
+
+// Gateway-wide settings: a single row (id = 1). `feeBps` is the fee in basis points (0..1000);
+// `feeAddressActionId` points at the admin's signed PUT whose body carries the fee address, so
+// buyers' browsers can verify it was signed by the arbiter key (the server cannot swap it).
+model Setting {
+  id                 Int      @id @default(1) @map("id")
+  feeBps             Int      @map("fee_bps")
+  feeAddressActionId Int?     @map("fee_address_action_id")
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamp(6)
+
+  feeAddressAction SignedAction? @relation("SettingFeeAction", fields: [feeAddressActionId], references: [id])
+
+  @@map("setting")
 }
