@@ -21,9 +21,10 @@ formulas:
 - settlement (`release`, `claim`), the merchant getting at least min(V, `amount`) − `fee`: when
   V − `amount` > 330, merchant ≥ `amount − fee`, fee ≥ `fee`, buyer ≥ V − `amount`; otherwise
   merchant ≥ V − `fee`, fee ≥ `fee`;
-- arbitration: merchant = `merchantShare` (0 or above 330, at most `amount − fee`), buyer =
-  V − `fee` − `merchantShare` (0 or above 330), fee ≥ `fee`;
-- renewal: the renewed output + `maxRenewFee` ≥ V.
+- arbitration: merchant = `merchantShare` (0 or above 330, at most `amount − fee`, or V − `fee`
+  when the buyer gets 0 and V − `amount` ≤ 330), buyer = V − `fee` − `merchantShare` (0 or above
+  330), fee ≥ `fee`;
+- renewal, one coin per intent: the renewed output + `maxRenewFee` ≥ V.
 
 **Output layout.** Every Arkade transaction carries the payouts, then the Arkade Script extension
 output (`OP_RETURN`, value 0), then the P2A anchor (value 0), as measured on mutinynet. The functions
@@ -75,7 +76,7 @@ contract PaymentDisputed(int amount, int fee, pubkey merchantPk, pubkey buyerPk,
 
 | Parameter           | Bound as                                                                               |
 | ------------------- | -------------------------------------------------------------------------------------- |
-| `amount`            | Bounds `merchantShare` to `amount − fee`: the arbiter cannot give away the surplus.    |
+| `amount`            | Bounds `merchantShare` to `amount − fee` (plus a surplus ≤ 330 when the buyer gets 0). |
 | `fee`               | Sats `arbitrate` and `fallback` pay the owner.                                         |
 | `merchantPk`        | Signs `refund`; co-signs `exit`.                                                       |
 | `buyerPk`           | Co-signs `exit`.                                                                       |
@@ -155,6 +156,9 @@ intent's proof, so an Arkade transaction cannot spend this path.
 
 - `checkTime(this.expiry - renewalWindow)`
 - `tx.proof.field("type") == "register"`, `tx.proof.field("onchain_output_indexes") == "[]"`
+- `tx.numInputs == 2` (the proof's message input and this coin), `tx.numOutputs == 2` (the renewed
+  output and the extension output): one contract coin per intent, so the submitter has no output
+  of its own and the value the renewed output lacks can only be the operator's intent fee
 - `tx.outputs[renewed].value + maxRenewFee >= tx.input.current.value`, with
   `renewed = this.activeInputIndex - 1`
 - `this.tunnel(renewed, {script: true, value: false, assets: true})`: the same script
@@ -173,8 +177,10 @@ The arbiter's verdict, signed by the arbiter (`arbiterPk`, `tweak(operator, arbi
 `merchantShare` is a witness argument the arbiter chooses.
 
 - `tx.numInputs == 1`; `!checkTime(arbitrateBy)` (before T2)
-- `buyerShare = value - fee - merchantShare`; `merchantShare >= 0 && merchantShare <= amount - fee`;
-  `buyerShare >= 0`
+- `buyerShare = value - fee - merchantShare`; `merchantShare >= 0 && buyerShare >= 0`
+- `merchantShare <= amount - fee || (buyerShare == 0 && value - amount <= 330)`: the surplus is the
+  buyer's, except that a surplus of 330 or less folds into a merchant who gets everything, as
+  `PaymentOpen`'s settlement folds it
 - `merchantShare == 0 || merchantShare > 330`; `buyerShare == 0 || buyerShare > 330`
 - `merchantShare == 0`: `tx.numOutputs == 4`, out 0 `buyerRefundScript` `== buyerShare`, out 1
   `feeScript` `>= fee`
@@ -205,10 +211,13 @@ The same leaf as `PaymentOpen.exit`.
 
 Enforced: one coin per spend; the exact output count; every payout's script and minimum value; the
 fee on every settlement and arbitration; every coin either settles or bounces, never both; T and T2
-on the operator's clock; renewal only near expiry, to the same script, within `maxRenewFee`.
+on the operator's clock; renewal only near expiry, one coin per intent, to the same script, within
+`maxRenewFee`.
 
 Not claimed: the operator's liveness and clock (it can accept `claim` or `fallback` early); the
-arbiter's honesty within the split; a coin renewed for a fee more than `RENEWALS` times (it then
+arbiter's honesty within the split; the operator's intent fee, up to `maxRenewFee` per renewal (the
+renewal pins its outputs, so no one else can take that slack, but the operator sets its own fee
+within the cap); renewing many payments in one intent (each needs its own); a coin renewed for a fee more than `RENEWALS` times (it then
 bounces); that the buyer paid the full `amount` (a coin short by up to `RENEWALS × maxRenewFee`
 settles, so the server marks a payment paid only when the coin it first sees is at least `amount`);
 the outputs of `exit`.
@@ -434,7 +443,8 @@ flowchart LR
 
 Before T2, `PaymentDisputed.arbitrate` splits the disputed coin, signed by the arbiter. The picture
 is the three-way split; with `merchantShare == 0` the layout is `[buyer, fee]`, with a buyer share
-of 0 it is `[merchant, fee]` (4 outputs each).
+of 0 it is `[merchant, fee]` (4 outputs each). A merchant who wins everything on a coin overpaid by
+330 or less takes the surplus too (`merchantShare` = V − `fee`), as a claim would pay it.
 
 ```mermaid
 flowchart LR
@@ -511,32 +521,37 @@ flowchart LR
 ### Renew
 
 In the last `renewalWindow` before its batch expires, the coin (open or disputed) is registered in
-a batch swap with `renew`. This is an intent, not an Arkade transaction: input k + 1 of the intent's
-proof is the coin, output k the renewed coin; there is no extension or anchor output. Nobody signs;
-the gateway's tick, the merchant's dashboard or the receipt page submits it. Other inputs and outputs
-of the intent belong to other coins.
+a batch swap with `renew`. This is an intent, not an Arkade transaction, and it renews this coin
+alone: the intent's proof has the message input (in 0) and the coin (in 1), then the renewed coin
+(out 0) and the extension output carrying the Arkade Script packet (out 1, value 0); there is no
+anchor. Nobody signs; the gateway's tick, the merchant's dashboard or the receipt page submits it.
+The sats the renewed coin lacks are the operator's intent fee, at most `maxRenewFee`.
 
 ```mermaid
 flowchart LR
   subgraph IN["Inputs"]
     direction TB
-    I0(["in k + 1 · the coin<br/>PaymentOpen.renew or PaymentDisputed.renew"])
+    I0["in 0 · the proof's message input"]
+    I1(["in 1 · the coin<br/>PaymentOpen.renew or PaymentDisputed.renew"])
   end
-  TX(("Renew<br/>batch swap"))
+  TX(("Renew<br/>tx.numOutputs == 2"))
   subgraph OUT["Outputs"]
     direction TB
-    O0(["out k · the same script<br/>≥ V − maxRenewFee"])
+    O0(["out 0 · the same script<br/>≥ V − maxRenewFee"])
+    O1["out 1 · extension<br/>OP_RETURN · 0"]
   end
   I0 --> TX
+  I1 --> TX
   TX --> O0
-  I0 -. "renew checks<br/>this.tunnel(renewed, script)" .-> O0
+  TX --> O1
+  I1 -. "renew checks<br/>this.tunnel(renewed, script)" .-> O0
 
   classDef default fill:#ffffff,stroke:#d4d4d4,color:#171717,stroke-width:1px
   classDef entry fill:#f45d3c,stroke:#f45d3c,color:#ffffff,stroke-width:1px
   classDef muted fill:#f5f5f4,stroke:#a8a29e,color:#171717,stroke-width:1px
   classDef accent fill:#3d1a9b,stroke:#3d1a9b,color:#ffffff,stroke-width:1px
-  class I0 entry
-  class O0 muted
+  class I1 entry
+  class I0,O0,O1 muted
   linkStyle default stroke:#737373,stroke-width:1px
 ```
 

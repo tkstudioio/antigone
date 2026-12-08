@@ -1,36 +1,30 @@
 // Compiles the payment covenant: the dispute contract first, then the entry contract that
-// instantiates it (`new PaymentDisputed(...)` pins the child's codeHash). Paths are relative to the
-// repository root, where `pnpm contract:compile` and vitest run.
+// instantiates it (`new PaymentDisputed(...)` pins the child's codeHash). Paths resolve against
+// this folder, so the script and the tests work from any working directory.
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { compile, type CompilerArtifact } from "@arkade-os/sdk/compiler";
 
-export const CONTRACT_SOURCES = {
-  open: "contracts/payment.ark",
-  disputed: "contracts/payment_disputed.ark",
-} as const;
+const OPEN_SOURCE = "payment.ark";
+const DISPUTED_SOURCE = "payment_disputed.ark";
+
+const here = (file: string) => fileURLToPath(new URL(file, import.meta.url));
 
 export const CONTRACT_ARTIFACTS = {
-  open: "contracts/payment.artifact.json",
-  disputed: "contracts/payment_disputed.artifact.json",
+  open: here("payment.artifact.json"),
+  disputed: here("payment_disputed.artifact.json"),
 } as const;
 
-const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-
 export async function compilePaymentContracts() {
-  const disputedFiles = {
-    [fileName(CONTRACT_SOURCES.disputed)]: readFileSync(CONTRACT_SOURCES.disputed, "utf8"),
-  };
+  const disputedFiles = { [DISPUTED_SOURCE]: readFileSync(here(DISPUTED_SOURCE), "utf8") };
   const disputed = await compile(
-    { entry: fileName(CONTRACT_SOURCES.disputed), files: disputedFiles },
+    { entry: DISPUTED_SOURCE, files: disputedFiles },
     { debug: false }
   );
   const open = await compile(
     {
-      entry: fileName(CONTRACT_SOURCES.open),
-      files: {
-        [fileName(CONTRACT_SOURCES.open)]: readFileSync(CONTRACT_SOURCES.open, "utf8"),
-        ...disputedFiles,
-      },
+      entry: OPEN_SOURCE,
+      files: { [OPEN_SOURCE]: readFileSync(here(OPEN_SOURCE), "utf8"), ...disputedFiles },
     },
     { debug: false, contracts: [disputed.artifact] }
   );

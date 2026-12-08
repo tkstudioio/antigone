@@ -41,14 +41,16 @@ contract PaymentDisputed(
 
   // The arbiter picks the merchant's share before T2; the buyer gets the rest after the fee. A
   // share is either 0 (its output is omitted) or above dust. Layouts: [merchant, buyer, fee],
-  // [buyer, fee] or [merchant, fee].
+  // [buyer, fee] or [merchant, fee]. The merchant's share is at most amount - fee, the surplus
+  // being the buyer's; when the buyer gets nothing, a surplus at or below dust folds into the
+  // merchant's share, as PaymentOpen's settlement folds it.
   function arbitrate(int merchantShare) {
     require(tx.numInputs == 1, "one input");
     require(!checkTime(arbitrateBy), "after T2");
     int value = tx.input.current.value;
     int buyerShare = value - fee - merchantShare;
-    require(merchantShare >= 0 && merchantShare <= amount - fee, "merchant share");
-    require(buyerShare >= 0, "buyer share");
+    require(merchantShare >= 0 && buyerShare >= 0, "negative share");
+    require(merchantShare <= amount - fee || (buyerShare == 0 && value - amount <= DUST), "merchant share");
     require(merchantShare == 0 || merchantShare > DUST, "merchant dust");
     require(buyerShare == 0 || buyerShare > DUST, "buyer dust");
     if (merchantShare == 0) {
@@ -107,12 +109,16 @@ contract PaymentDisputed(
   }
 
   // Keep the coin alive in a new batch: a registered intent only, in the last renewalWindow before
-  // expiry, same script, value minus at most maxRenewFee.
+  // expiry, same script, value minus at most maxRenewFee. The intent renews this coin alone: its
+  // proof has the message input and this coin, and the renewed output and the extension output, so
+  // the value missing from the renewed output can only be the operator's intent fee.
   @allow(unsigned-spend-path, "anyone may renew; the output keeps the script and the value up to the fee cap")
   function renew() {
     require(checkTime(this.expiry - renewalWindow), "too early");
     require(tx.proof.field("type") == "register", "register only");
     require(tx.proof.field("onchain_output_indexes") == "[]", "offchain only");
+    require(tx.numInputs == 2, "one coin");
+    require(tx.numOutputs == 2, "one renewal");
     int renewed = this.activeInputIndex - 1;
     require(tx.outputs[renewed].value + maxRenewFee >= tx.input.current.value, "fee cap");
     require(this.tunnel(renewed, {script: true, value: false, assets: true}), "same script");
