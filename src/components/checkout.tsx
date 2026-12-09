@@ -1,6 +1,7 @@
 "use client";
 
 import { use } from "react";
+import { isAxiosError } from "axios";
 import { CircleCheck, Clock, Loader2, ShieldAlert, TriangleAlert } from "lucide-react";
 import { match } from "ts-pattern";
 
@@ -14,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  useCheckoutKey,
+  useCheckoutKeys,
   useCheckoutView,
   useContractVerification,
   useGatewayConfig,
@@ -23,7 +24,7 @@ import {
 } from "@/hooks/checkout";
 import type { ArbiterCheck } from "@/lib/arbiter-pin";
 import type { OperatorInfo } from "@/lib/ark/operator";
-import type { CheckoutKeyRecord } from "@/lib/checkout-key";
+import { findCheckoutKey, type CheckoutKeyRecord } from "@/lib/checkout-key";
 import { MISMATCH_LABELS, type GatewayTiming, type VerifiedPayment } from "@/lib/contract/verify";
 import { formatPrice } from "@/lib/utils";
 
@@ -40,7 +41,8 @@ type Stage =
   | { kind: "foreign" }
   | { kind: "verifying" }
   | { kind: "blocked"; mismatches: string[] }
-  | { kind: "receipt"; privateKey: string }
+  | { kind: "unverifiable" }
+  | { kind: "receipt"; privateKey: string; pubkey: string }
   | { kind: "pay"; verified: VerifiedPayment; record: CheckoutKeyRecord };
 
 /** "7 days", "3 hours", "15 minutes": a gateway duration in words. */
@@ -71,25 +73,32 @@ export function Checkout({ params }: { params: Promise<{ id: string }> }) {
   const view = useCheckoutView(id);
   const gateway = useGatewayConfig();
   const operator = useOperatorInfo();
-  const local = useCheckoutKey(id);
-  const record = local.record;
+  const local = useCheckoutKeys(id);
   const contract = view.data?.contract ?? null;
-  // Verify only a contract registered with this browser's key.
-  const ours = contract !== null && record !== null && record.pubkey === contract.buyerPubkey;
+  // Verify only a contract registered with one of this browser's keys, against the values that
+  // very attempt sent (refund address, registration time).
+  const record = contract ? findCheckoutKey(local.records, contract.buyerPubkey) : null;
+  const ours = record !== null;
   const verification = useContractVerification({
     view: view.data,
     gateway: gateway.data,
     operator: operator.data,
-    record: ours ? record : null,
+    record,
   });
 
   const stage: Stage = (() => {
     if (view.isError) {
-      return {
-        kind: "error",
-        title: "Payment not found",
-        detail: "Check the link the merchant gave you.",
-      };
+      return isAxiosError(view.error) && view.error.response?.status === 404
+        ? {
+            kind: "error",
+            title: "Payment not found",
+            detail: "Check the link the merchant gave you.",
+          }
+        : {
+            kind: "error",
+            title: "Could not load this payment",
+            detail: "The gateway did not answer. Try again later; do not pay meanwhile.",
+          };
     }
     if (gateway.isError || operator.isError) {
       return {
@@ -109,14 +118,22 @@ export function Checkout({ params }: { params: Promise<{ id: string }> }) {
     if (!local.writable) return { kind: "storage" };
     if (!gateway.data.trusted) return { kind: "arbiter", check: gateway.data.arbiter };
     if (!contract) {
-      return { kind: "refund", operator: operator.data, initial: record?.refundAddress ?? "" };
+      const last = local.records.at(-1);
+      return { kind: "refund", operator: operator.data, initial: last?.refundAddress ?? "" };
     }
-    if (!ours || !record) return { kind: "foreign" };
+    if (!record) return { kind: "foreign" };
     if (verification.isPending) return { kind: "verifying" };
-    if (verification.isError) return { kind: "blocked", mismatches: [] };
     const result = verification.data;
-    if (!result || !result.ok) return { kind: "blocked", mismatches: result?.mismatches ?? [] };
-    if (record.privateKey) return { kind: "receipt", privateKey: record.privateKey };
+    // Verification could not run to a verdict: blocking, but not a claimed mismatch.
+    if (verification.isError || !result) return { kind: "unverifiable" };
+    if (!result.ok) {
+      return result.mismatches.length > 0
+        ? { kind: "blocked", mismatches: result.mismatches }
+        : { kind: "unverifiable" };
+    }
+    if (record.privateKey) {
+      return { kind: "receipt", privateKey: record.privateKey, pubkey: record.pubkey };
+    }
     return { kind: "pay", verified: result, record };
   })();
 
@@ -232,15 +249,25 @@ export function Checkout({ params }: { params: Promise<{ id: string }> }) {
             <AlertDescription>
               <p>Do not pay. The contract the gateway returned does not match the evidence:</p>
               <ul className="list-disc pl-5">
-                {(mismatches.length > 0 ? mismatches : ["address"]).map((name) => (
+                {mismatches.map((name) => (
                   <li key={name}>{MISMATCH_LABELS[name] ?? name}</li>
                 ))}
               </ul>
             </AlertDescription>
           </Alert>
         ))
-        .with({ kind: "receipt" }, ({ privateKey }) => (
-          <ReceiptLinkStep paymentId={id} privateKey={privateKey} />
+        .with({ kind: "unverifiable" }, () => (
+          <Alert action="negative">
+            <ShieldAlert />
+            <AlertTitle>Payment blocked: the contract could not be verified</AlertTitle>
+            <AlertDescription>
+              Verification in this browser did not complete, so no payment address is shown. Reload
+              the page to try again; do not pay meanwhile.
+            </AlertDescription>
+          </Alert>
+        ))
+        .with({ kind: "receipt" }, ({ privateKey, pubkey }) => (
+          <ReceiptLinkStep paymentId={id} privateKey={privateKey} pubkey={pubkey} />
         ))
         .with({ kind: "pay" }, ({ verified, record: own }) => (
           <CheckoutPayStep verified={verified} refundAddress={own.refundAddress} />

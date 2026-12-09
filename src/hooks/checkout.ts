@@ -14,14 +14,15 @@ import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { backend } from "@/lib/backend";
 import type { CheckoutView } from "@/lib/backend/query-checkout";
 import {
+  addCheckoutAttempt,
   checkoutStorageKey,
   defaultCheckoutStorage,
+  findCheckoutKey,
   forgetCheckoutPrivateKey,
   isStorageWritable,
   newBuyerKey,
-  parseCheckoutKey,
-  readCheckoutKey,
-  writeCheckoutKey,
+  parseCheckoutKeys,
+  readCheckoutKeys,
   type CheckoutKeyRecord,
 } from "@/lib/checkout-key";
 import type { PaymentParams } from "@/lib/contract/params";
@@ -48,13 +49,15 @@ const viewKey = (id: string) => ["checkout", id] as const;
  * browser's clock at fetch time: a `created` checkout past `expiresAt` is shown as expired even
  * before the tick marks it (the server refuses the registration with 410 anyway).
  */
+async function fetchView(id: string) {
+  const view = (await backend.get<CheckoutView>(`/pay/${id}`)).data;
+  return { ...view, pastExpiry: Date.parse(view.expiresAt) <= Date.now() };
+}
+
 export function useCheckoutView(id: string) {
   return useQuery({
     queryKey: viewKey(id),
-    queryFn: async () => {
-      const view = (await backend.get<CheckoutView>(`/pay/${id}`)).data;
-      return { ...view, pastExpiry: Date.parse(view.expiresAt) <= Date.now() };
-    },
+    queryFn: () => fetchView(id),
     refetchInterval: (query) => (query.state.data?.status === "awaiting_payment" ? 10_000 : false),
   });
 }
@@ -112,13 +115,13 @@ let writable: boolean | undefined;
 const storageWritable = () => (writable ??= isStorageWritable());
 
 /**
- * This browser's checkout record for the payment (`pay:<id>`), re-read after every write and after
- * a reload. `loaded` is false during server rendering, where there is no storage.
+ * This browser's checkout attempts for the payment (`pay:<id>`), re-read after every write and
+ * after a reload. `loaded` is false during server rendering, where there is no storage.
  */
-export function useCheckoutKey(id: string): {
+export function useCheckoutKeys(id: string): {
   loaded: boolean;
   writable: boolean;
-  record: CheckoutKeyRecord | null;
+  records: CheckoutKeyRecord[];
 } {
   const raw = useSyncExternalStore(
     subscribe,
@@ -129,44 +132,52 @@ export function useCheckoutKey(id: string): {
   return useMemo(
     () =>
       raw === undefined
-        ? { loaded: false, writable: true, record: null }
-        : { loaded: true, writable: canWrite, record: parseCheckoutKey(raw) },
+        ? { loaded: false, writable: true, records: [] }
+        : { loaded: true, writable: canWrite, records: parseCheckoutKeys(raw) },
     [raw, canWrite]
   );
 }
 
-/** The buyer confirmed the receipt link is saved: drop the private key from this browser. */
-export function confirmReceiptSaved(id: string) {
-  forgetCheckoutPrivateKey(id);
+/** The buyer confirmed the receipt link is saved: drop the private key(s) from this browser. */
+export function confirmReceiptSaved(id: string, pubkey: string) {
+  forgetCheckoutPrivateKey(id, pubkey);
   notify();
 }
 
 type RegisterResponse = { params: PaymentParams; address: string; nonce: string };
 
 /**
- * Generate the buyer key (or reuse the one of an earlier attempt, whose registration may have
- * reached the server), store it under `pay:<id>` BEFORE sending anything, then post the signed
- * registration. The contract is read back from the view and verified there.
+ * Register a FRESH buyer key per attempt: the attempt (key, refund address, time) is stored under
+ * `pay:<id>` BEFORE anything is sent and never rewritten, then the signed registration is posted.
+ * The contract is read back from the view and verified against the attempt whose key it names.
+ *
+ * When the request fails but the server already holds a contract for one of THIS browser's keys
+ * (an earlier attempt committed and its response was lost, the retry got 409), the registration
+ * is ours: the mutation resolves and the page moves on to verification instead of dead-ending.
  */
 export function useRegisterBuyer(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: ["checkout", id, "register"],
     mutationFn: async ({ refundAddress }: { refundAddress: string }) => {
-      const previous = readCheckoutKey(id);
-      const key = previous?.privateKey
-        ? { privateKey: previous.privateKey, pubkey: previous.pubkey }
-        : newBuyerKey();
+      const key = newBuyerKey();
       const record = { ...key, refundAddress, registeredAt: Math.floor(Date.now() / 1000) };
-      if (!writeCheckoutKey(id, record)) {
+      if (!addCheckoutAttempt(id, record)) {
         throw new Error("This browser does not let the checkout save your key");
       }
       notify();
-      return postSigned<RegisterResponse>(
-        `/pay/${id}/contract`,
-        { pubkey: key.pubkey, buyerRefundAddress: refundAddress },
-        key.privateKey
-      );
+      try {
+        await postSigned<RegisterResponse>(
+          `/pay/${id}/contract`,
+          { pubkey: key.pubkey, buyerRefundAddress: refundAddress },
+          key.privateKey
+        );
+      } catch (error) {
+        const view = await queryClient
+          .fetchQuery({ queryKey: viewKey(id), queryFn: () => fetchView(id), staleTime: 0 })
+          .catch(() => null);
+        if (!findCheckoutKey(readCheckoutKeys(id), view?.contract?.buyerPubkey)) throw error;
+      }
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: viewKey(id) }),
     onError: (err) =>

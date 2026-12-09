@@ -21,20 +21,21 @@ another amount, under another arbiter or on another operator is **blocked**: no 
 
 `Checkout` computes one stage and renders it with `match()`; every stage except `pay` is blocking:
 
-| Stage       | When                                                                     | Shows                                                |
-| ----------- | ------------------------------------------------------------------------ | ---------------------------------------------------- |
-| `loading`   | view, config, operator info or the local record not loaded yet           | skeleton                                             |
-| `error`     | unknown payment, or config / operator unreachable from the browser       | error, nothing to pay                                |
-| `settled`   | status `paid`, `released`, `refunded`, `disputed`, `resolved`            | "Payment received", link to `successUrl?payment_id=` |
-| `expired`   | status `expired`, or `created` past `expiresAt` (browser clock)          | "expired, do not pay"                                |
-| `storage`   | `localStorage` not writable (private mode)                               | error: the key cannot be kept                        |
-| `arbiter`   | the arbiter key differs from this browser's pin (or none can be trusted) | error with pinned and reported keys                  |
-| `refund`    | no contract yet                                                          | `CheckoutRefundStep`                                 |
-| `foreign`   | a contract exists but its `buyerPubkey` is not this browser's key        | error: started in another browser                    |
-| `verifying` | `verifyPaymentContract` running                                          | spinner                                              |
-| `blocked`   | verification returned mismatches                                         | error listing each mismatch (`MISMATCH_LABELS`)      |
-| `receipt`   | verified, private key still in this browser                              | `ReceiptLinkStep`                                    |
-| `pay`       | verified, receipt link confirmed saved                                   | `CheckoutPayStep` (QR)                               |
+| Stage          | When                                                                                                            | Shows                                                |
+| -------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `loading`      | view, config, operator info or the local record not loaded yet                                                  | skeleton                                             |
+| `error`        | 404: "Payment not found"; any other failure to load the view, the config or the operator info: "could not load" | error, nothing to pay                                |
+| `settled`      | status `paid`, `released`, `refunded`, `disputed`, `resolved`                                                   | "Payment received", link to `successUrl?payment_id=` |
+| `expired`      | status `expired`, or `created` past `expiresAt` (browser clock)                                                 | "expired, do not pay"                                |
+| `storage`      | `localStorage` not writable (private mode)                                                                      | error: the key cannot be kept                        |
+| `arbiter`      | the arbiter key differs from this browser's pin (or none can be trusted)                                        | error with pinned and reported keys                  |
+| `refund`       | no contract yet                                                                                                 | `CheckoutRefundStep`                                 |
+| `foreign`      | a contract exists but its `buyerPubkey` is not this browser's key                                               | error: started in another browser                    |
+| `verifying`    | `verifyPaymentContract` running                                                                                 | spinner                                              |
+| `blocked`      | verification returned mismatches                                                                                | error listing each mismatch (`MISMATCH_LABELS`)      |
+| `unverifiable` | verification threw or returned no verdict                                                                       | error "could not be verified", reload to retry       |
+| `receipt`      | verified, private key still in this browser                                                                     | `ReceiptLinkStep`                                    |
+| `pay`          | verified, receipt link confirmed saved                                                                          | `CheckoutPayStep` (QR)                               |
 
 `CheckoutSummary` shows the merchant (identicon of its pubkey, name), the description, the amount,
 the fee policy and the dispute window. Before verification the name and amounts are marked "not yet
@@ -47,27 +48,33 @@ signed payout body.
    while `awaiting_payment`), `useGatewayConfig` (`GET /api/public/config`; the arbiter key is
    pinned TOFU **in the query function, before it is used for anything**, `trustedArbiter` is null
    on a mismatch), `useOperatorInfo` (`getOperatorInfo()` called **from the browser straight to the
-   operator**, never through the gateway), `useCheckoutKey` (the `pay:<id>` record).
+   operator**, never through the gateway), `useCheckoutKeys` (the `pay:<id>` attempts).
 2. **Refund address** (`CheckoutRefundStep`, `useRefundAddressForm`): an Arkade address of the
    network whose operator key is the browser's operator `signerPubkey` (`isOnOperator`).
-3. **Register** (`useRegisterBuyer`): generate the key (`newBuyerKey`, or reuse the key of an earlier
-   attempt in this browser), **store it under `pay:<id>` before sending anything** with the refund
-   address and `registeredAt` (unix seconds), then `postSigned("/pay/<id>/contract",
-{ pubkey, buyerRefundAddress })` signed with that key. The view is refetched.
+3. **Register** (`useRegisterBuyer`): a **fresh key per attempt** (`newBuyerKey`); the attempt
+   `{ privateKey, pubkey, refundAddress, registeredAt }` is **appended to `pay:<id>` before anything
+   is sent and never rewritten**, then `postSigned("/pay/<id>/contract", { pubkey,
+buyerRefundAddress })` is signed with that key. The view is refetched. If the request fails (for
+   example a 409 because an earlier attempt committed and its response was lost) but the view's
+   contract names one of this browser's keys, the registration is ours: the mutation resolves and
+   the page goes on to verify it.
 4. **Verify** (`useContractVerification` → `verifyPaymentContract`, see
    [contract.md](contract.md#how-the-buyers-browser-verifies-a-contract)): only for a contract whose
-   `buyerPubkey` is this browser's key. Any mismatch is the `blocked` stage.
+   `buyerPubkey` is one of this browser's keys, against **the values that very attempt sent**
+   (`findCheckoutKey`), so a retry can never leave the contract blocked on `claimAt` or
+   `buyerRefundScript`. Any mismatch is the `blocked` stage.
 5. **Receipt link** (`ReceiptLinkStep`): `/receipt/<id>#k=<hex private key>` (`receiptLink`), copy
    or download as a `.txt`. The key is in the fragment, so it never reaches a server. "I saved the
-   receipt link" gates the Continue button; continuing calls `confirmReceiptSaved`, which **drops
-   the private key** from `pay:<id>` and keeps `{ pubkey, refundAddress, registeredAt }`.
+   receipt link" gates the Continue button; continuing calls `confirmReceiptSaved`, which keeps
+   only the registered attempt **without its private key** (`{ pubkey, refundAddress,
+registeredAt }`) and drops the other attempts with their keys.
 6. **Pay** (`CheckoutPayStep`): QR of the Arkade address or of a BIP21 URI
    `bitcoin:?ark=<address>&amount=<BTC>` (`satsToBtc`, integer arithmetic), both built **only from
    the verified result** (re-derived address, verified amount), never from the server's raw values.
 7. **Detection** is the watcher's job (`awaiting_payment → paid`, Task 2.7); the page polls the view
    and shows `settled` once the status moves.
 
-**Reload mid-checkout** (Review Focus 1): the record in `pay:<id>` survives, so the page restores
+**Reload mid-checkout** (Review Focus 1): the attempts in `pay:<id>` survive, so the page restores
 the key, re-verifies the same contract and shows the same address. After the link is saved, the
 non-secret part of the record is enough to verify again (the QR comes back; the receipt link does
 not, it is the buyer's copy). Without any record (another browser), the page is the `foreign` stage:
@@ -75,13 +82,18 @@ no address is ever shown for a contract this browser did not register.
 
 ## Buyer key storage (`src/lib/checkout-key.ts`)
 
-| Function                       | Does                                                                                       |
-| ------------------------------ | ------------------------------------------------------------------------------------------ |
-| `newBuyerKey()`                | random secp256k1 key, `{ privateKey, pubkey }` (compressed)                                |
-| `readCheckoutKey(id)`          | the `pay:<id>` record; null when absent, malformed, or the private key is not the pubkey's |
-| `writeCheckoutKey(id, r)`      | store the record; false when storage is unavailable                                        |
-| `forgetCheckoutPrivateKey(id)` | keep the record, drop `privateKey` (receipt link saved)                                    |
-| `receiptLink(origin, id, k)`   | `<origin>/receipt/<id>#k=<k>`                                                              |
+`pay:<id>` = `{ keys: CheckoutKeyRecord[] }`, one entry per registration attempt, oldest first, at
+most `MAX_CHECKOUT_ATTEMPTS` (5).
+
+| Function                               | Does                                                                           |
+| -------------------------------------- | ------------------------------------------------------------------------------ |
+| `newBuyerKey()`                        | random secp256k1 key, `{ privateKey, pubkey }` (compressed)                    |
+| `addCheckoutAttempt(id, r)`            | append an attempt; false when storage is unavailable                           |
+| `readCheckoutKeys(id)`                 | the valid attempts (an entry whose private key is not its pubkey's is ignored) |
+| `findCheckoutKey(records, pubkey)`     | the attempt that used `pubkey`, or null                                        |
+| `forgetCheckoutPrivateKey(id, pubkey)` | keep only that attempt, without `privateKey` (receipt link saved)              |
+| `receiptLink(origin, id, k)`           | `<origin>/receipt/<id>#k=<k>`                                                  |
+| `isStorageWritable()`                  | write-then-remove probe; leaves nothing behind                                 |
 
 Every storage access is wrapped in try/catch; the page treats unwritable storage as blocking.
 
