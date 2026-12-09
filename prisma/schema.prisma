@@ -148,12 +148,21 @@ model Payment {
   buyerRefundAddress String?       @map("buyer_refund_address")
   contractAddress    String?       @map("contract_address")
   contractParams     String?       @map("contract_params")
+  // Written at registration with the contract (deriveContract), never re-derived by the watcher:
+  // the PaymentDisputed script (hex) and every function's tap leaf of both contracts (JSON).
+  disputeScript      String?       @map("dispute_script")
+  contractLeaves     String?       @map("contract_leaves")
   artifact           String        @map("artifact")
   disputedArtifact   String        @map("disputed_artifact")
   claimAt            DateTime?     @map("claim_at") @db.Timestamp(6)
   arbitrateBy        DateTime?     @map("arbitrate_by") @db.Timestamp(6)
   expiresAt          DateTime      @map("expires_at") @db.Timestamp(6)
   paidAt             DateTime?     @map("paid_at") @db.Timestamp(6)
+  // Sats of the coin that paid (it may be short of `amount` by the renewal budget, or above it).
+  paidAmount         Int?          @map("paid_amount")
+  // The payment's contract coin the watcher follows ("txid:vout"): the coin that paid, then its
+  // renewals and the disputed coin.
+  coinOutpoint       String?       @map("coin_outpoint")
   settledAt          DateTime?     @map("settled_at") @db.Timestamp(6)
   txids              String?       @map("txids")
   verdict            String?       @map("verdict")
