@@ -1,13 +1,29 @@
+import { Suspense } from "react";
 import { getServerSession } from "next-auth";
 import { notFound } from "next/navigation";
 
+import { Skeleton } from "@/components/ui/skeleton";
 import { authOptions } from "@/lib/auth-options";
+
+/**
+ * The server-side admin gate. It reads the session (cookies), which is request-time data: under
+ * `cacheComponents` it must render inside `<Suspense>`, so the static shell holds only the
+ * fallback. The admin pages are rendered by this component, after the check, and never otherwise.
+ */
+async function AdminGate({ children }: { children: React.ReactNode }) {
+  const session = await getServerSession(authOptions);
+  if (session?.user.isAdmin !== true) notFound();
+  return <>{children}</>;
+}
 
 // `src/proxy.ts` already redirects non-admins to /login; this is the second, server-side gate so the
 // area never renders for anyone but the admin session.
-export default async function AdminLayout({ children }: { children: React.ReactNode }) {
-  const session = await getServerSession(authOptions);
-  if (session?.user.isAdmin !== true) notFound();
-
-  return <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-8 md:py-12">{children}</div>;
+export default function AdminLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-8 md:py-12">
+      <Suspense fallback={<Skeleton className="h-72 w-full" />}>
+        <AdminGate>{children}</AdminGate>
+      </Suspense>
+    </div>
+  );
 }
