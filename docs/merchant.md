@@ -148,6 +148,8 @@ same shape `GET` returns):
   "contractAddress": null,
   "paidAt": null,
   "paidAmount": null,
+  "flags": [],
+  "extraCoins": [],
   "settledAt": null,
   "txids": []
 }
@@ -164,12 +166,18 @@ PaymentDisputed) as the compiler's file text, which pins the contract version of
 `metadata` and `txids` are stored as JSON text. `APP_URL` is the base of `checkoutUrl`.
 
 After creation the status moves as [lifecycle.md](lifecycle.md) describes (the watcher and the
-tick). `paidAmount` is the value, in sats, of the coin that paid: it can be above `amount` (an
-overpayment, whose surplus above 330 sats the contract returns to the buyer on settlement) or short
-of it by at most `4 × maxRenewFee` (≤ 0.8 %, the contract's renewal budget: such a coin is paid and
-settles, paying the merchant less; the merchant can refund it). `paidAt` is when that coin was
-created, `settledAt` when the watcher saw the payment settle, and `txids` lists the funding coin's
-txid then each Arkade transaction that spent the payment's coin.
+tick). `paidAmount` is the value, in sats, of the payment's coin (the first coin at the contract
+address that the contract counts as funded). The payment is `paid` only when it carries the whole
+`amount` (above it for an overpayment, whose surplus above 330 sats the contract returns to the
+buyer on settlement). A coin short of `amount` by at most `4 × maxRenewFee` (≤ 0.8 %) leaves the
+payment unpaid with the flag `underpaid`: the merchant may refund it, and after the dispute window
+anyone may claim it (it then settles, paying the merchant less). `flags` lists the watcher's flags
+(`underpaid`, `extra_coin`, `bounced`, `swept`, `unclassified`, `no_watch_data`; see
+[lifecycle.md](lifecycle.md#flags)). `extraCoins` lists other funded coins at the same address
+(`[{ outpoint, value }]`, e.g. a buyer who paid twice), which the merchant may refund before the
+dispute window ends; otherwise they are claimed for the merchant after it. `paidAt` is when a paid
+payment's coin was created, `settledAt` when the watcher saw the payment settle, and `txids` lists
+the funding coin's txid then each Arkade transaction that spent the payment's coin.
 
 | Status | When                                                                                                           |
 | ------ | -------------------------------------------------------------------------------------------------------------- |

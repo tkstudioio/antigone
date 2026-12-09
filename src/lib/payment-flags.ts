@@ -1,0 +1,34 @@
+// The watcher's flags on a payment (docs/lifecycle.md), stored in `payment.flag` as a sorted,
+// comma-separated set ("extra_coin,swept"); null when none. Flags are never removed.
+
+export const PAYMENT_FLAGS = [
+  /** The operator swept the payment's coin's batch: recovering it needs a batch swap. */
+  "swept",
+  /** The payment's coin is funded for the contract but short of `amount`: the payment stays unpaid. */
+  "underpaid",
+  /** The coin of a paid payment was bounced back to the buyer (renewal fees pushed it out of the band). */
+  "bounced",
+  /** Other funded coins sit at the payment's address (see `extraCoins`). */
+  "extra_coin",
+  /** A spend of the payment's coin did not match a function that moves its status. */
+  "unclassified",
+  /** The payment has no stored disputed script and leaves, so the watcher cannot follow it. */
+  "no_watch_data",
+] as const;
+
+export type PaymentFlag = (typeof PAYMENT_FLAGS)[number];
+
+const KNOWN = new Set<string>(PAYMENT_FLAGS);
+
+/** The known flags in a stored set, sorted. */
+export function parseFlags(text: string | null): PaymentFlag[] {
+  if (!text) return [];
+  return [...new Set(text.split(","))].filter((f) => KNOWN.has(f)).sort() as PaymentFlag[];
+}
+
+/** The stored set with `flag` added (unchanged text when it is already there). */
+export function addFlag(text: string | null, flag: PaymentFlag): string {
+  const flags = parseFlags(text);
+  if (flags.includes(flag)) return text!;
+  return [...flags, flag].sort().join(",");
+}

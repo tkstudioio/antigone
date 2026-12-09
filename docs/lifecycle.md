@@ -9,18 +9,20 @@ stored at registration (params, scripts, leaves) says what they mean.
 
 `ALLOWED` in `src/lib/payment-status.ts` (pure); every other pair is refused, staying put included.
 
-| From               | To                 | What moves it                                                                                 |
-| ------------------ | ------------------ | --------------------------------------------------------------------------------------------- |
-| `created`          | `awaiting_payment` | the buyer registers (`registerBuyer`, [checkout.md](checkout.md#server-register-the-buyer))   |
-| `created`          | `expired`          | the tick, past `expiresAt` (no buyer registered)                                              |
-| `awaiting_payment` | `paid`             | a **funded** coin at the open script (below)                                                  |
-| `awaiting_payment` | `expired`          | the tick, past `expiresAt`, no funded coin                                                    |
-| `expired`          | `paid`             | a late funded coin (the contract ignores the checkout TTL; Review Focus 3)                    |
-| `paid`             | `released`         | the coin spent by `release` (buyer + merchant) or `claim` (keyless, after `claimAt`)          |
-| `paid`             | `refunded`         | the coin spent by `refund` (merchant)                                                         |
-| `paid`             | `disputed`         | the coin spent by `dispute` (buyer): the payment now follows the disputed coin (output 0)     |
-| `disputed`         | `resolved`         | the disputed coin spent by `arbitrate` (arbiter) or `fallback` (keyless, after `arbitrateBy`) |
-| `disputed`         | `refunded`         | the disputed coin spent by `refund` (merchant)                                                |
+| From                          | To                 | What moves it                                                                                 |
+| ----------------------------- | ------------------ | --------------------------------------------------------------------------------------------- |
+| `created`                     | `awaiting_payment` | the buyer registers (`registerBuyer`, [checkout.md](checkout.md#server-register-the-buyer))   |
+| `created`                     | `expired`          | the tick, past `expiresAt` (no buyer registered)                                              |
+| `awaiting_payment`            | `paid`             | the first funded coin carries the whole `amount` (below)                                      |
+| `awaiting_payment`            | `expired`          | the tick, past `expiresAt`, not paid                                                          |
+| `expired`                     | `paid`             | a late payment (the contract ignores the checkout TTL; Review Focus 3)                        |
+| `awaiting_payment`, `expired` | `refunded`         | the merchant `refund`s an **underpaid** coin (below)                                          |
+| `awaiting_payment`, `expired` | `released`         | an underpaid coin spent by `claim` after `claimAt` (or by `release`)                          |
+| `paid`                        | `released`         | the coin spent by `release` (buyer + merchant) or `claim` (keyless, after `claimAt`)          |
+| `paid`                        | `refunded`         | the coin spent by `refund` (merchant), or by `bounce` (flag `bounced`, below)                 |
+| `paid`                        | `disputed`         | the coin spent by `dispute` (buyer): the payment now follows the disputed coin (output 0)     |
+| `disputed`                    | `resolved`         | the disputed coin spent by `arbitrate` (arbiter) or `fallback` (keyless, after `arbitrateBy`) |
+| `disputed`                    | `refunded`         | the disputed coin spent by `refund` (merchant)                                                |
 
 `released`, `refunded` and `resolved` are terminal.
 
@@ -29,40 +31,76 @@ is `updateMany where { id, status: from }` with the patch; it returns true only 
 that won. Two overlapping ticks, or a tick and a sync, never both apply a change (Review Focus 5):
 the loser stops working on that payment. Side effects belong to the winner only: `syncPayment` and
 `runTick` return the `Transition`s they won (`{ paymentId, from, to, at, txid?, spend? }`); Task 2.8
-sends a webhook per transition from there. Non-status updates (expiry, renewal, flag) are
-compare-and-set too, on `status` and `coinOutpoint`.
+sends a webhook per transition from there. Non-status updates (expiry, renewal, underpaid coin) are
+compare-and-set too, on `status` and `coinOutpoint`; flags are added by compare-and-set on the
+stored set (`addFlags`).
 
-## Funded, paidAmount, bounce candidates (Review Focus 2, ruling R-P2-24)
+## Funding: paid, underpaid, extra coins, bounce candidates (ruling R-P2-27)
 
 Each coin at the open script is judged on its own, as the contract judges it: **funded** when
-`amount − V ≤ RENEWALS × maxRenewFee` (`isFunded`, the `.ark`'s `funded`; `RENEWALS` = 4).
+`amount − V ≤ RENEWALS × maxRenewFee` (`isFunded`, the `.ark`'s `funded`; `RENEWALS` = 4). The
+first funded coin (oldest `createdAt`) becomes the payment's coin (`coinOutpoint`, `paidAmount` =
+its value `V`, `vtxoExpiresAt`, its txid appended to `txids`):
 
-- The first funded coin (oldest `createdAt`) makes the payment `paid`: `paidAmount` = its value
-  `V` (may be above `amount`, or short of it within the renewal budget, ≤ 0.8 %; the merchant sees
-  it in the API and can refund), `paidAt` = the coin's `createdAt`, `coinOutpoint` = the coin,
-  `vtxoExpiresAt` = its batch expiry, its txid appended to `txids`.
-- An overpaid coin is paid (the contract returns the surplus above 330 sats to the buyer on
-  settlement).
-- A coin below the predicate (an underpayment, or each part of a split payment) leaves the status
-  as it is and is listed as a `bounce` pending spend (Task 2.9 submits it: the contract refunds it to
-  the buyer, and forbids bouncing a funded coin).
-- Coins with a non-integer or non-positive value, or a malformed outpoint, are ignored.
+- `V ≥ amount` → **`paid`** (`paidAt` = the coin's `createdAt`). An overpaid coin is paid; the
+  contract returns the surplus above 330 sats to the buyer on settlement.
+- `amount − 4·maxRenewFee ≤ V < amount` → **underpaid**: the status stays `awaiting_payment` (or
+  `expired`), flag `underpaid`. The contract's tolerance is reserved for renewal fees, so a paid coin
+  always has the whole budget as headroom. The contract cannot bounce such a coin; the merchant may
+  `refund` it, and after `claimAt` anyone may `claim` it (the tick lists that claim): the payment
+  then moves to `refunded` / `released`. A later full coin does not make it `paid`: it is an extra
+  coin.
+
+Every other **unspent** coin at the open script:
+
+- funded → an **extra coin** (a second payment, or a full coin after an underpaid one): listed in
+  `extraCoins` (`[{ outpoint, value }]`, shown to the merchant in the API, who may refund it before
+  `claimAt`), flag `extra_coin`, and watched like the payment's coin (`renew` in the window, `claim`
+  after `claimAt`). Its spends never move the payment's status. A payment with extra coins stays
+  on the tick's watch list whatever its status, until they are gone (`extraCoins` back to null).
+- not funded (an underpayment, each part of a split payment) → a `bounce` pending spend (Task 2.9
+  submits it: the contract refunds it to the buyer).
+
+The watcher **never** lists `bounce` for the payment's own coin. If fee-paying renewals ever push a
+paid coin below the funded band and someone bounces it anyway, the payment moves `paid → refunded`
+with flag `bounced` (the sats went back to the buyer).
+
+Coins with a non-integer or non-positive value, or a malformed outpoint, are ignored.
 
 ## Following the coin
 
-After `paid`, the watcher follows `coinOutpoint` (at most 8 steps per run):
+Once the payment has a coin (`paid`, `disputed`, or an underpaid `awaiting_payment`/`expired`),
+the watcher follows `coinOutpoint` (at most 8 steps per run):
 
-- **unspent**: record `vtxoExpiresAt`; set `flag = "swept"` when the indexer reports it swept
-  (the funds then need a batch swap to recover: the owner is alerted from the flag);
+- **unspent**: record `vtxoExpiresAt`; flag `swept` when the indexer reports it swept (the funds
+  then need a batch swap to recover); list `claim` (past `claimAt`, not disputed), `fallback`
+  (disputed, past `arbitrateBy`) and `renew` (within `renewalWindow` of expiry);
 - **spent by an Arkade transaction** (`arkTxId`): fetch it (`getVirtualTxs`) and classify it with
   `classifySpend`, then transition (`settledAt = now` on a terminal status; `verdict` = `arbitrate`
   or `fallback` on `resolved`; `txids` gets the transaction). `dispute` moves `coinOutpoint` to the
-  disputed coin (`<txid>:0`) and the loop continues there;
+  disputed coin (`<txid>:0`) and the loop continues there. A spend that does not classify, or whose
+  function does not move the current status (e.g. a `dispute` of an underpaid coin), sets flag
+  `unclassified` and leaves the status; a transaction the indexer does not return yet is retried
+  next run;
 - **settled by a batch** (`settledBy`, a renewal): the new coin with the same script in that
   commitment, at most `maxRenewFee` smaller, becomes `coinOutpoint` (`vtxoExpiresAt`,
   `lastRenewedAt` updated; the status stays);
-- anything else (unrolled, a spend that does not classify, a transaction the indexer does not
-  return): logged, left for the next run.
+- anything else (e.g. unrolled): left as it is.
+
+## Flags
+
+`flags` (column `flag`): a sorted, comma-separated set (`src/lib/payment-flags.ts`), never cleared;
+exposed as an array in the merchant API. They are what the merchant (and the owner's) dashboards
+will show; nothing alerts anyone today.
+
+| Flag            | Set when                                                                         |
+| --------------- | -------------------------------------------------------------------------------- |
+| `underpaid`     | the payment's coin is funded for the contract but short of `amount`              |
+| `extra_coin`    | other funded coins sit at the payment's address (`extraCoins`)                   |
+| `bounced`       | the coin of a paid payment was bounced back to the buyer                         |
+| `swept`         | the operator swept the payment's coin's batch                                    |
+| `unclassified`  | a spend of the payment's coin did not match a function that moves its status     |
+| `no_watch_data` | the payment has no stored `disputeScript`/`contractLeaves`: it cannot be watched |
 
 ### `classifySpend(contract, coin, spend)` (`src/lib/contract/classify.ts`)
 
@@ -90,22 +128,26 @@ Fixtures: the real spends in `src/lib/contract/__fixtures__/` (see
 At registration `registerBuyer` stores, besides `contractAddress` and `contractParams`,
 `disputeScript` and `contractLeaves` (JSON: function → leaf hex for both contracts, from
 `deriveContract`). The watcher never derives: the open script is
-`addressToScript(contractAddress)`. A row registered before these columns existed gets them derived
-once, checked against its stored address, and saved.
+`addressToScript(contractAddress)`. A payment without the stored disputed script and leaves (one
+registered before these columns existed) is flagged `no_watch_data` and not watched.
 
 ## The tick
 
 `runTick(now)` (`src/lib/tick.ts`), served by `GET /api/internal/tick`:
 
-1. Sync the open payments: `awaiting_payment`, `paid`, `disputed`, and `expired` payments with a
-   contract until their `arbitrateBy` (late payments). Their open and disputed scripts, deduplicated,
-   go to the indexer in batches of **≤ 200 scripts per `getVtxos` call** (`SCRIPTS_PER_CALL`); a
-   failed batch skips its payments until the next run; a payment that throws is logged and skipped.
+1. Sync the open payments: `awaiting_payment`, `paid`, `disputed`, `expired` payments with a
+   contract until their `arbitrateBy` (late payments), and any payment with `extraCoins`. Their
+   open and disputed scripts, deduplicated, go to the indexer in batches of **≤ 200 scripts per
+   `getVtxos` call** (`SCRIPTS_PER_CALL`); a
+   failed batch skips its payments until the next run; a payment that throws is logged and skipped
+   (both reported in `skipped`).
 2. Expire unpaid checkouts: `created`/`awaiting_payment` past `expiresAt` → `expired`, each by
-   compare-and-set, **after** the sync so a payment that just arrived is paid, not expired.
+   compare-and-set, **after** the sync so a payment that just arrived is paid, not expired. A
+   payment the sync skipped in this run is not expired: its coins are unknown.
 3. Report `{ watched, transitions, pending }`. `pending` lists the keyless spends due, for Task 2.9:
-   `bounce` (unfunded coins), `claim` (`paid`, past `claimAt`), `fallback` (`disputed`, past
-   `arbitrateBy`), `renew` (the coin within `renewalWindow` of its expiry).
+   `bounce` (unfunded coins other than the payment's), `claim` (the payment's coin unless disputed,
+   and extra coins, past `claimAt`), `fallback` (`disputed`, past `arbitrateBy`), `renew` (any of
+   these coins within `renewalWindow` of its expiry).
 
 **Schedule.** `vercel.json` `schedules.payment-tick`: every 5 minutes, path target
 `/api/internal/tick`, `requestMethod: "GET"` (Vercel Schedules; a path target rather than a private
@@ -132,10 +174,11 @@ header). Answers `{ id, status }` and nothing else; 404 for an unknown id, 429 o
 
 ## Entities
 
-`Payment` columns the watcher writes: `status`, `paidAt`, `paidAmount`, `coinOutpoint`,
-`vtxoExpiresAt`, `lastRenewedAt`, `settledAt`, `verdict` (`arbitrate` | `fallback`), `txids` (JSON
+`Payment` columns the watcher writes: `status`, `paidAt`, `paidAmount` (BigInt, the payment's
+coin's value; a number in the API), `coinOutpoint`, `extraCoins` (JSON), `vtxoExpiresAt`,
+`lastRenewedAt`, `settledAt`, `verdict` (`arbitrate` | `fallback`), `txids` (JSON
 array: the funding coin's txid, then each Arkade transaction that spent the payment's coin),
-`flag` (`"swept"`). It reads `contractAddress`, `contractParams`, `disputeScript`,
+`flags` (column `flag`, above). It reads `contractAddress`, `contractParams`, `disputeScript`,
 `contractLeaves`, `claimAt`, `arbitrateBy`.
 
 ## Environment

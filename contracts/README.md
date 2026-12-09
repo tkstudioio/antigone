@@ -222,8 +222,8 @@ arbiter's honesty within the split; the operator's intent fee, up to `maxRenewFe
 renewal pins its outputs, so no one else can take that slack, but the operator sets its own fee
 within the cap); renewing many payments in one intent (each needs its own); a coin renewed for a fee more than `RENEWALS` times (it then
 bounces); that the buyer paid the full `amount` (a coin short by up to `RENEWALS × maxRenewFee`
-settles, so the server marks such a coin paid and records the value received, `paidAmount`, for the
-merchant to see, docs/lifecycle.md);
+settles, so the server marks a payment paid only when its coin carries the whole `amount` and flags
+a shorter one `underpaid`, docs/lifecycle.md);
 the outputs of `exit`.
 
 ## Transactions

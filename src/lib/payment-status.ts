@@ -16,12 +16,15 @@ export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
 /**
  * Every allowed move. `expired → paid` is a late payment (the contract does not care about the
- * checkout TTL, Review Focus 3); `released`, `refunded` and `resolved` are terminal.
+ * checkout TTL, Review Focus 3). An underpaid coin (funded for the contract, short of `amount`)
+ * leaves the payment unpaid, yet money can still move: a merchant `refund` or a `claim` after T
+ * takes `awaiting_payment` / `expired` to `refunded` / `released` (R-P2-27). `released`,
+ * `refunded` and `resolved` are terminal.
  */
 export const ALLOWED: Record<PaymentStatus, readonly PaymentStatus[]> = {
   created: ["awaiting_payment", "expired"],
-  awaiting_payment: ["paid", "expired"],
-  expired: ["paid"],
+  awaiting_payment: ["paid", "expired", "refunded", "released"],
+  expired: ["paid", "refunded", "released"],
   paid: ["released", "refunded", "disputed"],
   disputed: ["resolved", "refunded"],
   released: [],

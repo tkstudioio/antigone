@@ -24,12 +24,15 @@ const chain = vi.hoisted(() => ({
   coins: [] as unknown[],
   txs: new Map<string, string>(),
   getVtxosCalls: [] as string[][],
+  /** Scripts whose `getVtxos` batch throws. */
+  failScripts: new Set<string>(),
 }));
 vi.mock("@/lib/ark/indexer", () => ({
   getIndexer: () => ({
     async getVtxos(opts: { scripts?: string[] }) {
       const scripts = opts.scripts ?? [];
       chain.getVtxosCalls.push(scripts);
+      if (scripts.some((s) => chain.failScripts.has(s))) throw new Error("indexer down");
       return {
         vtxos: (chain.coins as FakeCoin[]).filter((c) => scripts.includes(c.script)),
       };
@@ -44,6 +47,7 @@ type Db = typeof import("@/db").db;
 let db: Db;
 let sync: typeof import("@/lib/backend/mutations-sync");
 let tick: typeof import("@/lib/tick");
+let queries: typeof import("@/lib/backend/query-payments");
 let SYNC_GET: typeof import("@/app/api/pay/[id]/sync/route").GET;
 let SYNC_POST: typeof import("@/app/api/pay/[id]/sync/route").POST;
 let TICK_GET: typeof import("@/app/api/internal/tick/route").GET;
@@ -55,6 +59,7 @@ beforeAll(async () => {
   ({ db } = await import("@/db"));
   sync = await import("@/lib/backend/mutations-sync");
   tick = await import("@/lib/tick");
+  queries = await import("@/lib/backend/query-payments");
   ({ GET: SYNC_GET, POST: SYNC_POST } = await import("@/app/api/pay/[id]/sync/route"));
   ({ GET: TICK_GET } = await import("@/app/api/internal/tick/route"));
 });
@@ -65,6 +70,7 @@ beforeEach(async () => {
   chain.coins = [];
   chain.txs.clear();
   chain.getVtxosCalls = [];
+  chain.failScripts.clear();
   merchantPubkey = await merchant();
 });
 
@@ -213,7 +219,7 @@ async function fromFixture(f: TxFixture, status: Status, openScript?: string) {
       contractLeaves: JSON.stringify(leaves),
       expiresAt: new Date(Date.now() - 60 * MINUTE),
       paidAt: new Date(f.coin.createdAt),
-      paidAmount: f.coin.value,
+      paidAmount: BigInt(f.coin.value),
       coinOutpoint: `${f.coin.txid}:${f.coin.vout}`,
       txids: JSON.stringify([f.coin.txid]),
     },
@@ -237,15 +243,17 @@ describe("transition", () => {
   it("moves the status when the row is in `from`, with the patch", async () => {
     const { id } = await registered("awaiting_payment");
     const paidAt = new Date("2026-12-09T10:00:00Z");
-    expect(await sync.transition(id, "awaiting_payment", "paid", { paidAt, paidAmount: 1 })).toBe(
-      true
-    );
-    expect(await row(id)).toMatchObject({ status: "paid", paidAt, paidAmount: 1 });
+    expect(
+      await sync.transition(id, "awaiting_payment", "paid", { paidAt, paidAmount: BigInt(1) })
+    ).toBe(true);
+    expect(await row(id)).toMatchObject({ status: "paid", paidAt, paidAmount: BigInt(1) });
   });
 
   it("returns false when the row is not in `from` (another run won)", async () => {
     const { id } = await registered("paid");
-    expect(await sync.transition(id, "awaiting_payment", "paid", { paidAmount: 5 })).toBe(false);
+    expect(await sync.transition(id, "awaiting_payment", "paid", { paidAmount: BigInt(5) })).toBe(
+      false
+    );
     expect((await row(id)).paidAmount).toBeNull();
   });
 
@@ -259,13 +267,13 @@ describe("transition", () => {
     for (let i = 0; i < 5; i++) {
       const { id } = await registered("awaiting_payment");
       const results = await Promise.all([
-        sync.transition(id, "awaiting_payment", "paid", { paidAmount: 100_000 }),
-        sync.transition(id, "awaiting_payment", "paid", { paidAmount: 100_001 }),
+        sync.transition(id, "awaiting_payment", "paid", { paidAmount: BigInt(100_000) }),
+        sync.transition(id, "awaiting_payment", "paid", { paidAmount: BigInt(100_001) }),
       ]);
       expect(results.filter(Boolean)).toHaveLength(1);
       const { status, paidAmount } = await row(id);
       expect(status).toBe("paid");
-      expect(paidAmount).toBe(results[0] ? 100_000 : 100_001);
+      expect(paidAmount).toBe(BigInt(results[0] ? 100_000 : 100_001));
     }
   });
 });
@@ -286,16 +294,40 @@ describe("syncPayment: funding (Review Focus 2)", () => {
     });
   });
 
-  it("is paid at the bottom of the funded band, recording what was received", async () => {
+  it("is underpaid, not paid, at the bottom of the funded band: no bounce queued (R-P2-27)", async () => {
     const { id, openScript } = await registered();
-    const funded = coin(openScript, 100_000 - 800);
+    const band = coin(openScript, 100_000 - 800);
+    const result = await sync.syncPayment(id);
+    expect(result).toEqual({ transitions: [], pending: [], skipped: [] });
+    expect(await row(id)).toMatchObject({
+      status: "awaiting_payment",
+      paidAt: null,
+      paidAmount: BigInt(99_200),
+      coinOutpoint: `${band.txid}:0`,
+      flags: "underpaid",
+      txids: JSON.stringify([band.txid]),
+    });
+    // A full coin after it is an extra coin: the payment stays unpaid.
+    const full = coin(openScript, 100_000);
+    await sync.syncPayment(id);
+    expect(await row(id)).toMatchObject({
+      status: "awaiting_payment",
+      flags: "extra_coin,underpaid",
+      extraCoins: JSON.stringify([{ outpoint: `${full.txid}:0`, value: 100_000 }]),
+    });
+  });
+
+  it("is paid with the whole amount, recording what was received", async () => {
+    const { id, openScript } = await registered();
+    const funded = coin(openScript, 100_000);
     const result = await sync.syncPayment(id);
     expect(result.transitions).toEqual([
       expect.objectContaining({ paymentId: id, from: "awaiting_payment", to: "paid" }),
     ]);
     expect(await row(id)).toMatchObject({
       status: "paid",
-      paidAmount: 99_200,
+      paidAmount: BigInt(100_000),
+      flags: null,
       paidAt: funded.createdAt,
       vtxoExpiresAt: funded.expiresAt,
       coinOutpoint: `${funded.txid}:0`,
@@ -307,7 +339,7 @@ describe("syncPayment: funding (Review Focus 2)", () => {
     const { id, openScript } = await registered();
     coin(openScript, 150_000);
     await sync.syncPayment(id);
-    expect(await row(id)).toMatchObject({ status: "paid", paidAmount: 150_000 });
+    expect(await row(id)).toMatchObject({ status: "paid", paidAmount: BigInt(150_000) });
   });
 
   it("judges each coin of a split payment on its own: two halves stay unpaid", async () => {
@@ -349,7 +381,7 @@ describe("syncPayment: funding (Review Focus 2)", () => {
 
   it("does nothing for a payment without a contract", async () => {
     const { id } = await registered("created", { contractAddress: null, contractParams: null });
-    expect(await sync.syncPayment(id)).toEqual({ transitions: [], pending: [] });
+    expect(await sync.syncPayment(id)).toEqual({ transitions: [], pending: [], skipped: [] });
     expect(chain.getVtxosCalls).toEqual([]);
   });
 
@@ -372,7 +404,18 @@ describe("syncPayment: the funded coin", () => {
     c.isSwept = true;
     const result = await sync.syncPayment(id);
     expect(result.transitions).toEqual([]);
-    expect(await row(id)).toMatchObject({ status: "paid", vtxoExpiresAt: later, flag: "swept" });
+    expect(await row(id)).toMatchObject({ status: "paid", vtxoExpiresAt: later, flags: "swept" });
+  });
+
+  it("never queues a bounce for the payment's own coin, even out of the funded band", async () => {
+    const { id, openScript } = await registered("paid");
+    // Fee-paying renewals took the paid coin below amount − 4·maxRenewFee: the contract would
+    // now let anyone bounce it, the watcher must not ask for it (R-P2-27).
+    const shrunk = coin(openScript, 100_000 - 801);
+    await db.payment.update({ where: { id }, data: { coinOutpoint: `${shrunk.txid}:0` } });
+    const result = await sync.syncPayment(id);
+    expect(result.pending.filter((p) => p.action === "bounce")).toEqual([]);
+    expect(await row(id)).toMatchObject({ status: "paid", extraCoins: null });
   });
 
   it("follows a renewal: same status, the new coin and its expiry", async () => {
@@ -401,7 +444,7 @@ describe("syncPayment: the funded coin", () => {
         disputeScript: "5120" + "44".repeat(32),
         contractLeaves: JSON.stringify({ open: {}, disputed: {} }),
         expiresAt: new Date(Date.now() - 60 * MINUTE),
-        paidAmount: before.value,
+        paidAmount: BigInt(before.value),
         coinOutpoint: `${before.txid}:${before.vout}`,
         txids: JSON.stringify([before.txid]),
       },
@@ -422,7 +465,7 @@ describe("syncPayment: the funded coin", () => {
       coinOutpoint: `${after.txid}:${after.vout}`,
       vtxoExpiresAt: new Date(after.expiresAt),
       lastRenewedAt: now,
-      paidAmount: before.value,
+      paidAmount: BigInt(before.value),
     });
   });
 });
@@ -490,7 +533,130 @@ describe("syncPayment: spends of real fixtures", () => {
     chain.txs.clear(); // the indexer does not return the transaction
     const result = await sync.syncPayment(id);
     expect(result.transitions).toEqual([]);
-    expect((await row(id)).status).toBe("paid");
+    // Not returned yet is indexer lag, not an unclassified spend.
+    expect(await row(id)).toMatchObject({ status: "paid", flags: null });
+  });
+
+  it("flags a spend that does not classify, and keeps the status", async () => {
+    const f = fixture("open.claim");
+    const id = await fromFixture(f, "paid");
+    const leaves = JSON.parse((await row(id)).contractLeaves!);
+    leaves.open.claim = "51";
+    await db.payment.update({ where: { id }, data: { contractLeaves: JSON.stringify(leaves) } });
+    onChain(f);
+    const result = await sync.syncPayment(id);
+    expect(result.transitions).toEqual([]);
+    expect(await row(id)).toMatchObject({ status: "paid", flags: "unclassified" });
+  });
+
+  it("moves paid → refunded, flagged, when the paid coin is bounced anyway (R-P2-27)", async () => {
+    const f = fixture("open.bounce");
+    const id = await fromFixture(f, "paid");
+    onChain(f);
+    const result = await sync.syncPayment(id);
+    expect(result.transitions).toEqual([
+      expect.objectContaining({ from: "paid", to: "refunded", spend: "bounce", txid: f.txid }),
+    ]);
+    expect(await row(id)).toMatchObject({ status: "refunded", flags: "bounced" });
+  });
+
+  it.each([
+    ["open.refund", "refunded"],
+    // A real claim of a coin 10 sats short of the amount: an underpaid payment claimed after T.
+    ["open.claim-short", "released"],
+  ])("moves an unpaid payment whose coin is spent by %s to %s", async (name, to) => {
+    const f = fixture(name);
+    const id = await fromFixture(f, "awaiting_payment");
+    onChain(f);
+    const result = await sync.syncPayment(id);
+    expect(result.transitions).toEqual([
+      expect.objectContaining({ from: "awaiting_payment", to, spend: f.function }),
+    ]);
+    expect((await row(id)).status).toBe(to);
+  });
+
+  it("flags a payment without stored watch data and never derives it", async () => {
+    const { id } = await registered("awaiting_payment", {
+      disputeScript: null,
+      contractLeaves: null,
+    });
+    expect(await sync.syncPayment(id)).toEqual({ transitions: [], pending: [], skipped: [] });
+    expect(chain.getVtxosCalls).toEqual([]);
+    expect((await row(id)).flags).toBe("no_watch_data");
+  });
+});
+
+describe("syncPayment: extra coins (R-P2-27)", () => {
+  it("watches other funded coins: claim and renew queued, flagged, shown to the merchant", async () => {
+    const now = new Date();
+    const { id, openScript } = await registered("awaiting_payment", {
+      claimAt: new Date(now.getTime() - MINUTE),
+    });
+    const first = coin(openScript, 100_000, { createdAt: new Date(now.getTime() - 3 * MINUTE) });
+    const extra = coin(openScript, 120_000, { expiresAt: new Date(now.getTime() + 60 * MINUTE) });
+    const unfunded = coin(openScript, 1_000);
+
+    const result = await sync.syncPayment(id, now);
+    expect(result.transitions.map((t) => t.to)).toEqual(["paid"]);
+    expect(result.pending).toEqual(
+      expect.arrayContaining([
+        { paymentId: id, action: "claim", coin: `${first.txid}:0` },
+        { paymentId: id, action: "claim", coin: `${extra.txid}:0` },
+        { paymentId: id, action: "renew", coin: `${extra.txid}:0` },
+        { paymentId: id, action: "bounce", coin: `${unfunded.txid}:0` },
+      ])
+    );
+    expect(result.pending).toHaveLength(4);
+    expect(await row(id)).toMatchObject({
+      status: "paid",
+      coinOutpoint: `${first.txid}:0`,
+      flags: "extra_coin",
+    });
+    expect(await queries.getPaymentForMerchant(merchantPubkey, id)).toMatchObject({
+      paidAmount: 100_000,
+      flags: ["extra_coin"],
+      extraCoins: [{ outpoint: `${extra.txid}:0`, value: 120_000 }],
+    });
+  });
+
+  it("does not move the status when an extra coin is spent", async () => {
+    const { id, openScript } = await registered();
+    coin(openScript, 100_000, { createdAt: new Date(Date.now() - 3 * MINUTE) });
+    const extra = coin(openScript, 100_000);
+    await sync.syncPayment(id);
+    expect((await row(id)).extraCoins).not.toBeNull();
+    // The merchant refunds the extra coin: an Arkade transaction the watcher does not follow.
+    extra.isSpent = true;
+    extra.spentBy = "cd".repeat(32);
+    extra.arkTxId = "ef".repeat(32);
+    const result = await sync.syncPayment(id);
+    expect(result.transitions).toEqual([]);
+    expect(await row(id)).toMatchObject({ status: "paid", extraCoins: null });
+  });
+
+  it("keeps watching extra coins after the payment settled", async () => {
+    const now = new Date();
+    const extraRef = `${"bb".repeat(32)}:0`;
+    const settled = await registered("released", {
+      coinOutpoint: `${"aa".repeat(32)}:0`,
+      extraCoins: JSON.stringify([{ outpoint: extraRef, value: 100_000 }]),
+    });
+    const extra = coin(settled.openScript, 100_000, {
+      txid: "bb".repeat(32),
+      expiresAt: new Date(now.getTime() + 60 * MINUTE),
+    });
+    const report = await tick.runTick(now);
+    expect(report.pending).toContainEqual({
+      paymentId: settled.id,
+      action: "renew",
+      coin: `${extra.txid}:0`,
+    });
+    expect(await row(settled.id)).toMatchObject({ status: "released", flags: "extra_coin" });
+
+    // Once the extra coin is gone, the settled payment leaves the watch list.
+    chain.coins = [];
+    await tick.runTick(now);
+    expect((await row(settled.id)).extraCoins).toBeNull();
   });
 });
 
@@ -539,6 +705,20 @@ describe("runTick", () => {
     expect(new Set(chain.getVtxosCalls.flat()).size).toBe(206);
     expect(chain.getVtxosCalls.flat()).toHaveLength(206);
   }, 30_000);
+
+  it("does not expire a payment whose indexer batch failed in this run", async () => {
+    const { id, openScript } = await registered("awaiting_payment", {
+      expiresAt: new Date(Date.now() - MINUTE),
+    });
+    chain.failScripts.add(openScript);
+    const report = await tick.runTick(new Date());
+    expect(report.transitions).toEqual([]);
+    expect((await row(id)).status).toBe("awaiting_payment");
+
+    chain.failScripts.clear();
+    await tick.runTick(new Date());
+    expect((await row(id)).status).toBe("expired");
+  });
 
   it("does not double-transition when two ticks overlap (Review Focus 5)", async () => {
     const { id, openScript } = await registered();
