@@ -17,12 +17,68 @@ batch lifetime, fees, renewal) is in [contract/spike-findings.md](contract/spike
 | Payment reference      | `src/lib/contract/payment-ref.ts` (`computePaymentRef`, `newPaymentId`)                                             |
 | Address derivation     | `src/lib/contract/derive.ts` (`deriveContract`, async; exactly what the SDK client derives; also every leaf)        |
 | Spend classification   | `src/lib/contract/classify.ts` (`classifySpend`, `renewalOf`; see [lifecycle.md](lifecycle.md))                     |
+| Spend builders         | `src/lib/contract/spend.ts` (`buildSpend`, `buildUnsignedTx`, `submitUnsigned`, release helpers; below)             |
 | Browser verification   | `src/lib/contract/verify.ts` (`verifyPaymentContract`, `MISMATCH_LABELS`)                                           |
 | Operator info          | `src/lib/ark/operator.ts` (`getOperatorInfo`, browser and server)                                                   |
 | Address helpers        | `src/lib/ark/address.ts` (`isArkadeAddress`, `isOnOperator`, `addressToScript`)                                     |
 
 None of these import `server-only`: the server builds a contract with them and the buyer's browser
 checks it with the same code.
+
+## Spend builders
+
+`buildSpend(fn, { params, vtxo, at?, disputeScript?, split? })` (pure, synchronous) returns an
+`UnsignedSpend` `{ fn, at, params, vtxo, outputs, merchantShare?, minRenewedValue? }`: the exact
+payouts, in order, that `fn`'s script checks for a coin of value V (`vtxo.value`). The SDK appends
+the extension output and the P2A anchor, so the transaction has payouts + 2 outputs, which each
+function pins. A keyless spend built wrong is refused by the operator; a signed one would be
+signed as built, so the builders throw `SpendRefusedError` wherever the script would refuse.
+`CONTRACT_DUST` is the contracts' own `DUST` constant (330), not the operator's dust.
+
+| `fn`        | Coin at          | Payouts                                                                                                 | Refused when                                                                   |
+| ----------- | ---------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `claim`     | open             | surplus V − A > 330: `[merchant A − F, fee F, buyer V − A]`; otherwise `[merchant V − F, fee F]`        | not funded                                                                     |
+| `release`   | open             | same as `claim` (signed by merchant and buyer)                                                          | not funded                                                                     |
+| `refund`    | open or disputed | `[buyer V]` (signed by the merchant)                                                                    | —                                                                              |
+| `dispute`   | open             | `[disputeScript V]` (signed by the buyer); `disputeScript` is the payment's stored one                  | not funded; no `disputeScript`                                                 |
+| `bounce`    | open             | `[buyer V]`                                                                                             | funded (it can only settle)                                                    |
+| `arbitrate` | disputed         | `[merchant m, buyer V − F − m, fee F]`, a zero leg omitted; `merchantShare` = m (signed by the arbiter) | a share < 0, in (0, 330], or m > A − F unless the buyer gets 0 and V − A ≤ 330 |
+| `fallback`  | disputed         | `[buyer V − F, fee F]`                                                                                  | V ≤ F                                                                          |
+| `renew`     | open or disputed | `[the coin's script, V]`, `minRenewedValue` = V − `maxRenewFee`                                         | no coin script                                                                 |
+
+A = `amount`, F = `fee`, funded = `amount − V ≤ 4 × maxRenewFee` (`isFundedValue`, the same
+function the watcher uses). Time conditions (`claimAt`, `arbitrateBy`, the renewal window) are
+left to the operator's clock. `renew` is an intent, not an Arkade transaction: with the pinned
+SDK the renewed output is V (the SDK renews only when the operator charges nothing, R-P2-7);
+the contract would accept down to `minRenewedValue`.
+
+**Assembly** (`contractOf`, `spendBuilder`, `buildUnsignedTx(client, spend, artifacts?)`): the
+spend's contract is derived on the `Arkade` client from the payment's parameters and its stored
+artifacts (default: the bundled ones); the coin must be at that contract's script, and a `dispute`
+must pay the disputed contract of the same parameters, or assembly throws. `buildUnsignedTx`
+returns the unsigned Arkade transaction and its checkpoints for the signed paths. `offlineClient`
+(`derive.ts`) builds one without contacting the operator (a coin with `sourceTx` needs no indexer).
+
+**Keyless submission** (`submitUnsigned(spend, { client?, artifacts?, signal? })`, R4): only
+`claim`, `bounce`, `fallback` and `renew`, from a client with no identity (`connectSpendClient`,
+`Arkade.connect` against the operator). Arkade transactions go through `.send()`; `renew` registers
+one intent for this coin alone (`arkade.renewProgramContractOutputs`). Returns `{ kind: "submitted",
+txid }` or `{ kind: "duplicate", reason }` when the operator says the coin is already spent, gone,
+registered, or the same transaction was already submitted (`isDuplicateSpendError`; mutinynet
+answers a resubmission with `INVALID_ARK_PSBT … duplicated offchain tx <txid>`). A renewal the
+operator charges for throws `RenewFeeError` (nothing spent); anything else throws. The tick's use is
+in [lifecycle.md](lifecycle.md#keyless-spends-srclibbackendmutations-spendsts).
+
+**Two-party release** (R-P2-8; `.send()` refuses a leaf with two user keys): `buildUnsignedTx` →
+each party `cosignInput0(arkTxPsbt, identity)` (base64 PSBT in, base64 out) →
+`submitCosigned(arkProvider, signedArkTx, checkpoints)` → each party `cosignInput0` on every
+returned checkpoint → `finalizeCosigned(arkProvider, arkTxid, checkpoints)`. Whether the
+checkpoints can be signed before submission (one round per party) is Task 2.10's question.
+
+Live on mutinynet (Task 2.9, amount 700, fee 330): `claim` `3255542a…45b0` (4 outputs: 370, 330,
+extension, anchor), its resubmission a `duplicate`; `bounce` of 400 `470a8d95…d30b` (3 outputs),
+its resubmission a `duplicate`; `renew` of a fresh coin (more than ~6 days left, 0.2 % charged)
+refused with `RenewFeeError(2)`, nothing spent.
 
 ## Parameters
 

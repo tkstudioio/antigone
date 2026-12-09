@@ -11,8 +11,8 @@ import {
   type SpendFunction,
   type WatchedContract,
 } from "@/lib/contract/classify";
-import { RENEWALS } from "@/lib/contract/fee";
 import type { PaymentParams } from "@/lib/contract/params";
+import { isFundedValue } from "@/lib/contract/spend";
 import { addFlag, type PaymentFlag } from "@/lib/payment-flags";
 import { canTransition, type PaymentStatus } from "@/lib/payment-status";
 import { EVENT_TYPE_FOR, createPaymentEvent } from "@/lib/webhooks/events";
@@ -34,7 +34,7 @@ export type Transition = {
   spend?: SpendFunction;
 };
 
-/** A spend no key is needed for, due now: Task 2.9 submits these. */
+/** A spend no key is needed for, due now: the tick submits these (`submitPendingSpends`). */
 export type PendingSpend = {
   paymentId: string;
   action: "bounce" | "claim" | "fallback" | "renew";
@@ -246,10 +246,11 @@ const appendTxid = (txids: string[], txid: string) =>
 const byAge = (a: IndexedCoin, b: IndexedCoin) =>
   a.createdAt.getTime() - b.createdAt.getTime() || outpoint(a).localeCompare(outpoint(b));
 
-/** The contract's own rule (`funded` in payment.ark): short of `amount` by at most the budget. */
-export function isFunded(params: PaymentParams, value: number): boolean {
-  return BigInt(params.amount) - BigInt(value) <= BigInt(RENEWALS) * BigInt(params.maxRenewFee);
-}
+/**
+ * The contract's own rule (`funded` in payment.ark): short of `amount` by at most the budget. The
+ * same function the spend builders check (`bounce` refuses a funded coin, settlement an unfunded).
+ */
+export const isFunded = isFundedValue;
 
 /**
  * The stored contract of a registered payment, or null. A payment registered without the stored

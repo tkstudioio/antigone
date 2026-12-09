@@ -187,7 +187,7 @@ buyer on settlement). A coin short of `amount` by at most `4 Ã— maxRenewFee` (â‰
 payment unpaid with the flag `underpaid`: the merchant may refund it, and after the dispute window
 anyone may claim it (it then settles, paying the merchant less). `flags` lists the watcher's flags
 (`underpaid`, `extra_coin`, `bounced`, `swept`, `unclassified`, `no_watch_data`,
-`ambiguous_renewal`; see
+`ambiguous_renewal`, `renew_fee`; see
 [lifecycle.md](lifecycle.md#flags)). `extraCoins` lists other funded coins at the same address
 (`[{ outpoint, value }]`, e.g. a buyer who paid twice), which the merchant may refund before the
 dispute window ends; otherwise they are claimed for the merchant after it. `paidAt` is when a paid

@@ -16,6 +16,11 @@ export const PAYMENT_FLAGS = [
   "no_watch_data",
   /** A renewal could have produced several coins of the commitment: the watcher stopped there. */
   "ambiguous_renewal",
+  /**
+   * The operator charged for a renewal the tick submitted, which the stock SDK cannot pay
+   * (R-P2-7): the coin was not renewed. An alert: the coin must be renewed before it expires.
+   */
+  "renew_fee",
 ] as const;
 
 export type PaymentFlag = (typeof PAYMENT_FLAGS)[number];

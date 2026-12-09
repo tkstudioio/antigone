@@ -3,7 +3,8 @@ import { apiError } from "@/lib/api-route";
 import { cronSecret } from "@/lib/config";
 import { runTick } from "@/lib/tick";
 
-// Indexer reads for every open payment, the expiry pass, then webhook delivery (docs/lifecycle.md).
+// Indexer reads for every open payment, the expiry pass, then webhook delivery and the keyless
+// spends side by side, the spends within SPEND_BUDGET_MS (45 s) of the start (docs/lifecycle.md).
 export const maxDuration = 60;
 
 const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -21,11 +22,13 @@ function authorized(request: Request): boolean {
 export async function GET(request: Request) {
   if (!authorized(request)) return apiError(401, "Unauthorized");
   const report = await runTick(new Date());
-  // Task 2.9 submits the pending keyless spends.
+  const spends: Record<string, number> = {};
+  for (const { outcome } of report.spends) spends[outcome] = (spends[outcome] ?? 0) + 1;
   return Response.json({
     watched: report.watched,
     transitions: report.transitions.length,
     pending: report.pending.length,
+    spends,
     webhooks: report.webhooks,
   });
 }

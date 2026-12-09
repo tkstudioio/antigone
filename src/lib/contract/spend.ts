@@ -1,0 +1,405 @@
+import {
+  Arkade,
+  Transaction,
+  arkade,
+  networks,
+  type Identity,
+  type VirtualCoin,
+} from "@arkade-os/sdk";
+import { base64, hex } from "@scure/base";
+import { OPERATOR_URL, type NetworkName } from "../ark/operator";
+import { readContractArtifacts } from "./artifacts";
+import { toContractArgs } from "./derive";
+import { RENEWALS } from "./fee";
+import type { PaymentParams } from "./params";
+
+// Spend builders for every function of the payment contract (contracts/README.md): the exact
+// payouts each function's script checks, in order. The SDK appends the Arkade Script extension
+// output (OP_RETURN, value 0) and the P2A anchor (value 0), so a transaction has payouts + 2
+// outputs, which is what each function pins. A keyless spend with a wrong output is refused by the
+// operator; a signed one would be signed as built, so these must be exact.
+
+/** The contract's own dust constant (`DUST` in both `.ark` files), not the operator's. */
+export const CONTRACT_DUST = 330;
+
+/** The functions a spend can go through (`exit` is a unilateral exit, not built here). */
+export type FunctionName =
+  "release" | "claim" | "refund" | "dispute" | "bounce" | "arbitrate" | "fallback" | "renew";
+
+/** Which of the payment's two contracts holds the coin. */
+export type ContractName = "open" | "disputed";
+
+/** The functions no person signs: the gateway's tick (or anyone) submits them. */
+export const KEYLESS: readonly FunctionName[] = ["claim", "bounce", "fallback", "renew"];
+
+/**
+ * The coin a spend consumes. `script` (hex) is checked against the contract the spend names;
+ * `sourceTx` (the raw Arkade transaction that created it) spares the indexer lookup at assembly.
+ * `renew` needs the coin as the indexer reports it (a `VirtualCoin`).
+ */
+export type SpendCoin = {
+  txid: string;
+  vout: number;
+  value: number;
+  script?: string;
+  expiresAt?: Date;
+  isSwept?: boolean;
+  sourceTx?: Uint8Array;
+} & Partial<Omit<VirtualCoin, "txid" | "vout" | "value" | "script">>;
+
+/** One payout: output script (hex) and sats. */
+export type Payout = { script: string; amount: number };
+
+export type UnsignedSpend = {
+  fn: FunctionName;
+  /** The contract the coin is at. */
+  at: ContractName;
+  params: PaymentParams;
+  vtxo: SpendCoin;
+  /** The payouts in order, without the SDK's extension output and anchor. */
+  outputs: Payout[];
+  /** `arbitrate` only: the witness argument the arbiter chose. */
+  merchantShare?: number;
+  /**
+   * `renew` only: the least the renewed output may carry (V − maxRenewFee). The stock SDK
+   * (0.5.20) renews only when the operator charges nothing, so the output is V (`outputs`).
+   */
+  minRenewedValue?: number;
+};
+
+export type SpendContext = {
+  params: PaymentParams;
+  vtxo: SpendCoin;
+  /** The contract the coin is at; `refund` and `renew` exist on both (default `open`). */
+  at?: ContractName;
+  /** `dispute` only: the payment's `PaymentDisputed` script (hex), as stored at registration. */
+  disputeScript?: string;
+  /** `arbitrate` only. */
+  split?: { merchantShare: number };
+};
+
+/** Thrown when a spend would break its function's script (the operator would refuse it). */
+export class SpendRefusedError extends Error {
+  constructor(fn: FunctionName, reason: string) {
+    super(`${fn}: ${reason}`);
+    this.name = "SpendRefusedError";
+  }
+}
+
+const HOME: Partial<Record<FunctionName, ContractName>> = {
+  release: "open",
+  claim: "open",
+  dispute: "open",
+  bounce: "open",
+  arbitrate: "disputed",
+  fallback: "disputed",
+};
+
+/** The contract's `funded`: short of `amount` by at most RENEWALS × maxRenewFee. */
+export function isFundedValue(params: PaymentParams, value: number): boolean {
+  return BigInt(params.amount) - BigInt(value) <= BigInt(RENEWALS) * BigInt(params.maxRenewFee);
+}
+
+const isSats = (value: number) => Number.isSafeInteger(value) && value > 0;
+
+/**
+ * The spend of `ctx.vtxo` through `fn`, with exactly the payouts `fn`'s script requires. Throws
+ * `SpendRefusedError` when the script would refuse it (e.g. `bounce` of a funded coin, `claim` of
+ * one that is not funded, an arbitration share the contract forbids). Time conditions (`claimAt`,
+ * `arbitrateBy`, the renewal window) are left to the operator's clock.
+ */
+export function buildSpend(fn: FunctionName, ctx: SpendContext): UnsignedSpend {
+  const { params, vtxo } = ctx;
+  const refuse = (reason: string) => new SpendRefusedError(fn, reason);
+  const V = vtxo.value;
+  if (!isSats(V)) throw refuse(`coin value ${V} is not a positive integer`);
+  const home = HOME[fn];
+  const at = ctx.at ?? home ?? "open";
+  if (home && at !== home) {
+    throw refuse(`spends a ${home === "open" ? "PaymentOpen" : "PaymentDisputed"} coin`);
+  }
+  const { amount, fee, merchantScript, feeScript, buyerRefundScript } = params;
+  const spend = (outputs: Payout[], extra: Partial<UnsignedSpend> = {}): UnsignedSpend => ({
+    fn,
+    at,
+    params,
+    vtxo,
+    outputs,
+    ...extra,
+  });
+
+  switch (fn) {
+    case "release":
+    case "claim": {
+      if (!isFundedValue(params, V)) throw refuse("the coin is not funded");
+      const surplus = V - amount;
+      if (surplus > CONTRACT_DUST) {
+        return spend([
+          { script: merchantScript, amount: amount - fee },
+          { script: feeScript, amount: fee },
+          { script: buyerRefundScript, amount: surplus },
+        ]);
+      }
+      return spend([
+        { script: merchantScript, amount: V - fee },
+        { script: feeScript, amount: fee },
+      ]);
+    }
+    case "refund":
+      return spend([{ script: buyerRefundScript, amount: V }]);
+    case "bounce":
+      if (isFundedValue(params, V)) throw refuse("the coin is funded: it can only settle");
+      return spend([{ script: buyerRefundScript, amount: V }]);
+    case "dispute":
+      if (!ctx.disputeScript) throw refuse("needs the payment's disputeScript");
+      if (!isFundedValue(params, V)) throw refuse("the coin is not funded");
+      return spend([{ script: ctx.disputeScript, amount: V }]);
+    case "arbitrate": {
+      if (!ctx.split) throw refuse("needs the split (merchantShare)");
+      const m = ctx.split.merchantShare;
+      const b = V - fee - m;
+      if (!Number.isSafeInteger(m) || m < 0 || b < 0) throw refuse("negative share");
+      if (!(m <= amount - fee || (b === 0 && V - amount <= CONTRACT_DUST))) {
+        throw refuse("merchant share above amount − fee");
+      }
+      if (m !== 0 && m <= CONTRACT_DUST) throw refuse("merchant share at or below dust");
+      if (b !== 0 && b <= CONTRACT_DUST) throw refuse("buyer share at or below dust");
+      const payouts: Payout[] = [];
+      if (m > 0) payouts.push({ script: merchantScript, amount: m });
+      if (b > 0) payouts.push({ script: buyerRefundScript, amount: b });
+      payouts.push({ script: feeScript, amount: fee });
+      return spend(payouts, { merchantShare: m });
+    }
+    case "fallback":
+      if (V - fee <= 0) throw refuse("the coin does not cover the fee");
+      return spend([
+        { script: buyerRefundScript, amount: V - fee },
+        { script: feeScript, amount: fee },
+      ]);
+    case "renew":
+      if (!vtxo.script) throw refuse("needs the coin's script");
+      return spend([{ script: vtxo.script, amount: V }], {
+        minRenewedValue: V - params.maxRenewFee,
+      });
+  }
+}
+
+// --- Assembly through the SDK -----------------------------------------------------------------
+
+type ArkadeContract = ReturnType<Arkade["contract"]>;
+type ArkadeTransactionBuilder = arkade.ArkadeTransactionBuilder;
+
+/** The artifact texts a payment stored at creation (default: the ones bundled in the app). */
+export type SpendArtifacts = { artifact: string; disputedArtifact: string };
+
+const programs = new Map<string, ReturnType<typeof loadPrograms>>();
+
+function loadPrograms(texts: SpendArtifacts) {
+  const disputed: unknown = JSON.parse(texts.disputedArtifact);
+  return {
+    open: arkade.programFromArtifact(JSON.parse(texts.artifact) as never, {
+      contracts: [disputed as never],
+    }),
+    disputed: arkade.programFromArtifact(disputed as never),
+  };
+}
+
+function programsOf(texts: SpendArtifacts) {
+  const key = texts.artifact + "\u0000" + texts.disputedArtifact;
+  let loaded = programs.get(key);
+  if (!loaded) {
+    loaded = loadPrograms(texts);
+    programs.set(key, loaded);
+  }
+  return loaded;
+}
+
+/**
+ * The spend's contract on `client`, derived from the payment's parameters. Throws when the coin
+ * is not at that contract's script, or when a `dispute` pays anything but the disputed contract of
+ * the same parameters: a spend is never built against a script the parameters do not give.
+ */
+export function contractOf(
+  client: Arkade,
+  spend: UnsignedSpend,
+  artifacts: SpendArtifacts = readContractArtifacts()
+): ArkadeContract {
+  const loaded = programsOf(artifacts);
+  const args = toContractArgs(spend.params);
+  const contract = client.contract(loaded[spend.at], args);
+  const script = hex.encode(contract.pkScript);
+  if (spend.vtxo.script && spend.vtxo.script.toLowerCase() !== script) {
+    throw new SpendRefusedError(spend.fn, `coin is not at the ${spend.at} contract's script`);
+  }
+  if (spend.fn === "dispute") {
+    const disputed = hex.encode(client.contract(loaded.disputed, args).pkScript);
+    if (spend.outputs[0]?.script !== disputed) {
+      throw new SpendRefusedError(spend.fn, "output 0 must pay the disputed contract");
+    }
+  }
+  return contract;
+}
+
+/** The SDK builder of an Arkade-transaction spend (every function but `renew`). */
+export function spendBuilder(
+  client: Arkade,
+  spend: UnsignedSpend,
+  artifacts?: SpendArtifacts
+): ArkadeTransactionBuilder {
+  if (spend.fn === "renew") {
+    throw new SpendRefusedError("renew", "a renewal is an intent, not an Arkade transaction");
+  }
+  const contract = contractOf(client, spend, artifacts);
+  const functions = contract.functions as Record<
+    string,
+    (args?: { arkadeScript?: bigint[] }) => ArkadeTransactionBuilder
+  >;
+  const call =
+    spend.fn === "arbitrate"
+      ? functions.arbitrate({ arkadeScript: [BigInt(spend.merchantShare ?? 0)] })
+      : functions[spend.fn]();
+  let builder = call.from(spend.vtxo as VirtualCoin);
+  for (const out of spend.outputs) builder = builder.to(hex.decode(out.script), BigInt(out.amount));
+  return builder;
+}
+
+/**
+ * The unsigned Arkade transaction and its checkpoints (no submission): what the signed paths
+ * (`release`, `refund`, `dispute`, `arbitrate`) hand to their signers.
+ */
+export async function buildUnsignedTx(
+  client: Arkade,
+  spend: UnsignedSpend,
+  artifacts?: SpendArtifacts
+): Promise<{ arkTx: Transaction; checkpoints: Transaction[] }> {
+  return spendBuilder(client, spend, artifacts).build();
+}
+
+// --- Two-party release (R-P2-8) ---------------------------------------------------------------
+// `.send()` refuses a leaf with two user keys, so `release` goes: build → each party signs input 0
+// of the Arkade transaction → submitTx → each party signs input 0 of every returned checkpoint →
+// finalizeTx. PSBTs travel as base64 between the parties.
+
+/** `signer` signs input 0 of a base64 PSBT (the Arkade transaction or one checkpoint). */
+export async function cosignInput0(psbt: string, signer: Pick<Identity, "sign">): Promise<string> {
+  const signed = await signer.sign(Transaction.fromPSBT(base64.decode(psbt)), [0]);
+  return base64.encode(signed.toPSBT());
+}
+
+type SubmitTx = {
+  submitTx(
+    signedArkTx: string,
+    checkpointTxs: string[]
+  ): Promise<{ arkTxid: string; finalArkTx: string; signedCheckpointTxs: string[] }>;
+};
+type FinalizeTx = { finalizeTx(arkTxid: string, finalCheckpointTxs: string[]): Promise<void> };
+
+/** Submits the fully signed Arkade transaction; the operator answers with its checkpoints. */
+export async function submitCosigned(
+  provider: SubmitTx,
+  signedArkTx: string,
+  checkpoints: string[]
+): Promise<{ arkTxid: string; finalArkTx: string; checkpoints: string[] }> {
+  const res = await provider.submitTx(signedArkTx, checkpoints);
+  return { arkTxid: res.arkTxid, finalArkTx: res.finalArkTx, checkpoints: res.signedCheckpointTxs };
+}
+
+/** Finalizes with every checkpoint signed by every party. */
+export async function finalizeCosigned(
+  provider: FinalizeTx,
+  arkTxid: string,
+  checkpoints: string[]
+): Promise<void> {
+  await provider.finalizeTx(arkTxid, checkpoints);
+}
+
+// --- Keyless submission (R4) ------------------------------------------------------------------
+
+/** What a keyless submission did: a transaction (or a renewal's commitment), or nothing. */
+export type SubmitOutcome =
+  | { kind: "submitted"; txid: string }
+  /** The coin was already spent or is gone (another run, or anyone, got there first). */
+  | { kind: "duplicate"; reason: string };
+
+/** The operator charges for a renewal, which the stock SDK cannot pay (R-P2-7): never spent. */
+export class RenewFeeError extends Error {
+  constructor(readonly sats: number) {
+    super(`the operator charges ${sats} sats for this renewal`);
+    this.name = "RenewFeeError";
+  }
+}
+
+const DUPLICATE_NAMES = new Set([
+  "VTXO_ALREADY_SPENT",
+  "VTXO_NOT_FOUND",
+  "VTXO_ALREADY_REGISTERED",
+]);
+// "duplicated offchain tx <txid>" is mutinynet's answer to the same Arkade transaction submitted
+// twice (Task 2.9 live check), under the generic INVALID_ARK_PSBT name.
+const DUPLICATE_TEXT =
+  /VTXO_ALREADY_SPENT|VTXO_NOT_FOUND|VTXO_ALREADY_REGISTERED|already spent|already registered|duplicated offchain tx|vtxo[^\n]*not found|not found[^\n]*vtxo/i;
+
+/**
+ * True for an operator error meaning the coin is already spent, registered, or gone, or the very
+ * same transaction was already submitted.
+ */
+export function isDuplicateSpendError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return DUPLICATE_NAMES.has(error.name) || DUPLICATE_TEXT.test(error.message);
+}
+
+/** The fee in the SDK's refusal of a paid renewal, or null for any other error. */
+export function renewFeeOf(error: unknown): number | null {
+  if (!(error instanceof Error)) return null;
+  const match = /charges (\d+) sats?, which a covenant renewal cannot pay/.exec(error.message);
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * An `Arkade` client with no identity, connected to the operator: enough for every keyless spend
+ * (the operator runs the script and cosigns) and for renewals.
+ */
+export async function connectSpendClient(
+  options: { operatorUrl?: string; network?: NetworkName } = {}
+): Promise<Arkade> {
+  return Arkade.connect({
+    service: { operatorUrl: options.operatorUrl ?? OPERATOR_URL },
+    network: networks[options.network ?? "mutinynet"],
+  });
+}
+
+/**
+ * Submits a keyless spend (`claim`, `bounce`, `fallback`, `renew`) with no key. A coin already
+ * spent or gone is a `duplicate` (two runs, or anyone, may submit the same spend), never an error.
+ * `renew` registers one intent for this coin alone (`renewProgramContractOutputs`); a renewal the
+ * operator charges for throws `RenewFeeError` (nothing is spent). Any other refusal throws.
+ */
+export async function submitUnsigned(
+  spend: UnsignedSpend,
+  options: { client?: Arkade; artifacts?: SpendArtifacts; signal?: AbortSignal } = {}
+): Promise<SubmitOutcome> {
+  if (!KEYLESS.includes(spend.fn)) {
+    throw new SpendRefusedError(spend.fn, "needs a signature: not a keyless spend");
+  }
+  const client = options.client ?? (await connectSpendClient());
+  try {
+    if (spend.fn === "renew") {
+      const contract = contractOf(client, spend, options.artifacts);
+      const res = await arkade.renewProgramContractOutputs(
+        client,
+        [{ contract, coin: spend.vtxo as VirtualCoin }],
+        options.signal ? { signal: options.signal } : {}
+      );
+      return { kind: "submitted", txid: res.commitmentTxid };
+    }
+    const res = await spendBuilder(client, spend, options.artifacts).send();
+    return { kind: "submitted", txid: res.txid };
+  } catch (error) {
+    if (isDuplicateSpendError(error)) {
+      return { kind: "duplicate", reason: (error as Error).message };
+    }
+    const sats = renewFeeOf(error);
+    if (sats !== null) throw new RenewFeeError(sats);
+    throw error;
+  }
+}

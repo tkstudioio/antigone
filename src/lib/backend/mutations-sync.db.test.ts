@@ -43,6 +43,16 @@ vi.mock("@/lib/ark/indexer", () => ({
   }),
 }));
 
+// The tick hands the pending spends to `submitPendingSpends` (tested on its own in
+// mutations-spends.db.test.ts): recorded here, never submitted.
+const spendCalls = vi.hoisted(() => [] as unknown[][]);
+vi.mock("@/lib/backend/mutations-spends", () => ({
+  submitPendingSpends: async (pending: { paymentId: string; action: string; coin: string }[]) => {
+    spendCalls.push(pending);
+    return { results: pending.map((p) => ({ ...p, outcome: "submitted", txid: "t" })) };
+  },
+}));
+
 type Db = typeof import("@/db").db;
 let db: Db;
 let sync: typeof import("@/lib/backend/mutations-sync");
@@ -71,6 +81,7 @@ beforeEach(async () => {
   chain.txs.clear();
   chain.getVtxosCalls = [];
   chain.failScripts.clear();
+  spendCalls.length = 0;
   merchantPubkey = await merchant();
 });
 
@@ -999,6 +1010,21 @@ describe("runTick", () => {
       ])
     );
     expect(report.pending.filter((p) => p.paymentId === paid.id)).toHaveLength(1);
+
+    // The tick submits exactly what the sync listed, and reports what each spend did.
+    expect(spendCalls).toEqual([report.pending]);
+    expect(report.spends).toEqual(
+      report.pending.map((p) => ({ ...p, outcome: "submitted", txid: "t" }))
+    );
+  });
+
+  it("submits nothing when no spend is due", async () => {
+    const { openScript } = await registered();
+    coin(openScript, 100_000);
+    const report = await tick.runTick(new Date());
+    expect(report.pending).toEqual([]);
+    expect(report.spends).toEqual([]);
+    expect(spendCalls).toEqual([]);
   });
 });
 
@@ -1042,6 +1068,6 @@ describe("routes", () => {
     expect((await TICK_GET(tickReq("Bearer wrong"))).status).toBe(401);
     const ok = await TICK_GET(tickReq(`Bearer ${CRON_SECRET}`));
     expect(ok.status).toBe(200);
-    expect(await ok.json()).toMatchObject({ transitions: expect.any(Number) });
+    expect(await ok.json()).toMatchObject({ transitions: expect.any(Number), spends: {} });
   });
 });

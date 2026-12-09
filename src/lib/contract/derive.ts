@@ -1,4 +1,11 @@
-import { Arkade, CSVMultisigTapscript, arkade, networks, type OperatorInfo } from "@arkade-os/sdk";
+import {
+  Arkade,
+  CSVMultisigTapscript,
+  arkade,
+  networks,
+  type IndexerProvider,
+  type OperatorInfo,
+} from "@arkade-os/sdk";
 import { hex } from "@scure/base";
 import type { NetworkName } from "@/lib/ark/operator";
 import { readContractArtifacts } from "./artifacts";
@@ -85,19 +92,15 @@ export function toContractArgs(params: PaymentParams) {
 }
 
 /**
- * The address and script of a payment's contracts, with the SDK's own classes: the result is
- * exactly what `client.contract(program, args)` gives a client connected to this operator.
- *
- * Async because `Arkade` can only be built through `Arkade.connect`, which awaits the operator's
- * info. The operator is not contacted here: the info comes from `operator` through a stub
- * provider, so the buyer's browser derives from numbers it fetched itself and never from the
- * gateway's word.
+ * An `Arkade` client that knows `operator` without contacting it: the info comes through a stub
+ * provider. Enough to derive contracts and to assemble (`.build()`) a spend; `extras.indexer`
+ * resolves the previous Arkade transaction a covenant spend carries when the coin does not bring
+ * it (`sourceTx`). It cannot submit anything.
  */
-export async function deriveContract(
-  params: PaymentParams,
-  operator: DeriveOperator
-): Promise<DerivedContract> {
-  const args = toContractArgs(params);
+export async function offlineClient(
+  operator: DeriveOperator,
+  extras: { indexer?: Pick<IndexerProvider, "getVtxos" | "getVirtualTxs"> } = {}
+): Promise<Arkade> {
   const signer = hex.decode(operator.signerPubkey).slice(1);
   // The SDK validates the operator's checkpoint script at connect; no address depends on it.
   const checkpoint = CSVMultisigTapscript.encode({
@@ -111,11 +114,28 @@ export async function deriveContract(
     checkpointTapscript: hex.encode(checkpoint.script),
     deprecatedSigners: [],
   } as unknown as OperatorInfo;
-  const client = await Arkade.connect({
+  return Arkade.connect({
     arkade: { getInfo: async () => info },
     network: networks[operator.network],
     emulatorPubkey: operator.emulatorPubkey,
+    ...(extras.indexer ? { indexer: extras.indexer } : {}),
   });
+}
+
+/**
+ * The address and script of a payment's contracts, with the SDK's own classes: the result is
+ * exactly what `client.contract(program, args)` gives a client connected to this operator.
+ *
+ * Async because `Arkade` can only be built through `Arkade.connect`, which awaits the operator's
+ * info. The operator is not contacted here (`offlineClient`): the buyer's browser derives from
+ * numbers it fetched itself and never from the gateway's word.
+ */
+export async function deriveContract(
+  params: PaymentParams,
+  operator: DeriveOperator
+): Promise<DerivedContract> {
+  const args = toContractArgs(params);
+  const client = await offlineClient(operator);
 
   const open = arkade.programFromArtifact(openArtifact as never, {
     contracts: [disputedArtifact as never],
