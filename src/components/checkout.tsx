@@ -37,6 +37,7 @@ type Stage =
   | { kind: "arbiter"; check: ArbiterCheck | null }
   | { kind: "expired" }
   | { kind: "settled"; status: string }
+  | { kind: "underpaid"; paid: number; amount: number }
   | { kind: "refund"; operator: OperatorInfo; initial: string }
   | { kind: "foreign" }
   | { kind: "verifying" }
@@ -112,6 +113,11 @@ export function Checkout({ params }: { params: Promise<{ id: string }> }) {
     if (!view.data || !gateway.data || !operator.data || !local.loaded) return { kind: "loading" };
     const v = view.data;
     if (SETTLED.includes(v.status)) return { kind: "settled", status: v.status };
+    // A coin arrived but short of the amount: never ask for a second payment (it would be an
+    // extra coin), the merchant settles this one.
+    if (v.paidAmount !== null && (v.status === "awaiting_payment" || v.status === "expired")) {
+      return { kind: "underpaid", paid: v.paidAmount, amount: v.amount };
+    }
     if (v.status === "expired" || (v.status === "created" && v.pastExpiry)) {
       return { kind: "expired" };
     }
@@ -218,6 +224,22 @@ export function Checkout({ params }: { params: Promise<{ id: string }> }) {
               </CardContent>
             )}
           </Card>
+        ))
+        .with({ kind: "underpaid" }, ({ paid, amount }) => (
+          <Alert action="negative">
+            <TriangleAlert />
+            <AlertTitle>Underpaid: contact the merchant</AlertTitle>
+            <AlertDescription>
+              <p>
+                The contract received {formatPrice(paid)} of {formatPrice(amount)}. Do not pay
+                again: a second payment would not complete this one.
+              </p>
+              <p>
+                The merchant can refund it to your refund address, or it settles to the merchant
+                after the dispute window. Keep your receipt link.
+              </p>
+            </AlertDescription>
+          </Alert>
         ))
         .with({ kind: "refund" }, ({ operator: info, initial }) => (
           <CheckoutRefundStep paymentId={id} operator={info} initialRefundAddress={initial} />

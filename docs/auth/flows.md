@@ -21,7 +21,10 @@ Every mutation is signed by the client (`postSigned`) and verified by `signedRou
 `signedRoute({ schema, signer, handler })` pipeline and status codes:
 
 1. Auth gating by signer: `session` (no session → 401), `admin` (no session → 401, not admin → 403),
-   `body-pubkey` (the `pubkey` field of the JSON body, for pre-session routes such as register).
+   `body-pubkey` (the `pubkey` field of the JSON body, for pre-session routes such as register),
+   `payment-buyer` (JSON only: the `buyerPubkey` of the payment named by the route's `id`, read
+   after the rate limit; unknown payment → 404, no buyer registered yet → 409; any other key fails
+   the signature check → 401; used by the receipt's `POST /api/pay/[id]/release`).
 2. Missing headers, a nonce that does not match `NONCE_PATTERN` (`^[A-Za-z0-9_-]{8,64}$`; the client
    sends `crypto.randomUUID()`) or a non-integer timestamp → 401.
 3. Body size cap: JSON bodies default to 32 KiB (`DEFAULT_JSON_MAX_BYTES`, overridable per route with
@@ -30,7 +33,8 @@ Every mutation is signed by the client (`postSigned`) and verified by `signedRou
    (`pubkeySchema`, `^0[23][0-9a-f]{64}$`) → 400.
 5. Pre-storage rate limit (`rateLimit: { name, limit, windowMs }`) per client IP (`clientIp`: first
    `x-forwarded-for` hop, else `x-real-ip`; without either header the bucket falls back to the signer
-   pubkey) → 429. Every `body-pubkey` route gets `DEFAULT_PUBLIC_RATE_LIMIT` (20/min, bucket
+   pubkey, or the payment id for `payment-buyer`) → 429. Every `body-pubkey` and `payment-buyer`
+   route gets `DEFAULT_PUBLIC_RATE_LIMIT` (20/min, bucket
    `public`) unless it names its own: anyone can mint a key and sign, so a valid signature alone would
    not stop a flood of `SignedAction` rows. Session/admin routes have no default. The in-memory
    buckets do not survive restarts or scale across instances (best effort). The client IP is the

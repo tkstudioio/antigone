@@ -168,3 +168,15 @@ export function forgetCheckoutPrivateKey(
 export function receiptLink(origin: string, paymentId: string, privateKey: string): string {
   return `${origin.replace(/\/+$/, "")}/receipt/${paymentId}#k=${privateKey}`;
 }
+
+/** The buyer key in a receipt link's fragment (`location.hash`, `#k=<hex>`), or null. */
+export function parseReceiptKey(hash: string): { privateKey: string; pubkey: string } | null {
+  const match = /^#k=([0-9a-fA-F]{64})$/.exec(hash);
+  if (!match) return null;
+  const privateKey = match[1].toLowerCase();
+  try {
+    return { privateKey, pubkey: derivePubkey(privateKey) };
+  } catch {
+    return null;
+  }
+}

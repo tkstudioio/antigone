@@ -152,7 +152,7 @@ disabled unless verified.**
 shows the payment's coin (`coinOutpoint`, while the payment is `awaiting_payment`, `expired`, `paid`
 or `disputed`) and each extra coin labeled "last seen" (the watcher's list can name a coin spent
 since); each has **Refund** and **Renew now**. Every action first reads the coin from the operator's
-indexer by outpoint (`freshCoin` in `src/hooks/payments.ts`): spent, unknown, or not at the
+indexer by outpoint (`readContractCoin`, `src/lib/contract/spend.ts`): spent, unknown, or not at the
 verified open or disputed script → refused with a message, nothing signed.
 
 | Action          | Who signs                     | How (`src/lib/contract/spend.ts`)                                                                                                                                                                                                                             |

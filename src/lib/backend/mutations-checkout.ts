@@ -199,3 +199,24 @@ export async function registerBuyer(
   }
   return { params, address: derived.address, nonce: payment.nonce };
 }
+
+/**
+ * Store the buyer's one-round release (`POST /api/pay/[id]/release`, signer `payment-buyer`): the
+ * release's Arkade transaction and checkpoints signed by the buyer, as JSON `{ psbt, checkpoints }`
+ * in `buyerReleasePsbt`, for the merchant's browser to rebuild, compare and co-sign. Only for a
+ * `paid` payment (409 otherwise); a later call replaces it (e.g. after a renewal moved the coin).
+ * The server checks nothing else: it cannot move funds with it, and the merchant's browser
+ * refuses anything that is not exactly the release it builds itself.
+ */
+export async function storeBuyerRelease(
+  paymentId: string,
+  release: { psbt: string; checkpoints: string[] }
+): Promise<void> {
+  const { count } = await db.payment.updateMany({
+    where: { id: paymentId, status: "paid" },
+    data: {
+      buyerReleasePsbt: JSON.stringify({ psbt: release.psbt, checkpoints: release.checkpoints }),
+    },
+  });
+  if (count === 0) throw new CheckoutConflictError("Only a paid payment can be released");
+}

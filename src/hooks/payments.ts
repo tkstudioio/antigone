@@ -1,6 +1,6 @@
 "use client";
 
-import { SingleKey, type VirtualCoin } from "@arkade-os/sdk";
+import { SingleKey } from "@arkade-os/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSession } from "next-auth/react";
 import { toast } from "react-toastify";
@@ -17,10 +17,9 @@ import {
   buildSpend,
   connectSpendClient,
   cosignRelease,
+  readContractCoin,
   submitRefund,
   submitUnsigned,
-  type ContractName,
-  type SpendCoin,
 } from "@/lib/contract/spend";
 import { verifyMerchantPayment, type VerifiedPayment } from "@/lib/contract/verify";
 import type { MerchantPaymentsQuery } from "@/validators/payments";
@@ -146,34 +145,12 @@ export function useMerchantVerification(
   return { status: "verified", verified: query.data };
 }
 
-/** `txid:vout` → the indexer's outpoint, or null for anything else. */
-function parseOutpoint(outpoint: string): { txid: string; vout: number } | null {
-  const match = /^([0-9a-f]{64}):(\d{1,9})$/.exec(outpoint);
-  return match ? { txid: match[1], vout: Number(match[2]) } : null;
-}
-
-/**
- * The coin at `outpoint` as the operator's indexer reports it NOW (never the gateway's word), and
- * which of the payment's two contracts it is at. Throws a user-facing error when it is spent,
- * unknown or not at the verified contract.
- */
-async function freshCoin(
+/** The coin at `outpoint`, read from the operator's indexer, at the VERIFIED contract. */
+const freshCoin = (
   client: Awaited<ReturnType<typeof connectSpendClient>>,
   verified: VerifiedPayment,
   outpoint: string
-): Promise<{ coin: VirtualCoin; at: ContractName }> {
-  const point = parseOutpoint(outpoint);
-  if (!point) throw new Error("Malformed coin outpoint");
-  if (!client.indexer) throw new Error("No Arkade indexer");
-  const { vtxos } = await client.indexer.getVtxos({ outpoints: [point] });
-  const coin = vtxos.find((v) => v.txid === point.txid && v.vout === point.vout);
-  if (!coin) throw new Error("The Arkade operator does not know this coin");
-  if (coin.isSpent) throw new Error("This coin is already spent");
-  const script = (coin as SpendCoin).script?.toLowerCase();
-  if (script === verified.derived.script) return { coin, at: "open" };
-  if (script === verified.derived.disputeScript) return { coin, at: "disputed" };
-  throw new Error("This coin is not at the payment's contract");
-}
+) => readContractCoin(client, verified.derived, outpoint);
 
 /** Ask the watcher to look at the payment now (best effort), then reload it. */
 function useAfterSpend(id: string) {
@@ -182,6 +159,8 @@ function useAfterSpend(id: string) {
     await backend.post(`/pay/${id}/sync`).catch(() => null);
     await queryClient.invalidateQueries({ queryKey: detailKey(id) });
     await queryClient.invalidateQueries({ queryKey: LIST_KEY });
+    // The receipt page (public view) renews through the same hook.
+    await queryClient.invalidateQueries({ queryKey: ["checkout", id] });
   };
 }
 

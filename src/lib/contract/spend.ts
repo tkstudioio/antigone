@@ -494,6 +494,31 @@ export async function connectSpendClient(
 }
 
 /**
+ * The coin at `outpoint` (`txid:vout`) as the operator's indexer reports it NOW, never the
+ * gateway's word, and which of the payment's two contracts it is at (`derived`: the scripts the
+ * browser derived from VERIFIED parameters). Throws a user-facing error when the outpoint is
+ * malformed, the coin is unknown or spent, or it is at neither script.
+ */
+export async function readContractCoin(
+  client: Arkade,
+  derived: { script: string; disputeScript: string },
+  outpoint: string
+): Promise<{ coin: VirtualCoin; at: ContractName }> {
+  const match = /^([0-9a-f]{64}):(\d{1,9})$/.exec(outpoint);
+  if (!match) throw new Error("Malformed coin outpoint");
+  const point = { txid: match[1], vout: Number(match[2]) };
+  if (!client.indexer) throw new Error("No Arkade indexer");
+  const { vtxos } = await client.indexer.getVtxos({ outpoints: [point] });
+  const coin = vtxos.find((v) => v.txid === point.txid && v.vout === point.vout);
+  if (!coin) throw new Error("The Arkade operator does not know this coin");
+  if (coin.isSpent) throw new Error("This coin is already spent");
+  const script = coin.script?.toLowerCase();
+  if (script === derived.script) return { coin, at: "open" };
+  if (script === derived.disputeScript) return { coin, at: "disputed" };
+  throw new Error("This coin is not at the payment's contract");
+}
+
+/**
  * The merchant's `refund` (signed by the merchant's key, from its browser): the whole coin back to
  * the buyer's refund script. `spend` comes from `buildSpend("refund")` on verified parameters and
  * the coin as the indexer reports it; `client` carries the merchant's identity.

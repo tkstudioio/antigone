@@ -44,6 +44,15 @@ export type CheckoutView = {
    * address); for payments created before that was recorded, the current ones.
    */
   feeAddressAction: SignedActionRecord | null;
+  /**
+   * The value of the payment's coin as the watcher saw it (null before one): below `amount` it is
+   * an underpaid payment, and the checkout must not ask for a second payment.
+   */
+  paidAmount: number | null;
+  /** The payment's coin the watcher follows (`txid:vout`): the receipt releases this one. */
+  coinOutpoint: string | null;
+  /** True once the buyer stored a signed release (receipt page) for the merchant to co-sign. */
+  buyerRelease: boolean;
   /** Null until a buyer registered: then the frozen parameters and the address the server derived. */
   contract: {
     params: unknown;
@@ -78,6 +87,9 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
       contractParams: true,
       claimAt: true,
       arbitrateBy: true,
+      paidAmount: true,
+      coinOutpoint: true,
+      buyerReleasePsbt: true,
       feeAction: { select: SIGNED_ACTION_SELECT },
       merchant: {
         select: {
@@ -115,6 +127,9 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
       payoutAction: isPayoutOnlyAction(payoutAction) ? payoutAction : null,
     },
     feeAddressAction,
+    paidAmount: row.paidAmount === null ? null : Number(row.paidAmount),
+    coinOutpoint: row.coinOutpoint,
+    buyerRelease: row.buyerReleasePsbt !== null,
     contract: registered
       ? {
           params: JSON.parse(row.contractParams!) as unknown,

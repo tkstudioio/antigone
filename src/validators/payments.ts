@@ -46,6 +46,23 @@ export const registerBuyerSchema = z.object({
 
 export type RegisterBuyerInput = z.infer<typeof registerBuyerSchema>;
 
+const psbtSchema = z
+  .string()
+  .min(1)
+  .max(32_000)
+  .regex(/^[A-Za-z0-9+/]+={0,2}$/, "Must be a base64 PSBT");
+
+/**
+ * Body of the buyer's signed `POST /api/pay/[id]/release` (signer `payment-buyer`): the release's
+ * Arkade transaction and its checkpoints, each signed by the buyer on input 0 (base64 PSBTs).
+ */
+export const buyerReleaseSchema = z.object({
+  psbt: psbtSchema,
+  checkpoints: z.array(psbtSchema).min(1).max(4),
+});
+
+export type BuyerReleaseInput = z.infer<typeof buyerReleaseSchema>;
+
 /** Query of `GET /api/merchant/payments`: page, a status (or all) and a free-text search. */
 export const merchantPaymentsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(10_000).default(1),

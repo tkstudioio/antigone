@@ -327,6 +327,22 @@ describe("getMerchantPaymentDetail", () => {
     expect(await queries.getMerchantPaymentDetail(other, payment.id)).toBeNull();
   });
 
+  it("stores the buyer's release for a paid payment only, replacing an earlier one", async () => {
+    const { storeBuyerRelease } = await import("@/lib/backend/mutations-checkout");
+    const owner = await merchant();
+    const { payment } = await mutations.createPayment(owner, INPUT);
+    const release = { psbt: "cHNidP8=", checkpoints: ["cHNidP8="] };
+    await expect(storeBuyerRelease(payment.id, release)).rejects.toThrow(/paid/);
+    await db.payment.update({ where: { id: payment.id }, data: { status: "paid" } });
+    await storeBuyerRelease(payment.id, release);
+    const again = { psbt: "cHNidP8A", checkpoints: ["cHNidP8A"] };
+    await storeBuyerRelease(payment.id, again);
+    expect((await queries.getMerchantPaymentDetail(owner, payment.id))!.buyerRelease).toEqual(
+      again
+    );
+    await expect(storeBuyerRelease("pay_" + "0".repeat(32), release)).rejects.toThrow(/paid/);
+  });
+
   it("parses the buyer's stored release and ignores a malformed one", async () => {
     const owner = await merchant();
     const { payment } = await mutations.createPayment(owner, INPUT);

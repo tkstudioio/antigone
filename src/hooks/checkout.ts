@@ -1,5 +1,6 @@
 "use client";
 
+import { SingleKey, type VirtualCoin } from "@arkade-os/sdk";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useSyncExternalStore } from "react";
@@ -22,15 +23,25 @@ import {
   isStorageWritable,
   newBuyerKey,
   parseCheckoutKeys,
+  parseReceiptKey,
   readCheckoutKeys,
   type CheckoutKeyRecord,
 } from "@/lib/checkout-key";
 import type { PaymentParams } from "@/lib/contract/params";
 import {
+  buildSpend,
+  connectSpendClient,
+  isFundedValue,
+  presignRelease,
+  readContractCoin,
+} from "@/lib/contract/spend";
+import {
   verifyPaymentContract,
   type GatewayTiming,
+  type VerifiedPayment,
   type VerifyPaymentResult,
 } from "@/lib/contract/verify";
+
 import { arkadeAddressSchema } from "@/validators";
 
 export type { CheckoutView };
@@ -235,6 +246,91 @@ export function useContractVerification(params: {
       }),
     staleTime: Infinity,
     retry: false,
+  });
+}
+
+// --- Receipt (`/receipt/<id>#k=<hex>`) ----------------------------------------------------------
+
+const subscribeHash = (listener: () => void) => {
+  window.addEventListener("hashchange", listener);
+  return () => window.removeEventListener("hashchange", listener);
+};
+
+/**
+ * The buyer key in this page's URL fragment, which never reaches a server. `loaded` is false
+ * during server rendering; `key` is null without a (valid) `#k=`: the receipt is then read-only.
+ */
+export function useReceiptKey(): {
+  loaded: boolean;
+  key: { privateKey: string; pubkey: string } | null;
+} {
+  const hash = useSyncExternalStore(
+    subscribeHash,
+    () => window.location.hash,
+    () => undefined
+  );
+  return useMemo(
+    () =>
+      hash === undefined
+        ? { loaded: false, key: null }
+        : { loaded: true, key: parseReceiptKey(hash) },
+    [hash]
+  );
+}
+
+/**
+ * The payment's coin as the Arkade operator's indexer reports it (never the gateway's word): the
+ * unspent coins at the VERIFIED open script; the one the watcher follows when it is among them,
+ * else the only funded one. Null when there is none or several could be it.
+ */
+export function useReceiptCoin(verified: VerifiedPayment | null, coinOutpoint: string | null) {
+  return useQuery({
+    queryKey: ["receipt-coin", verified?.derived.script, coinOutpoint],
+    enabled: Boolean(verified),
+    queryFn: async (): Promise<VirtualCoin | null> => {
+      const client = await connectSpendClient();
+      if (!client.indexer) throw new Error("No Arkade indexer");
+      const { vtxos } = await client.indexer.getVtxos({
+        scripts: [verified!.derived.script],
+        spendableOnly: true,
+      });
+      const tracked = vtxos.find((v) => `${v.txid}:${v.vout}` === coinOutpoint);
+      if (tracked) return tracked;
+      const funded = vtxos.filter((v) => isFundedValue(verified!.params, v.value));
+      return funded.length === 1 ? funded[0] : null;
+    },
+    refetchInterval: 60_000,
+  });
+}
+
+/**
+ * The buyer's release, signed once (R-P2-32): built in this browser from the VERIFIED contract and
+ * the coin as the indexer reports it, the Arkade transaction and every checkpoint signed with the
+ * receipt key, then stored for the merchant (`POST /api/pay/<id>/release`, signed by that key).
+ */
+export function useBuyerRelease(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: ["checkout", id, "release"],
+    mutationFn: async ({
+      verified,
+      outpoint,
+      privateKey,
+    }: {
+      verified: VerifiedPayment;
+      outpoint: string;
+      privateKey: string;
+    }) => {
+      const client = await connectSpendClient();
+      const { coin, at } = await readContractCoin(client, verified.derived, outpoint);
+      if (at !== "open") throw new Error("The payment is disputed: it can no longer be released");
+      const spend = buildSpend("release", { params: verified.params, vtxo: coin });
+      const signed = await presignRelease(client, spend, SingleKey.fromHex(privateKey));
+      await postSigned(`/pay/${id}/release`, signed, privateKey);
+    },
+    onSuccess: () => toast.success("Release signed: the merchant can now collect the payment"),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: viewKey(id) }),
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not release"),
   });
 }
 

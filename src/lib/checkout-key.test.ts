@@ -6,6 +6,7 @@ import {
   isStorageWritable,
   MAX_CHECKOUT_ATTEMPTS,
   newBuyerKey,
+  parseReceiptKey,
   readCheckoutKeys,
   receiptLink,
   type CheckoutStorage,
@@ -107,5 +108,16 @@ describe("buyer checkout key", () => {
     const link = receiptLink("https://pay.example", ID, key.privateKey);
     expect(link).toBe(`https://pay.example/receipt/${ID}#k=${key.privateKey}`);
     expect(new URL(link).search).toBe("");
+  });
+
+  it("reads the receipt key back from the link's fragment only", () => {
+    const key = newBuyerKey();
+    const link = new URL(receiptLink("https://pay.example", ID, key.privateKey));
+    expect(parseReceiptKey(link.hash)).toEqual(key);
+    expect(parseReceiptKey(`#k=${key.privateKey.toUpperCase()}`)).toEqual(key);
+    expect(parseReceiptKey("")).toBeNull();
+    expect(parseReceiptKey("#k=")).toBeNull();
+    expect(parseReceiptKey("#k=zz")).toBeNull();
+    expect(parseReceiptKey(`#k=${"0".repeat(64)}`)).toBeNull(); // not a valid secret key
   });
 });
