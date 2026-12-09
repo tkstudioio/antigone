@@ -121,8 +121,8 @@ the watcher follows `coinOutpoint` (at most 8 steps per run):
 ## Flags
 
 `flags` (column `flag`): a sorted, comma-separated set (`src/lib/payment-flags.ts`), never cleared;
-exposed as an array in the merchant API. They are what the merchant (and the owner's) dashboards
-will show; nothing alerts anyone today.
+exposed as an array in the merchant API. The merchant dashboard shows each one with an explanation
+([merchant.md](merchant.md#payments-dashboard)); nothing alerts anyone today.
 
 | Flag                | Set when                                                                                   |
 | ------------------- | ------------------------------------------------------------------------------------------ |

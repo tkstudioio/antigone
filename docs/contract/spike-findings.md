@@ -180,6 +180,16 @@ old coin is `settledBy` the commitment; the new coin keeps the script, 1,000 →
 1. Stock-SDK renewal inside the free window, observed live (before Task 2.8).
 2. Fee-paying renewal upstream (`renewProgramContractOutputs`), or our own call, if the free window
    ever closes.
-3. One-round signing for the two-party `release` (Task 2.10).
+3. ~~One-round signing for the two-party `release` (Task 2.10).~~ **Settled (Task 2.10, live):
+   yes.** The checkpoints `build()` returns have the same txids as the ones `submitTx` returns, so
+   each party can sign the Arkade transaction and its checkpoints before submission. Two runs
+   (`spike/task210.ts`, 700-sat payments, final contract): (a) both parties pre-signed, the merchant
+   submitted **unsigned** checkpoints, then merged the pre-made signatures into the operator's
+   returned checkpoints: `finalizeTx` accepted (`175be4c3…f4c9`); (b) the merchant submitted the
+   **pre-signed** checkpoints: the operator returned them with all three signatures (it keeps the
+   clients'), `finalizeTx` accepted (`98e4bd50…aba4`). Both parties' rebuilds of the release were
+   identical (same ark txid and checkpoint txids). The app's flow (`presignRelease` /
+   `cosignRelease`, [contract.md](../contract.md#spend-builders)) ran live as `4690fa64…8510`. So the
+   buyer signs once (receipt page) and leaves; the merchant signs, submits and finalizes alone.
 4. `paymentRef` binding: keep it in a leaf (the spike's `refund` check) when Task 2.2 rewrites the
    contract.

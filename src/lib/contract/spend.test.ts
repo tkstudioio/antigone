@@ -5,10 +5,13 @@ import { deriveContract, offlineClient, type DerivedContract } from "./derive";
 import { OPERATOR, PAYMENT_PARAMS } from "./fixtures";
 import {
   CONTRACT_DUST,
+  ReleaseMismatchError,
   RenewFeeError,
   buildSpend,
   buildUnsignedTx,
   cosignInput0,
+  cosignRelease,
+  presignRelease,
   finalizeCosigned,
   isDuplicateSpendError,
   renewFeeOf,
@@ -405,5 +408,114 @@ describe("buildUnsignedTx (SDK assembly)", () => {
     }
     await finalizeCosigned(provider, submitted.arkTxid, cps);
     expect(calls).toEqual(["submit 1", "finalize abab 1"]);
+  });
+
+  // R-P2-32 (settled live on mutinynet in Task 2.10): each party signs the Arkade transaction AND
+  // its checkpoints before submission, so the buyer signs once and leaves.
+  describe("one-round release", () => {
+    const merchantKey = SingleKey.fromHex("01".repeat(32)); // PAYMENT_PARAMS.merchantPk
+    const buyerKey = SingleKey.fromHex("02".repeat(32)); // PAYMENT_PARAMS.buyerPk
+    const xOnly = (key: string) => key.slice(2);
+
+    const sigKeys = (psbt: string) =>
+      (Transaction.fromPSBT(base64.decode(psbt)).getInput(0).tapScriptSig ?? []).map(([k]) =>
+        hex.encode(k.pubKey)
+      );
+
+    /** A fake operator that keeps nothing the clients signed (the worst case for merging). */
+    function operator(unsignedCheckpoints: string[]) {
+      const calls: { submit?: { tx: string; cps: string[] }; finalize?: string[] } = {};
+      return {
+        calls,
+        async submitTx(tx: string, cps: string[]) {
+          calls.submit = { tx, cps };
+          return {
+            arkTxid: "cd".repeat(32),
+            finalArkTx: tx,
+            signedCheckpointTxs: unsignedCheckpoints,
+          };
+        },
+        async finalizeTx(_txid: string, cps: string[]) {
+          calls.finalize = cps;
+        },
+      };
+    }
+
+    it("presignRelease: the buyer signs input 0 of the transaction and of every checkpoint", async () => {
+      const spend = buildSpend("release", { params: P, vtxo: at(A, derived.script) });
+      const signed = await presignRelease(client, spend, buyerKey);
+      expect(sigKeys(signed.psbt)).toEqual([xOnly(P.buyerPk)]);
+      expect(signed.checkpoints.length).toBeGreaterThan(0);
+      for (const cp of signed.checkpoints) expect(sigKeys(cp)).toEqual([xOnly(P.buyerPk)]);
+    });
+
+    it("cosignRelease: submits both signatures and finalizes with both, merged back", async () => {
+      const spend = buildSpend("release", { params: P, vtxo: at(A, derived.script) });
+      const buyer = await presignRelease(client, spend, buyerKey);
+      const { checkpoints } = await buildUnsignedTx(client, spend);
+      const op = operator(checkpoints.map((cp) => base64.encode(cp.toPSBT())));
+
+      const result = await cosignRelease(client, spend, buyer, merchantKey, P.buyerPk, {
+        provider: op,
+      });
+      expect(result.arkTxid).toBe("cd".repeat(32));
+      const both = [xOnly(P.merchantPk), xOnly(P.buyerPk)].sort();
+      expect(sigKeys(op.calls.submit!.tx).sort()).toEqual(both);
+      for (const cp of op.calls.submit!.cps) expect(sigKeys(cp).sort()).toEqual(both);
+      for (const cp of op.calls.finalize!) expect(sigKeys(cp).sort()).toEqual(both);
+    });
+
+    it("cosignRelease: refuses a buyer transaction that is not the release this browser builds", async () => {
+      // The buyer's (or a server's) PSBT spends the same coin with other outputs.
+      const theirs = buildSpend("release", { params: P, vtxo: at(A + 5_000, derived.script) });
+      const buyer = await presignRelease(client, theirs, buyerKey);
+      const ours = buildSpend("release", { params: P, vtxo: at(A, derived.script) });
+      const op = operator([]);
+      await expect(
+        cosignRelease(client, ours, buyer, merchantKey, P.buyerPk, { provider: op })
+      ).rejects.toBeInstanceOf(ReleaseMismatchError);
+      expect(op.calls.submit).toBeUndefined();
+    });
+
+    it("cosignRelease: refuses checkpoints that are not this release's", async () => {
+      const spend = buildSpend("release", { params: P, vtxo: at(A, derived.script) });
+      const buyer = await presignRelease(client, spend, buyerKey);
+      const other = await presignRelease(
+        client,
+        buildSpend("release", { params: P, vtxo: { ...at(A, derived.script), vout: 7 } }),
+        buyerKey
+      );
+      const op = operator([]);
+      await expect(
+        cosignRelease(
+          client,
+          spend,
+          { psbt: buyer.psbt, checkpoints: other.checkpoints },
+          merchantKey,
+          P.buyerPk,
+          { provider: op }
+        )
+      ).rejects.toThrow(/checkpoint/);
+      expect(op.calls.submit).toBeUndefined();
+    });
+
+    it("cosignRelease: refuses a release the buyer did not sign", async () => {
+      const spend = buildSpend("release", { params: P, vtxo: at(A, derived.script) });
+      const { arkTx, checkpoints } = await buildUnsignedTx(client, spend);
+      const unsigned = {
+        psbt: base64.encode(arkTx.toPSBT()),
+        checkpoints: checkpoints.map((cp) => base64.encode(cp.toPSBT())),
+      };
+      const op = operator([]);
+      await expect(
+        cosignRelease(client, spend, unsigned, merchantKey, P.buyerPk, { provider: op })
+      ).rejects.toThrow(/buyer's signature/);
+      // Signed by the merchant key instead of the buyer's: still not the buyer's signature.
+      const byMerchant = await presignRelease(client, spend, merchantKey);
+      await expect(
+        cosignRelease(client, spend, byMerchant, merchantKey, P.buyerPk, { provider: op })
+      ).rejects.toThrow(/buyer's signature/);
+      expect(op.calls.submit).toBeUndefined();
+    });
   });
 });

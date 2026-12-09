@@ -1,19 +1,22 @@
 # Domain `(merchant)` — Merchant dashboard
 
-The merchant area behind a session (`src/proxy.ts` redirects to `/login` otherwise). Phase 1 covers
-the layout, the settings (payout address, display name, webhook) and, in Task 1.6, API keys.
+The merchant area behind a session (`src/proxy.ts` redirects to `/login` otherwise): the payments
+(list, detail, refund, co-signed release, renewal), the settings (payout address, display name,
+webhook), webhooks and API keys.
 
 ## Pages
 
 `src/app/(merchant)/layout.tsx` wraps every page in `MerchantSidebar` (Dashboard, Settings, Webhooks,
-API keys, sign out).
+API keys, sign out); the sidebar reads the pathname, so it sits behind `Suspense` (on
+`/payments/[id]` the pathname is only known at request time).
 
-| Route        | Page                 | Component                                                                                                                          |
-| ------------ | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `/dashboard` | `dashboard/page.tsx` | `DashboardWelcome` (placeholder until Phase 2)                                                                                     |
-| `/settings`  | `settings/page.tsx`  | `MerchantSettingsForm`: display name + payout address (signed)                                                                     |
-| `/webhooks`  | `webhooks/page.tsx`  | `WebhookSettingsCard`: webhook URL, reveal and rotate the secret; `WebhookDeliveriesTable`: events and delivery attempts (`?page`) |
-| `/api-keys`  | `api-keys/page.tsx`  | `ApiKeysTable` + `CreateApiKeyDialog`, revoke via `AlertDialog`                                                                    |
+| Route            | Page                     | Component                                                                                                                          |
+| ---------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `/dashboard`     | `dashboard/page.tsx`     | `DashboardWelcome` (the key unlocked in this browser) + `PaymentsTable` (`?page`, `?status`, `?search`)                            |
+| `/payments/[id]` | `payments/[id]/page.tsx` | `PaymentDetail` behind `Suspense` (`use(params)`): verification, flags, co-sign card, coins (refund, renew now), transactions      |
+| `/settings`      | `settings/page.tsx`      | `MerchantSettingsForm`: display name + payout address (signed)                                                                     |
+| `/webhooks`      | `webhooks/page.tsx`      | `WebhookSettingsCard`: webhook URL, reveal and rotate the secret; `WebhookDeliveriesTable`: events and delivery attempts (`?page`) |
+| `/api-keys`      | `api-keys/page.tsx`      | `ApiKeysTable` + `CreateApiKeyDialog`, revoke via `AlertDialog`                                                                    |
 
 ## Entities
 
@@ -100,9 +103,65 @@ helper and its code sample: [merchant/webhooks.md](merchant/webhooks.md).
 | Reveal secret | `useRevealWebhookSecret`                              | `GET /api/merchant/webhook-secret`                      | `getWebhookSecret` (`query-merchant.ts`)         |
 | Rotate secret | `useRotateWebhookSecret` (`postSigned`)               | `POST /api/merchant/webhook-secret`                     | `rotateWebhookSecret` (`mutations-merchant.ts`)  |
 | Deliveries    | `useWebhookDeliveries({ page })`                      | `GET /api/merchant/webhook-deliveries?page=N` (session) | `listWebhookDeliveries` (`query-webhooks.ts`)    |
+| Payments      | `useMerchantPayments` (`src/hooks/payments.ts`)       | `GET /api/merchant/payments?page&status&search`         | `listMerchantPayments` (`query-payments.ts`)     |
+| One payment   | `useMerchantPayment`, `useMerchantVerification`       | `GET /api/merchant/payments/[id]` (session)             | `getMerchantPaymentDetail` (`query-payments.ts`) |
+| Refund        | `useRefundCoin` (merchant key, in the browser)        | the operator (`submitTx`/`finalizeTx`), then `/sync`    | `submitRefund` (`src/lib/contract/spend.ts`)     |
+| Co-sign       | `useCosignRelease` (merchant key, in the browser)     | the operator, then `/sync`                              | `cosignRelease` (`spend.ts`)                     |
+| Renew now     | `useRenewCoin` (no key, in the browser)               | the operator (intent), then `/sync`                     | `submitUnsigned` (`spend.ts`)                    |
 | List keys     | `useApiKeysQuery` (`src/hooks/api-keys.ts`)           | `GET /api/merchant/api-keys` (session)                  | `listApiKeys` (`query-api-keys.ts`)              |
 | Create key    | `useCreateApiKey` (`postSigned`)                      | `POST /api/merchant/api-keys` (signed)                  | `createApiKey` (`mutations-api-keys.ts`)         |
 | Revoke key    | `useRevokeApiKey` (`postSigned`)                      | `POST /api/merchant/api-keys/[id]/revoke` (signed)      | `revokeApiKey` (`mutations-api-keys.ts`)         |
+
+## Payments dashboard
+
+The server never signs and is never trusted about funds: the merchant's **browser** verifies each
+payment's contract and builds, signs and submits every spend straight to the Arkade operator. The
+server learns the outcome from the next sync (the page calls `POST /api/pay/<id>/sync` after each
+action, and the watcher runs every 5 minutes).
+
+**List** (`PaymentsTable`, fe-patterns): one `useQueryStates` for `page`, `status` (`all` or one
+status) and `search` (debounced 350 ms, matches id, reference and description, case-insensitive);
+20 per page, newest first. Each row: description, reference and id (link to the detail), status,
+"Release signed" when the buyer stored a release, every flag, amount, received (`paidAmount`),
+created. `GET /api/merchant/payments` (`merchantPaymentsQuerySchema`) answers
+`{ data, total, pageSize }`; 422 for a bad query.
+
+**Detail** (`GET /api/merchant/payments/[id]`, 404 for another merchant's): the API's `PaymentDto`
+plus what verification needs: `description`, `nonce`, `feeBps`, `buyerPubkey`,
+`buyerRefundAddress`, `contractParams`, `claimAt`, `arbitrateBy`, `coinOutpoint`,
+`vtxoExpiresAt`, the frozen fee action (`feeAddressAction`), **every** signed settings change of
+the merchant (`payoutActions`, newest first, at most 50: the contract may pay a payout address the
+merchant has changed since) and the buyer's stored release (`buyerRelease`, see
+[checkout.md](checkout.md)).
+
+**Verification** (`useMerchantVerification` → `verifyMerchantPayment`, `src/lib/contract/verify.ts`):
+the same checks as the buyer's checkout ([contract.md](contract.md#how-the-buyers-browser-verifies-a-contract))
+except two: `merchantScript` must be the payout address of one of `payoutActions` **signed by the key
+held in this browser** (`useMerchantKey()`, never the session pubkey; a session for another key is
+"Identity mismatch"), and `claimAt` must equal the one shown. `amount`, `buyerPk` and the buyer's
+refund address are compared with the values shown, so what the page shows is the contract's; the
+arbiter and fee address are checked against this browser's arbiter pin (`useGatewayConfig`), the
+operator's numbers are fetched from the operator. States (`PaymentVerificationBadge`): verifying,
+no contract yet, "Unlock your key to verify", identity mismatch, not verified (each mismatch
+listed), could not be checked, **Verified** (only on `ok`). Once verified the page shows the
+contract's terms from the verified parameters, not from the row. **Refund, co-sign and renew are
+disabled unless verified.**
+
+**Flags and coins.** `PaymentFlags` lists every flag with a short explanation (`FLAG_TEXT`,
+`src/components/payment-status-badge.tsx`; [lifecycle.md](lifecycle.md#flags)). The Coins card
+shows the payment's coin (`coinOutpoint`, while the payment is `awaiting_payment`, `expired`, `paid`
+or `disputed`) and each extra coin labeled "last seen" (the watcher's list can name a coin spent
+since); each has **Refund** and **Renew now**. Every action first reads the coin from the operator's
+indexer by outpoint (`freshCoin` in `src/hooks/payments.ts`): spent, unknown, or not at the
+verified open or disputed script → refused with a message, nothing signed.
+
+| Action          | Who signs                     | How (`src/lib/contract/spend.ts`)                                                                                                                                                                                                                             |
+| --------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Refund          | merchant key (`RefundDialog`) | `buildSpend("refund")` from the verified params and the fresh coin, `submitRefund` (`.send()` on a client with the merchant's identity): the whole coin to the buyer's refund script                                                                          |
+| Co-sign release | merchant key                  | `CosignReleaseCard` when the buyer stored a release and the payment is `paid`: `cosignRelease` rebuilds the release, requires the buyer's PSBTs to be that build (same txids) and signed by `buyerPk`, signs its own build, submits and finalizes (one round) |
+| Renew now       | nobody (`RenewNowButton`)     | refused before `expiresAt − renewalWindow` of the fresh coin; `submitUnsigned(buildSpend("renew"))`, one intent for this coin, waits for the next batch; a fee the operator charges is shown (`RenewFeeError`: nothing spent)                                 |
+
+The browser never signs a PSBT the server (or the buyer) assembled: it signs its own build only.
 
 ## API keys
 

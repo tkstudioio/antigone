@@ -18,7 +18,7 @@ batch lifetime, fees, renewal) is in [contract/spike-findings.md](contract/spike
 | Address derivation     | `src/lib/contract/derive.ts` (`deriveContract`, async; exactly what the SDK client derives; also every leaf)        |
 | Spend classification   | `src/lib/contract/classify.ts` (`classifySpend`, `renewalOf`; see [lifecycle.md](lifecycle.md))                     |
 | Spend builders         | `src/lib/contract/spend.ts` (`buildSpend`, `buildUnsignedTx`, `submitUnsigned`, release helpers; below)             |
-| Browser verification   | `src/lib/contract/verify.ts` (`verifyPaymentContract`, `MISMATCH_LABELS`)                                           |
+| Browser verification   | `src/lib/contract/verify.ts` (`verifyPaymentContract`, `verifyMerchantPayment`, `MISMATCH_LABELS`)                  |
 | Operator info          | `src/lib/ark/operator.ts` (`getOperatorInfo`, browser and server)                                                   |
 | Address helpers        | `src/lib/ark/address.ts` (`isArkadeAddress`, `isOnOperator`, `addressToScript`)                                     |
 
@@ -76,8 +76,24 @@ in [lifecycle.md](lifecycle.md#keyless-spends-srclibbackendmutations-spendsts).
 **Two-party release** (R-P2-8; `.send()` refuses a leaf with two user keys): `buildUnsignedTx` →
 each party `cosignInput0(arkTxPsbt, identity)` (base64 PSBT in, base64 out) →
 `submitCosigned(arkProvider, signedArkTx, checkpoints)` → each party `cosignInput0` on every
-returned checkpoint → `finalizeCosigned(arkProvider, arkTxid, checkpoints)`. Whether the
-checkpoints can be signed before submission (one round per party) is Task 2.10's question.
+returned checkpoint → `finalizeCosigned(arkProvider, arkTxid, checkpoints)`.
+
+**One round per party** (R-P2-32, settled live in Task 2.10,
+[spike-findings.md](contract/spike-findings.md#open-items-carried-into-phase-2)): the checkpoints
+`build()` returns are the ones the operator returns (same txids), so each party signs them
+**before** submission. `presignRelease(client, spend, signer)` → `SignedRelease { psbt, checkpoints }`
+(the buyer, once). `cosignRelease(client, spend, buyerRelease, signer, buyerPk)` (the merchant):
+rebuilds the release from `spend` (verified params + the coin as the indexer reports it), throws
+`ReleaseMismatchError` unless the buyer's transaction and every checkpoint have this build's txids
+(exactly the same inputs and outputs) and carry a signature by `buyerPk`; then signs **its own**
+build, copies only the buyer's signatures into it, `submitTx`, adds both parties' signatures to the
+operator's returned checkpoints and `finalizeTx`. Nobody signs a PSBT someone else assembled.
+
+**Refund** (`submitRefund(client, spend)`): `.send()` on a client with the merchant's identity
+(`connectSpendClient({ identity })`); the leaf has one user key.
+
+Live on mutinynet (Task 2.10, amount 700): one-round release with the app's `presignRelease` +
+`cosignRelease` `4690fa64…8510`; `submitRefund` `f7ab37c7…01ed`.
 
 Live on mutinynet (Task 2.9, amount 700, fee 330): `claim` `3255542a…45b0` (4 outputs: 370, 330,
 extension, anchor), its resubmission a `duplicate`; `bounce` of 400 `470a8d95…d30b` (3 outputs),

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PAYMENT_STATUSES } from "@/lib/payment-status";
 import { arkadeAddressSchema, pubkeySchema } from "@/validators";
 
 /** Largest payment: the `amount`/`fee` columns are 32-bit integers (about 20 BTC). */
@@ -44,3 +45,12 @@ export const registerBuyerSchema = z.object({
 });
 
 export type RegisterBuyerInput = z.infer<typeof registerBuyerSchema>;
+
+/** Query of `GET /api/merchant/payments`: page, a status (or all) and a free-text search. */
+export const merchantPaymentsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  status: z.enum(["all", ...PAYMENT_STATUSES]).default("all"),
+  search: z.string().trim().max(128).default(""),
+});
+
+export type MerchantPaymentsQuery = z.infer<typeof merchantPaymentsQuerySchema>;

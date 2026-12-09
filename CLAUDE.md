@@ -24,8 +24,9 @@ support for compiler 0.1.0 artifacts, blocks everything else).
 Status: Phase 1 (merchant onboarding) done — passwordless auth, signed merchant settings and webhook
 (verified in the browser against the browser's own key), API keys. Phase 2 (payments, checkout) in
 progress: the mutinynet spike retired R0–R4 (`docs/contract/spike-findings.md`; SDK pinned to
-0.5.20); payment creation API and the hosted checkout with client-side contract verification are
-built. The app is built by porting from Antigone (see below).
+0.5.20); payment creation API, the hosted checkout with client-side contract verification, the
+watcher/tick/renewal jobs, webhooks and the merchant payments dashboard (verify, refund, one-round
+co-signed release, renew) are built. The app is built by porting from Antigone (see below).
 
 ### Planned structure
 

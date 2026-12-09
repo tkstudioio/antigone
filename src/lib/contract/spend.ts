@@ -320,6 +320,122 @@ export async function finalizeCosigned(
   await provider.finalizeTx(arkTxid, checkpoints);
 }
 
+// --- One-round release (R-P2-32, settled live on mutinynet in Task 2.10) ----------------------
+// A party may sign the checkpoints `build()` returns BEFORE submission: they are the very
+// transactions the operator returns (same txids), so the signatures carry over. The buyer signs
+// once and stores `SignedRelease`; the merchant rebuilds the same release from the verified
+// parameters and the coin, signs ITS OWN build, copies only the buyer's signatures into it,
+// submits and finalizes alone. Nobody ever signs a PSBT someone else assembled.
+
+/** The buyer's half of a release: the Arkade transaction and every checkpoint, input 0 signed. */
+export type SignedRelease = { psbt: string; checkpoints: string[] };
+
+/** The buyer's release does not match the release this browser builds: never co-signed. */
+export class ReleaseMismatchError extends Error {
+  constructor(reason: string) {
+    super(`release: ${reason}`);
+    this.name = "ReleaseMismatchError";
+  }
+}
+
+const b64 = (tx: Transaction) => base64.encode(tx.toPSBT());
+const fromB64 = (psbt: string) => Transaction.fromPSBT(base64.decode(psbt));
+
+/** `signer` signs input 0 of the release and of each of its checkpoints, before submission. */
+export async function presignRelease(
+  client: Arkade,
+  spend: UnsignedSpend,
+  signer: Pick<Identity, "sign">,
+  artifacts?: SpendArtifacts
+): Promise<SignedRelease> {
+  if (spend.fn !== "release") throw new SpendRefusedError(spend.fn, "not a release");
+  const { arkTx, checkpoints } = await buildUnsignedTx(client, spend, artifacts);
+  return {
+    psbt: await cosignInput0(b64(arkTx), signer),
+    checkpoints: await Promise.all(checkpoints.map((cp) => cosignInput0(b64(cp), signer))),
+  };
+}
+
+type TapScriptSig = NonNullable<ReturnType<Transaction["getInput"]>["tapScriptSig"]>[number];
+const sigId = ([key, sig]: TapScriptSig) =>
+  hex.encode(key.pubKey) + hex.encode(key.leafHash) + hex.encode(sig);
+
+/** Input 0 signatures of `from` that `keep` accepts, added to `into` (same transaction). */
+function mergeSigs(into: Transaction, from: Transaction, keep: (sig: TapScriptSig) => boolean) {
+  const have = into.getInput(0).tapScriptSig ?? [];
+  const seen = new Set(have.map(sigId));
+  const add = (from.getInput(0).tapScriptSig ?? []).filter((s) => keep(s) && !seen.has(sigId(s)));
+  if (add.length > 0) into.updateInput(0, { tapScriptSig: [...have, ...add] });
+}
+
+/**
+ * The merchant's half of a release (one round): rebuild the release from `spend` (built with
+ * `buildSpend("release")` from VERIFIED parameters and the coin as the indexer reports it), require
+ * the buyer's transaction and checkpoints to be exactly that build (same txids: same inputs and
+ * outputs) and to carry a signature by `buyerPk`, then sign this browser's own build, add only the
+ * buyer's signatures, submit, and finalize with the operator's checkpoints plus both parties'
+ * signatures. Throws `ReleaseMismatchError` (nothing signed or sent) on any difference.
+ */
+export async function cosignRelease(
+  client: Arkade,
+  spend: UnsignedSpend,
+  buyer: SignedRelease,
+  signer: Pick<Identity, "sign">,
+  buyerPk: string,
+  options: { provider?: SubmitTx & FinalizeTx; artifacts?: SpendArtifacts } = {}
+): Promise<{ arkTxid: string }> {
+  if (spend.fn !== "release") throw new SpendRefusedError(spend.fn, "not a release");
+  const { arkTx, checkpoints } = await buildUnsignedTx(client, spend, options.artifacts);
+  const buyerKey = hex.encode(hex.decode(buyerPk).slice(1)).toLowerCase();
+  const byBuyer = ([key]: TapScriptSig) => hex.encode(key.pubKey).toLowerCase() === buyerKey;
+
+  let theirs: Transaction;
+  let theirCheckpoints: Transaction[];
+  try {
+    theirs = fromB64(buyer.psbt);
+    theirCheckpoints = buyer.checkpoints.map(fromB64);
+  } catch {
+    throw new ReleaseMismatchError("the buyer's release is not a valid PSBT");
+  }
+  if (theirs.id !== arkTx.id) {
+    throw new ReleaseMismatchError("the buyer signed another transaction than this release");
+  }
+  if (
+    theirCheckpoints.length !== checkpoints.length ||
+    theirCheckpoints.some((cp, i) => cp.id !== checkpoints[i].id)
+  ) {
+    throw new ReleaseMismatchError("the buyer's checkpoints are not this release's");
+  }
+  for (const tx of [theirs, ...theirCheckpoints]) {
+    if (!(tx.getInput(0).tapScriptSig ?? []).some(byBuyer)) {
+      throw new ReleaseMismatchError("the buyer's signature is missing");
+    }
+  }
+
+  // This browser's own build, signed by the merchant, plus the buyer's signatures only.
+  const ours = fromB64(await cosignInput0(b64(arkTx), signer));
+  mergeSigs(ours, theirs, byBuyer);
+  const ourCheckpoints: Transaction[] = [];
+  for (const [i, cp] of checkpoints.entries()) {
+    const signed = fromB64(await cosignInput0(b64(cp), signer));
+    mergeSigs(signed, theirCheckpoints[i], byBuyer);
+    ourCheckpoints.push(signed);
+  }
+
+  const provider = options.provider ?? (client.arkProvider as unknown as SubmitTx & FinalizeTx);
+  const submitted = await submitCosigned(provider, b64(ours), ourCheckpoints.map(b64));
+  // The operator's checkpoints carry its signature; add both parties' (it may have kept them).
+  const finals = submitted.checkpoints.map((psbt) => {
+    const tx = fromB64(psbt);
+    const own = ourCheckpoints.find((cp) => cp.id === tx.id);
+    if (!own) throw new ReleaseMismatchError("the operator returned an unknown checkpoint");
+    mergeSigs(tx, own, () => true);
+    return b64(tx);
+  });
+  await finalizeCosigned(provider, submitted.arkTxid, finals);
+  return { arkTxid: submitted.arkTxid };
+}
+
 // --- Keyless submission (R4) ------------------------------------------------------------------
 
 /** What a keyless submission did: a transaction (or a renewal's commitment), or nothing. */
@@ -363,16 +479,34 @@ export function renewFeeOf(error: unknown): number | null {
 }
 
 /**
- * An `Arkade` client with no identity, connected to the operator: enough for every keyless spend
- * (the operator runs the script and cosigns) and for renewals.
+ * An `Arkade` client connected to the operator. With no identity (the jobs, the buyer's and the
+ * merchant's keyless renewals) it is enough for every keyless spend: the operator runs the script
+ * and cosigns. With the merchant's `identity` (a browser only) `.send()` signs a `refund`.
  */
 export async function connectSpendClient(
-  options: { operatorUrl?: string; network?: NetworkName } = {}
+  options: { operatorUrl?: string; network?: NetworkName; identity?: Identity } = {}
 ): Promise<Arkade> {
   return Arkade.connect({
     service: { operatorUrl: options.operatorUrl ?? OPERATOR_URL },
     network: networks[options.network ?? "mutinynet"],
+    ...(options.identity ? { identity: options.identity } : {}),
   });
+}
+
+/**
+ * The merchant's `refund` (signed by the merchant's key, from its browser): the whole coin back to
+ * the buyer's refund script. `spend` comes from `buildSpend("refund")` on verified parameters and
+ * the coin as the indexer reports it; `client` carries the merchant's identity.
+ */
+export async function submitRefund(
+  client: Arkade,
+  spend: UnsignedSpend,
+  artifacts?: SpendArtifacts
+): Promise<{ txid: string }> {
+  if (spend.fn !== "refund") throw new SpendRefusedError(spend.fn, "not a refund");
+  if (!client.identity) throw new SpendRefusedError("refund", "needs the merchant's key");
+  const res = await spendBuilder(client, spend, artifacts).send();
+  return { txid: res.txid };
 }
 
 /**

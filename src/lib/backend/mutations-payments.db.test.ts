@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { testKey } from "@/test/sign-request";
+import type { MerchantPaymentsQuery } from "@/validators/payments";
 
 // The operator is the only network boundary: dust comes from it. The fee config is verified
 // against a signed admin action elsewhere (settings.db.test.ts); here it is a fixed value.
@@ -261,5 +262,83 @@ describe("getPaymentForMerchant", () => {
     expect(await queries.getPaymentForMerchant(owner, payment.id)).toEqual(payment);
     expect(await queries.getPaymentForMerchant(other, payment.id)).toBeNull();
     expect(await queries.getPaymentForMerchant(owner, "pay_" + "0".repeat(32))).toBeNull();
+  });
+});
+
+describe("listMerchantPayments", () => {
+  const all: MerchantPaymentsQuery = { page: 1, status: "all", search: "" };
+
+  it("lists only the merchant's payments, newest first, paginated", async () => {
+    const owner = await merchant();
+    const other = await merchant();
+    const ids: string[] = [];
+    for (const reference of ["a", "b", "c"]) {
+      ids.push((await mutations.createPayment(owner, { ...INPUT, reference })).payment.id);
+    }
+    await mutations.createPayment(other, INPUT);
+    const page1 = await queries.listMerchantPayments(owner, all, 2);
+    expect(page1.total).toBe(3);
+    expect(page1.pageSize).toBe(2);
+    expect(page1.data.map((r) => r.id)).toEqual([ids[2], ids[1]]);
+    const page2 = await queries.listMerchantPayments(owner, { ...all, page: 2 }, 2);
+    expect(page2.data.map((r) => r.id)).toEqual([ids[0]]);
+    expect(page2.data[0]).toMatchObject({
+      reference: "a",
+      status: "created",
+      description: INPUT.description,
+      buyerRelease: false,
+    });
+  });
+
+  it("filters by status and searches id, reference and description", async () => {
+    const owner = await merchant();
+    const { payment: tea } = await mutations.createPayment(owner, {
+      ...INPUT,
+      reference: "ORDER-tea",
+      description: "Green tea",
+    });
+    const { payment: coffee } = await mutations.createPayment(owner, { ...INPUT, reference: "x" });
+    await db.payment.update({ where: { id: coffee.id }, data: { status: "paid" } });
+
+    const ids = async (q: Partial<typeof all>) =>
+      (await queries.listMerchantPayments(owner, { ...all, ...q })).data.map((r) => r.id);
+    expect(await ids({ status: "paid" })).toEqual([coffee.id]);
+    expect(await ids({ search: "order-TEA" })).toEqual([tea.id]);
+    expect(await ids({ search: "green" })).toEqual([tea.id]);
+    expect(await ids({ search: coffee.id.slice(4, 14) })).toEqual([coffee.id]);
+    expect(await ids({ search: "green", status: "paid" })).toEqual([]);
+  });
+});
+
+describe("getMerchantPaymentDetail", () => {
+  it("returns the evidence to its merchant only, with every signed settings change", async () => {
+    const owner = await merchant();
+    const other = await merchant();
+    const { payment } = await mutations.createPayment(owner, INPUT);
+    const detail = await queries.getMerchantPaymentDetail(owner, payment.id);
+    expect(detail).toMatchObject({
+      id: payment.id,
+      description: INPUT.description,
+      contractParams: null,
+      buyerRelease: null,
+      feeAddressAction: { id: feeAction.id },
+    });
+    expect(detail!.payoutActions.map((a) => a.pubkey)).toEqual([owner]);
+    expect(await queries.getMerchantPaymentDetail(other, payment.id)).toBeNull();
+  });
+
+  it("parses the buyer's stored release and ignores a malformed one", async () => {
+    const owner = await merchant();
+    const { payment } = await mutations.createPayment(owner, INPUT);
+    const release = { psbt: "cHNidP8=", checkpoints: ["cHNidP8="] };
+    await db.payment.update({
+      where: { id: payment.id },
+      data: { buyerReleasePsbt: JSON.stringify(release) },
+    });
+    expect((await queries.getMerchantPaymentDetail(owner, payment.id))!.buyerRelease).toEqual(
+      release
+    );
+    await db.payment.update({ where: { id: payment.id }, data: { buyerReleasePsbt: "{" } });
+    expect((await queries.getMerchantPaymentDetail(owner, payment.id))!.buyerRelease).toBeNull();
   });
 });

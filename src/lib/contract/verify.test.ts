@@ -15,7 +15,12 @@ import { computeFee, computeMaxRenewFee } from "./fee";
 import { OPERATOR } from "./fixtures";
 import type { PaymentParams } from "./params";
 import { computePaymentRef } from "./payment-ref";
-import { verifyPaymentContract, type VerifyPaymentInput } from "./verify";
+import {
+  verifyMerchantPayment,
+  verifyPaymentContract,
+  type VerifyMerchantInput,
+  type VerifyPaymentInput,
+} from "./verify";
 
 // A whole honest checkout: real keys, real signed actions, addresses on the operator's key. Each
 // test then plays a malicious server that changes one thing and re-derives a consistent address,
@@ -299,5 +304,87 @@ describe("verifyPaymentContract", () => {
   it("rejects malformed parameters without deriving anything", async () => {
     expect(await mismatches({ params: { ...honestParams, amount: "100000" } })).toEqual(["params"]);
     expect(await mismatches({ params: null })).toEqual(["params"]);
+  });
+});
+
+// The merchant's dashboard: the payout must be signed by the key in the merchant's browser, and
+// may be any payout address the merchant signed (it may have changed since the payment).
+describe("verifyMerchantPayment", () => {
+  function merchantInput(overrides: Partial<VerifyMerchantInput> = {}): VerifyMerchantInput {
+    return {
+      params: honestParams,
+      address: honestAddress,
+      paymentId: PAYMENT_ID,
+      reference: REFERENCE,
+      nonce: NONCE,
+      payoutActions: [payoutAction],
+      feeAddressAction: feeAction,
+      arbiterPin: arbiter.pubkey,
+      operator,
+      gateway: GATEWAY,
+      expected: {
+        amount: AMOUNT,
+        merchantPk: merchant.pubkey,
+        buyerPk: buyer.pubkey,
+        buyerRefundAddress: refundAddress,
+        claimAt: honestParams.claimAt,
+      },
+      ...overrides,
+    };
+  }
+
+  async function merchantMismatches(overrides: Partial<VerifyMerchantInput>) {
+    const result = await verifyMerchantPayment(merchantInput(overrides));
+    return result.ok ? [] : result.mismatches;
+  }
+
+  it("accepts the honest contract against the merchant's own key", async () => {
+    const result = await verifyMerchantPayment(merchantInput());
+    expect(result).toMatchObject({ ok: true, address: honestAddress, displayName: "Acme Coffee" });
+  });
+
+  it("accepts an older signed payout address after a settings change", async () => {
+    const newer = signPut(merchant, MERCHANT_SETTINGS_PATH, {
+      displayName: "Acme Coffee",
+      payoutAddress: arkAddress(),
+    });
+    expect(await merchantMismatches({ payoutActions: [newer, payoutAction] })).toEqual([]);
+  });
+
+  it("blocks a contract that is not for this browser's key", async () => {
+    const other = testKey();
+    const shown = merchantInput().expected;
+    expect(await merchantMismatches({ expected: { ...shown, merchantPk: other.pubkey } })).toEqual(
+      expect.arrayContaining(["merchantPk", "merchantScript"])
+    );
+  });
+
+  it("blocks a payout the merchant never signed, even when another key signed it", async () => {
+    const attacker = arkAddress();
+    const forged = signPut(testKey(), MERCHANT_SETTINGS_PATH, {
+      displayName: "Acme Coffee",
+      payoutAddress: attacker,
+    });
+    const server = await tampered({ merchantScript: addressToScript(attacker) });
+    expect(await merchantMismatches({ ...server, payoutActions: [forged, payoutAction] })).toEqual([
+      "merchantScript",
+    ]);
+  });
+
+  it("blocks when the server shows other terms than the contract's", async () => {
+    const shown = merchantInput().expected;
+    expect(await merchantMismatches({ expected: { ...shown, amount: AMOUNT + 1 } })).toEqual([
+      "amount",
+    ]);
+    expect(
+      await merchantMismatches({ expected: { ...shown, claimAt: shown.claimAt + 1 } })
+    ).toEqual(["claimAt"]);
+    expect(
+      await merchantMismatches({ expected: { ...shown, buyerRefundAddress: arkAddress() } })
+    ).toEqual(["buyerRefundScript"]);
+  });
+
+  it("blocks without any signed payout", async () => {
+    expect(await merchantMismatches({ payoutActions: [] })).toEqual(["merchantScript"]);
   });
 });

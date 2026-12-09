@@ -4,7 +4,11 @@ import { addressToScript, isOnOperator } from "@/lib/ark/address";
 import type { OperatorInfo } from "@/lib/ark/operator";
 import { samePubkey, type SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { verifyFeeSettings } from "@/lib/fee-address";
-import { verifyPayoutAction } from "@/lib/merchant/settings";
+import {
+  verifyMerchantSettings,
+  verifyPayoutAction,
+  type MerchantSettings,
+} from "@/lib/merchant/settings";
 import { deriveContract, type DerivedContract } from "./derive";
 import { computeFee, computeMaxRenewFee } from "./fee";
 import { BATCH_LIFETIME_SEC, validatePaymentParams, type PaymentParams } from "./params";
@@ -130,6 +134,17 @@ function scriptOf(address: string): string | null {
   }
 }
 
+/** The checks both parties run; the merchant's payout evidence and `claimAt` rule differ. */
+type CommonInput = Omit<VerifyPaymentInput, "merchantSettingsAction" | "expected"> & {
+  expected: Omit<VerifyPaymentInput["expected"], "registeredAt">;
+};
+
+type Rules = {
+  /** The signed payout body that pays `params.merchantScript`, or null when none verifies. */
+  payout: (params: PaymentParams) => MerchantSettings | null;
+  claimAt: (params: PaymentParams) => boolean;
+};
+
 /**
  * Re-derive the payment's contract and check every parameter against independent evidence (spec
  * 7.3 step 4). Returns every mismatch by name; `ok` only when there is none. Never throws.
@@ -137,6 +152,54 @@ function scriptOf(address: string): string | null {
 export async function verifyPaymentContract(
   input: VerifyPaymentInput
 ): Promise<VerifyPaymentResult> {
+  return verifyTerms(input, {
+    payout: (params) => {
+      const payout = verifyPayoutAction(input.merchantSettingsAction, params.merchantPk);
+      return payout.ok ? payout.body : null;
+    },
+    // Anchored on this browser's own registration time.
+    claimAt: (params) =>
+      Math.abs(params.claimAt - (input.expected.registeredAt + input.gateway.disputeWindowSec)) <=
+      CLAIM_AT_TOLERANCE_SEC,
+  });
+}
+
+export type VerifyMerchantInput = CommonInput & {
+  /**
+   * The merchant's signed settings changes (`PUT /api/merchant/settings`), newest first: the
+   * contract may pay any payout address the merchant ever signed (it may have changed since).
+   */
+  payoutActions: SignedActionRecord[];
+  expected: CommonInput["expected"] & {
+    /** The dispute deadline the dashboard shows (unix seconds). */
+    claimAt: number;
+  };
+};
+
+/**
+ * The merchant dashboard's check of a payment's contract. `expected.merchantPk` MUST be the key
+ * held in this browser (`useMerchantKey`), never the session pubkey: the payout must be signed by
+ * it. The buyer side (`buyerPk`, refund address) and `claimAt` can only be compared with what the
+ * server shows, which makes the shown values the contract's. Never throws.
+ */
+export async function verifyMerchantPayment(
+  input: VerifyMerchantInput
+): Promise<VerifyPaymentResult> {
+  return verifyTerms(input, {
+    payout: (params) => {
+      for (const record of input.payoutActions) {
+        const signed = verifyMerchantSettings(record, input.expected.merchantPk);
+        if (signed.ok && scriptOf(signed.body.payoutAddress) === params.merchantScript) {
+          return signed.body;
+        }
+      }
+      return null;
+    },
+    claimAt: (params) => params.claimAt === input.expected.claimAt,
+  });
+}
+
+async function verifyTerms(input: CommonInput, rules: Rules): Promise<VerifyPaymentResult> {
   const parsed = paymentParamsSchema.safeParse(input.params);
   if (!parsed.success) return { ok: false, mismatches: ["params"] };
   const params: PaymentParams = parsed.data;
@@ -155,20 +218,21 @@ export async function verifyPaymentContract(
     bad.add(name);
   }
 
-  // What the buyer agreed to and what this browser generated.
+  // What the buyer agreed to and what this browser generated (for the merchant: what it is shown,
+  // and its own key).
   check("amount", params.amount === expected.amount);
   check("buyerPk", sameKey(params.buyerPk, expected.buyerPk));
   check("buyerRefundScript", params.buyerRefundScript === scriptOf(expected.buyerRefundAddress));
   check("merchantPk", sameKey(params.merchantPk, expected.merchantPk));
 
-  // The merchant's payout: signed by the contract's merchant key, payout fields only, on this
-  // operator's key, and its script is the contract's merchantScript.
-  const payout = verifyPayoutAction(input.merchantSettingsAction, params.merchantPk);
+  // The merchant's payout: a body signed by the merchant's key, on this operator's key, whose
+  // script is the contract's merchantScript.
+  const payout = rules.payout(params);
   check(
     "merchantScript",
-    payout.ok &&
-      isOnOperator(payout.body.payoutAddress, operator.signerPubkey, operator.network) &&
-      scriptOf(payout.body.payoutAddress) === params.merchantScript
+    payout !== null &&
+      isOnOperator(payout.payoutAddress, operator.signerPubkey, operator.network) &&
+      scriptOf(payout.payoutAddress) === params.merchantScript
   );
 
   // The arbiter is the key pinned in this browser; the fee settings must be signed by that key.
@@ -193,13 +257,9 @@ export async function verifyPaymentContract(
   check("fee", feeOk);
   check("maxRenewFee", params.maxRenewFee === computeMaxRenewFee(params.amount));
 
-  // Timing: the gateway's published values, anchored on this browser's own registration time.
+  // Timing: the gateway's published values.
   check("renewalWindow", params.renewalWindow === gateway.renewalWindowSec);
-  check(
-    "claimAt",
-    Math.abs(params.claimAt - (expected.registeredAt + gateway.disputeWindowSec)) <=
-      CLAIM_AT_TOLERANCE_SEC
-  );
+  check("claimAt", rules.claimAt(params));
   check("arbitrateBy", params.arbitrateBy === params.claimAt + gateway.arbitrationSec);
 
   // The reference binds the contract to this payment (merchant, id, reference, nonce).
@@ -229,7 +289,7 @@ export async function verifyPaymentContract(
   }
   check("address", derived !== null && derived.address === input.address);
 
-  if (bad.size > 0 || !derived || !payout.ok || !fee?.ok) {
+  if (bad.size > 0 || !derived || !payout || !fee?.ok) {
     return { ok: false, mismatches: [...bad] };
   }
   return {
@@ -237,7 +297,7 @@ export async function verifyPaymentContract(
     params,
     address: derived.address,
     derived,
-    displayName: payout.body.displayName,
+    displayName: payout.displayName,
     feeBps: fee.body.feeBps,
   };
 }
