@@ -158,11 +158,13 @@ model Payment {
   arbitrateBy        DateTime?     @map("arbitrate_by") @db.Timestamp(6)
   expiresAt          DateTime      @map("expires_at") @db.Timestamp(6)
   paidAt             DateTime?     @map("paid_at") @db.Timestamp(6)
-  // Sats of the coin that paid (it may be short of `amount` by the renewal budget, or above it).
-  paidAmount         Int?          @map("paid_amount")
-  // The payment's contract coin the watcher follows ("txid:vout"): the coin that paid, then its
-  // renewals and the disputed coin.
+  // Sats of the first funded coin (above `amount` when overpaid; below it when underpaid).
+  paidAmount         BigInt?       @map("paid_amount")
+  // The payment's contract coin the watcher follows ("txid:vout"): the first funded coin, then
+  // its renewals and the disputed coin.
   coinOutpoint       String?       @map("coin_outpoint")
+  // Other unspent funded coins at the open script (JSON [{ outpoint, value }]); null when none.
+  extraCoins         String?       @map("extra_coins")
   settledAt          DateTime?     @map("settled_at") @db.Timestamp(6)
   txids              String?       @map("txids")
   verdict            String?       @map("verdict")
@@ -174,8 +176,9 @@ model Payment {
   buyerActionId      Int?          @map("buyer_action_id")
   disputeActionId    Int?          @map("dispute_action_id")
   verdictActionId    Int?          @map("verdict_action_id")
-  // "swept" | null
-  flag               String?       @map("flag")
+  // Watcher flags, a comma-separated sorted set (docs/lifecycle.md): swept, underpaid, bounced,
+  // extra_coin, unclassified, no_watch_data. Null when none.
+  flags              String?       @map("flag")
   idempotencyKey     String?       @map("idempotency_key")
   requestHash        String?       @map("request_hash")
   createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamp(6)
