@@ -1,4 +1,3 @@
-import { ArkAddress, networks } from "@arkade-os/sdk";
 import { hex } from "@scure/base";
 import { z } from "zod";
 import { addressToScript, isOnOperator } from "@/lib/ark/address";
@@ -130,19 +129,6 @@ function scriptOf(address: string): string | null {
   }
 }
 
-/** The address decodes on this operator's network with this operator's key. */
-function onOperatorKey(address: string, operator: OperatorInfo): boolean {
-  try {
-    const decoded = ArkAddress.decode(address);
-    return (
-      decoded.hrp === networks[operator.network].hrp &&
-      hex.encode(decoded.serverPubKey) === operator.signerPubkey.toLowerCase().slice(2)
-    );
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Re-derive the payment's contract and check every parameter against independent evidence (spec
  * 7.3 step 4). Returns every mismatch by name; `ok` only when there is none. Never throws.
@@ -233,7 +219,7 @@ export async function verifyPaymentContract(
   check("paymentRef", refOk);
 
   // The address: on this browser's operator, and exactly what the parameters derive to.
-  check("operator", onOperatorKey(input.address, operator));
+  check("operator", isOnOperator(input.address, operator.signerPubkey, operator.network));
   let derived: DerivedContract | null = null;
   try {
     derived = await deriveContract(params, operator);

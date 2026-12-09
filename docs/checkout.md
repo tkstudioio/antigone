@@ -92,16 +92,23 @@ Every storage access is wrapped in try/catch; the page treats unwritable storage
 limit bucket `checkout` (10/min per client IP, see [auth/flows.md](auth/flows.md)). Backend
 `registerBuyer(paymentId, buyerPk, buyerRefundAddress, action)` (`mutations-checkout.ts`):
 
-1. the payment must be `created` and not past `expiresAt`;
-2. the current arbiter-signed fee settings (`getFeeConfig`) must still have the payment's frozen
-   `feeBps` (else 409: the merchant was quoted another fee);
+1. the payment must be `created` and not past `expiresAt`, and its stored `artifact` /
+   `disputedArtifact` must equal the artifacts bundled in this app (409 otherwise: the browser
+   derives with the bundled ones, so a payment pinned to another contract version cannot be
+   checked out);
+2. the fee settings are the arbiter-signed action **frozen with the payment at creation**
+   (`Payment.feeActionId`, spec 6 "feePercent is frozen at creation"), re-verified against
+   `ADMIN_PUBKEY` and required to carry the payment's `feeBps` (409 otherwise). A later fee change
+   by the admin does not affect open payments: they keep their rate and their fee address
+   (payments created before the column existed fall back to the current action);
 3. the merchant's settings action must verify as a **payout-only** body (`verifyPayoutAction`);
 4. payout, fee and refund addresses must be on the operator's key (`isOnOperator`, operator info from
    `getOperatorInfo()`);
 5. `buildPaymentParams` with `ADMIN_PUBKEY` as `arbiterPk`, `claimAt = now + dispute window`,
    `arbitrateBy = claimAt + arbitration`, `renewalWindow` from `RENEW_WINDOW_HOURS` (all
    `gatewayTiming()`, seconds), `paymentRef` from `(merchantPk, id, reference, nonce)`, dust from
-   the operator and `BATCH_LIFETIME_SEC`; the computed fee must equal the stored `fee` (409 otherwise);
+   the operator and `BATCH_LIFETIME_SEC`; the computed fee must equal the stored `fee` (409
+   otherwise: only a changed operator dust can cause it);
 6. `deriveContract`, then a compare-and-set `updateMany where { id, status: created, expiresAt > now }`
    sets `awaiting_payment`, `buyerPubkey`, `buyerRefundAddress`, `buyerActionId` (the signed
    request), `contractAddress`, `contractParams` (JSON text), `claimAt`, `arbitrateBy`. If another
@@ -109,16 +116,16 @@ limit bucket `checkout` (10/min per client IP, see [auth/flows.md](auth/flows.md
 
 Response `{ params, address, nonce }`.
 
-| Status      | When                                                                                                                                                                    |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 200         | Registered: the contract is frozen                                                                                                                                      |
-| 401/400/413 | Signature, nonce, body (see [auth/flows.md](auth/flows.md))                                                                                                             |
-| 404         | Unknown payment id                                                                                                                                                      |
-| 409         | Not `created` (a buyer already registered, or paid/settled); fee changed since creation; merchant payout settings unverifiable or on another operator; replayed request |
-| 410         | Past `expiresAt`, or status `expired`                                                                                                                                   |
-| 422         | Body schema; refund address not on this operator                                                                                                                        |
-| 429         | Rate limit (before anything is stored)                                                                                                                                  |
-| 503         | Gateway not configured (no `ADMIN_PUBKEY`, no valid signed fee address, fee address on another operator)                                                                |
+| Status      | When                                                                                                                                                                                                                         |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 200         | Registered: the contract is frozen                                                                                                                                                                                           |
+| 401/400/413 | Signature, nonce, body (see [auth/flows.md](auth/flows.md))                                                                                                                                                                  |
+| 404         | Unknown payment id                                                                                                                                                                                                           |
+| 409         | Not `created` (a buyer already registered, or paid/settled); another contract version; frozen fee action unverifiable; operator dust changed; merchant payout settings unverifiable or on another operator; replayed request |
+| 410         | Past `expiresAt`, or status `expired`                                                                                                                                                                                        |
+| 422         | Body schema; refund address not on this operator                                                                                                                                                                             |
+| 429         | Rate limit (before anything is stored)                                                                                                                                                                                       |
+| 503         | Gateway not configured (no `ADMIN_PUBKEY`, no valid signed fee address, fee address on another operator)                                                                                                                     |
 
 Anyone holding the payment link can register first (the link is the capability). The legitimate
 buyer then sees the `foreign` stage and pays nothing; the merchant can issue a new link.
@@ -128,7 +135,8 @@ buyer then sees the `foreign` stage and pays nothing; the merchant can issue a n
 `GET /api/pay/[id]` (`src/app/api/pay/[id]/route.ts`) → `getCheckoutView` (`query-checkout.ts`),
 404 for an unknown or malformed id. Returns `CheckoutView`: `id`, `status`, `amount`, `fee`,
 `feeBps`, `description`, `reference`, `nonce`, `expiresAt`, `successUrl`, `cancelUrl`, `network`,
-`merchant { pubkey, displayName, payoutAction }`, `feeAddressAction`, and `contract { params,
+`merchant { pubkey, displayName, payoutAction }`, `feeAddressAction` (the action frozen with the
+payment), and `contract { params,
 address, buyerPubkey, buyerRefundAddress, claimAt, arbitrateBy }` once registered (else null).
 
 Never returned: the webhook URL or secret, `metadata`, the idempotency key, the artifacts.

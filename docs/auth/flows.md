@@ -33,7 +33,10 @@ Every mutation is signed by the client (`postSigned`) and verified by `signedRou
    pubkey) → 429. Every `body-pubkey` route gets `DEFAULT_PUBLIC_RATE_LIMIT` (20/min, bucket
    `public`) unless it names its own: anyone can mint a key and sign, so a valid signature alone would
    not stop a flood of `SignedAction` rows. Session/admin routes have no default. The in-memory
-   buckets do not survive restarts or scale across instances (best effort).
+   buckets do not survive restarts or scale across instances (best effort). The client IP is the
+   **first** `x-forwarded-for` hop: correct on Vercel, which overwrites the header with the real
+   client IP, but spoofable behind a proxy that appends to a client-supplied header (a client could
+   then pick its own bucket); deploy elsewhere only behind a proxy that overwrites it.
 6. Freshness: older than `SIGNED_REQUEST_TTL_MS` (120 s) or more than `SIGNED_REQUEST_CLOCK_SKEW_MS`
    (5 s) in the future → 401.
 7. The server rebuilds the envelope from the request itself and verifies the Schnorr signature
@@ -66,7 +69,8 @@ Used both by account creation (generated mnemonic) and restore (provided mnemoni
 
 1. Body `{ pubkey }` validated with `challengeSchema` (`pubkeySchema`); invalid → 400.
 2. In-memory rate limit, 10/min **per client IP** (falls back to the pubkey without a proxy IP
-   header) → 429 (does not survive restarts or scale across instances).
+   header) → 429 (does not survive restarts or scale across instances; same `clientIp` caveat as
+   step 5 of the pipeline above).
 3. Generates a 32-byte hex `nonce`, expiry 30 seconds.
 4. Deletes expired challenges, then **creates** a new `Challenge` keyed by its nonce.
 5. Returns the saved `Challenge` (`{ pubkey, nonce, expiry }`).

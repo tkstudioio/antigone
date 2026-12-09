@@ -39,7 +39,10 @@ export type CheckoutView = {
      */
     payoutAction: SignedActionRecord | null;
   };
-  /** The arbiter's signed fee settings (same record as `GET /api/public/config`). */
+  /**
+   * The arbiter's signed fee settings frozen with this payment at creation (rate and fee
+   * address); for payments created before that was recorded, the current ones.
+   */
   feeAddressAction: SignedActionRecord | null;
   /** Null until a buyer registered: then the frozen parameters and the address the server derived. */
   contract: {
@@ -75,6 +78,7 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
       contractParams: true,
       claimAt: true,
       arbitrateBy: true,
+      feeAction: { select: SIGNED_ACTION_SELECT },
       merchant: {
         select: {
           pubkey: true,
@@ -87,7 +91,8 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
   if (!row) return null;
 
   const payoutAction = toSignedActionRecord(row.merchant.settingsAction);
-  const { feeAddressAction } = await getSettingsRow();
+  const feeAddressAction =
+    toSignedActionRecord(row.feeAction) ?? (await getSettingsRow()).feeAddressAction;
   const registered =
     row.contractParams && row.contractAddress && row.buyerPubkey && row.buyerRefundAddress;
 

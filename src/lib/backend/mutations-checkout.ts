@@ -5,12 +5,14 @@ import { db } from "@/db";
 import { addressToScript, isOnOperator } from "@/lib/ark/address";
 import { getOperatorInfo } from "@/lib/ark/operator";
 import { getAdminPubkey } from "@/lib/backend/admin-key";
-import { GatewayNotConfiguredError, getFeeConfig } from "@/lib/backend/query-settings";
+import { GatewayNotConfiguredError, getSettingsRow } from "@/lib/backend/query-settings";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
 import { gatewayTiming } from "@/lib/config";
+import { readContractArtifacts } from "@/lib/contract/artifacts";
 import { deriveContract } from "@/lib/contract/derive";
 import { BATCH_LIFETIME_SEC, buildPaymentParams, type PaymentParams } from "@/lib/contract/params";
 import { computePaymentRef, isPaymentId } from "@/lib/contract/payment-ref";
+import { verifyFeeSettings } from "@/lib/fee-address";
 import { verifyPayoutAction } from "@/lib/merchant/settings";
 
 /** No such payment (404). */
@@ -59,7 +61,8 @@ function assertRegistrable(row: PaymentRow, now: Date): void {
 /**
  * Register the buyer of a `created` payment and freeze its contract (spec 7.3 steps 2–3): build
  * the parameters from the buyer's key and refund address, the merchant's SIGNED payout address,
- * the arbiter-signed fee address, `ADMIN_PUBKEY` as arbiter and the gateway timing
+ * the arbiter-signed fee settings frozen with the payment at creation (rate and fee address),
+ * `ADMIN_PUBKEY` as arbiter and the gateway timing
  * (`claimAt = now + dispute window`, `arbitrateBy = claimAt + arbitration`), derive the address
  * and move the payment to `awaiting_payment`. `action` is the buyer's signed request (evidence).
  *
@@ -84,20 +87,38 @@ export async function registerBuyer(
       feeBps: true,
       reference: true,
       nonce: true,
+      artifact: true,
+      disputedArtifact: true,
+      feeAction: { select: SIGNED_ACTION_SELECT },
       merchant: { select: { pubkey: true, settingsAction: { select: SIGNED_ACTION_SELECT } } },
     },
   });
   if (!payment) throw new CheckoutNotFoundError();
   assertRegistrable(payment, new Date());
 
-  const arbiterPk = getAdminPubkey();
-  if (!arbiterPk) throw new GatewayNotConfiguredError("ADMIN_PUBKEY is not set");
-  const fee = await getFeeConfig();
-  if (fee.feeBps !== payment.feeBps) {
+  // The payment pinned its contract version at creation; the buyer's browser derives with the
+  // artifacts bundled in this app, so both must be the same text.
+  const bundled = readContractArtifacts();
+  if (
+    payment.artifact !== bundled.artifact ||
+    payment.disputedArtifact !== bundled.disputedArtifact
+  ) {
     throw new CheckoutConflictError(
-      "The gateway fee changed after this payment was created. Ask the merchant for a new payment link."
+      "This payment was created for another contract version. Ask the merchant for a new payment link."
     );
   }
+
+  const arbiterPk = getAdminPubkey();
+  if (!arbiterPk) throw new GatewayNotConfiguredError("ADMIN_PUBKEY is not set");
+  // The fee settings frozen at creation (spec 6): the arbiter-signed action the payment points at,
+  // the very record the checkout verifies. Payments from before that column use the current one.
+  const feeRecord =
+    toSignedActionRecord(payment.feeAction) ?? (await getSettingsRow()).feeAddressAction;
+  const fee = verifyFeeSettings(feeRecord, arbiterPk);
+  if (!fee.ok || fee.body.feeBps !== payment.feeBps) {
+    throw new CheckoutConflictError("The fee settings of this payment cannot be verified");
+  }
+  const feeAddress = fee.body.feeAddress;
   const operator = await getOperatorInfo();
 
   const merchantPk = payment.merchant.pubkey;
@@ -111,7 +132,7 @@ export async function registerBuyer(
   if (!isOnOperator(payout.body.payoutAddress, operator.signerPubkey, operator.network)) {
     throw new CheckoutConflictError("The merchant's payout address is not on this Arkade operator");
   }
-  if (!isOnOperator(fee.feeAddress, operator.signerPubkey, operator.network)) {
+  if (!isOnOperator(feeAddress, operator.signerPubkey, operator.network)) {
     throw new GatewayNotConfiguredError("the fee address is not on this Arkade operator");
   }
   if (!isOnOperator(buyerRefundAddress, operator.signerPubkey, operator.network)) {
@@ -129,7 +150,7 @@ export async function registerBuyer(
       arbiterPk,
       merchantScript: addressToScript(payout.body.payoutAddress),
       buyerRefundScript: addressToScript(buyerRefundAddress),
-      feeScript: fee.feeScript,
+      feeScript: addressToScript(feeAddress),
       claimAt,
       arbitrateBy: claimAt + timing.arbitrationSec,
       renewalWindow: timing.renewalWindowSec,
@@ -142,10 +163,10 @@ export async function registerBuyer(
     },
     { dust: operator.dust, batchLifetimeSec: BATCH_LIFETIME_SEC }
   );
-  // The fee was quoted to the merchant at creation; a different dust now would change it.
+  // The fee was quoted to the merchant at creation; only a changed operator dust can move it.
   if (params.fee !== payment.fee) {
     throw new CheckoutConflictError(
-      "The gateway fee changed after this payment was created. Ask the merchant for a new payment link."
+      "The operator's dust limit changed after this payment was created. Ask the merchant for a new payment link."
     );
   }
   const derived = await deriveContract(params, operator);

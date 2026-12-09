@@ -91,7 +91,8 @@ export async function createPayment(
   });
   if (!merchant) throw new MerchantNotReadyError();
 
-  const { feeBps } = await getFeeConfig();
+  // The signed fee settings in force are frozen with the payment: rate and fee address.
+  const { feeBps, feeAddressActionId } = await getFeeConfig();
   const { dust } = await getOperatorInfo();
   // The contract's own rule (net of the fee and four renewal budgets >= dust), enforced up front
   // so the buyer is never handed a payment whose parameters cannot be registered.
@@ -111,6 +112,7 @@ export async function createPayment(
         amount: input.amount,
         fee,
         feeBps,
+        feeActionId: feeAddressActionId,
         description: input.description,
         metadata: input.metadata ? JSON.stringify(input.metadata) : null,
         successUrl: input.successUrl,

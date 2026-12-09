@@ -42,10 +42,10 @@ becomes `feeAddressActionId`.
 - `getFeeConfig()` (`src/lib/backend/query-settings.ts`) re-verifies the stored action against
   `ADMIN_PUBKEY` on every call and takes `feeBps` from the **signed body**. It throws
   `GatewayNotConfiguredError` when there is no row, no action, no `ADMIN_PUBKEY`, or the action no
-  longer verifies. Payment creation (Task 2.5) and buyer registration (Task 2.6) use it. A
-  contract always gets the **current** signed fee address (the checkout verifies against the
-  current action); changing `feeBps` makes payments created before the change refuse registration
-  (409: the merchant was quoted the old fee), so change it when few checkouts are open.
+  longer verifies. Payment creation (Task 2.5) uses it and **freezes** the action with the payment
+  (`Payment.feeActionId`): the contract later gets that action's rate and fee address, and the
+  checkout serves and verifies that same record. Changing the fee settings therefore affects only
+  payments created afterwards; open checkouts keep their terms.
 - `checkArbiter` / `readArbiterPin` / `trustedArbiter` (`src/lib/arbiter-pin.ts`, ported from
   Antigone) is the trust-on-first-use pin of the arbiter pubkey in `localStorage`.
 

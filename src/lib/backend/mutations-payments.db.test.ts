@@ -5,6 +5,8 @@ import { testKey } from "@/test/sign-request";
 // The operator is the only network boundary: dust comes from it. The fee config is verified
 // against a signed admin action elsewhere (settings.db.test.ts); here it is a fixed value.
 const DUST = 330;
+// The id of a real signed fee action row (the FK target), set in beforeAll.
+const feeAction = vi.hoisted(() => ({ id: 0 }));
 vi.mock("@/lib/ark/operator", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/ark/operator")>()),
   getOperatorInfo: vi.fn(async () => ({ dust: DUST })),
@@ -15,7 +17,7 @@ vi.mock("@/lib/backend/query-settings", async (importOriginal) => ({
     feeBps: 250,
     feeAddress: "tark1fee",
     feeScript: "5120" + "ab".repeat(32),
-    feeAddressActionId: 1,
+    feeAddressActionId: feeAction.id,
   })),
 }));
 
@@ -39,6 +41,19 @@ beforeAll(async () => {
   mutations = await import("@/lib/backend/mutations-payments");
   queries = await import("@/lib/backend/query-payments");
   settings = await import("@/lib/backend/query-settings");
+  const row = await db.signedAction.create({
+    data: {
+      pubkey: testKey().pubkey,
+      method: "PUT",
+      path: "/api/admin/settings",
+      ts: BigInt(Date.now()),
+      nonce: crypto.randomUUID(),
+      bodySha256: "00",
+      body: "{}",
+      signature: "00",
+    },
+  });
+  feeAction.id = row.id;
 });
 
 beforeEach(async () => {
@@ -100,6 +115,8 @@ describe("createPayment", () => {
 
     const row = await db.payment.findUniqueOrThrow({ where: { id: payment.id } });
     expect(row.feeBps).toBe(250);
+    // The signed fee settings in force are frozen with the fee (the checkout serves them).
+    expect(row.feeActionId).toBe(feeAction.id);
     expect(row.nonce).toMatch(/^[0-9a-f]{64}$/);
     expect(row.metadata).toBe(JSON.stringify({ sku: "coffee", table: "7" }));
     expect(row.contractParams).toBeNull();

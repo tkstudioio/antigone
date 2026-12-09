@@ -2,6 +2,7 @@ import { ArkAddress } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { hex } from "@scure/base";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { addressToScript } from "@/lib/ark/address";
 import { signMessage } from "@/lib/auth/signature";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
 import { OPERATOR } from "@/lib/contract/fixtures";
@@ -66,8 +67,8 @@ async function signedPut(key: ReturnType<typeof testKey>, path: string, body: ob
   return row.id;
 }
 
-async function setFee(feeBps: number) {
-  const body = { feeBps, feeAddress };
+async function setFee(feeBps: number, address = feeAddress) {
+  const body = { feeBps, feeAddress: address };
   await settings.saveAdminSettings(body, await signedPut(arbiter, FEE_SETTINGS_PATH, body));
 }
 
@@ -118,6 +119,38 @@ async function view(id: string) {
   return { status: res.status, body: (await res.json()) as Record<string, unknown> };
 }
 
+/** The browser side: the public view, the pinned arbiter and its own operator info. */
+async function browserVerify(
+  id: string,
+  buyerPk: string,
+  buyerRefundAddress: string,
+  registeredAt: number
+) {
+  const { gatewayTiming } = await import("@/lib/config");
+  const { body: v } = await view(id);
+  const contract = v.contract as { params: unknown; address: string };
+  const merchantView = v.merchant as { pubkey: string; payoutAction: never };
+  return verify.verifyPaymentContract({
+    params: contract.params,
+    address: contract.address,
+    paymentId: id,
+    reference: v.reference as string,
+    nonce: v.nonce as string,
+    merchantSettingsAction: merchantView.payoutAction,
+    feeAddressAction: v.feeAddressAction as never,
+    arbiterPin: arbiter.pubkey,
+    operator: OPERATOR_INFO,
+    gateway: gatewayTiming(),
+    expected: {
+      amount: v.amount as number,
+      merchantPk: merchantView.pubkey,
+      buyerPk,
+      buyerRefundAddress,
+      registeredAt,
+    },
+  });
+}
+
 describe("POST /api/pay/[id]/contract (registerBuyer)", () => {
   it("freezes the contract, and the buyer's browser verifies it independently", async () => {
     const m = await merchant();
@@ -142,35 +175,38 @@ describe("POST /api/pay/[id]/contract (registerBuyer)", () => {
     expect(row.buyerActionId).not.toBeNull();
     expect(body.nonce).toBe(row.nonce);
 
-    // The browser side: the public view, the pin and its own operator info.
-    const { config } = await import("@/lib/config");
-    const { body: v } = await view(id);
-    const contract = v.contract as { params: unknown; address: string };
-    const merchantView = v.merchant as { pubkey: string; payoutAction: never };
-    const result = await verify.verifyPaymentContract({
-      params: contract.params,
-      address: contract.address,
-      paymentId: id,
-      reference: v.reference as string,
-      nonce: v.nonce as string,
-      merchantSettingsAction: merchantView.payoutAction,
-      feeAddressAction: v.feeAddressAction as never,
-      arbiterPin: arbiter.pubkey,
-      operator: OPERATOR_INFO,
-      gateway: {
-        disputeWindowSec: Math.round(config.disputeWindowMs / 1000),
-        arbitrationSec: Math.round(config.arbitrationMs / 1000),
-        renewalWindowSec: Math.round(config.renewWindowMs / 1000),
-      },
-      expected: {
-        amount: v.amount as number,
-        merchantPk: merchantView.pubkey,
-        buyerPk: buyer.pubkey,
-        buyerRefundAddress: refundAddress,
-        registeredAt: before,
-      },
-    });
+    const result = await browserVerify(id, buyer.pubkey, refundAddress, before);
     expect(result).toMatchObject({ ok: true, address: body.address, displayName: "Acme Coffee" });
+  });
+
+  // R-P2-23a: the fee rate is frozen at creation (spec 6), and so is the signed fee action.
+  it("keeps the fee action frozen at creation when the gateway fee changes later", async () => {
+    const m = await merchant();
+    const id = await newPayment(m.pubkey);
+    const created = await db.payment.findUniqueOrThrow({ where: { id } });
+    expect(created.feeActionId).not.toBeNull();
+
+    await setFee(200, arkAddress()); // new rate AND new fee address
+    const before = Math.floor(Date.now() / 1000);
+    const { response, buyer, refundAddress } = register(id);
+    expect((await response).status).toBe(200);
+
+    const { body: v } = await view(id);
+    expect((v.feeAddressAction as { id: number }).id).toBe(created.feeActionId);
+    const result = await browserVerify(id, buyer.pubkey, refundAddress, before);
+    expect(result).toMatchObject({ ok: true, feeBps: 100 });
+    if (result.ok) expect(result.params.feeScript).toBe(addressToScript(feeAddress));
+  });
+
+  // R-P2-23c: the payment pins its contract version; the bundled code must be that version.
+  it("refuses with 409 when the payment's stored artifacts are not the bundled contract", async () => {
+    const m = await merchant();
+    const id = await newPayment(m.pubkey);
+    await db.payment.update({ where: { id }, data: { disputedArtifact: "{}" } });
+    const res = await register(id).response;
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toMatch(/contract version/i);
+    expect((await db.payment.findUniqueOrThrow({ where: { id } })).status).toBe("created");
   });
 
   // Review Focus 1: a second registration must never replace the first buyer's contract.
@@ -212,15 +248,6 @@ describe("POST /api/pay/[id]/contract (registerBuyer)", () => {
   it("answers 404 for an unknown payment", async () => {
     expect((await register("pay_" + "00".repeat(16)).response).status).toBe(404);
     expect((await register("not-a-payment-id").response).status).toBe(404);
-  });
-
-  it("refuses when the gateway fee changed after the payment was created", async () => {
-    const m = await merchant();
-    const id = await newPayment(m.pubkey);
-    await setFee(200);
-    const res = await register(id).response;
-    expect(res.status).toBe(409);
-    expect(((await res.json()) as { error: string }).error).toMatch(/fee/i);
   });
 
   it("refuses a refund address on another operator with 422", async () => {

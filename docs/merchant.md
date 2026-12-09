@@ -155,7 +155,8 @@ same shape `GET` returns):
 The row is created with status `created`; **no contract exists yet** (the buyer's key and refund
 address are needed: the checkout registers them, see [checkout.md](checkout.md)), so
 `contractAddress` is `null` and `contractParams` is empty. At
-creation the gateway freezes `feeBps` (from the signed fee settings), computes `fee =
+creation the gateway freezes `feeBps` and the signed fee settings action itself (`feeActionId`:
+the contract later gets its fee address, and the checkout verifies that record), computes `fee =
 computeFee(amount, feeBps, dust)` with the operator's dust, sets `expiresAt = now +
 CHECKOUT_TTL_MINUTES`, draws a 32-byte `nonce` and stores both contract artifacts (PaymentOpen and
 PaymentDisputed) as the compiler's file text, which pins the contract version of this payment.

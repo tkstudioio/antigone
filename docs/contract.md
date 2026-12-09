@@ -27,21 +27,21 @@ checks it with the same code.
 
 Constructor order (Ruling R-P2-2), all baked into the script, so the address is unique to them:
 
-| Parameter           | Meaning                                                          | Built by the server from                      |
-| ------------------- | ---------------------------------------------------------------- | --------------------------------------------- |
-| `amount`            | sats the buyer pays                                              | the payment (`POST /api/v1/payments`)         |
-| `fee`               | `max(dust, ceil(amount × feeBps / 10000))`                       | `feeBps` frozen at creation, operator dust    |
-| `merchantPk`        | merchant key (33-byte hex)                                       | the payment's merchant                        |
-| `buyerPk`           | buyer key                                                        | the buyer's registration                      |
-| `arbiterPk`         | the arbiter (gateway owner) key                                  | `ADMIN_PUBKEY`                                |
-| `merchantScript`    | merchant payout script                                           | the merchant's signed payout action           |
-| `buyerRefundScript` | buyer refund script                                              | the buyer's registration                      |
-| `feeScript`         | gateway fee script                                               | the arbiter-signed fee action                 |
-| `claimAt`           | unix s: `dispute` before, `claim` after                          | registration time + `DISPUTE_WINDOW_DAYS`     |
-| `arbitrateBy`       | unix s: the arbiter's deadline                                   | `claimAt` + `ARBITRATION_DAYS`                |
-| `renewalWindow`     | seconds before batch expiry from which `renew` is allowed        | `RENEW_WINDOW_HOURS`                          |
-| `maxRenewFee`       | sats one renewal may take: `ceil(amount × 0.2 %)`                | `computeMaxRenewFee(amount)`                  |
-| `paymentRef`        | `sha256(merchantPk ‖ paymentId ‖ u16be len ‖ reference ‖ nonce)` | the payment's id, reference and 32-byte nonce |
+| Parameter           | Meaning                                                          | Built by the server from                         |
+| ------------------- | ---------------------------------------------------------------- | ------------------------------------------------ |
+| `amount`            | sats the buyer pays                                              | the payment (`POST /api/v1/payments`)            |
+| `fee`               | `max(dust, ceil(amount × feeBps / 10000))`                       | `feeBps` frozen at creation, operator dust       |
+| `merchantPk`        | merchant key (33-byte hex)                                       | the payment's merchant                           |
+| `buyerPk`           | buyer key                                                        | the buyer's registration                         |
+| `arbiterPk`         | the arbiter (gateway owner) key                                  | `ADMIN_PUBKEY`                                   |
+| `merchantScript`    | merchant payout script                                           | the merchant's signed payout action              |
+| `buyerRefundScript` | buyer refund script                                              | the buyer's registration                         |
+| `feeScript`         | gateway fee script                                               | the arbiter-signed fee action frozen at creation |
+| `claimAt`           | unix s: `dispute` before, `claim` after                          | registration time + `DISPUTE_WINDOW_DAYS`        |
+| `arbitrateBy`       | unix s: the arbiter's deadline                                   | `claimAt` + `ARBITRATION_DAYS`                   |
+| `renewalWindow`     | seconds before batch expiry from which `renew` is allowed        | `RENEW_WINDOW_HOURS`                             |
+| `maxRenewFee`       | sats one renewal may take: `ceil(amount × 0.2 %)`                | `computeMaxRenewFee(amount)`                     |
+| `paymentRef`        | `sha256(merchantPk ‖ paymentId ‖ u16be len ‖ reference ‖ nonce)` | the payment's id, reference and 32-byte nonce    |
 
 `validatePaymentParams(params, { dust, batchLifetimeSec })` enforces what the script does not bound
 (formats, `fee ≥ dust`, `amount − 4·maxRenewFee − fee ≥ dust`, `0 < renewalWindow <
@@ -86,12 +86,18 @@ Notes:
 - The timing values are the gateway's own policy, so the browser can only check that the contract
   matches what is published and what the page shows (the dispute window in the summary, the
   `claimAt` date in the pay step), and that `claimAt` is anchored on its own registration time.
-- **Trust limit:** the merchant's identity (`merchantPk`) reaches the buyer through the gateway.
+- **Trust limit (merchant identity):** the merchant's identity (`merchantPk`) reaches the buyer through the gateway.
   The browser checks that the payout address is signed by that key and that the page shows that
   key, but it cannot know by itself that the key is the shop's: a gateway serving a fake merchant
   with its own signed payout would pass. The merchant detects it (its dashboard and webhooks verify
   every contract against its own key); pinning the merchant key from the merchant's own site is a
   possible later step.
+- **The amount is server-sourced too.** `expected.amount` is the amount the view reports
+  (`view.amount`): the browser checks that the contract asks for exactly what the page shows the
+  buyer, not that it is the merchant's price. A server could show and contract a different amount;
+  the buyer sees it before paying, and the merchant detects it (its own payment record and
+  webhooks), but the buyer's browser cannot.
 - **Rollback limit** (same as the merchant dashboard, [merchant.md](merchant.md)): a server can
   publish an **older** payout or fee action that was validly signed at the time. The funds still go
-  to an address the merchant (or the arbiter) signed, but not necessarily the current one.
+  to an address the merchant (or the arbiter) signed, but not necessarily the current one. (The fee
+  action is deliberately the one frozen at the payment's creation, spec 6.)
