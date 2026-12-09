@@ -26,7 +26,7 @@ export class PaymentAmountTooSmallError extends Error {
     readonly amount: number,
     readonly minimum: number
   ) {
-    super(`Amount ${amount} sats is too small: the minimum payment is ${minimum} sats`);
+    super(`Amount ${amount} sats is too small: the smallest payable amount is ${minimum} sats`);
     this.name = "PaymentAmountTooSmallError";
   }
 }

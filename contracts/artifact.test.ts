@@ -1,7 +1,14 @@
 import { readFileSync } from "node:fs";
 import { arkade } from "@arkade-os/sdk";
 import { describe, expect, it } from "vitest";
-import { CONTRACT_ARTIFACTS, compilePaymentContracts, serializeArtifact } from "./compile";
+import { PAYMENT_ARTIFACT_TEXT, PAYMENT_DISPUTED_ARTIFACT_TEXT } from "./artifacts.generated";
+import {
+  CONTRACT_ARTIFACTS,
+  GENERATED_ARTIFACTS,
+  compilePaymentContracts,
+  renderGeneratedArtifacts,
+  serializeArtifact,
+} from "./compile";
 
 const committedText = (path: string) => readFileSync(path, "utf8");
 const committed = (path: string) => JSON.parse(committedText(path));
@@ -33,6 +40,17 @@ describe("payment contract artifacts", () => {
       const sameTime = { ...fresh, updatedAt: committed(path).updatedAt };
       expect(committedText(path)).toBe(serializeArtifact(sameTime));
     }
+  });
+
+  it("are bundled as generated text equal to the json files, byte for byte", () => {
+    expect(PAYMENT_ARTIFACT_TEXT).toBe(committedText(CONTRACT_ARTIFACTS.open));
+    expect(PAYMENT_DISPUTED_ARTIFACT_TEXT).toBe(committedText(CONTRACT_ARTIFACTS.disputed));
+    expect(committedText(GENERATED_ARTIFACTS)).toBe(
+      renderGeneratedArtifacts(
+        committedText(CONTRACT_ARTIFACTS.open),
+        committedText(CONTRACT_ARTIFACTS.disputed)
+      )
+    );
   });
 
   it("compile without warnings", async () => {

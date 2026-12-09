@@ -58,7 +58,10 @@ export function isPayableAmount(amount: number, feeBps: number, dust: number): b
   return BigInt(amount) - BigInt(fee) - renewals >= BigInt(dust);
 }
 
-/** The smallest amount for which {@link isPayableAmount} holds (a linear scan: it is a few hundred). */
+/**
+ * The smallest amount for which {@link isPayableAmount} holds (a linear scan: it is a few
+ * hundred). The predicate is not monotonic, so a few slightly larger amounts may still fail.
+ */
 export function minimumPayableAmount(feeBps: number, dust: number): number {
   for (let amount = Math.max(1, dust); amount <= dust * 1000; amount++) {
     if (isPayableAmount(amount, feeBps, dust)) return amount;

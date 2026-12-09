@@ -2,3 +2,4 @@
 # every checkout, or a recompile would differ from the committed artifact.
 contracts/*.ark text eol=lf
 contracts/*.artifact.json text eol=lf
+contracts/artifacts.generated.ts text eol=lf

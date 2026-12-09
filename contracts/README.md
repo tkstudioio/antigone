@@ -35,7 +35,10 @@ Compile with `pnpm contract:compile` (`@arkade-os/compiler` 0.1.1 through `@arka
 it writes [`payment.artifact.json`](payment.artifact.json) and
 [`payment_disputed.artifact.json`](payment_disputed.artifact.json), loaded together with
 `arkade.programFromArtifact(open, { contracts: [disputed] })`. `contracts/artifact.test.ts` checks
-that the committed artifacts are what the sources compile to.
+that the committed artifacts are what the sources compile to. It also writes
+`artifacts.generated.ts` (the exact text of both files as string constants, no fs and no JSON import,
+so server, serverless and browser share one source; stored in every payment and parsed by
+`src/lib/contract/derive.ts`); the test fails if it drifts from the `.json` files.
 
 ## Contracts
 

@@ -171,7 +171,9 @@ PaymentDisputed) as the compiler's file text, which pins the contract version of
 `amount − fee − 4 × maxRenewFee ≥ dust`, with `maxRenewFee = ceil(amount × 0.2 %)`: the contract's
 own `amountNet` rule (`validatePaymentParams`) which would otherwise fail when the buyer registers.
 It is stricter than `amount − fee ≥ dust` (`assertPayable`). `minimumPayableAmount` /
-`isPayableAmount` live in `src/lib/contract/fee.ts`.
+`isPayableAmount` live in `src/lib/contract/fee.ts`. `minimum` is the smallest payable amount; the
+rule is not monotonic (the renewal cap rounds up), so a few slightly larger amounts may still be
+refused.
 
 **Idempotency.** `(merchantPubkey, idempotencyKey)` is unique and `requestHash` holds the sha256 of
 the canonical JSON of the parsed body (keys sorted, so key order does not matter). A lookup answers

@@ -1,9 +1,13 @@
 import { Arkade, CSVMultisigTapscript, arkade, networks, type OperatorInfo } from "@arkade-os/sdk";
 import { hex } from "@scure/base";
-import disputedArtifact from "../../../contracts/payment_disputed.artifact.json";
-import openArtifact from "../../../contracts/payment.artifact.json";
 import type { NetworkName } from "@/lib/ark/operator";
+import { readContractArtifacts } from "./artifacts";
 import type { PaymentParams } from "./params";
+
+// The same text a payment stores, parsed once: one source for server, serverless and browser.
+const texts = readContractArtifacts();
+const openArtifact: unknown = JSON.parse(texts.artifact);
+const disputedArtifact: unknown = JSON.parse(texts.disputedArtifact);
 
 export type DeriveOperator = {
   /** 33-byte compressed hex. */
