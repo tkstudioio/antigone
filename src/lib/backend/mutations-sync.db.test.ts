@@ -1,0 +1,624 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ArkAddress } from "@arkade-os/sdk";
+import { hex } from "@scure/base";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { WatchedCoin } from "@/lib/contract/classify";
+import { readContractArtifacts } from "@/lib/contract/artifacts";
+import { deriveContract, type DeriveOperator } from "@/lib/contract/derive";
+import { OPERATOR, PAYMENT_PARAMS } from "@/lib/contract/fixtures";
+import type { PaymentParams } from "@/lib/contract/params";
+import { testKey } from "@/test/sign-request";
+
+// The Arkade indexer is the only network boundary: an in-memory one, filled per test with coins
+// (as `getVtxos` reports them) and Arkade transactions (as `getVirtualTxs` returns them).
+type FakeCoin = WatchedCoin & {
+  createdAt: Date;
+  expiresAt?: Date;
+  isSpent?: boolean;
+  isSwept?: boolean;
+  isUnrolled: boolean;
+  status: { confirmed: boolean };
+};
+const chain = vi.hoisted(() => ({
+  coins: [] as unknown[],
+  txs: new Map<string, string>(),
+  getVtxosCalls: [] as string[][],
+}));
+vi.mock("@/lib/ark/indexer", () => ({
+  getIndexer: () => ({
+    async getVtxos(opts: { scripts?: string[] }) {
+      const scripts = opts.scripts ?? [];
+      chain.getVtxosCalls.push(scripts);
+      return {
+        vtxos: (chain.coins as FakeCoin[]).filter((c) => scripts.includes(c.script)),
+      };
+    },
+    async getVirtualTxs(txids: string[]) {
+      return { txs: txids.flatMap((id) => (chain.txs.has(id) ? [chain.txs.get(id)!] : [])) };
+    },
+  }),
+}));
+
+type Db = typeof import("@/db").db;
+let db: Db;
+let sync: typeof import("@/lib/backend/mutations-sync");
+let tick: typeof import("@/lib/tick");
+let SYNC_GET: typeof import("@/app/api/pay/[id]/sync/route").GET;
+let SYNC_POST: typeof import("@/app/api/pay/[id]/sync/route").POST;
+let TICK_GET: typeof import("@/app/api/internal/tick/route").GET;
+
+const CRON_SECRET = "test-cron-secret-0123456789";
+
+beforeAll(async () => {
+  process.env.CRON_SECRET = CRON_SECRET;
+  ({ db } = await import("@/db"));
+  sync = await import("@/lib/backend/mutations-sync");
+  tick = await import("@/lib/tick");
+  ({ GET: SYNC_GET, POST: SYNC_POST } = await import("@/app/api/pay/[id]/sync/route"));
+  ({ GET: TICK_GET } = await import("@/app/api/internal/tick/route"));
+});
+
+let merchantPubkey: string;
+beforeEach(async () => {
+  await db.payment.deleteMany();
+  chain.coins = [];
+  chain.txs.clear();
+  chain.getVtxosCalls = [];
+  merchantPubkey = await merchant();
+});
+
+async function merchant() {
+  const { pubkey } = testKey();
+  await db.account.create({ data: { pubkey, username: "merchant" } });
+  const action = await db.signedAction.create({
+    data: {
+      pubkey,
+      method: "PUT",
+      path: "/api/merchant/settings",
+      ts: BigInt(Date.now()),
+      nonce: crypto.randomUUID(),
+      bodySha256: "00",
+      body: "{}",
+      signature: "00",
+    },
+  });
+  await db.merchant.create({
+    data: { pubkey, displayName: "Shop", payoutAddress: "tark1x", settingsActionId: action.id },
+  });
+  return pubkey;
+}
+
+const MINUTE = 60_000;
+let seq = 0;
+const paymentId = () => `pay_${(++seq).toString(16).padStart(32, "0")}`;
+
+type Status = "created" | "awaiting_payment" | "paid" | "disputed" | "expired" | "released";
+
+let derivedParams: Awaited<ReturnType<typeof deriveContract>> | undefined;
+
+/** A registered payment of PAYMENT_PARAMS (amount 100,000, maxRenewFee 200: budget 800). */
+async function registered(
+  status: Status = "awaiting_payment",
+  extra: Record<string, unknown> = {}
+) {
+  derivedParams ??= await deriveContract(PAYMENT_PARAMS, OPERATOR);
+  const derived = derivedParams;
+  const id = paymentId();
+  await db.payment.create({
+    data: {
+      id,
+      merchantPubkey,
+      nonce: "00".repeat(32),
+      amount: PAYMENT_PARAMS.amount,
+      fee: PAYMENT_PARAMS.fee,
+      feeBps: 100,
+      description: "Two coffees",
+      successUrl: "https://shop.example/ok",
+      cancelUrl: "https://shop.example/cancel",
+      status,
+      ...readContractArtifacts(),
+      contractAddress: derived.address,
+      contractParams: JSON.stringify(PAYMENT_PARAMS),
+      disputeScript: derived.disputeScript,
+      contractLeaves: JSON.stringify(derived.leaves),
+      claimAt: new Date(PAYMENT_PARAMS.claimAt * 1000),
+      arbitrateBy: new Date(PAYMENT_PARAMS.arbitrateBy * 1000),
+      expiresAt: new Date(Date.now() + 30 * MINUTE),
+      ...extra,
+    },
+  });
+  return { id, openScript: derived.script, disputeScript: derived.disputeScript };
+}
+
+let coinSeq = 0;
+function coin(script: string, value: number, extra: Partial<FakeCoin> = {}): FakeCoin {
+  const c: FakeCoin = {
+    txid: (++coinSeq).toString(16).padStart(64, "0"),
+    vout: 0,
+    value,
+    script,
+    createdAt: new Date(Date.now() - MINUTE),
+    expiresAt: new Date(Date.now() + 7 * 24 * 60 * MINUTE),
+    isSpent: false,
+    isSwept: false,
+    isUnrolled: false,
+    status: { confirmed: true },
+    ...extra,
+  };
+  chain.coins.push(c);
+  return c;
+}
+
+const row = (id: string) => db.payment.findUniqueOrThrow({ where: { id } });
+
+// ---------------------------------------------------------------------------------------------
+// Real spends (src/lib/contract/__fixtures__): a payment row built around the fixture's coin.
+type TxFixture = {
+  name: string;
+  contract: "open" | "disputed";
+  function: string;
+  txid: string;
+  leafFromFinalArtifact: boolean;
+  params: PaymentParams;
+  operator: DeriveOperator;
+  coin: WatchedCoin & { createdAt: string; expiresAt: string };
+  leaf: string;
+  outputs: { script: string; amount: number }[];
+  psbt: string;
+};
+const FIXTURES = join(process.cwd(), "src/lib/contract/__fixtures__");
+const fixture = <T = TxFixture>(name: string) =>
+  JSON.parse(readFileSync(join(FIXTURES, `${name}.json`), "utf8")) as T;
+
+/** The Arkade address of a `5120…` script on the fixture's operator. */
+function addressOf(script: string, operator: DeriveOperator) {
+  const server = hex.decode(operator.signerPubkey).slice(1);
+  return new ArkAddress(server, hex.decode(script).slice(2), "tark").encode();
+}
+
+/**
+ * A payment whose stored contract is the fixture's: the coin's script as the open (or disputed)
+ * script, and the leaves derived from the recorded params (the spent leaf as revealed when the
+ * final artifact cannot reproduce it, see classify.test.ts).
+ */
+async function fromFixture(f: TxFixture, status: Status, openScript?: string) {
+  const derived = await deriveContract(f.params, f.operator);
+  const leaves = derived.leaves;
+  if (!f.leafFromFinalArtifact) leaves[f.contract as "open"][f.function] = f.leaf;
+  const open = f.contract === "open" ? f.coin.script : (openScript ?? derived.script);
+  const disputed =
+    f.contract === "disputed"
+      ? f.coin.script
+      : f.function === "dispute"
+        ? f.outputs[0].script
+        : derived.disputeScript;
+  const id = paymentId();
+  await db.payment.create({
+    data: {
+      id,
+      merchantPubkey,
+      nonce: "00".repeat(32),
+      amount: f.params.amount,
+      fee: f.params.fee,
+      feeBps: 100,
+      description: f.name,
+      successUrl: "https://shop.example/ok",
+      cancelUrl: "https://shop.example/cancel",
+      status,
+      ...readContractArtifacts(),
+      contractAddress: addressOf(open, f.operator),
+      contractParams: JSON.stringify(f.params),
+      disputeScript: disputed,
+      contractLeaves: JSON.stringify(leaves),
+      expiresAt: new Date(Date.now() - 60 * MINUTE),
+      paidAt: new Date(f.coin.createdAt),
+      paidAmount: f.coin.value,
+      coinOutpoint: `${f.coin.txid}:${f.coin.vout}`,
+      txids: JSON.stringify([f.coin.txid]),
+    },
+  });
+  return id;
+}
+
+/** Put the fixture's coin (spent by its transaction) and that transaction on the fake chain. */
+function onChain(f: TxFixture) {
+  chain.coins.push({
+    ...f.coin,
+    createdAt: new Date(f.coin.createdAt),
+    expiresAt: new Date(f.coin.expiresAt),
+    status: { confirmed: true },
+  });
+  chain.txs.set(f.txid, f.psbt);
+}
+
+// ---------------------------------------------------------------------------------------------
+describe("transition", () => {
+  it("moves the status when the row is in `from`, with the patch", async () => {
+    const { id } = await registered("awaiting_payment");
+    const paidAt = new Date("2026-12-09T10:00:00Z");
+    expect(await sync.transition(id, "awaiting_payment", "paid", { paidAt, paidAmount: 1 })).toBe(
+      true
+    );
+    expect(await row(id)).toMatchObject({ status: "paid", paidAt, paidAmount: 1 });
+  });
+
+  it("returns false when the row is not in `from` (another run won)", async () => {
+    const { id } = await registered("paid");
+    expect(await sync.transition(id, "awaiting_payment", "paid", { paidAmount: 5 })).toBe(false);
+    expect((await row(id)).paidAmount).toBeNull();
+  });
+
+  it("refuses a transition the status machine forbids", async () => {
+    const { id } = await registered("created");
+    await expect(sync.transition(id, "created", "paid", {})).rejects.toThrow(/created → paid/);
+    expect((await row(id)).status).toBe("created");
+  });
+
+  it("lets exactly one of two concurrent transitions win (Review Focus 5)", async () => {
+    for (let i = 0; i < 5; i++) {
+      const { id } = await registered("awaiting_payment");
+      const results = await Promise.all([
+        sync.transition(id, "awaiting_payment", "paid", { paidAmount: 100_000 }),
+        sync.transition(id, "awaiting_payment", "paid", { paidAmount: 100_001 }),
+      ]);
+      expect(results.filter(Boolean)).toHaveLength(1);
+      const { status, paidAmount } = await row(id);
+      expect(status).toBe("paid");
+      expect(paidAmount).toBe(results[0] ? 100_000 : 100_001);
+    }
+  });
+});
+
+describe("syncPayment: funding (Review Focus 2)", () => {
+  it("leaves awaiting_payment on a coin below the funded predicate, a bounce candidate", async () => {
+    const { id, openScript } = await registered();
+    const short = coin(openScript, 100_000 - 801); // budget 4 x 200 = 800
+    const result = await sync.syncPayment(id);
+    expect(result.transitions).toEqual([]);
+    expect(result.pending).toEqual([
+      { paymentId: id, action: "bounce", coin: `${short.txid}:${short.vout}` },
+    ]);
+    expect(await row(id)).toMatchObject({
+      status: "awaiting_payment",
+      paidAt: null,
+      paidAmount: null,
+    });
+  });
+
+  it("is paid at the bottom of the funded band, recording what was received", async () => {
+    const { id, openScript } = await registered();
+    const funded = coin(openScript, 100_000 - 800);
+    const result = await sync.syncPayment(id);
+    expect(result.transitions).toEqual([
+      expect.objectContaining({ paymentId: id, from: "awaiting_payment", to: "paid" }),
+    ]);
+    expect(await row(id)).toMatchObject({
+      status: "paid",
+      paidAmount: 99_200,
+      paidAt: funded.createdAt,
+      vtxoExpiresAt: funded.expiresAt,
+      coinOutpoint: `${funded.txid}:0`,
+      txids: JSON.stringify([funded.txid]),
+    });
+  });
+
+  it("is paid when overpaid, recording the whole value", async () => {
+    const { id, openScript } = await registered();
+    coin(openScript, 150_000);
+    await sync.syncPayment(id);
+    expect(await row(id)).toMatchObject({ status: "paid", paidAmount: 150_000 });
+  });
+
+  it("judges each coin of a split payment on its own: two halves stay unpaid", async () => {
+    const { id, openScript } = await registered();
+    const a = coin(openScript, 50_000);
+    const b = coin(openScript, 50_000);
+    const result = await sync.syncPayment(id);
+    expect(result.transitions).toEqual([]);
+    expect(result.pending.map((p) => p.coin).sort()).toEqual([`${a.txid}:0`, `${b.txid}:0`].sort());
+    expect((await row(id)).status).toBe("awaiting_payment");
+  });
+
+  it("takes the first funded coin when there are several", async () => {
+    const { id, openScript } = await registered();
+    coin(openScript, 100_000, { createdAt: new Date(Date.now() - 2 * MINUTE) });
+    const first = coin(openScript, 100_000, { createdAt: new Date(Date.now() - 3 * MINUTE) });
+    await sync.syncPayment(id);
+    expect((await row(id)).coinOutpoint).toBe(`${first.txid}:0`);
+  });
+
+  it("ignores coins at other scripts and invalid values", async () => {
+    const { id, openScript } = await registered();
+    coin("5120" + "77".repeat(32), 200_000);
+    coin(openScript, 100_000.5);
+    coin(openScript, -1);
+    await sync.syncPayment(id);
+    expect((await row(id)).status).toBe("awaiting_payment");
+  });
+
+  it("moves a late payment from expired to paid (Review Focus 3)", async () => {
+    const { id, openScript } = await registered("expired", {
+      expiresAt: new Date(Date.now() - 60 * MINUTE),
+    });
+    coin(openScript, 100_000);
+    const result = await sync.syncPayment(id);
+    expect(result.transitions).toEqual([expect.objectContaining({ from: "expired", to: "paid" })]);
+    expect((await row(id)).status).toBe("paid");
+  });
+
+  it("does nothing for a payment without a contract", async () => {
+    const { id } = await registered("created", { contractAddress: null, contractParams: null });
+    expect(await sync.syncPayment(id)).toEqual({ transitions: [], pending: [] });
+    expect(chain.getVtxosCalls).toEqual([]);
+  });
+
+  it("makes one transition when two syncs race (Review Focus 5)", async () => {
+    const { id, openScript } = await registered();
+    coin(openScript, 100_000);
+    const [a, b] = await Promise.all([sync.syncPayment(id), sync.syncPayment(id)]);
+    expect([...a.transitions, ...b.transitions]).toHaveLength(1);
+    expect(JSON.parse((await row(id)).txids!)).toHaveLength(1);
+  });
+});
+
+describe("syncPayment: the funded coin", () => {
+  it("records the coin's expiry and flags a swept coin", async () => {
+    const { id, openScript } = await registered();
+    const c = coin(openScript, 100_000);
+    await sync.syncPayment(id);
+    const later = new Date(Date.now() + 10 * 24 * 60 * MINUTE);
+    c.expiresAt = later;
+    c.isSwept = true;
+    const result = await sync.syncPayment(id);
+    expect(result.transitions).toEqual([]);
+    expect(await row(id)).toMatchObject({ status: "paid", vtxoExpiresAt: later, flag: "swept" });
+  });
+
+  it("follows a renewal: same status, the new coin and its expiry", async () => {
+    const renew = fixture<{
+      params: PaymentParams;
+      operator: DeriveOperator;
+      vtxos: (WatchedCoin & { createdAt: string; expiresAt: string })[];
+    }>("open.renew");
+    const [before, after] = renew.vtxos;
+    const id = paymentId();
+    await db.payment.create({
+      data: {
+        id,
+        merchantPubkey,
+        nonce: "00".repeat(32),
+        amount: renew.params.amount,
+        fee: renew.params.fee,
+        feeBps: 100,
+        description: "renew",
+        successUrl: "https://shop.example/ok",
+        cancelUrl: "https://shop.example/cancel",
+        status: "paid",
+        ...readContractArtifacts(),
+        contractAddress: addressOf(before.script, renew.operator),
+        contractParams: JSON.stringify(renew.params),
+        disputeScript: "5120" + "44".repeat(32),
+        contractLeaves: JSON.stringify({ open: {}, disputed: {} }),
+        expiresAt: new Date(Date.now() - 60 * MINUTE),
+        paidAmount: before.value,
+        coinOutpoint: `${before.txid}:${before.vout}`,
+        txids: JSON.stringify([before.txid]),
+      },
+    });
+    for (const c of renew.vtxos) {
+      chain.coins.push({
+        ...c,
+        createdAt: new Date(c.createdAt),
+        expiresAt: new Date(c.expiresAt),
+        status: { confirmed: true },
+      });
+    }
+    const now = new Date();
+    const result = await sync.syncPayment(id, now);
+    expect(result.transitions).toEqual([]);
+    expect(await row(id)).toMatchObject({
+      status: "paid",
+      coinOutpoint: `${after.txid}:${after.vout}`,
+      vtxoExpiresAt: new Date(after.expiresAt),
+      lastRenewedAt: now,
+      paidAmount: before.value,
+    });
+  });
+});
+
+describe("syncPayment: spends of real fixtures", () => {
+  it.each([
+    ["open.release", "released"],
+    ["open.claim", "released"],
+    ["open.claim-overpaid", "released"],
+    ["open.refund", "refunded"],
+  ])("%s moves paid → %s and records the transaction", async (name, to) => {
+    const f = fixture(name);
+    const id = await fromFixture(f, "paid");
+    onChain(f);
+    const now = new Date();
+    const result = await sync.syncPayment(id, now);
+    expect(result.transitions).toEqual([
+      { paymentId: id, from: "paid", to, at: now, txid: f.txid, spend: f.function },
+    ]);
+    expect(await row(id)).toMatchObject({
+      status: to,
+      settledAt: now,
+      txids: JSON.stringify([f.coin.txid, f.txid]),
+    });
+  });
+
+  it("follows a dispute and the arbitration of the disputed coin in one sync", async () => {
+    const dispute = fixture("open.dispute");
+    const arbitrate = fixture("disputed.arbitrate");
+    // Same payment: the dispute created the coin the arbitration spent.
+    expect(arbitrate.coin.txid).toBe(dispute.txid);
+    const id = await fromFixture(dispute, "paid");
+    const stored = await row(id);
+    const leaves = JSON.parse(stored.contractLeaves!);
+    leaves.disputed.arbitrate = arbitrate.leaf;
+    await db.payment.update({ where: { id }, data: { contractLeaves: JSON.stringify(leaves) } });
+    onChain(dispute);
+    onChain(arbitrate);
+
+    const result = await sync.syncPayment(id);
+    expect(result.transitions.map((t) => `${t.from}→${t.to}`)).toEqual([
+      "paid→disputed",
+      "disputed→resolved",
+    ]);
+    expect(await row(id)).toMatchObject({
+      status: "resolved",
+      verdict: "arbitrate",
+      coinOutpoint: `${dispute.txid}:0`,
+      txids: JSON.stringify([dispute.coin.txid, dispute.txid, arbitrate.txid]),
+    });
+  });
+
+  it("moves disputed → resolved on a fallback", async () => {
+    const f = fixture("disputed.fallback");
+    const id = await fromFixture(f, "disputed");
+    onChain(f);
+    await sync.syncPayment(id);
+    expect(await row(id)).toMatchObject({ status: "resolved", verdict: "fallback" });
+  });
+
+  it("leaves the status when the spend cannot be classified", async () => {
+    const f = fixture("open.claim");
+    const id = await fromFixture(f, "paid");
+    onChain(f);
+    chain.txs.clear(); // the indexer does not return the transaction
+    const result = await sync.syncPayment(id);
+    expect(result.transitions).toEqual([]);
+    expect((await row(id)).status).toBe("paid");
+  });
+});
+
+describe("runTick", () => {
+  it("expires unpaid checkouts past their expiry, after syncing them", async () => {
+    const past = { expiresAt: new Date(Date.now() - MINUTE) };
+    const created = await registered("created", {
+      ...past,
+      contractAddress: null,
+      contractParams: null,
+    });
+    const unpaid = await registered("awaiting_payment", past);
+    const late = await registered("awaiting_payment", past);
+    const fresh = await registered("created", { contractAddress: null, contractParams: null });
+    // `late` and `unpaid` share PAYMENT_PARAMS, hence the script: give `late` its own address.
+    await db.payment.update({
+      where: { id: unpaid.id },
+      data: { contractAddress: addressOf("5120" + "66".repeat(32), OPERATOR) },
+    });
+    coin(late.openScript, 100_000);
+
+    const report = await tick.runTick(new Date());
+    const moves = report.transitions.map((t) => `${t.paymentId}:${t.from}→${t.to}`).sort();
+    expect(moves).toEqual(
+      [
+        `${created.id}:created→expired`,
+        `${unpaid.id}:awaiting_payment→expired`,
+        `${late.id}:awaiting_payment→paid`,
+      ].sort()
+    );
+    expect((await row(fresh.id)).status).toBe("created");
+    expect((await row(late.id)).status).toBe("paid");
+  });
+
+  it("queries the indexer in batches of at most 200 scripts", async () => {
+    for (let i = 0; i < 205; i++) {
+      await registered("paid", {
+        contractAddress: addressOf("5120" + i.toString(16).padStart(64, "0"), OPERATOR),
+        coinOutpoint: `${"ee".repeat(32)}:${i}`,
+      });
+    }
+    await tick.runTick(new Date());
+    // Each payment watches its open and its disputed script (shared here: same params): 206.
+    expect(chain.getVtxosCalls).toHaveLength(2);
+    for (const call of chain.getVtxosCalls) expect(call.length).toBeLessThanOrEqual(200);
+    expect(new Set(chain.getVtxosCalls.flat()).size).toBe(206);
+    expect(chain.getVtxosCalls.flat()).toHaveLength(206);
+  }, 30_000);
+
+  it("does not double-transition when two ticks overlap (Review Focus 5)", async () => {
+    const { id, openScript } = await registered();
+    coin(openScript, 100_000);
+    const [a, b] = await Promise.all([tick.runTick(new Date()), tick.runTick(new Date())]);
+    expect([...a.transitions, ...b.transitions].filter((t) => t.paymentId === id)).toHaveLength(1);
+  });
+
+  it("lists the keyless spends due: claim after T, fallback after T2, renewal in the window", async () => {
+    const now = new Date();
+    const day = 24 * 60 * MINUTE;
+    // Claim due: paid, T passed, the coin far from expiry.
+    const paid = await registered("paid", { claimAt: new Date(now.getTime() - MINUTE) });
+    const c1 = coin(paid.openScript, 100_000);
+    await db.payment.update({ where: { id: paid.id }, data: { coinOutpoint: `${c1.txid}:0` } });
+    // Fallback due and renewal due: disputed, T2 passed, the coin inside the 1-day window.
+    const disputed = await registered("disputed", {
+      arbitrateBy: new Date(now.getTime() - MINUTE),
+      contractAddress: addressOf("5120" + "88".repeat(32), OPERATOR),
+    });
+    const c2 = coin(disputed.disputeScript, 100_000, {
+      expiresAt: new Date(now.getTime() + day / 2),
+    });
+    await db.payment.update({
+      where: { id: disputed.id },
+      data: { coinOutpoint: `${c2.txid}:0` },
+    });
+
+    const report = await tick.runTick(now);
+    expect(report.pending).toEqual(
+      expect.arrayContaining([
+        { paymentId: paid.id, action: "claim", coin: `${c1.txid}:0` },
+        { paymentId: disputed.id, action: "fallback", coin: `${c2.txid}:0` },
+        { paymentId: disputed.id, action: "renew", coin: `${c2.txid}:0` },
+      ])
+    );
+    expect(report.pending.filter((p) => p.paymentId === paid.id)).toHaveLength(1);
+  });
+});
+
+describe("routes", () => {
+  const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
+  let ip = 0;
+  const req = (id: string, method = "GET", addr = `198.51.100.${++ip}`) =>
+    new Request(`http://localhost/api/pay/${id}/sync`, {
+      method,
+      headers: { "x-forwarded-for": addr },
+    });
+
+  it("GET and POST /api/pay/:id/sync sync and return only the public status", async () => {
+    const { id, openScript } = await registered();
+    coin(openScript, 100_000);
+    const res = await SYNC_POST(req(id, "POST"), ctx(id));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ id, status: "paid" });
+    const again = await SYNC_GET(req(id), ctx(id));
+    expect(await again.json()).toEqual({ id, status: "paid" });
+  });
+
+  it("404s an unknown payment and rate-limits per IP", async () => {
+    const res = await SYNC_GET(req("pay_nope"), ctx("pay_nope"));
+    expect(res.status).toBe(404);
+    const { id } = await registered();
+    const statuses: number[] = [];
+    for (let i = 0; i < 40; i++) {
+      statuses.push((await SYNC_GET(req(id, "GET", "203.0.113.9"), ctx(id))).status);
+    }
+    expect(statuses).toContain(429);
+    expect(statuses[0]).toBe(200);
+  });
+
+  it("GET /api/internal/tick requires the cron secret", async () => {
+    const tickReq = (auth?: string) =>
+      new Request("http://localhost/api/internal/tick", {
+        headers: auth ? { authorization: auth } : {},
+      });
+    expect((await TICK_GET(tickReq())).status).toBe(401);
+    expect((await TICK_GET(tickReq("Bearer wrong"))).status).toBe(401);
+    const ok = await TICK_GET(tickReq(`Bearer ${CRON_SECRET}`));
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ transitions: expect.any(Number) });
+  });
+});

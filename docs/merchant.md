@@ -147,6 +147,7 @@ same shape `GET` returns):
   "expiresAt": "ISO-8601",
   "contractAddress": null,
   "paidAt": null,
+  "paidAmount": null,
   "settledAt": null,
   "txids": []
 }
@@ -161,6 +162,14 @@ computeFee(amount, feeBps, dust)` with the operator's dust, sets `expiresAt = no
 CHECKOUT_TTL_MINUTES`, draws a 32-byte `nonce` and stores both contract artifacts (PaymentOpen and
 PaymentDisputed) as the compiler's file text, which pins the contract version of this payment.
 `metadata` and `txids` are stored as JSON text. `APP_URL` is the base of `checkoutUrl`.
+
+After creation the status moves as [lifecycle.md](lifecycle.md) describes (the watcher and the
+tick). `paidAmount` is the value, in sats, of the coin that paid: it can be above `amount` (an
+overpayment, whose surplus above 330 sats the contract returns to the buyer on settlement) or short
+of it by at most `4 × maxRenewFee` (≤ 0.8 %, the contract's renewal budget: such a coin is paid and
+settles, paying the merchant less; the merchant can refund it). `paidAt` is when that coin was
+created, `settledAt` when the watcher saw the payment settle, and `txids` lists the funding coin's
+txid then each Arkade transaction that spent the payment's coin.
 
 | Status | When                                                                                                           |
 | ------ | -------------------------------------------------------------------------------------------------------------- |

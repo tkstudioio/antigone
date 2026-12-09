@@ -103,6 +103,7 @@ describe("createPayment", () => {
       fee: 2500, // ceil(100000 x 250 / 10000)
       contractAddress: null,
       paidAt: null,
+      paidAmount: null,
       settledAt: null,
       txids: [],
     });

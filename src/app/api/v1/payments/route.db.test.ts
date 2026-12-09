@@ -109,6 +109,7 @@ describe("POST /api/v1/payments", () => {
         "expiresAt",
         "fee",
         "id",
+        "paidAmount",
         "paidAt",
         "reference",
         "settledAt",

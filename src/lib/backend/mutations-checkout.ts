@@ -181,6 +181,9 @@ export async function registerBuyer(
       buyerActionId: action.id,
       contractAddress: derived.address,
       contractParams: JSON.stringify(params),
+      // What the watcher needs, derived once here and never in the tick (R3).
+      disputeScript: derived.disputeScript,
+      contractLeaves: JSON.stringify(derived.leaves),
       claimAt: new Date(params.claimAt * 1000),
       arbitrateBy: new Date(params.arbitrateBy * 1000),
     },

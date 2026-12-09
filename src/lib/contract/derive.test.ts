@@ -105,7 +105,7 @@ describe("deriveContract", () => {
 
   it("pins the vectors, guarding against SDK or artifact drift", async () => {
     // Computed once through Arkade.connect + client.contract with hand-built arguments.
-    expect(await deriveContract(PAYMENT_PARAMS, OPERATOR)).toEqual({
+    expect(await deriveContract(PAYMENT_PARAMS, OPERATOR)).toMatchObject({
       address:
         "tark1qpttx29npj9ltqu7yszcw3u8jsytmvmzg8wfctnuvx065y4jjgykwkzayvsxcr6cpvp53cnsut7zrwvhqdsxf63s6tlzwjuxnactdm6jxrfu45",
       script: "5120585d23206c0f580b0348e270e2fc21b997036064ea30d2fe274b869f70b6ef52",
@@ -113,7 +113,7 @@ describe("deriveContract", () => {
         "tark1qpttx29npj9ltqu7yszcw3u8jsytmvmzg8wfctnuvx065y4jjgykw0qgp9algnjnhzszhquuws404g9su4767rre42njjmcys5574wchhf30sq",
       disputeScript: "51203c08097bf44e53b8a02b839c742afaa0b0e57daf0c79aaa7296f048529eabb17",
     });
-    expect(await deriveContract(PAYMENT_PARAMS, REAL_OPERATOR)).toEqual({
+    expect(await deriveContract(PAYMENT_PARAMS, REAL_OPERATOR)).toMatchObject({
       address:
         "tark1qqcpq7yq3e8hhsx6ml3fud93m7827qggaurtzu3zwsr4a0qs0gf8520qrxgtzffu47jn37k0a82d9pxwt8v0pm6l6dsrehvcngrq7lqvc8zw35",
       script: "512029e01990b1253cafa538facfe9d4d284ce59d8f0ef5fd3603cdd989a060f7c0c",

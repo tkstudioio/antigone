@@ -71,8 +71,9 @@ registeredAt }`) and drops the other attempts with their keys.
 6. **Pay** (`CheckoutPayStep`): QR of the Arkade address or of a BIP21 URI
    `bitcoin:?ark=<address>&amount=<BTC>` (`satsToBtc`, integer arithmetic), both built **only from
    the verified result** (re-derived address, verified amount), never from the server's raw values.
-7. **Detection** is the watcher's job (`awaiting_payment → paid`, Task 2.7); the page polls the view
-   and shows `settled` once the status moves.
+7. **Detection** is the watcher's job (`awaiting_payment → paid`, [lifecycle.md](lifecycle.md)): the
+   tick, or `GET`/`POST /api/pay/[id]/sync` for this payment now; the page polls the view and shows
+   `settled` once the status moves.
 
 **Reload mid-checkout** (Review Focus 1): the attempts in `pay:<id>` survive, so the page restores
 the key, re-verifies the same contract and shows the same address. After the link is saved, the
@@ -123,7 +124,9 @@ limit bucket `checkout` (10/min per client IP, see [auth/flows.md](auth/flows.md
    otherwise: only a changed operator dust can cause it);
 6. `deriveContract`, then a compare-and-set `updateMany where { id, status: created, expiresAt > now }`
    sets `awaiting_payment`, `buyerPubkey`, `buyerRefundAddress`, `buyerActionId` (the signed
-   request), `contractAddress`, `contractParams` (JSON text), `claimAt`, `arbitrateBy`. If another
+   request), `contractAddress`, `contractParams` (JSON text), `disputeScript` and `contractLeaves`
+   (what the watcher reads instead of deriving, [lifecycle.md](lifecycle.md)), `claimAt`,
+   `arbitrateBy`. If another
    registration won, the loser gets 409 (or 410 if it expired meanwhile).
 
 Response `{ params, address, nonce }`.
@@ -160,13 +163,14 @@ saves its settings again.
 
 ## Resource → endpoint → backend
 
-| Resource        | Hook (`src/hooks/checkout.ts`)    | Endpoint                                              | Backend                                                |
-| --------------- | --------------------------------- | ----------------------------------------------------- | ------------------------------------------------------ |
-| Checkout view   | `useCheckoutView`                 | `GET /api/pay/[id]` (public)                          | `getCheckoutView` (`query-checkout.ts`)                |
-| Gateway config  | `useGatewayConfig`                | `GET /api/public/config` (public)                     | `getPublicConfig` (`query-settings.ts`)                |
-| Operator info   | `useOperatorInfo`                 | operator `GET /v1/info` (from the browser)            | —                                                      |
-| Register buyer  | `useRegisterBuyer` (`postSigned`) | `POST /api/pay/[id]/contract` (signed, `body-pubkey`) | `registerBuyer` (`mutations-checkout.ts`)              |
-| Verify contract | `useContractVerification`         | none (in the browser)                                 | `verifyPaymentContract` (`src/lib/contract/verify.ts`) |
+| Resource        | Hook (`src/hooks/checkout.ts`)     | Endpoint                                               | Backend                                                                 |
+| --------------- | ---------------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------- |
+| Checkout view   | `useCheckoutView`                  | `GET /api/pay/[id]` (public)                           | `getCheckoutView` (`query-checkout.ts`)                                 |
+| Gateway config  | `useGatewayConfig`                 | `GET /api/public/config` (public)                      | `getPublicConfig` (`query-settings.ts`)                                 |
+| Operator info   | `useOperatorInfo`                  | operator `GET /v1/info` (from the browser)             | —                                                                       |
+| Register buyer  | `useRegisterBuyer` (`postSigned`)  | `POST /api/pay/[id]/contract` (signed, `body-pubkey`)  | `registerBuyer` (`mutations-checkout.ts`)                               |
+| Verify contract | `useContractVerification`          | none (in the browser)                                  | `verifyPaymentContract` (`src/lib/contract/verify.ts`)                  |
+| Sync now        | none yet (the page polls the view) | `GET`/`POST /api/pay/[id]/sync` (public, per-IP limit) | `syncPublicPayment` (`mutations-sync.ts`, [lifecycle.md](lifecycle.md)) |
 
 `GET /api/public/config` also publishes `timing: { disputeWindowSec, arbitrationSec,
 renewalWindowSec }` (`gatewayTiming()` in `src/lib/config.ts`), which the browser checks the
@@ -177,7 +181,8 @@ contract's dates against.
 `Payment` (see [merchant.md](merchant.md#public-api-create-and-read-payments)) gains, at
 registration: `status = awaiting_payment`, `buyerPubkey`, `buyerRefundAddress`, `buyerActionId` (FK
 `SignedAction`, the buyer's signed registration: evidence of the key and refund address the buyer
-chose), `contractAddress`, `contractParams`, `claimAt`, `arbitrateBy`.
+chose), `contractAddress`, `contractParams`, `disputeScript`, `contractLeaves`, `claimAt`,
+`arbitrateBy`.
 
 ## Environment
 

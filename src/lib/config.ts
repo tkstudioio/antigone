@@ -23,6 +23,16 @@ export const config = {
 };
 
 /**
+ * The bearer secret `GET /api/internal/tick` requires (the schedule sends
+ * `Authorization: Bearer ${CRON_SECRET}`). Null when unset or shorter than 16 characters: the
+ * tick then refuses every call. Read per call, not frozen at import.
+ */
+export function cronSecret(): string | null {
+  const secret = process.env.CRON_SECRET ?? "";
+  return secret.length >= 16 ? secret : null;
+}
+
+/**
  * The gateway-wide contract timing in whole seconds, as contracts carry it and as
  * `GET /api/public/config` publishes it for the buyer's browser to check `claimAt`, `arbitrateBy`
  * and `renewalWindow` against.

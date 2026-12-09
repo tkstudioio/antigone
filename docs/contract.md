@@ -15,7 +15,8 @@ batch lifetime, fees, renewal) is in [contract/spike-findings.md](contract/spike
 | Parameters, validation | `src/lib/contract/params.ts` (`PaymentParams`, `validatePaymentParams`, `buildPaymentParams`, `BATCH_LIFETIME_SEC`) |
 | Fee arithmetic         | `src/lib/contract/fee.ts` (`computeFee`, `computeMaxRenewFee`, `RENEWALS`, `isPayableAmount`)                       |
 | Payment reference      | `src/lib/contract/payment-ref.ts` (`computePaymentRef`, `newPaymentId`)                                             |
-| Address derivation     | `src/lib/contract/derive.ts` (`deriveContract`, async; exactly what the SDK client derives)                         |
+| Address derivation     | `src/lib/contract/derive.ts` (`deriveContract`, async; exactly what the SDK client derives; also every leaf)        |
+| Spend classification   | `src/lib/contract/classify.ts` (`classifySpend`, `renewedCoin`; see [lifecycle.md](lifecycle.md))                   |
 | Browser verification   | `src/lib/contract/verify.ts` (`verifyPaymentContract`, `MISMATCH_LABELS`)                                           |
 | Operator info          | `src/lib/ark/operator.ts` (`getOperatorInfo`, browser and server)                                                   |
 | Address helpers        | `src/lib/ark/address.ts` (`isArkadeAddress`, `isOnOperator`, `addressToScript`)                                     |

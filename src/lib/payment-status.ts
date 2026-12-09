@@ -1,0 +1,34 @@
+// The payment status machine (docs/lifecycle.md). Pure: the compare-and-set that applies a
+// transition lives in `src/lib/backend/mutations-sync.ts` (`transition`).
+
+export const PAYMENT_STATUSES = [
+  "created",
+  "awaiting_payment",
+  "paid",
+  "released",
+  "refunded",
+  "disputed",
+  "resolved",
+  "expired",
+] as const;
+
+export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
+
+/**
+ * Every allowed move. `expired → paid` is a late payment (the contract does not care about the
+ * checkout TTL, Review Focus 3); `released`, `refunded` and `resolved` are terminal.
+ */
+export const ALLOWED: Record<PaymentStatus, readonly PaymentStatus[]> = {
+  created: ["awaiting_payment", "expired"],
+  awaiting_payment: ["paid", "expired"],
+  expired: ["paid"],
+  paid: ["released", "refunded", "disputed"],
+  disputed: ["resolved", "refunded"],
+  released: [],
+  refunded: [],
+  resolved: [],
+};
+
+export function canTransition(from: PaymentStatus, to: PaymentStatus): boolean {
+  return ALLOWED[from].includes(to);
+}

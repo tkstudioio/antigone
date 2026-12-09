@@ -5,7 +5,9 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { addressToScript } from "@/lib/ark/address";
 import { signMessage } from "@/lib/auth/signature";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
+import { deriveContract } from "@/lib/contract/derive";
 import { OPERATOR } from "@/lib/contract/fixtures";
+import type { PaymentParams } from "@/lib/contract/params";
 import { FEE_SETTINGS_PATH } from "@/lib/fee-address";
 import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
 import { signedRequest, testKey } from "@/test/sign-request";
@@ -174,6 +176,14 @@ describe("POST /api/pay/[id]/contract (registerBuyer)", () => {
     expect(row.claimAt!.getTime()).toBe(body.params.claimAt * 1000);
     expect(row.buyerActionId).not.toBeNull();
     expect(body.nonce).toBe(row.nonce);
+    // What the watcher reads instead of deriving (R3): the disputed script and every leaf.
+    const derived = await deriveContract(body.params as unknown as PaymentParams, OPERATOR);
+    expect(derived.address).toBe(body.address);
+    expect(row.disputeScript).toBe(derived.disputeScript);
+    expect(JSON.parse(row.contractLeaves!)).toEqual(derived.leaves);
+    expect(Object.keys(derived.leaves.open).sort()).toEqual(
+      ["bounce", "claim", "dispute", "exit", "refund", "release", "renew"].sort()
+    );
 
     const result = await browserVerify(id, buyer.pubkey, refundAddress, before);
     expect(result).toMatchObject({ ok: true, address: body.address, displayName: "Acme Coffee" });

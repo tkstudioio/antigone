@@ -15,6 +15,8 @@ export type PaymentDto = {
   expiresAt: string;
   contractAddress: string | null;
   paidAt: string | null;
+  /** Sats of the coin that paid: may differ from `amount` (overpaid, or short within the renewal budget). */
+  paidAmount: number | null;
   settledAt: string | null;
   txids: string[];
 };
@@ -32,6 +34,7 @@ export function toPaymentDto(row: Payment): PaymentDto {
     expiresAt: row.expiresAt.toISOString(),
     contractAddress: row.contractAddress,
     paidAt: iso(row.paidAt),
+    paidAmount: row.paidAmount,
     settledAt: iso(row.settledAt),
     txids: row.txids ? (JSON.parse(row.txids) as string[]) : [],
   };

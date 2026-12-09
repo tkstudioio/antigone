@@ -27,7 +27,27 @@ export type DerivedContract = {
   /** The address `dispute` must pay: the disputed contract with the same parameters. */
   disputeAddress: string;
   disputeScript: string;
+  /**
+   * Each function's tap leaf script (hex, without the leaf version byte), per contract: what a
+   * spend reveals, so the watcher can tell which function spent a coin (`classifySpend`).
+   * Stored with the payment at registration, like the two scripts.
+   */
+  leaves: ContractLeaves;
 };
+
+/** Function name → tap leaf script hex, for both contracts of a payment. */
+export type ContractLeaves = {
+  open: Record<string, string>;
+  disputed: Record<string, string>;
+};
+
+function leavesOf(contract: {
+  vtxoScript: { compiled: { name: string; leafScript: Uint8Array }[] };
+}) {
+  return Object.fromEntries(
+    contract.vtxoScript.compiled.map((fn) => [fn.name, hex.encode(fn.leafScript)])
+  );
+}
 
 const KEY = /^0[23][0-9a-f]{64}$/;
 const SCRIPT = /^5120[0-9a-f]{64}$/;
@@ -108,5 +128,6 @@ export async function deriveContract(
     script: hex.encode(openContract.pkScript),
     disputeAddress: disputedContract.address,
     disputeScript: hex.encode(disputedContract.pkScript),
+    leaves: { open: leavesOf(openContract), disputed: leavesOf(disputedContract) },
   };
 }
