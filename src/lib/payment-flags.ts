@@ -6,7 +6,7 @@ export const PAYMENT_FLAGS = [
   "swept",
   /** The payment's coin is funded for the contract but short of `amount`: the payment stays unpaid. */
   "underpaid",
-  /** The coin of a paid payment was bounced back to the buyer (renewal fees pushed it out of the band). */
+  /** The payment's own coin was bounced back to the buyer (renewal fees pushed it out of the band). */
   "bounced",
   /** Other funded coins sit at the payment's address (see `extraCoins`). */
   "extra_coin",

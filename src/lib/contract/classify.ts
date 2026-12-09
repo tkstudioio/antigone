@@ -41,6 +41,8 @@ export type WatchedCoin = {
   /** The commitment (batch) that settled the coin ("" or absent: none). */
   settledBy?: string;
   commitmentTxIds?: string[];
+  /** Created by an Arkade transaction, not a batch output (lists its ancestors' commitments). */
+  isPreconfirmed?: boolean;
 };
 
 export type ObservedSpend =
@@ -204,6 +206,11 @@ const MAX_PAIRED = 8;
  * commitment, so a candidate is kept only if the other renewed coins can still be paired with
  * their own renewals. When the kept candidates do not all carry the same value, the coins could
  * swap roles: "ambiguous" (equal values are interchangeable; the first by outpoint is taken).
+ *
+ * Only batch outputs of the commitment count (not preconfirmed coins: an Arkade transaction's
+ * outputs list their ancestors' commitments, so a later payment would look like a renewal), and
+ * there must be exactly one per coin the commitment settled at this script; any other count is
+ * "ambiguous" (a renewal not indexed, or a coin that boarded into the same batch).
  * `coins` is everything the indexer reports at the coin's script.
  */
 export function renewalOf<C extends WatchedCoin>(
@@ -219,10 +226,14 @@ export function renewalOf<C extends WatchedCoin>(
     (c) => c.settledBy === commitment && !c.arkTxId && !sameOutpoint(c, coin)
   );
   const news = sameScript.filter(
-    (c) => (c.commitmentTxIds ?? []).includes(commitment) && !sameOutpoint(c, coin)
+    (c) =>
+      (c.commitmentTxIds ?? []).includes(commitment) &&
+      c.isPreconfirmed !== true &&
+      !sameOutpoint(c, coin)
   );
   const candidates = news.filter((n) => fits(maxRenewFee, coin, n)).sort(outpointOrder);
   if (candidates.length === 0) return { kind: "none" };
+  if (news.length !== others.length + 1) return { kind: "ambiguous", candidates };
   if (others.length >= MAX_PAIRED) {
     return new Set(candidates.map((c) => c.value)).size === 1
       ? { kind: "renewed", coin: candidates[0] }

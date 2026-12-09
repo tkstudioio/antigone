@@ -36,8 +36,9 @@ watcher makes also requires the coin it saw (`coinOutpoint`; `null` for `→ pai
 saw different first coins cannot both record one). Non-status updates (expiry, renewal, underpaid
 coin, `extraCoins`) are compare-and-set too, on `status` and `coinOutpoint` (and the previous
 `extraCoins`). **A run that loses any compare-and-set stops for that payment**: it queues nothing,
-judges no other coin and adds no flag, since its view is stale (R-P2-28). Flags are added by
-compare-and-set on the stored set (`addFlags`).
+judges no other coin and adds no flag of its own observations, since its view is stale (R-P2-28);
+the flags tied to a write it already won (`underpaid`, `bounced`) are still saved (R-P2-29). Flags
+are added by compare-and-set on the stored set (`addFlags`).
 
 ## Funding: paid, underpaid, extra coins, bounce candidates (ruling R-P2-27)
 
@@ -72,8 +73,12 @@ to the buyer).
 
 Other coins are judged only when the walk along the payment's coin (below) reached its end: an
 unspent coin, or a settled payment. After an unfinished walk (the step limit, a renewal or a
-transaction not indexed yet, an ambiguous renewal, an unclassified spend) the next coins of the
-chain may be the payment's own, so no other coin is listed, queued or exposed in that run.
+transaction not indexed yet, an ambiguous renewal, an unclassified or unrolled spend) the next
+coins of the chain may be the payment's own, so no coin is bounced and `extraCoins` is not
+written in that run. Such a stop can repeat every run, so the money is still kept alive (R-P2-29):
+every unspent coin at the payment's open and disputed scripts gets `renew` in its window, and
+every unspent funded coin at the open script gets `claim` after `claimAt` unless the payment is
+`disputed`.
 
 Coins with a non-integer or non-positive value, or a malformed outpoint, are ignored.
 
@@ -96,8 +101,11 @@ the watcher follows `coinOutpoint` (at most 8 steps per run):
   commitment, at most `maxRenewFee` smaller, becomes `coinOutpoint` (`vtxoExpiresAt`,
   `lastRenewedAt` updated; the status stays). When an extra coin was renewed in the same
   commitment, each old coin is paired with its own renewal (`renewalOf`: a candidate is kept only
-  if the other renewed coins can still be paired; equal values are interchangeable). If the coins
-  could still swap roles, the walk stops with flag `ambiguous_renewal` and no coin is judged;
+  if the other renewed coins can still be paired; equal values are interchangeable). Only batch
+  outputs of the commitment count (not preconfirmed coins, which list their ancestors'
+  commitments), and there must be exactly one per coin the commitment settled at the script. If
+  the count differs or the coins could still swap roles, the walk stops with flag
+  `ambiguous_renewal` (an unfinished walk, above);
 - anything else (e.g. unrolled): left as it is.
 
 ## Flags
@@ -110,7 +118,7 @@ will show; nothing alerts anyone today.
 | ------------------- | ---------------------------------------------------------------------------------------- |
 | `underpaid`         | the payment's coin is funded for the contract but short of `amount`                      |
 | `extra_coin`        | other funded coins sit at the payment's address (`extraCoins`)                           |
-| `bounced`           | the coin of a paid payment was bounced back to the buyer                                 |
+| `bounced`           | the payment's own coin was bounced back to the buyer                                     |
 | `swept`             | the operator swept the payment's coin's batch                                            |
 | `unclassified`      | a spend of the payment's coin did not match a function that moves its status             |
 | `no_watch_data`     | the payment has no stored `disputeScript`/`contractLeaves`: it cannot be watched         |

@@ -13,6 +13,8 @@ export type IndexedCoin = {
   expiresAt?: Date;
   isSpent?: boolean;
   isSwept?: boolean;
+  /** Created by an Arkade transaction and not yet settled in a batch (not a batch output). */
+  isPreconfirmed?: boolean;
   /** Checkpoint transaction that spent the coin; "" when none. */
   spentBy?: string;
   /** Arkade transaction that spent the checkpoint; "" when none. */

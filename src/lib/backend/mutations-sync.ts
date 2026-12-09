@@ -295,7 +295,12 @@ async function advance(
     Boolean(coin.expiresAt) &&
     coin.expiresAt!.getTime() - params.renewalWindow * 1000 <= now.getTime();
   const claimDue = Boolean(row.claimAt && row.claimAt <= now);
-  const lost = () => ({ transitions, pending: [] });
+  // Flags that belong to a write this run won: kept even if a later compare-and-set loses.
+  const wonFlags = new Set<PaymentFlag>();
+  const lost = async () => {
+    await addFlags(row.id, wonFlags);
+    return { transitions, pending: [] };
+  };
 
   let status = row.status;
   let coinRef = row.coinOutpoint;
@@ -323,7 +328,7 @@ async function advance(
           { ...patch, paidAt: first.createdAt },
           { coinOutpoint: null }
         );
-        if (!won) return lost();
+        if (!won) return await lost();
         transitions.push({
           paymentId: row.id,
           from: status,
@@ -337,8 +342,8 @@ async function advance(
           where: { id: row.id, status, coinOutpoint: null },
           data: patch,
         });
-        if (count === 0) return lost();
-        flags.add("underpaid");
+        if (count === 0) return await lost();
+        wonFlags.add("underpaid");
       }
       coinRef = outpoint(first);
     }
@@ -358,7 +363,7 @@ async function advance(
           where: { id: row.id, status, coinOutpoint: coinRef },
           data: { vtxoExpiresAt: coin.expiresAt },
         });
-        if (count === 0) return lost();
+        if (count === 0) return await lost();
       }
       if (coin.isSwept) flags.add("swept");
       // Never `bounce` for the payment's own coin: it was funded when it became the payment's.
@@ -393,8 +398,8 @@ async function advance(
       }
       if (to === "resolved") patch.verdict = fn;
       const won = await transition(row.id, status, to, patch, { coinOutpoint: coinRef });
-      if (!won) return lost();
-      if (fn === "bounce") flags.add("bounced");
+      if (!won) return await lost();
+      if (fn === "bounce") wonFlags.add("bounced");
       transitions.push({
         paymentId: row.id,
         from: status,
@@ -428,7 +433,7 @@ async function advance(
           lastRenewedAt: now,
         },
       });
-      if (count === 0) return lost();
+      if (count === 0) return await lost();
       coinRef = outpoint(next);
       continue;
     }
@@ -461,12 +466,31 @@ async function advance(
         where: { id: row.id, status, coinOutpoint: coinRef, extraCoins: row.extraCoins },
         data: { extraCoins },
       });
-      if (count === 0) return lost();
+      if (count === 0) return await lost();
     }
     pending.push(...others);
     if (extras.length > 0) flags.add("extra_coin");
+  } else {
+    // An unfinished walk (an ambiguous renewal, an unclassified or unrolled spend, lag, the step
+    // limit) may stop at the same place every run: the money must still not be left to expire.
+    // Every unspent coin of the payment's scripts is renewed in its window, and claimed after T
+    // when it is funded at the open script and the payment is not disputed. No bounce and no
+    // `extraCoins` write: which coin is the payment's own is not known here (R-P2-29).
+    for (const coin of all.filter((c) => !spent(c)).sort(byAge)) {
+      const ref = outpoint(coin);
+      if (renewDue(coin)) pending.push({ paymentId: row.id, action: "renew", coin: ref });
+      if (
+        claimDue &&
+        status !== "disputed" &&
+        coin.script === contract.openScript &&
+        isFunded(params, coin.value)
+      ) {
+        pending.push({ paymentId: row.id, action: "claim", coin: ref });
+      }
+    }
   }
 
+  for (const flag of wonFlags) flags.add(flag);
   await addFlags(row.id, flags);
   return { transitions, pending };
 }

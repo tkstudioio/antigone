@@ -294,6 +294,24 @@ describe("renewalOf: coins renewed in the same commitment", () => {
     });
   });
 
+  it("does not take a preconfirmed coin (a later payment listing the commitment) as a renewal", () => {
+    const mine = old(100_000);
+    const later = { ...fresh(100_000), isPreconfirmed: true };
+    expect(renewalOf(contract(), mine, [mine, later])).toEqual({ kind: "none" });
+    const next = fresh(99_950);
+    expect(renewalOf(contract(), mine, [mine, later, next])).toEqual({
+      kind: "renewed",
+      coin: next,
+    });
+  });
+
+  it("is ambiguous unless the commitment has one output at the script per coin it settled", () => {
+    const mine = old(100_000);
+    const next = fresh(99_950);
+    const boarded = fresh(50_000); // another coin that boarded into the same batch
+    expect(renewalOf(contract(), mine, [mine, next, boarded]).kind).toBe("ambiguous");
+  });
+
   it("ignores coins of other commitments and scripts", () => {
     const mine = old(100_000);
     const other = { ...fresh(99_999), commitmentTxIds: ["bb".repeat(32)] };
