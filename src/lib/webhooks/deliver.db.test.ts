@@ -160,6 +160,7 @@ describe("transition: the durable outbox", () => {
         fee: PAYMENT_PARAMS.fee,
         paidAmount: 100_500,
         flags: [],
+        contractVersion: sign.CURRENT_CONTRACT_VERSION,
         contractAddress: address,
         params: PAYMENT_PARAMS,
         txids: ["aa".repeat(32)],
@@ -381,6 +382,63 @@ describe("deliverDue", () => {
     expect(a.attempted + b.attempted).toBe(2);
     expect(calls).toHaveLength(2);
     expect(new Set(calls.map((c) => JSON.parse(c.init.body as string).id)).size).toBe(2);
+  });
+
+  it("makes a claimed-but-abandoned attempt due again once the claim lapses", async () => {
+    const t0 = new Date();
+    const { event } = await pendingEvent(t0);
+    // A run claims attempt 1 and dies before sending or recording it.
+    expect(await deliver.claimAttempt(event, t0)).toMatchObject({ attempt: 1 });
+    const { fetch, calls } = endpoint(200);
+    const lapse = t0.getTime() + deliver.CLAIM_LEASE_MS;
+    expect((await deliver.deliverDue(new Date(lapse - 1), { fetch })).attempted).toBe(0);
+    expect(calls).toEqual([]);
+
+    const report = await deliver.deliverDue(new Date(lapse), { fetch });
+    expect(report).toMatchObject({ attempted: 1, delivered: 1 });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].init.body).toBe(event.payload);
+    // The interrupted attempt counts: this one is attempt 2.
+    expect(await db.webhookEvent.findUniqueOrThrow({ where: { id: event.id } })).toMatchObject({
+      status: "delivered",
+      attempts: 2,
+    });
+    expect(
+      (await db.webhookDelivery.findMany({ where: { eventId: event.id } })).map((d) => d.attempt)
+    ).toEqual([2]);
+  });
+
+  it("marks an event failed, without sending, when its last attempt was abandoned", async () => {
+    const t0 = new Date();
+    const { event } = await pendingEvent(t0);
+    await db.webhookEvent.update({
+      where: { id: event.id },
+      data: { attempts: deliver.MAX_ATTEMPTS - 1 },
+    });
+    const claimed = await db.webhookEvent.findUniqueOrThrow({ where: { id: event.id } });
+    expect(await deliver.claimAttempt(claimed, t0)).toMatchObject({
+      attempt: deliver.MAX_ATTEMPTS,
+    });
+    const { fetch, calls } = endpoint(200);
+    const report = await deliver.deliverDue(new Date(t0.getTime() + deliver.CLAIM_LEASE_MS), {
+      fetch,
+    });
+    expect(report).toMatchObject({ attempted: 0, failed: 1 });
+    expect(calls).toEqual([]);
+    expect(await db.webhookEvent.findUniqueOrThrow({ where: { id: event.id } })).toMatchObject({
+      status: "failed",
+      nextAttemptAt: null,
+    });
+  });
+
+  it("refuses two delivery rows for the same attempt of an event", async () => {
+    const t0 = new Date();
+    const { event } = await pendingEvent(t0);
+    const row = { eventId: event.id, attempt: 1, status: "retrying" as const };
+    await db.webhookDelivery.create({ data: row });
+    await expect(db.webhookDelivery.create({ data: row })).rejects.toMatchObject({
+      code: "P2002",
+    });
   });
 
   it("makes no attempt once the merchant removed its webhook URL", async () => {

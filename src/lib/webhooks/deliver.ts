@@ -1,5 +1,6 @@
 import "server-only";
 
+import type { Prisma } from "@prisma/client";
 import { db } from "@/db";
 import { decryptString } from "@/lib/crypto/symmetric";
 import { SIGNATURE_HEADER, signWebhook } from "./sign";
@@ -8,14 +9,19 @@ import { SIGNATURE_HEADER, signWebhook } from "./sign";
 // At-least-once: the same event (same `id`, same body) until a 2xx or the last attempt.
 
 const MINUTE = 60_000;
-/** The wait after each failed attempt: attempt 1 is sent when the event is written. */
+/**
+ * The minimum wait after each failed attempt. Attempts run from the tick (every 5 minutes), so
+ * each one goes out at the first tick after its due time: attempt 1 at the tick that wrote the
+ * event (or the next one), the 1-minute retry in practice about 5 minutes later.
+ */
 export const RETRY_DELAYS_MS = [MINUTE, 5 * MINUTE, 30 * MINUTE, 120 * MINUTE, 720 * MINUTE];
 /** 1 + 5 retries. */
 export const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1;
 export const DELIVERY_TIMEOUT_MS = 10_000;
 /**
  * How long a claimed attempt stays out of other runs' reach (well above the timeout). A run that
- * dies mid-attempt leaves it due again after this; the merchant may then see it twice (same id).
+ * dies mid-attempt leaves the event due again after this, as the next attempt (the interrupted one
+ * counts and has no delivery row); the merchant may then see the event twice (same id).
  */
 export const CLAIM_LEASE_MS = 2 * MINUTE;
 /** Events attempted per run, all in parallel: the tick must fit in its 60 s. */
@@ -55,6 +61,8 @@ export function isDeliverableUrl(value: string, production: boolean): boolean {
 type Outcome =
   | { kind: "sent"; status: "delivered" | "retrying" | "failed" }
   | { kind: "no_endpoint" }
+  /** The last attempt was interrupted: the event is marked `failed` without another send. */
+  | { kind: "abandoned" }
   | { kind: "skipped" };
 
 /**
@@ -95,6 +103,7 @@ export async function deliverDue(
   );
   for (const outcome of outcomes) {
     if (outcome.kind === "no_endpoint") report.noEndpoint++;
+    if (outcome.kind === "abandoned") report.failed++;
     if (outcome.kind !== "sent") continue;
     report.attempted++;
     report[outcome.status]++;
@@ -102,17 +111,48 @@ export async function deliverDue(
   return report;
 }
 
-async function deliverOne(
-  event: { id: string; nextAttemptAt: Date | null; attempts: number },
-  now: Date,
-  send: typeof fetch
-): Promise<Outcome> {
+type DueEvent = { id: string; nextAttemptAt: Date | null; attempts: number };
+
+/**
+ * Claims the next attempt of a due event: one compare-and-set on the `nextAttemptAt` and
+ * `attempts` this run read moves `nextAttemptAt` to `now + CLAIM_LEASE_MS` and counts the attempt.
+ * Claims are serialized by it, so every claimed attempt has its own number (unique per event in
+ * `webhook_delivery`), and an attempt interrupted by a crash still counts. Null when another run
+ * claimed first.
+ */
+export async function claimAttempt(
+  event: DueEvent,
+  now: Date
+): Promise<{ attempt: number; lease: Date } | null> {
   const lease = new Date(now.getTime() + CLAIM_LEASE_MS);
-  const claim = await db.webhookEvent.updateMany({
-    where: { id: event.id, status: "pending", nextAttemptAt: event.nextAttemptAt },
-    data: { nextAttemptAt: lease },
+  const attempt = event.attempts + 1;
+  const { count } = await db.webhookEvent.updateMany({
+    where: {
+      id: event.id,
+      status: "pending",
+      nextAttemptAt: event.nextAttemptAt,
+      attempts: event.attempts,
+    },
+    data: { nextAttemptAt: lease, attempts: attempt },
   });
-  if (claim.count !== 1) return { kind: "skipped" };
+  return count === 1 ? { attempt, lease } : null;
+}
+
+const isUniqueViolation = (error: unknown) =>
+  typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002";
+
+async function deliverOne(event: DueEvent, now: Date, send: typeof fetch): Promise<Outcome> {
+  if (event.attempts >= MAX_ATTEMPTS) {
+    // The last attempt was claimed and interrupted (its claim lapsed): nothing is left to try.
+    const { count } = await db.webhookEvent.updateMany({
+      where: { id: event.id, status: "pending", nextAttemptAt: event.nextAttemptAt },
+      data: { status: "failed", nextAttemptAt: null },
+    });
+    return count === 1 ? { kind: "abandoned" } : { kind: "skipped" };
+  }
+  const claim = await claimAttempt(event, now);
+  if (!claim) return { kind: "skipped" };
+  const { attempt, lease } = claim;
 
   const row = await db.webhookEvent.findUniqueOrThrow({
     where: { id: event.id },
@@ -123,14 +163,14 @@ async function deliverOne(
   });
   const { webhookUrl, webhookSecretEnc } = row.payment.merchant;
   if (!webhookUrl || !webhookSecretEnc) {
+    // Nothing was sent: the claimed attempt is not counted.
     await db.webhookEvent.updateMany({
       where: { id: event.id, nextAttemptAt: lease },
-      data: { status: "no_endpoint", nextAttemptAt: null },
+      data: { status: "no_endpoint", nextAttemptAt: null, attempts: event.attempts },
     });
     return { kind: "no_endpoint" };
   }
 
-  const attempt = event.attempts + 1;
   const result = await post(webhookUrl, webhookSecretEnc, row.payload, now, send);
   const last = attempt >= MAX_ATTEMPTS;
   const next = result.ok || last ? null : new Date(now.getTime() + RETRY_DELAYS_MS[attempt - 1]);
@@ -139,28 +179,30 @@ async function deliverOne(
     // Never the URL (it may carry a token), the body or the secret.
     console.warn("[webhooks] attempt failed", event.id, attempt, result.httpStatus ?? result.error);
   }
-  await db.$transaction([
-    db.webhookDelivery.create({
-      data: {
-        eventId: event.id,
-        attempt,
-        status,
-        httpStatus: result.httpStatus,
-        error: result.error,
-        nextAttemptAt: next,
-        createdAt: now,
-      },
-    }),
-    // Still ours only while the lease is: a run that took over after it lapsed owns the event.
+  // Still ours only while the lease is: a run that took over after it lapsed owns the event.
+  const update = () =>
     db.webhookEvent.updateMany({
       where: { id: event.id, nextAttemptAt: lease },
-      data: {
-        attempts: attempt,
-        status: result.ok ? "delivered" : last ? "failed" : "pending",
-        nextAttemptAt: next,
-      },
-    }),
-  ]);
+      data: { status: result.ok ? "delivered" : last ? "failed" : "pending", nextAttemptAt: next },
+    });
+  const delivery: Prisma.WebhookDeliveryUncheckedCreateInput = {
+    eventId: event.id,
+    attempt,
+    status,
+    httpStatus: result.httpStatus,
+    error: result.error,
+    nextAttemptAt: next,
+    createdAt: now,
+  };
+  try {
+    await db.$transaction([db.webhookDelivery.create({ data: delivery }), update()]);
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+    // (eventId, attempt) is unique and claims number attempts one by one, so this cannot happen
+    // short of a bug; the event's state still moves on so it is never stuck.
+    console.warn("[webhooks] attempt already recorded", event.id, attempt);
+    await update();
+  }
   return { kind: "sent", status };
 }
 

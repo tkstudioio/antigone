@@ -1,10 +1,18 @@
 import { hex } from "@scure/base";
 import { beforeAll, describe, expect, it } from "vitest";
+import { readContractArtifacts } from "@/lib/contract/artifacts";
 import { deriveContract } from "@/lib/contract/derive";
 import { OPERATOR, PAYMENT_PARAMS } from "@/lib/contract/fixtures";
 import type { PaymentParams } from "@/lib/contract/params";
 import { computePaymentRef } from "@/lib/contract/payment-ref";
-import { signWebhook, verifyPaymentEvent, verifyWebhookSignature } from "./sign";
+import {
+  CURRENT_CONTRACT_VERSION,
+  contractVersionOf,
+  signWebhook,
+  verifyPaymentEvent,
+  verifyWebhookSignature,
+  type VerifyPaymentEventOptions,
+} from "./sign";
 
 const SECRET = "whsec_test_secret";
 
@@ -13,6 +21,18 @@ describe("signWebhook", () => {
     expect(signWebhook(SECRET, '{"id":"evt_1"}', 1_700_000_000)).toBe(
       "t=1700000000,v1=248a374f50f943a28b0f6ab50faf9a7e7e29b710fa26df9fb1618b9bf8ea9c9a"
     );
+  });
+});
+
+describe("contractVersionOf", () => {
+  it("is sha256(sha256(artifact) ‖ sha256(disputedArtifact)) of the pinned artifact texts", () => {
+    // Fixed vector: sha256(sha256("a") ‖ sha256("b")).
+    expect(contractVersionOf("a", "b")).toBe(
+      "e5a01fee14e0ed5c48714f22180f25ad8365b53f9779f79dc4a3d7e93963f94a"
+    );
+    const { artifact, disputedArtifact } = readContractArtifacts();
+    expect(CURRENT_CONTRACT_VERSION).toBe(contractVersionOf(artifact, disputedArtifact));
+    expect(contractVersionOf(disputedArtifact, artifact)).not.toBe(CURRENT_CONTRACT_VERSION);
   });
 });
 
@@ -61,6 +81,8 @@ describe("verifyPaymentEvent", () => {
   const nonce = "11".repeat(32);
   let params: PaymentParams;
   let address: string;
+  /** The merchant's own evidence: its key and its payout script. */
+  let mine: VerifyPaymentEventOptions;
 
   beforeAll(async () => {
     params = {
@@ -73,6 +95,11 @@ describe("verifyPaymentEvent", () => {
       }),
     };
     address = (await deriveContract(params, OPERATOR)).address;
+    mine = {
+      operator: OPERATOR,
+      merchantPk: PAYMENT_PARAMS.merchantPk,
+      payoutScripts: [PAYMENT_PARAMS.merchantScript],
+    };
   });
 
   function event(data: Record<string, unknown> = {}, type = "payment.paid") {
@@ -89,6 +116,7 @@ describe("verifyPaymentEvent", () => {
         fee: params.fee,
         paidAmount: params.amount,
         flags: [],
+        contractVersion: CURRENT_CONTRACT_VERSION,
         contractAddress: address,
         params,
         txids: ["aa".repeat(32)],
@@ -98,15 +126,26 @@ describe("verifyPaymentEvent", () => {
   }
 
   const now = () => Math.floor(Date.now() / 1000);
-  const verify = (body: string, header = signWebhook(SECRET, body, now())) =>
-    verifyPaymentEvent(body, header, SECRET, 300, { operator: OPERATOR });
+  const sign = (body: string) => signWebhook(SECRET, body, now());
+  const verify = (
+    body: string,
+    header = sign(body),
+    options: Partial<VerifyPaymentEventOptions> = {}
+  ) => verifyPaymentEvent(body, header, SECRET, 300, { ...mine, ...options });
 
-  it("returns the event when the HMAC, paymentRef and address all check out", async () => {
+  it("returns the event when the HMAC, the merchant's evidence and the contract check out", async () => {
     const result = await verify(event());
     expect(result.id).toBe("evt_0123456789abcdef0123456789abcdef");
     expect(result.type).toBe("payment.paid");
     expect(result.data.paymentId).toBe(paymentId);
     expect(result.data.params).toEqual(params);
+    // Keys and scripts compare case-insensitively; any accepted payout script will do.
+    await expect(
+      verify(event(), undefined, {
+        merchantPk: PAYMENT_PARAMS.merchantPk.toUpperCase(),
+        payoutScripts: [PAYMENT_PARAMS.feeScript, PAYMENT_PARAMS.merchantScript.toUpperCase()],
+      })
+    ).resolves.toBeTruthy();
   });
 
   it("rejects a stale t", async () => {
@@ -115,9 +154,41 @@ describe("verifyPaymentEvent", () => {
   });
 
   it("rejects a changed body", async () => {
+    await expect(verify(event({ amount: 1 }), sign(event()))).rejects.toThrow(/signature/);
+  });
+
+  it("requires the merchant key and the accepted payout scripts", async () => {
     const body = event();
-    const header = signWebhook(SECRET, body, now());
-    await expect(verify(event({ amount: 1 }), header)).rejects.toThrow(/signature/);
+    const header = sign(body);
+    const call = (options: unknown) =>
+      verifyPaymentEvent(body, header, SECRET, 300, options as VerifyPaymentEventOptions);
+    await expect(call(undefined)).rejects.toThrow(/merchantPk/);
+    await expect(call({ payoutScripts: mine.payoutScripts })).rejects.toThrow(/merchantPk/);
+    await expect(call({ ...mine, merchantPk: "" })).rejects.toThrow(/merchantPk/);
+    await expect(call({ ...mine, merchantPk: undefined })).rejects.toThrow(/merchantPk/);
+    await expect(call({ merchantPk: mine.merchantPk })).rejects.toThrow(/payoutScripts/);
+    await expect(call({ ...mine, payoutScripts: [] })).rejects.toThrow(/payoutScripts/);
+    await expect(call({ ...mine, payoutScripts: [""] })).rejects.toThrow(/payoutScripts/);
+    await expect(call({ ...mine, payoutScripts: "5120" })).rejects.toThrow(/payoutScripts/);
+  });
+
+  it("rejects a contract for another merchant key", async () => {
+    await expect(
+      verify(event(), undefined, { merchantPk: PAYMENT_PARAMS.buyerPk })
+    ).rejects.toThrow(/merchantPk/);
+  });
+
+  it("rejects a payout script the merchant does not accept, however consistent the event", async () => {
+    // A compromised gateway rebuilds the contract with its own payout script: paymentRef and
+    // address match (it derives them itself), the HMAC too (it holds the secret).
+    const theirs = { ...params, merchantScript: PAYMENT_PARAMS.feeScript };
+    const theirAddress = (await deriveContract(theirs, OPERATOR)).address;
+    await expect(verify(event({ params: theirs, contractAddress: theirAddress }))).rejects.toThrow(
+      /merchantScript/
+    );
+    await expect(
+      verify(event(), undefined, { payoutScripts: [PAYMENT_PARAMS.buyerRefundScript] })
+    ).rejects.toThrow(/merchantScript/);
   });
 
   it("rejects params that do not hash to paymentRef (another order's contract)", async () => {
@@ -134,30 +205,19 @@ describe("verifyPaymentEvent", () => {
     await expect(verify(event({ contractAddress: other.address }))).rejects.toThrow(/address/);
     // Params changed to match a different contract, paymentRef intact: still another address.
     await expect(
-      verify(event({ params: { ...params, merchantScript: params.feeScript } }))
+      verify(event({ params: { ...params, buyerRefundScript: params.feeScript } }))
     ).rejects.toThrow(/address/);
+  });
+
+  it("rejects a contract version this verifier does not derive with", async () => {
+    await expect(verify(event({ contractVersion: "00".repeat(32) }))).rejects.toThrow(
+      /contractVersion/
+    );
   });
 
   it("rejects amounts that differ from the contract's", async () => {
     await expect(verify(event({ amount: params.amount - 1 }))).rejects.toThrow(/amount/);
     await expect(verify(event({ fee: params.fee + 1 }))).rejects.toThrow(/fee/);
-  });
-
-  it("checks the merchant key when the caller passes its own", async () => {
-    const body = event();
-    const header = signWebhook(SECRET, body, now());
-    await expect(
-      verifyPaymentEvent(body, header, SECRET, 300, {
-        operator: OPERATOR,
-        merchantPk: PAYMENT_PARAMS.buyerPk,
-      })
-    ).rejects.toThrow(/merchantPk/);
-    await expect(
-      verifyPaymentEvent(body, header, SECRET, 300, {
-        operator: OPERATOR,
-        merchantPk: PAYMENT_PARAMS.merchantPk,
-      })
-    ).resolves.toBeTruthy();
   });
 
   it("accepts payment.expired without a contract, but no other event type", async () => {
@@ -168,7 +228,22 @@ describe("verifyPaymentEvent", () => {
     await expect(verify(event(bare))).rejects.toThrow(/contract/);
   });
 
-  it("rejects an unknown event type", async () => {
-    await expect(verify(event({}, "payment.stolen"))).rejects.toThrow();
+  it("rejects a malformed event: type, status, amounts, flags, txids, version", async () => {
+    const malformed: [Record<string, unknown>, string?][] = [
+      [{}, "payment.stolen"],
+      [{ status: "released" }],
+      [{ status: "paid" }, "payment.released"],
+      [{ paidAmount: -1 }],
+      [{ paidAmount: "100000" }],
+      [{ flags: "underpaid" }],
+      [{ flags: [1] }],
+      [{ txids: ["not-a-txid"] }],
+      [{ txids: "aa".repeat(32) }],
+      [{ contractVersion: undefined }],
+      [{ contractVersion: "v1" }],
+    ];
+    for (const [data, type] of malformed) {
+      await expect(verify(event(data, type))).rejects.toThrow(/Malformed event/);
+    }
   });
 });

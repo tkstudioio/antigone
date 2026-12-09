@@ -82,9 +82,11 @@ session `GET` and replaced by a signed `POST` (rotate, refused with 409 when no 
 Every status change of a payment (`payment.paid`, `.disputed`, `.released`, `.refunded`,
 `.resolved`, `.expired`) writes a `WebhookEvent` in the same transaction as the change (the
 outbox); the tick `POST`s it to the webhook URL signed with this secret
-(`x-gateway-signature: t=…,v1=HMAC-SHA256`), retrying after 1 m, 5 m, 30 m, 2 h and 12 h. Events
-carry the payment's contract (`params`, `nonce`, `contractAddress`) so the merchant recomputes the
-`paymentRef` and the address with `verifyPaymentEvent` instead of trusting the gateway. Events of a
+(`x-gateway-signature: t=…,v1=HMAC-SHA256`), retrying after at least 1 m, 5 m, 30 m, 2 h and 12 h
+(at the next tick after each wait). Events carry the payment's contract (`params`, `nonce`,
+`contractVersion`, `contractAddress`); `verifyPaymentEvent` requires the merchant's own key and
+accepted payout scripts, checks the contract against them, and recomputes the `paymentRef` and the
+address, instead of trusting the gateway (which holds the HMAC secret). Events of a
 merchant without a URL are stored as `no_endpoint`. Entities, payload, retries, the verification
 helper and its code sample: [merchant/webhooks.md](merchant/webhooks.md).
 

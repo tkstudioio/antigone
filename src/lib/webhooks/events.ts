@@ -5,7 +5,7 @@ import type { Prisma } from "@prisma/client";
 import type { PaymentParams } from "@/lib/contract/params";
 import { parseFlags } from "@/lib/payment-flags";
 import type { PaymentStatus } from "@/lib/payment-status";
-import type { PaymentEvent, PaymentEventType } from "./sign";
+import { contractVersionOf, type PaymentEvent, type PaymentEventType } from "./sign";
 
 // The webhook outbox (docs/merchant/webhooks.md): `transition()` calls `createPaymentEvent` inside
 // the database transaction of its winning compare-and-set, so the event exists if and only if the
@@ -49,6 +49,8 @@ export async function createPaymentEvent(
       contractAddress: true,
       contractParams: true,
       txids: true,
+      artifact: true,
+      disputedArtifact: true,
       merchant: { select: { webhookUrl: true } },
     },
   });
@@ -66,6 +68,7 @@ export async function createPaymentEvent(
       fee: row.fee,
       paidAmount: row.paidAmount === null ? null : Number(row.paidAmount),
       flags: parseFlags(row.flags),
+      contractVersion: contractVersionOf(row.artifact, row.disputedArtifact),
       contractAddress: row.contractAddress,
       params: row.contractParams ? (JSON.parse(row.contractParams) as PaymentParams) : null,
       txids: row.txids ? (JSON.parse(row.txids) as string[]) : [],

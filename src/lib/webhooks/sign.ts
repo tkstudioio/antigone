@@ -1,12 +1,17 @@
 // Webhook signatures and the merchant-side verification helper (docs/merchant/webhooks.md).
 //
 // NO server-only import and few dependencies: `verifyPaymentEvent` is the helper merchants copy.
-// It never trusts the gateway: after the HMAC (which only proves the gateway sent it), it
-// recomputes the payment's `paymentRef` and contract address from the event's own fields, so the
-// gateway cannot claim that the money paid for one order settled another.
+// The HMAC only proves the gateway sent the event, and the gateway holds the secret: a compromised
+// gateway can make any event internally consistent. What it cannot forge is the MERCHANT's own
+// evidence, so the helper requires it — the merchant's key and the payout scripts it accepts — and
+// checks the contract against them, then recomputes `paymentRef` and the address. The merchant
+// still reads the coin from the Arkade indexer before shipping.
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, concatBytes, utf8ToBytes } from "@noble/hashes/utils.js";
 import { hex } from "@scure/base";
 import { getOperatorInfo } from "@/lib/ark/operator";
+import { readContractArtifacts } from "@/lib/contract/artifacts";
 import { deriveContract, type DeriveOperator } from "@/lib/contract/derive";
 import type { PaymentParams } from "@/lib/contract/params";
 import { computePaymentRef } from "@/lib/contract/payment-ref";
@@ -37,13 +42,15 @@ export type PaymentEvent = {
     reference: string | null;
     /** 32-byte hex, an input of `paymentRef`. */
     nonce: string;
-    /** The payment's status after the change. */
+    /** The payment's status after the change: the event type without `payment.`. */
     status: string;
     amount: number;
     fee: number;
     /** Sats of the payment's coin, or null before one was seen. */
     paidAmount: number | null;
     flags: string[];
+    /** The contract version the payment pinned ({@link contractVersionOf}), 64 hex. */
+    contractVersion: string;
     /** Null only for a checkout that expired before the buyer registered (no contract). */
     contractAddress: string | null;
     /** The contract's frozen constructor parameters; null when `contractAddress` is. */
@@ -52,6 +59,22 @@ export type PaymentEvent = {
     txids: string[];
   };
 };
+
+/**
+ * The version of a payment's contract: `sha256(sha256(artifact) ‖ sha256(disputedArtifact))`, hex,
+ * over the compiler's artifact texts the payment pinned (both contracts shape the address).
+ */
+export function contractVersionOf(artifact: string, disputedArtifact: string): string {
+  return bytesToHex(
+    sha256(concatBytes(sha256(utf8ToBytes(artifact)), sha256(utf8ToBytes(disputedArtifact))))
+  );
+}
+
+/** The contract version this code derives addresses with. */
+export const CURRENT_CONTRACT_VERSION = (() => {
+  const { artifact, disputedArtifact } = readContractArtifacts();
+  return contractVersionOf(artifact, disputedArtifact);
+})();
 
 const hmac = (secret: string, t: number, body: string) =>
   createHmac("sha256", secret).update(`${t}.${body}`).digest();
@@ -89,21 +112,43 @@ export function verifyWebhookSignature(
   }
 }
 
+/** The merchant's own evidence: required, so a copied helper cannot silently skip it. */
 export type VerifyPaymentEventOptions = {
+  /** The merchant's own public key (33-byte compressed hex): `params.merchantPk` must be it. */
+  merchantPk: string;
+  /**
+   * The pkScripts (`5120…` hex) of the payout addresses the merchant set and accepts (its current
+   * one, and older ones still in use): `params.merchantScript` must be one of them.
+   */
+  payoutScripts: readonly string[];
   /**
    * The Arkade operator's info, fetched by the merchant from the operator itself. Default:
    * `getOperatorInfo()` (`GET <operator>/v1/info`, `NEXT_PUBLIC_ARK_OPERATOR_URL`).
    */
   operator?: DeriveOperator;
-  /** When given, `data.params.merchantPk` must be this key (the merchant's own). */
-  merchantPk?: string;
   now?: Date;
 };
+
+const KEY = /^0[23][0-9a-f]{64}$/i;
+const SCRIPT = /^5120[0-9a-f]{64}$/i;
+const HEX32 = /^[0-9a-f]{64}$/;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const isSats = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const isStringArray = (value: unknown, item = /^.+$/): value is string[] =>
+  Array.isArray(value) && value.every((v) => typeof v === "string" && item.test(v));
+
+function assertOptions(options: VerifyPaymentEventOptions | undefined) {
+  if (!options || typeof options.merchantPk !== "string" || !KEY.test(options.merchantPk)) {
+    throw new Error("options.merchantPk (the merchant's own key) is required");
+  }
+  const scripts = options.payoutScripts;
+  if (!Array.isArray(scripts) || scripts.length === 0 || !isStringArray(scripts, SCRIPT)) {
+    throw new Error("options.payoutScripts (the accepted payout pkScripts) is required");
+  }
+}
 
 function assertShape(event: unknown): asserts event is PaymentEvent {
   const fail = (what: string) => {
@@ -113,10 +158,18 @@ function assertShape(event: unknown): asserts event is PaymentEvent {
   const { data } = event;
   if (typeof event.id !== "string" || !/^evt_[0-9a-f]{32}$/.test(event.id)) fail("id");
   if (!PAYMENT_EVENT_TYPES.includes(event.type as PaymentEventType)) fail("type");
+  if (typeof event.createdAt !== "string") fail("createdAt");
+  if (data.status !== String(event.type).slice("payment.".length)) fail("status");
   if (typeof data.paymentId !== "string") fail("paymentId");
   if (data.reference !== null && typeof data.reference !== "string") fail("reference");
-  if (typeof data.nonce !== "string" || !/^[0-9a-f]{64}$/.test(data.nonce)) fail("nonce");
+  if (typeof data.nonce !== "string" || !HEX32.test(data.nonce)) fail("nonce");
   if (!isSats(data.amount) || !isSats(data.fee)) fail("amount");
+  if (data.paidAmount !== null && !isSats(data.paidAmount)) fail("paidAmount");
+  if (!isStringArray(data.flags)) fail("flags");
+  if (!isStringArray(data.txids, HEX32)) fail("txids");
+  if (typeof data.contractVersion !== "string" || !HEX32.test(data.contractVersion)) {
+    fail("contractVersion");
+  }
   if (data.params !== null && !isObject(data.params)) fail("params");
   if (data.contractAddress !== null && typeof data.contractAddress !== "string") {
     fail("contractAddress");
@@ -124,24 +177,29 @@ function assertShape(event: unknown): asserts event is PaymentEvent {
 }
 
 /**
- * Verifies a webhook as a merchant should: the HMAC and its timestamp
- * ({@link verifyWebhookSignature}), then — the part that does not trust the gateway —
- * `paymentRef = sha256(merchantPk ‖ paymentId ‖ len ‖ reference ‖ nonce)` from the event's own
- * fields must equal `params.paymentRef`, and `deriveContract(params, operator)` must give
- * `contractAddress`. `amount` and `fee` must be the contract's. Only `payment.expired` may come
- * without a contract (a checkout that expired before the buyer registered). Throws on any
- * mismatch; returns the parsed event. Async: deriving the address goes through the Arkade SDK.
+ * Verifies a webhook as a merchant should. Throws on any mismatch; returns the parsed event.
  *
- * The merchant still checks the event against its own order (amount, reference) and its payout
- * address (`params.merchantScript`), and reads the coin from the indexer before shipping.
+ * 1. The HMAC and its timestamp ({@link verifyWebhookSignature}) — proves only who sent it.
+ * 2. Against the merchant's OWN evidence (required `options`): `params.merchantPk` is
+ *    `options.merchantPk` and `params.merchantScript` is one of `options.payoutScripts`.
+ * 3. Against the event itself: `amount`/`fee` are the contract's; `paymentRef = sha256(merchantPk ‖
+ *    paymentId ‖ len ‖ reference ‖ nonce)` equals `params.paymentRef` (the contract is this
+ *    payment's, not another order's); `contractVersion` is the one this code derives with, and
+ *    `deriveContract(params, operator)` gives `contractAddress`.
+ *
+ * Only `payment.expired` may come without a contract (a checkout that expired before the buyer
+ * registered). Async: deriving the address goes through the Arkade SDK. What remains for the
+ * merchant: compare `reference`/`amount` with its order and read the coin at `contractAddress` on
+ * the Arkade indexer before shipping.
  */
 export async function verifyPaymentEvent(
   body: string,
   header: string,
   secret: string,
-  toleranceSec = 300,
-  options: VerifyPaymentEventOptions = {}
+  toleranceSec: number = 300,
+  options: VerifyPaymentEventOptions
 ): Promise<PaymentEvent> {
+  assertOptions(options);
   verifyWebhookSignature(body, header, secret, toleranceSec, options.now);
   const event: unknown = JSON.parse(body);
   assertShape(event);
@@ -154,11 +212,16 @@ export async function verifyPaymentEvent(
     throw new Error("The event has no contract to verify");
   }
   const params = data.params;
-  if (params.amount !== data.amount) throw new Error("amount differs from the contract's");
-  if (params.fee !== data.fee) throw new Error("fee differs from the contract's");
-  if (options.merchantPk !== undefined && params.merchantPk !== options.merchantPk) {
+  const merchantPk = options.merchantPk.toLowerCase();
+  const payoutScripts = options.payoutScripts.map((script) => script.toLowerCase());
+  if (typeof params.merchantPk !== "string" || params.merchantPk.toLowerCase() !== merchantPk) {
     throw new Error("merchantPk is not this merchant's key");
   }
+  if (!payoutScripts.includes(String(params.merchantScript).toLowerCase())) {
+    throw new Error("merchantScript is not one of this merchant's payout scripts");
+  }
+  if (params.amount !== data.amount) throw new Error("amount differs from the contract's");
+  if (params.fee !== data.fee) throw new Error("fee differs from the contract's");
 
   let paymentRef: string;
   try {
@@ -175,6 +238,11 @@ export async function verifyPaymentEvent(
     throw new Error("paymentRef does not bind this payment (merchant, id, reference, nonce)");
   }
 
+  if (data.contractVersion !== CURRENT_CONTRACT_VERSION) {
+    throw new Error(
+      `contractVersion ${data.contractVersion} is not the contract this verifier derives with`
+    );
+  }
   const operator = options.operator ?? (await getOperatorInfo());
   let address: string;
   try {
