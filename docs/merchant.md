@@ -66,7 +66,9 @@ never trusts the stored columns **nor the pubkey the server reports**:
 **Known limit (rollback):** the browser cannot detect the server serving an **older**, validly
 signed settings or webhook record; detection is planned for Phase 2.
 
-The checkout page (Phase 2) must apply the same rule to the payout address.
+The checkout applies the same rule to the payout address: it verifies the payout action against the
+contract's merchant key in the buyer's browser and never sees a settings body that also carries the
+webhook URL (see [checkout.md](checkout.md)).
 
 ## Webhook secret
 
@@ -112,7 +114,9 @@ updated.
 `src/lib/ark/address.ts`: `isArkadeAddress(value, network)` decodes with the SDK's `ArkAddress.decode`
 and checks the address version (0) and the prefix of the network (`tark` for mutinynet, `ark` for
 mainnet); `addressToScript`
-returns the hex `pkScript` (used by the payment contract in Phase 2). Onchain addresses are rejected.
+returns the hex `pkScript` (used by the payment contract). Onchain addresses are rejected.
+`isOnOperator(address, signerPubkey, network)` also requires the address's server key to be the
+operator's signer key: the checkout requires it of the payout, fee and refund addresses.
 
 ## Environment
 
@@ -149,7 +153,8 @@ same shape `GET` returns):
 ```
 
 The row is created with status `created`; **no contract exists yet** (the buyer's key and refund
-address are needed, Task 2.6), so `contractAddress` is `null` and `contractParams` is empty. At
+address are needed: the checkout registers them, see [checkout.md](checkout.md)), so
+`contractAddress` is `null` and `contractParams` is empty. At
 creation the gateway freezes `feeBps` (from the signed fee settings), computes `fee =
 computeFee(amount, feeBps, dust)` with the operator's dust, sets `expiresAt = now +
 CHECKOUT_TTL_MINUTES`, draws a 32-byte `nonce` and stores both contract artifacts (PaymentOpen and

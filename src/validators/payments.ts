@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { arkadeAddressSchema, pubkeySchema } from "@/validators";
 
 /** Largest payment: the `amount`/`fee` columns are 32-bit integers (about 20 BTC). */
 export const MAX_PAYMENT_AMOUNT = 2_000_000_000;
@@ -32,3 +33,14 @@ export const createPaymentSchema = z.object({
 export type CreatePaymentInput = z.infer<typeof createPaymentSchema>;
 
 export const idempotencyKeySchema = z.string().min(1).max(MAX_IDEMPOTENCY_KEY_LENGTH);
+
+/**
+ * Body of the buyer's signed `POST /api/pay/[id]/contract` (signer `body-pubkey`): the key the
+ * buyer's browser generated and the refund address the buyer entered.
+ */
+export const registerBuyerSchema = z.object({
+  pubkey: pubkeySchema,
+  buyerRefundAddress: arkadeAddressSchema,
+});
+
+export type RegisterBuyerInput = z.infer<typeof registerBuyerSchema>;

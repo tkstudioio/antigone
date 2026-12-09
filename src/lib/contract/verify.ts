@@ -1,0 +1,256 @@
+import { ArkAddress, networks } from "@arkade-os/sdk";
+import { hex } from "@scure/base";
+import { z } from "zod";
+import { addressToScript, isOnOperator } from "@/lib/ark/address";
+import type { OperatorInfo } from "@/lib/ark/operator";
+import { samePubkey, type SignedActionRecord } from "@/lib/auth/verify-signed-action";
+import { verifyFeeSettings } from "@/lib/fee-address";
+import { verifyPayoutAction } from "@/lib/merchant/settings";
+import { deriveContract, type DerivedContract } from "./derive";
+import { computeFee, computeMaxRenewFee } from "./fee";
+import { BATCH_LIFETIME_SEC, validatePaymentParams, type PaymentParams } from "./params";
+import { computePaymentRef } from "./payment-ref";
+
+// NO server-only import: this is the buyer's browser checking the contract the server built. Every
+// value is compared with evidence the server cannot forge (signatures, the browser's own pin, key
+// and operator info) and the address is re-derived here. A mismatch blocks the payment.
+
+/** Gateway-wide timing, whole seconds, as `GET /api/public/config` publishes it. */
+export type GatewayTiming = {
+  disputeWindowSec: number;
+  arbitrationSec: number;
+  renewalWindowSec: number;
+};
+
+/**
+ * How far `claimAt` may sit from "registration time + dispute window": clock skew between the
+ * browser and the server plus the request's round trip.
+ */
+export const CLAIM_AT_TOLERANCE_SEC = 600;
+
+const sats = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const text = z.string().max(200);
+
+/** Shape check of the parameters the server returned (values are checked afterwards). */
+export const paymentParamsSchema = z.object({
+  amount: sats,
+  fee: sats,
+  merchantPk: text,
+  buyerPk: text,
+  arbiterPk: text,
+  merchantScript: text,
+  buyerRefundScript: text,
+  feeScript: text,
+  claimAt: sats,
+  arbitrateBy: sats,
+  renewalWindow: sats,
+  maxRenewFee: sats,
+  paymentRef: text,
+}) satisfies z.ZodType<PaymentParams>;
+
+export type VerifyPaymentInput = {
+  /** What the server returned as the contract parameters (untrusted, shape-checked here). */
+  params: unknown;
+  /** The contract address the server returned. */
+  address: string;
+  paymentId: string;
+  reference: string | null;
+  /** 32-byte hex, the payment's nonce (`paymentRef` input). */
+  nonce: string;
+  /** The merchant's signed payout settings (`PUT /api/merchant/settings`). */
+  merchantSettingsAction: SignedActionRecord | null;
+  /** The arbiter's signed fee settings (`PUT /api/admin/settings`). */
+  feeAddressAction: SignedActionRecord | null;
+  /**
+   * The arbiter key THIS browser trusts (the TOFU pin, see `trustedArbiter`), never the key the
+   * server reports. Null when there is none (pin mismatch or no storage): nothing about the arbiter
+   * or the fee can then be verified.
+   */
+  arbiterPin: string | null;
+  /** The operator's info as this browser fetched it from the operator itself. */
+  operator: OperatorInfo;
+  /** The gateway's published timing. */
+  gateway: GatewayTiming;
+  expected: {
+    /** The amount the checkout shows the buyer. */
+    amount: number;
+    /** The merchant this checkout shows (its name and key). */
+    merchantPk: string;
+    /** The key this browser generated. */
+    buyerPk: string;
+    /** The refund address the buyer entered in this browser. */
+    buyerRefundAddress: string;
+    /** Unix seconds when this browser registered its key (stored with the key). */
+    registeredAt: number;
+  };
+};
+
+export type VerifiedPayment = {
+  ok: true;
+  params: PaymentParams;
+  address: string;
+  derived: DerivedContract;
+  /** From the merchant's signed payout body. */
+  displayName: string;
+  /** From the arbiter's signed fee body. */
+  feeBps: number;
+};
+
+export type VerifyPaymentResult = VerifiedPayment | { ok: false; mismatches: string[] };
+
+/** What each mismatch name means, for the blocking error the buyer sees. */
+export const MISMATCH_LABELS: Record<string, string> = {
+  params: "The contract parameters are malformed",
+  amount: "The amount differs from the one shown",
+  fee: "The fee is not the arbiter-signed percentage",
+  amountNet: "The merchant's share is below the operator's dust",
+  maxRenewFee: "The renewal fee cap is not the standard one",
+  renewalWindow: "The renewal window is not the gateway's",
+  claimAt: "The dispute window is not the gateway's",
+  arbitrateBy: "The arbitration deadline is not the gateway's",
+  merchantPk: "The merchant key is not this checkout's merchant",
+  merchantScript: "The payout does not go to the merchant's signed payout address",
+  buyerPk: "The buyer key is not the one this browser generated",
+  buyerRefundScript: "The refund does not go to the address you entered",
+  arbiterPk: "The arbiter is not the one this browser trusts",
+  feeScript: "The fee does not go to the arbiter-signed fee address",
+  paymentRef: "The payment reference does not bind this payment",
+  operator: "The address is not on the Arkade operator this browser talks to",
+  address: "The address does not match the contract parameters",
+};
+
+/** Same `0[23]…` key, case-insensitively. */
+const sameKey = (a: string, b: string) => samePubkey(a, b);
+
+function scriptOf(address: string): string | null {
+  try {
+    return addressToScript(address);
+  } catch {
+    return null;
+  }
+}
+
+/** The address decodes on this operator's network with this operator's key. */
+function onOperatorKey(address: string, operator: OperatorInfo): boolean {
+  try {
+    const decoded = ArkAddress.decode(address);
+    return (
+      decoded.hrp === networks[operator.network].hrp &&
+      hex.encode(decoded.serverPubKey) === operator.signerPubkey.toLowerCase().slice(2)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Re-derive the payment's contract and check every parameter against independent evidence (spec
+ * 7.3 step 4). Returns every mismatch by name; `ok` only when there is none. Never throws.
+ */
+export async function verifyPaymentContract(
+  input: VerifyPaymentInput
+): Promise<VerifyPaymentResult> {
+  const parsed = paymentParamsSchema.safeParse(input.params);
+  if (!parsed.success) return { ok: false, mismatches: ["params"] };
+  const params: PaymentParams = parsed.data;
+  const { operator, gateway, expected } = input;
+  const bad = new Set<string>();
+  const check = (name: string, ok: boolean) => {
+    if (!ok) bad.add(name);
+  };
+
+  // The contract does not bound its own parameters: the same rules the server ran, with the dust
+  // this browser read from the operator.
+  for (const name of validatePaymentParams(params, {
+    dust: operator.dust,
+    batchLifetimeSec: BATCH_LIFETIME_SEC,
+  })) {
+    bad.add(name);
+  }
+
+  // What the buyer agreed to and what this browser generated.
+  check("amount", params.amount === expected.amount);
+  check("buyerPk", sameKey(params.buyerPk, expected.buyerPk));
+  check("buyerRefundScript", params.buyerRefundScript === scriptOf(expected.buyerRefundAddress));
+  check("merchantPk", sameKey(params.merchantPk, expected.merchantPk));
+
+  // The merchant's payout: signed by the contract's merchant key, payout fields only, on this
+  // operator's key, and its script is the contract's merchantScript.
+  const payout = verifyPayoutAction(input.merchantSettingsAction, params.merchantPk);
+  check(
+    "merchantScript",
+    payout.ok &&
+      isOnOperator(payout.body.payoutAddress, operator.signerPubkey, operator.network) &&
+      scriptOf(payout.body.payoutAddress) === params.merchantScript
+  );
+
+  // The arbiter is the key pinned in this browser; the fee settings must be signed by that key.
+  const pin = input.arbiterPin;
+  check("arbiterPk", pin !== null && sameKey(params.arbiterPk, pin));
+  const fee = pin === null ? null : verifyFeeSettings(input.feeAddressAction, pin);
+  check(
+    "feeScript",
+    fee !== null &&
+      fee.ok &&
+      isOnOperator(fee.body.feeAddress, operator.signerPubkey, operator.network) &&
+      scriptOf(fee.body.feeAddress) === params.feeScript
+  );
+  let feeOk = false;
+  if (fee?.ok) {
+    try {
+      feeOk = params.fee === computeFee(params.amount, fee.body.feeBps, operator.dust);
+    } catch {
+      feeOk = false;
+    }
+  }
+  check("fee", feeOk);
+  check("maxRenewFee", params.maxRenewFee === computeMaxRenewFee(params.amount));
+
+  // Timing: the gateway's published values, anchored on this browser's own registration time.
+  check("renewalWindow", params.renewalWindow === gateway.renewalWindowSec);
+  check(
+    "claimAt",
+    Math.abs(params.claimAt - (expected.registeredAt + gateway.disputeWindowSec)) <=
+      CLAIM_AT_TOLERANCE_SEC
+  );
+  check("arbitrateBy", params.arbitrateBy === params.claimAt + gateway.arbitrationSec);
+
+  // The reference binds the contract to this payment (merchant, id, reference, nonce).
+  let refOk = false;
+  try {
+    refOk =
+      /^[0-9a-f]{64}$/.test(input.nonce) &&
+      params.paymentRef ===
+        computePaymentRef({
+          merchantPk: params.merchantPk,
+          paymentId: input.paymentId,
+          reference: input.reference ?? undefined,
+          nonce: hex.decode(input.nonce),
+        });
+  } catch {
+    refOk = false;
+  }
+  check("paymentRef", refOk);
+
+  // The address: on this browser's operator, and exactly what the parameters derive to.
+  check("operator", onOperatorKey(input.address, operator));
+  let derived: DerivedContract | null = null;
+  try {
+    derived = await deriveContract(params, operator);
+  } catch {
+    derived = null;
+  }
+  check("address", derived !== null && derived.address === input.address);
+
+  if (bad.size > 0 || !derived || !payout.ok || !fee?.ok) {
+    return { ok: false, mismatches: [...bad] };
+  }
+  return {
+    ok: true,
+    params,
+    address: derived.address,
+    derived,
+    displayName: payout.body.displayName,
+    feeBps: fee.body.feeBps,
+  };
+}

@@ -21,3 +21,16 @@ export const config = {
   arbitrationMs: num("ARBITRATION_DAYS", 3) * DAY,
   renewWindowMs: num("RENEW_WINDOW_HOURS", 24) * HOUR,
 };
+
+/**
+ * The gateway-wide contract timing in whole seconds, as contracts carry it and as
+ * `GET /api/public/config` publishes it for the buyer's browser to check `claimAt`, `arbitrateBy`
+ * and `renewalWindow` against.
+ */
+export function gatewayTiming() {
+  return {
+    disputeWindowSec: Math.round(config.disputeWindowMs / 1000),
+    arbitrationSec: Math.round(config.arbitrationMs / 1000),
+    renewalWindowSec: Math.round(config.renewWindowMs / 1000),
+  };
+}

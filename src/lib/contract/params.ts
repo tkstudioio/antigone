@@ -33,6 +33,12 @@ export type ParamLimits = {
   batchLifetimeSec: number;
 };
 
+/**
+ * How long a batch lives on the operator, seconds (7 days on mutinynet, spike findings). The
+ * renewal window must fit inside it. The operator does not report it, so it is a constant here.
+ */
+export const BATCH_LIFETIME_SEC = 7 * 86_400;
+
 const KEY = /^0[23][0-9a-f]{64}$/;
 const SCRIPT = /^5120[0-9a-f]{64}$/;
 const BYTES32 = /^[0-9a-f]{64}$/;

@@ -22,6 +22,19 @@ export function formatPrice(sats: number): string {
   return `${Intl.NumberFormat("en-US").format(sats)} sats`;
 }
 
+/**
+ * Integer sats as an exact BTC decimal string (`100000` → `"0.001"`), for BIP21 `amount=` only.
+ * Integer arithmetic throughout: no float ever touches the amount.
+ */
+export function satsToBtc(sats: number): string {
+  if (!Number.isSafeInteger(sats) || sats < 0) throw new RangeError(`invalid sats ${sats}`);
+  const value = BigInt(sats);
+  const unit = BigInt(100_000_000);
+  const whole = (value / unit).toString();
+  const fraction = (value % unit).toString().padStart(8, "0").replace(/0+$/, "");
+  return fraction ? `${whole}.${fraction}` : whole;
+}
+
 export function toXOnly(pubkey: Uint8Array): Uint8Array {
   return pubkey.length === 33 ? pubkey.slice(1) : pubkey;
 }

@@ -42,6 +42,43 @@ export function verifyMerchantSettings(
   return verifyPut(record, merchantPubkey, MERCHANT_SETTINGS_PATH, merchantSettingsSchema);
 }
 
+const PAYOUT_BODY_KEYS = ["displayName", "payoutAddress"];
+
+/**
+ * True when the record's signed body is exactly `{ displayName, payoutAddress }`. Settings saved
+ * before the payout/webhook split also carried `webhookUrl` in the same signed body; such a body
+ * must never be shown to buyers (it would leak the merchant's webhook URL), and the signed bytes
+ * cannot be trimmed without breaking the signature. The server publishes only records that pass
+ * this, and the checkout re-checks it.
+ */
+export function isPayoutOnlyAction(record: SignedActionRecord | null | undefined): boolean {
+  if (!record?.body) return false;
+  try {
+    const parsed: unknown = JSON.parse(record.body);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+    const keys = Object.keys(parsed).sort();
+    return (
+      keys.length === PAYOUT_BODY_KEYS.length && keys.every((k, i) => k === PAYOUT_BODY_KEYS[i])
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The merchant's payout terms as the checkout trusts them: a settings action signed by
+ * `merchantPubkey` whose body is exactly `{ displayName, payoutAddress }`.
+ */
+export function verifyPayoutAction(
+  record: SignedActionRecord | null | undefined,
+  merchantPubkey: string
+): Verified<MerchantSettings> {
+  if (record && !isPayoutOnlyAction(record)) {
+    return { ok: false, reason: "The signed payout settings carry fields other than the payout" };
+  }
+  return verifyMerchantSettings(record, merchantPubkey);
+}
+
 /** Same as `verifyMerchantSettings`, for the webhook action (`PUT /api/merchant/webhook`). */
 export function verifyMerchantWebhook(
   record: SignedActionRecord | null | undefined,

@@ -106,6 +106,14 @@ describe("getPublicConfig", () => {
     expect(config.arbiterPubkey).toBe(admin.pubkey);
     expect(config.network).toBe("mutinynet");
     expect(config.feeAddressAction).toMatchObject({ id, pubkey: admin.pubkey });
+    const { gatewayTiming } = await import("@/lib/config");
+    expect(config.timing).toEqual(gatewayTiming());
+    expect(Object.keys(config).sort()).toEqual([
+      "arbiterPubkey",
+      "feeAddressAction",
+      "network",
+      "timing",
+    ]);
   });
 
   it("returns a null action when not configured", async () => {

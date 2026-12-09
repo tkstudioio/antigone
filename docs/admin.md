@@ -42,22 +42,43 @@ becomes `feeAddressActionId`.
 - `getFeeConfig()` (`src/lib/backend/query-settings.ts`) re-verifies the stored action against
   `ADMIN_PUBKEY` on every call and takes `feeBps` from the **signed body**. It throws
   `GatewayNotConfiguredError` when there is no row, no action, no `ADMIN_PUBKEY`, or the action no
-  longer verifies. Payment creation (Task 2.5) uses it.
-- `checkArbiter` / `readArbiterPin` (`src/lib/arbiter-pin.ts`, ported from Antigone) is the
-  trust-on-first-use pin of the arbiter pubkey in `localStorage`; the checkout blocks paying when
-  the arbiter changed and the user has not acknowledged it.
+  longer verifies. Payment creation (Task 2.5) and buyer registration (Task 2.6) use it. A
+  contract always gets the **current** signed fee address (the checkout verifies against the
+  current action); changing `feeBps` makes payments created before the change refuse registration
+  (409: the merchant was quoted the old fee), so change it when few checkouts are open.
+- `checkArbiter` / `readArbiterPin` / `trustedArbiter` (`src/lib/arbiter-pin.ts`, ported from
+  Antigone) is the trust-on-first-use pin of the arbiter pubkey in `localStorage`.
+
+### The checkout pins the arbiter key
+
+The buyer's checkout ([checkout.md](checkout.md)) pins the arbiter key the first time a browser sees
+`GET /api/public/config`, **before** that key is used for anything, and from then on verifies every
+contract's `arbiterPk` and the fee action's signature against the **pinned** key, never against the
+key the server reports. If the reported key differs from the pin, the checkout blocks payment with
+both keys shown (`arbiter` stage); storage that cannot hold a pin blocks too.
+
+Why: the arbiter key is baked into every contract and is the only key that can decide a dispute,
+and it is also the key that signs the fee address. A server that quietly swapped `ADMIN_PUBKEY`
+could otherwise sign its own fee address and arbitrate disputes in its own favor. TOFU does not
+protect a browser's very first visit, but a swap after that is visible.
+
+Consequence for the owner: **rotating `ADMIN_PUBKEY` blocks every returning buyer's browser** until
+the user acknowledges the new key (`acknowledgeArbiter`; there is no acknowledgement UI in the
+checkout yet). Treat the arbiter key as long-lived.
 
 ## Resource → endpoint → backend
 
-| Resource            | Endpoint                  | Auth                   | Backend                                                                  |
-| ------------------- | ------------------------- | ---------------------- | ------------------------------------------------------------------------ |
-| Fee settings (read) | `GET /api/admin/settings` | admin session          | `getSettingsRow` (`query-settings.ts`): `{ settings, feeAddressAction }` |
-| Fee settings (save) | `PUT /api/admin/settings` | signed, signer `admin` | `saveAdminSettings` (`mutations-settings.ts`), then `getSettingsRow`     |
-| Public config       | `GET /api/public/config`  | none (no secrets)      | `getPublicConfig`: `{ arbiterPubkey, feeAddressAction, network }`        |
+| Resource            | Endpoint                  | Auth                   | Backend                                                                   |
+| ------------------- | ------------------------- | ---------------------- | ------------------------------------------------------------------------- |
+| Fee settings (read) | `GET /api/admin/settings` | admin session          | `getSettingsRow` (`query-settings.ts`): `{ settings, feeAddressAction }`  |
+| Fee settings (save) | `PUT /api/admin/settings` | signed, signer `admin` | `saveAdminSettings` (`mutations-settings.ts`), then `getSettingsRow`      |
+| Public config       | `GET /api/public/config`  | none (no secrets)      | `getPublicConfig`: `{ arbiterPubkey, feeAddressAction, network, timing }` |
 
 `GET /api/public/config` is what a buyer's browser reads to verify a payment's fee script:
 `arbiterPubkey` is `ADMIN_PUBKEY` (null when unset), `feeAddressAction` the full signed record (null
-when not configured). It is a GET, so `src/proxy.ts` (which only gates mutating methods) needs no
-allowlist entry.
+when not configured), `timing` the gateway-wide contract timing in seconds (`{ disputeWindowSec,
+arbitrationSec, renewalWindowSec }`, `gatewayTiming()` from `DISPUTE_WINDOW_DAYS`,
+`ARBITRATION_DAYS`, `RENEW_WINDOW_HOURS`). It is a GET, so `src/proxy.ts` (which only gates mutating
+methods) needs no allowlist entry.
 
 Hooks: `src/hooks/admin.ts` (`useAdminSettings`, `useSaveAdminSettings`, `useFeeForm`).

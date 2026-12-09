@@ -24,7 +24,8 @@ support for compiler 0.1.0 artifacts, blocks everything else).
 Status: Phase 1 (merchant onboarding) done — passwordless auth, signed merchant settings and webhook
 (verified in the browser against the browser's own key), API keys. Phase 2 (payments, checkout) in
 progress: the mutinynet spike retired R0–R4 (`docs/contract/spike-findings.md`; SDK pinned to
-0.5.20). The app is built by porting from Antigone (see below).
+0.5.20); payment creation API and the hosted checkout with client-side contract verification are
+built. The app is built by porting from Antigone (see below).
 
 ### Planned structure
 
@@ -58,7 +59,8 @@ Same 3-level layout as Antigone: this file (L1) keeps orientation; **L2** files 
 carry pages, entities and `resource→endpoint→backend` tables; **L3** files `docs/<area>/*.md` carry
 the mechanics. Planned: `auth.md`, `checkout.md`, `merchant.md`, `admin.md` and cross-cutting
 `contract.md`, `crypto.md`, `data.md`, `lifecycle.md`, `glossary.md`. Create each one when its domain
-is built, and reference it here with `@docs/<file>.md`. Built so far: @docs/auth.md, @docs/merchant.md, @docs/admin.md.
+is built, and reference it here with `@docs/<file>.md`. Built so far: @docs/auth.md, @docs/merchant.md, @docs/admin.md, @docs/checkout.md,
+@docs/contract.md.
 
 **Always update the documentation.** Whenever you change a flow — pages, API endpoints, backend
 functions, hooks, the payment lifecycle, or anything else the docs describe — update the relevant file

@@ -124,6 +124,18 @@ export function checkArbiter(
   return { status: "mismatch", pinned, seen: seenNormalized };
 }
 
+/**
+ * The arbiter key to verify payments against: the pinned key (or one the user explicitly
+ * acknowledged). Null on a mismatch, and also when nothing could be pinned (no storage): a payment
+ * can then not be verified, so the checkout blocks rather than trusting the server's word.
+ */
+export function trustedArbiter(check: ArbiterCheck | null | undefined): string | null {
+  if (!check) return null;
+  return check.status === "pinned" || check.status === "match" || check.status === "acknowledged"
+    ? check.seen
+    : null;
+}
+
 /** Whether signing / paying must stay disabled because of this arbiter check. */
 export function isArbiterBlocked(check: ArbiterCheck | null | undefined): boolean {
   return check?.status === "mismatch";

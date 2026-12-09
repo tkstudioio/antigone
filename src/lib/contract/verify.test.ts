@@ -1,0 +1,303 @@
+import { ArkAddress } from "@arkade-os/sdk";
+import { schnorr } from "@noble/curves/secp256k1.js";
+import { hex } from "@scure/base";
+import { beforeAll, describe, expect, it } from "vitest";
+import { addressToScript } from "@/lib/ark/address";
+import type { OperatorInfo } from "@/lib/ark/operator";
+import { signMessage } from "@/lib/auth/signature";
+import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
+import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
+import { FEE_SETTINGS_PATH } from "@/lib/fee-address";
+import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
+import { testKey } from "@/test/sign-request";
+import { deriveContract } from "./derive";
+import { computeFee, computeMaxRenewFee } from "./fee";
+import { OPERATOR } from "./fixtures";
+import type { PaymentParams } from "./params";
+import { computePaymentRef } from "./payment-ref";
+import { verifyPaymentContract, type VerifyPaymentInput } from "./verify";
+
+// A whole honest checkout: real keys, real signed actions, addresses on the operator's key. Each
+// test then plays a malicious server that changes one thing and re-derives a consistent address,
+// so only the independent check for that thing can catch it.
+
+const operator: OperatorInfo = { ...OPERATOR, dust: 330 };
+const signerXOnly = hex.decode(operator.signerPubkey).slice(1);
+const otherOperator: OperatorInfo = { ...operator, signerPubkey: testKey().pubkey };
+
+/** An Arkade address on `serverKey` (x-only) with a random taproot key. */
+function arkAddress(serverKey: Uint8Array = signerXOnly): string {
+  return new ArkAddress(
+    serverKey,
+    schnorr.getPublicKey(schnorr.utils.randomSecretKey()),
+    "tark"
+  ).encode();
+}
+
+function signPut(key: ReturnType<typeof testKey>, path: string, body: unknown): SignedActionRecord {
+  const text = JSON.stringify(body);
+  const bodySha256 = bodySha256Hex(new TextEncoder().encode(text));
+  const envelope = { method: "PUT", path, ts: 1_700_000_000_000, nonce: crypto.randomUUID() };
+  return {
+    id: 1,
+    pubkey: key.pubkey,
+    ...envelope,
+    bodySha256,
+    body: text,
+    signature: signMessage(canonicalSignedMessage({ ...envelope, bodySha256 }), key.privateKey),
+  };
+}
+
+const merchant = testKey();
+const arbiter = testKey();
+const buyer = testKey();
+const FEE_BPS = 100;
+const AMOUNT = 100_000;
+const PAYMENT_ID = "pay_" + "ab".repeat(16);
+const REFERENCE = "order-42";
+const NONCE = "cd".repeat(32);
+const REGISTERED_AT = 1_800_000_000;
+const GATEWAY = {
+  disputeWindowSec: 7 * 86_400,
+  arbitrationSec: 3 * 86_400,
+  renewalWindowSec: 86_400,
+};
+
+const payoutAddress = arkAddress();
+const feeAddress = arkAddress();
+const refundAddress = arkAddress();
+const payoutAction = signPut(merchant, MERCHANT_SETTINGS_PATH, {
+  displayName: "Acme Coffee",
+  payoutAddress,
+});
+const feeAction = signPut(arbiter, FEE_SETTINGS_PATH, { feeBps: FEE_BPS, feeAddress });
+
+const honestParams: PaymentParams = {
+  amount: AMOUNT,
+  fee: computeFee(AMOUNT, FEE_BPS, operator.dust),
+  merchantPk: merchant.pubkey,
+  buyerPk: buyer.pubkey,
+  arbiterPk: arbiter.pubkey,
+  merchantScript: addressToScript(payoutAddress),
+  buyerRefundScript: addressToScript(refundAddress),
+  feeScript: addressToScript(feeAddress),
+  claimAt: REGISTERED_AT + GATEWAY.disputeWindowSec,
+  arbitrateBy: REGISTERED_AT + GATEWAY.disputeWindowSec + GATEWAY.arbitrationSec,
+  renewalWindow: GATEWAY.renewalWindowSec,
+  maxRenewFee: computeMaxRenewFee(AMOUNT),
+  paymentRef: computePaymentRef({
+    merchantPk: merchant.pubkey,
+    paymentId: PAYMENT_ID,
+    reference: REFERENCE,
+    nonce: hex.decode(NONCE),
+  }),
+};
+
+let honestAddress: string;
+
+beforeAll(async () => {
+  honestAddress = (await deriveContract(honestParams, operator)).address;
+});
+
+function input(overrides: Partial<VerifyPaymentInput> = {}): VerifyPaymentInput {
+  return {
+    params: honestParams,
+    address: honestAddress,
+    paymentId: PAYMENT_ID,
+    reference: REFERENCE,
+    nonce: NONCE,
+    merchantSettingsAction: payoutAction,
+    feeAddressAction: feeAction,
+    arbiterPin: arbiter.pubkey,
+    operator,
+    gateway: GATEWAY,
+    expected: {
+      amount: AMOUNT,
+      merchantPk: merchant.pubkey,
+      buyerPk: buyer.pubkey,
+      buyerRefundAddress: refundAddress,
+      registeredAt: REGISTERED_AT,
+    },
+    ...overrides,
+  };
+}
+
+/** What a malicious server returns: tampered parameters and the address they really derive to. */
+async function tampered(patch: Partial<PaymentParams>, on = operator) {
+  const params = { ...honestParams, ...patch };
+  return { params, address: (await deriveContract(params, on)).address };
+}
+
+async function mismatches(overrides: Partial<VerifyPaymentInput>) {
+  const result = await verifyPaymentContract(input(overrides));
+  return result.ok ? [] : result.mismatches;
+}
+
+describe("verifyPaymentContract", () => {
+  it("accepts the honest checkout and returns what it verified", async () => {
+    const result = await verifyPaymentContract(input());
+    expect(result).toMatchObject({
+      ok: true,
+      address: honestAddress,
+      displayName: "Acme Coffee",
+      feeBps: FEE_BPS,
+    });
+  });
+
+  // Review Focus 4: each field a malicious server could swap is caught by its own check.
+  it("names merchantScript when the payout script is not the merchant's signed one", async () => {
+    expect(
+      await mismatches(await tampered({ merchantScript: addressToScript(arkAddress()) }))
+    ).toEqual(["merchantScript"]);
+  });
+
+  it("names feeScript when the fee script is not the arbiter-signed one", async () => {
+    expect(await mismatches(await tampered({ feeScript: addressToScript(arkAddress()) }))).toEqual([
+      "feeScript",
+    ]);
+  });
+
+  it("names arbiterPk when the contract's arbiter is not the pinned key", async () => {
+    expect(await mismatches(await tampered({ arbiterPk: testKey().pubkey }))).toEqual([
+      "arbiterPk",
+    ]);
+  });
+
+  it("names amount when the contract asks for another amount than the checkout shows", async () => {
+    const amount = 120_000;
+    const patch = {
+      amount,
+      fee: computeFee(amount, FEE_BPS, operator.dust),
+      maxRenewFee: computeMaxRenewFee(amount),
+    };
+    expect(await mismatches(await tampered(patch))).toEqual(["amount"]);
+  });
+
+  it("names fee when the fee is not the signed percentage of the amount", async () => {
+    expect(await mismatches(await tampered({ fee: honestParams.fee + 500 }))).toEqual(["fee"]);
+  });
+
+  it("names paymentRef when the reference does not bind this payment", async () => {
+    const paymentRef = computePaymentRef({
+      merchantPk: merchant.pubkey,
+      paymentId: PAYMENT_ID,
+      reference: "another-order",
+      nonce: hex.decode(NONCE),
+    });
+    expect(await mismatches(await tampered({ paymentRef }))).toEqual(["paymentRef"]);
+  });
+
+  it("names operator when the address was derived for another operator key", async () => {
+    const { params, address } = await tampered({}, otherOperator);
+    const names = await mismatches({ params, address });
+    expect(names).toContain("operator");
+    expect(names).toContain("address");
+  });
+
+  it("names address when the address is not the one the parameters derive to", async () => {
+    expect(await mismatches({ address: arkAddress() })).toEqual(["address"]);
+  });
+
+  it("names the timing and renewal fields the gateway did not publish", async () => {
+    expect(await mismatches(await tampered({ renewalWindow: 3_600 }))).toEqual(["renewalWindow"]);
+    expect(await mismatches(await tampered({ maxRenewFee: honestParams.maxRenewFee - 1 }))).toEqual(
+      ["maxRenewFee"]
+    );
+    const claimAt = honestParams.claimAt - 86_400; // a one-day-shorter dispute window
+    expect(
+      await mismatches(await tampered({ claimAt, arbitrateBy: claimAt + GATEWAY.arbitrationSec }))
+    ).toEqual(["claimAt"]);
+    expect(await mismatches(await tampered({ arbitrateBy: honestParams.arbitrateBy - 1 }))).toEqual(
+      ["arbitrateBy"]
+    );
+  });
+
+  it("tolerates a small clock difference at registration", async () => {
+    const claimAt = honestParams.claimAt + 60;
+    const patch = { claimAt, arbitrateBy: claimAt + GATEWAY.arbitrationSec };
+    expect(await mismatches(await tampered(patch))).toEqual([]);
+  });
+
+  it("names buyerPk and buyerRefundScript when they are not what this browser chose", async () => {
+    expect(await mismatches(await tampered({ buyerPk: testKey().pubkey }))).toEqual(["buyerPk"]);
+    const buyerRefundScript = addressToScript(arkAddress());
+    expect(await mismatches(await tampered({ buyerRefundScript }))).toEqual(["buyerRefundScript"]);
+  });
+
+  it("names merchantPk when the contract's merchant is not the one this checkout shows", async () => {
+    const other = testKey();
+    const otherAction = signPut(other, MERCHANT_SETTINGS_PATH, {
+      displayName: "Acme Coffee",
+      payoutAddress,
+    });
+    const paymentRef = computePaymentRef({
+      merchantPk: other.pubkey,
+      paymentId: PAYMENT_ID,
+      reference: REFERENCE,
+      nonce: hex.decode(NONCE),
+    });
+    const server = await tampered({ merchantPk: other.pubkey, paymentRef });
+    expect(await mismatches({ ...server, merchantSettingsAction: otherAction })).toEqual([
+      "merchantPk",
+    ]);
+  });
+
+  it("checks the payout action: signer, extra fields and operator key", async () => {
+    // Signed by someone else than the contract's merchant.
+    const forged = signPut(testKey(), MERCHANT_SETTINGS_PATH, {
+      displayName: "Acme Coffee",
+      payoutAddress,
+    });
+    expect(await mismatches({ merchantSettingsAction: forged })).toEqual(["merchantScript"]);
+    // A pre-split body that also carries the webhook URL is never accepted.
+    const withWebhook = signPut(merchant, MERCHANT_SETTINGS_PATH, {
+      displayName: "Acme Coffee",
+      payoutAddress,
+      webhookUrl: "https://shop.example/hook",
+    });
+    expect(await mismatches({ merchantSettingsAction: withWebhook })).toEqual(["merchantScript"]);
+    // A payout address on another operator key.
+    const elsewhere = arkAddress(hex.decode(otherOperator.signerPubkey).slice(1));
+    const action = signPut(merchant, MERCHANT_SETTINGS_PATH, {
+      displayName: "Acme Coffee",
+      payoutAddress: elsewhere,
+    });
+    const server = await tampered({ merchantScript: addressToScript(elsewhere) });
+    expect(await mismatches({ ...server, merchantSettingsAction: action })).toEqual([
+      "merchantScript",
+    ]);
+    expect(await mismatches({ merchantSettingsAction: null })).toEqual(["merchantScript"]);
+  });
+
+  it("checks the fee action against the pin, never against the server's arbiter key", async () => {
+    // Signed by a key the server presents as the arbiter: the pin decides.
+    const impostor = testKey();
+    const action = signPut(impostor, FEE_SETTINGS_PATH, { feeBps: FEE_BPS, feeAddress });
+    const server = await tampered({ arbiterPk: impostor.pubkey });
+    const names = await mismatches({ ...server, feeAddressAction: action });
+    expect(names).toContain("arbiterPk");
+    expect(names).toContain("feeScript");
+    // No pin (storage unavailable or a pin mismatch): nothing about the arbiter can be trusted.
+    expect(await mismatches({ arbiterPin: null })).toEqual(
+      expect.arrayContaining(["arbiterPk", "feeScript"])
+    );
+  });
+
+  it("checks the fee address' operator key", async () => {
+    const elsewhere = arkAddress(hex.decode(otherOperator.signerPubkey).slice(1));
+    const action = signPut(arbiter, FEE_SETTINGS_PATH, { feeBps: FEE_BPS, feeAddress: elsewhere });
+    const server = await tampered({ feeScript: addressToScript(elsewhere) });
+    expect(await mismatches({ ...server, feeAddressAction: action })).toEqual(["feeScript"]);
+  });
+
+  it("runs validatePaymentParams with the operator's own dust", async () => {
+    // A dust the operator reports higher than the fee: the fee floor rule fails.
+    const names = await mismatches({ operator: { ...operator, dust: 5_000 } });
+    expect(names).toContain("fee");
+  });
+
+  it("rejects malformed parameters without deriving anything", async () => {
+    expect(await mismatches({ params: { ...honestParams, amount: "100000" } })).toEqual(["params"]);
+    expect(await mismatches({ params: null })).toEqual(["params"]);
+  });
+});

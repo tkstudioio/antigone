@@ -5,6 +5,7 @@ import { getAdminPubkey } from "@/lib/backend/admin-key";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
 import { verifyFeeSettings } from "@/lib/fee-address";
 import { addressToScript } from "@/lib/ark/address";
+import { gatewayTiming } from "@/lib/config";
 
 /** The gateway cannot take payments yet: the admin has not signed a fee address (or it is invalid). */
 export class GatewayNotConfiguredError extends Error {
@@ -63,8 +64,11 @@ export async function getFeeConfig(): Promise<{
   };
 }
 
-/** What the unauthenticated `GET /api/public/config` returns: nothing secret. */
+/**
+ * What the unauthenticated `GET /api/public/config` returns: nothing secret. `timing` is the
+ * gateway-wide contract timing (seconds) the checkout checks a contract's dates against.
+ */
 export async function getPublicConfig(network: string) {
   const { feeAddressAction } = await getSettingsRow();
-  return { arbiterPubkey: getAdminPubkey(), feeAddressAction, network };
+  return { arbiterPubkey: getAdminPubkey(), feeAddressAction, network, timing: gatewayTiming() };
 }

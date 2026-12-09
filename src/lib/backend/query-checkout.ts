@@ -1,0 +1,124 @@
+import "server-only";
+
+import { db } from "@/db";
+import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
+import { isPaymentId } from "@/lib/contract/payment-ref";
+import { getSettingsRow } from "@/lib/backend/query-settings";
+import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
+import { config } from "@/lib/config";
+import { isPayoutOnlyAction } from "@/lib/merchant/settings";
+
+/**
+ * What the public `GET /api/pay/[id]` returns: everything the buyer's checkout shows and verifies,
+ * nothing private (no webhook, metadata, idempotency key or artifacts). The buyer's browser trusts
+ * none of it for funds: it verifies the contract against the signed actions, its own arbiter pin,
+ * its own key and the operator's info.
+ */
+export type CheckoutView = {
+  id: string;
+  status: string;
+  amount: number;
+  fee: number;
+  /** The fee rate frozen at creation, basis points. */
+  feeBps: number;
+  description: string;
+  reference: string | null;
+  /** 32-byte hex, one of the `paymentRef` inputs. */
+  nonce: string;
+  expiresAt: string;
+  successUrl: string;
+  cancelUrl: string;
+  network: string;
+  merchant: {
+    pubkey: string;
+    /** The stored column, for display only: the checkout shows the SIGNED name once verified. */
+    displayName: string;
+    /**
+     * The merchant's signed payout settings, published only when the signed body is exactly
+     * `{ displayName, payoutAddress }` (older bodies also carried the webhook URL); else null.
+     */
+    payoutAction: SignedActionRecord | null;
+  };
+  /** The arbiter's signed fee settings (same record as `GET /api/public/config`). */
+  feeAddressAction: SignedActionRecord | null;
+  /** Null until a buyer registered: then the frozen parameters and the address the server derived. */
+  contract: {
+    params: unknown;
+    address: string;
+    buyerPubkey: string;
+    buyerRefundAddress: string;
+    claimAt: string | null;
+    arbitrateBy: string | null;
+  } | null;
+};
+
+/** The public view of a payment, or null for an unknown id. */
+export async function getCheckoutView(id: string): Promise<CheckoutView | null> {
+  if (!isPaymentId(id)) return null;
+  const row = await db.payment.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      status: true,
+      amount: true,
+      fee: true,
+      feeBps: true,
+      description: true,
+      reference: true,
+      nonce: true,
+      expiresAt: true,
+      successUrl: true,
+      cancelUrl: true,
+      buyerPubkey: true,
+      buyerRefundAddress: true,
+      contractAddress: true,
+      contractParams: true,
+      claimAt: true,
+      arbitrateBy: true,
+      merchant: {
+        select: {
+          pubkey: true,
+          displayName: true,
+          settingsAction: { select: SIGNED_ACTION_SELECT },
+        },
+      },
+    },
+  });
+  if (!row) return null;
+
+  const payoutAction = toSignedActionRecord(row.merchant.settingsAction);
+  const { feeAddressAction } = await getSettingsRow();
+  const registered =
+    row.contractParams && row.contractAddress && row.buyerPubkey && row.buyerRefundAddress;
+
+  return {
+    id: row.id,
+    status: row.status,
+    amount: row.amount,
+    fee: row.fee,
+    feeBps: row.feeBps,
+    description: row.description,
+    reference: row.reference,
+    nonce: row.nonce,
+    expiresAt: row.expiresAt.toISOString(),
+    successUrl: row.successUrl,
+    cancelUrl: row.cancelUrl,
+    network: config.network,
+    merchant: {
+      pubkey: row.merchant.pubkey,
+      displayName: row.merchant.displayName,
+      payoutAction: isPayoutOnlyAction(payoutAction) ? payoutAction : null,
+    },
+    feeAddressAction,
+    contract: registered
+      ? {
+          params: JSON.parse(row.contractParams!) as unknown,
+          address: row.contractAddress!,
+          buyerPubkey: row.buyerPubkey!,
+          buyerRefundAddress: row.buyerRefundAddress!,
+          claimAt: row.claimAt?.toISOString() ?? null,
+          arbitrateBy: row.arbitrateBy?.toISOString() ?? null,
+        }
+      : null,
+  };
+}

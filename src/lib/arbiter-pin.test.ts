@@ -6,6 +6,7 @@ import {
   readAcknowledgedArbiters,
   readArbiterPin,
   sameArbiter,
+  trustedArbiter,
   writeArbiterPin,
   type PinStorage,
 } from "@/lib/arbiter-pin";
@@ -69,5 +70,28 @@ describe("arbiter pin (TOFU)", () => {
     expect(acknowledgeArbiter(A, throwingStorage)).toBe(false);
     expect(readAcknowledgedArbiters(throwingStorage)).toEqual([]);
     expect(isArbiterBlocked(null)).toBe(false);
+  });
+});
+
+describe("trustedArbiter (what the checkout verifies against)", () => {
+  it("trusts the key pinned on first sight, then only that key", () => {
+    const storage = memoryStorage();
+    expect(trustedArbiter(checkArbiter(A, storage))).toBe(A);
+    expect(trustedArbiter(checkArbiter(A, storage))).toBe(A);
+    // The server now reports another arbiter: nothing is trusted, the checkout blocks.
+    expect(trustedArbiter(checkArbiter(B, storage))).toBeNull();
+    expect(readArbiterPin(storage)).toBe(A);
+  });
+
+  it("trusts nothing when the pin cannot be stored", () => {
+    expect(trustedArbiter(checkArbiter(A, throwingStorage))).toBeNull();
+    expect(trustedArbiter(null)).toBeNull();
+  });
+
+  it("trusts a changed key only after the user explicitly acknowledged it", () => {
+    const storage = memoryStorage();
+    checkArbiter(A, storage);
+    acknowledgeArbiter(B, storage);
+    expect(trustedArbiter(checkArbiter(B, storage))).toBe(B);
   });
 });

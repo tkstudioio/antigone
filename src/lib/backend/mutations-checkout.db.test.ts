@@ -1,0 +1,302 @@
+import { ArkAddress } from "@arkade-os/sdk";
+import { schnorr } from "@noble/curves/secp256k1.js";
+import { hex } from "@scure/base";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { signMessage } from "@/lib/auth/signature";
+import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
+import { OPERATOR } from "@/lib/contract/fixtures";
+import { FEE_SETTINGS_PATH } from "@/lib/fee-address";
+import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
+import { signedRequest, testKey } from "@/test/sign-request";
+
+// The operator is the only network boundary. Both the server and the "browser" below read the
+// same operator info, as they would from the real operator.
+const OPERATOR_INFO = { ...OPERATOR, dust: 330 };
+vi.mock("@/lib/ark/operator", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/ark/operator")>()),
+  getOperatorInfo: vi.fn(async () => OPERATOR_INFO),
+}));
+
+type Db = typeof import("@/db").db;
+let db: Db;
+let payments: typeof import("@/lib/backend/mutations-payments");
+let settings: typeof import("@/lib/backend/mutations-settings");
+let verify: typeof import("@/lib/contract/verify");
+let POST: typeof import("@/app/api/pay/[id]/contract/route").POST;
+let GET: typeof import("@/app/api/pay/[id]/route").GET;
+
+const arbiter = testKey();
+const signerXOnly = hex.decode(OPERATOR.signerPubkey).slice(1);
+const arkAddress = (server: Uint8Array = signerXOnly) =>
+  new ArkAddress(server, schnorr.getPublicKey(schnorr.utils.randomSecretKey()), "tark").encode();
+const feeAddress = arkAddress();
+
+beforeAll(async () => {
+  process.env.ADMIN_PUBKEY = arbiter.pubkey;
+  process.env.NEXTAUTH_SECRET = "test-secret";
+  ({ db } = await import("@/db"));
+  payments = await import("@/lib/backend/mutations-payments");
+  settings = await import("@/lib/backend/mutations-settings");
+  verify = await import("@/lib/contract/verify");
+  ({ POST } = await import("@/app/api/pay/[id]/contract/route"));
+  ({ GET } = await import("@/app/api/pay/[id]/route"));
+});
+
+beforeEach(async () => {
+  await db.payment.deleteMany();
+  await db.setting.deleteMany();
+  await setFee(100);
+});
+
+/** Persist a real signed PUT, as `signedRoute` would, and return its row id. */
+async function signedPut(key: ReturnType<typeof testKey>, path: string, body: object) {
+  const text = JSON.stringify(body);
+  const bodySha256 = bodySha256Hex(new TextEncoder().encode(text));
+  const envelope = { method: "PUT", path, ts: Date.now(), nonce: crypto.randomUUID() };
+  const row = await db.signedAction.create({
+    data: {
+      pubkey: key.pubkey,
+      ...envelope,
+      ts: BigInt(envelope.ts),
+      bodySha256,
+      body: text,
+      signature: signMessage(canonicalSignedMessage({ ...envelope, bodySha256 }), key.privateKey),
+    },
+  });
+  return row.id;
+}
+
+async function setFee(feeBps: number) {
+  const body = { feeBps, feeAddress };
+  await settings.saveAdminSettings(body, await signedPut(arbiter, FEE_SETTINGS_PATH, body));
+}
+
+/** A merchant whose signed settings body is `body` (default: the payout fields only). */
+async function merchant(body?: Record<string, unknown>) {
+  const key = testKey();
+  const payoutAddress = arkAddress();
+  const signed = body ?? { displayName: "Acme Coffee", payoutAddress };
+  await db.account.create({ data: { pubkey: key.pubkey, username: "merchant" } });
+  await db.merchant.create({
+    data: {
+      pubkey: key.pubkey,
+      displayName: "Acme Coffee",
+      payoutAddress: String(signed.payoutAddress ?? payoutAddress),
+      settingsActionId: await signedPut(key, MERCHANT_SETTINGS_PATH, signed),
+    },
+  });
+  return key;
+}
+
+async function newPayment(merchantPubkey: string) {
+  const { payment } = await payments.createPayment(merchantPubkey, {
+    amount: 100_000,
+    reference: "order-42",
+    description: "Two coffees",
+    successUrl: "https://shop.example/ok",
+    cancelUrl: "https://shop.example/cancel",
+  });
+  return payment.id;
+}
+
+const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
+
+let ipCounter = 0;
+/** The buyer's signed `POST /api/pay/<id>/contract`, from its own client IP. */
+function register(id: string, buyer = testKey(), refundAddress = arkAddress()) {
+  const req = signedRequest({
+    privateKey: buyer.privateKey,
+    path: `/api/pay/${id}/contract`,
+    body: { pubkey: buyer.pubkey, buyerRefundAddress: refundAddress },
+  });
+  req.headers.set("x-forwarded-for", `192.0.2.${++ipCounter}`);
+  return { response: POST(req, ctx(id)), buyer, refundAddress };
+}
+
+async function view(id: string) {
+  const res = await GET(new Request(`http://localhost/api/pay/${id}`), ctx(id));
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+}
+
+describe("POST /api/pay/[id]/contract (registerBuyer)", () => {
+  it("freezes the contract, and the buyer's browser verifies it independently", async () => {
+    const m = await merchant();
+    const id = await newPayment(m.pubkey);
+    const before = Math.floor(Date.now() / 1000);
+    const { response, buyer, refundAddress } = register(id);
+    const res = await response;
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      params: { claimAt: number };
+      address: string;
+      nonce: string;
+    };
+
+    const row = await db.payment.findUniqueOrThrow({ where: { id } });
+    expect(row.status).toBe("awaiting_payment");
+    expect(row.buyerPubkey).toBe(buyer.pubkey);
+    expect(row.buyerRefundAddress).toBe(refundAddress);
+    expect(row.contractAddress).toBe(body.address);
+    expect(JSON.parse(row.contractParams!)).toEqual(body.params);
+    expect(row.claimAt!.getTime()).toBe(body.params.claimAt * 1000);
+    expect(row.buyerActionId).not.toBeNull();
+    expect(body.nonce).toBe(row.nonce);
+
+    // The browser side: the public view, the pin and its own operator info.
+    const { config } = await import("@/lib/config");
+    const { body: v } = await view(id);
+    const contract = v.contract as { params: unknown; address: string };
+    const merchantView = v.merchant as { pubkey: string; payoutAction: never };
+    const result = await verify.verifyPaymentContract({
+      params: contract.params,
+      address: contract.address,
+      paymentId: id,
+      reference: v.reference as string,
+      nonce: v.nonce as string,
+      merchantSettingsAction: merchantView.payoutAction,
+      feeAddressAction: v.feeAddressAction as never,
+      arbiterPin: arbiter.pubkey,
+      operator: OPERATOR_INFO,
+      gateway: {
+        disputeWindowSec: Math.round(config.disputeWindowMs / 1000),
+        arbitrationSec: Math.round(config.arbitrationMs / 1000),
+        renewalWindowSec: Math.round(config.renewWindowMs / 1000),
+      },
+      expected: {
+        amount: v.amount as number,
+        merchantPk: merchantView.pubkey,
+        buyerPk: buyer.pubkey,
+        buyerRefundAddress: refundAddress,
+        registeredAt: before,
+      },
+    });
+    expect(result).toMatchObject({ ok: true, address: body.address, displayName: "Acme Coffee" });
+  });
+
+  // Review Focus 1: a second registration must never replace the first buyer's contract.
+  it("refuses a second registration for the same payment with 409", async () => {
+    const m = await merchant();
+    const id = await newPayment(m.pubkey);
+    const first = register(id);
+    expect((await first.response).status).toBe(200);
+    const second = register(id);
+    expect((await second.response).status).toBe(409);
+    const row = await db.payment.findUniqueOrThrow({ where: { id } });
+    expect(row.buyerPubkey).toBe(first.buyer.pubkey);
+  });
+
+  it("lets exactly one of two concurrent registrations win", async () => {
+    const m = await merchant();
+    const id = await newPayment(m.pubkey);
+    const statuses = await Promise.all([register(id).response, register(id).response]);
+    expect(statuses.map((r) => r.status).sort()).toEqual([200, 409]);
+  });
+
+  it("refuses a registration after expiresAt with 410", async () => {
+    const m = await merchant();
+    const id = await newPayment(m.pubkey);
+    await db.payment.update({ where: { id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    expect((await register(id).response).status).toBe(410);
+    await db.payment.update({ where: { id }, data: { status: "expired" } });
+    expect((await register(id).response).status).toBe(410);
+    expect((await db.payment.findUniqueOrThrow({ where: { id } })).buyerPubkey).toBeNull();
+  });
+
+  it("refuses a registration for a payment that is not `created` with 409", async () => {
+    const m = await merchant();
+    const id = await newPayment(m.pubkey);
+    await db.payment.update({ where: { id }, data: { status: "paid" } });
+    expect((await register(id).response).status).toBe(409);
+  });
+
+  it("answers 404 for an unknown payment", async () => {
+    expect((await register("pay_" + "00".repeat(16)).response).status).toBe(404);
+    expect((await register("not-a-payment-id").response).status).toBe(404);
+  });
+
+  it("refuses when the gateway fee changed after the payment was created", async () => {
+    const m = await merchant();
+    const id = await newPayment(m.pubkey);
+    await setFee(200);
+    const res = await register(id).response;
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toMatch(/fee/i);
+  });
+
+  it("refuses a refund address on another operator with 422", async () => {
+    const m = await merchant();
+    const id = await newPayment(m.pubkey);
+    const elsewhere = arkAddress(schnorr.getPublicKey(schnorr.utils.randomSecretKey()));
+    expect((await register(id, testKey(), elsewhere).response).status).toBe(422);
+  });
+
+  it("refuses a merchant whose signed settings also carry the webhook URL", async () => {
+    const m = await merchant({
+      displayName: "Acme Coffee",
+      payoutAddress: arkAddress(),
+      webhookUrl: "https://shop.example/secret-hook",
+    });
+    const id = await newPayment(m.pubkey);
+    expect((await register(id).response).status).toBe(409);
+  });
+});
+
+describe("GET /api/pay/[id] (public checkout view)", () => {
+  it("shows the checkout and, once registered, the frozen contract", async () => {
+    const m = await merchant();
+    const id = await newPayment(m.pubkey);
+    const before = await view(id);
+    expect(before.status).toBe(200);
+    expect(before.body).toMatchObject({
+      id,
+      status: "created",
+      amount: 100_000,
+      fee: 1000,
+      description: "Two coffees",
+      reference: "order-42",
+      contract: null,
+      merchant: { pubkey: m.pubkey, displayName: "Acme Coffee" },
+    });
+    expect((before.body.merchant as { payoutAction: unknown }).payoutAction).toMatchObject({
+      pubkey: m.pubkey,
+      path: MERCHANT_SETTINGS_PATH,
+    });
+    expect(before.body.feeAddressAction).toMatchObject({ pubkey: arbiter.pubkey });
+
+    await (await register(id).response).json();
+    const after = await view(id);
+    expect(after.body.status).toBe("awaiting_payment");
+    expect(after.body.contract).toMatchObject({ address: expect.stringMatching(/^tark1/) });
+  });
+
+  it("never publishes a settings body that carries the webhook URL", async () => {
+    const m = await merchant({
+      displayName: "Acme Coffee",
+      payoutAddress: arkAddress(),
+      webhookUrl: "https://shop.example/secret-hook",
+    });
+    const id = await newPayment(m.pubkey);
+    const { status, body } = await view(id);
+    expect(status).toBe(200);
+    expect((body.merchant as { payoutAction: unknown }).payoutAction).toBeNull();
+    expect(JSON.stringify(body)).not.toContain("secret-hook");
+  });
+
+  it("does not expose the webhook URL or the merchant's private data", async () => {
+    const m = await merchant();
+    await db.merchant.update({
+      where: { pubkey: m.pubkey },
+      data: { webhookUrl: "https://shop.example/private-hook" },
+    });
+    const id = await newPayment(m.pubkey);
+    const { body } = await view(id);
+    const text = JSON.stringify(body);
+    expect(text).not.toContain("private-hook");
+    expect(text).not.toContain("idempotency");
+    expect(text).not.toContain("artifact");
+  });
+
+  it("answers 404 for an unknown payment", async () => {
+    expect((await view("pay_" + "00".repeat(16))).status).toBe(404);
+  });
+});
