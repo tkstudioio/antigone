@@ -14,6 +14,8 @@ export const config = {
   // Read from NEXT_PUBLIC_ARK_OPERATOR_URL so the buyer's browser sees the same operator.
   operatorUrl: OPERATOR_URL,
   emulatorUrl: process.env.ARK_EMULATOR_URL || "https://emulator.mutinynet.arkade.sh",
+  // Public base URL of the app (checkout links). No trailing slash.
+  appUrl: (process.env.APP_URL || "http://localhost:3100").replace(/\/+$/, ""),
   checkoutTtlMs: num("CHECKOUT_TTL_MINUTES", 30) * MINUTE,
   disputeWindowMs: num("DISPUTE_WINDOW_DAYS", 7) * DAY,
   arbitrationMs: num("ARBITRATION_DAYS", 3) * DAY,

@@ -41,6 +41,8 @@ model SignedAction {
   merchantSettings Merchant[] @relation("MerchantSettingsAction")
   merchantWebhooks Merchant[] @relation("MerchantWebhookAction")
   feeSettings      Setting[]  @relation("SettingFeeAction")
+  paymentDisputes  Payment[]  @relation("PaymentDisputeAction")
+  paymentVerdicts  Payment[]  @relation("PaymentVerdictAction")
 
   @@index([pubkey], name: "idx_signed_action_pubkey")
   @@map("signed_action")
@@ -63,6 +65,7 @@ model Merchant {
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
   updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamp(6)
 
+  payments       Payment[]
   account        Account       @relation(fields: [pubkey], references: [pubkey])
   settingsAction SignedAction  @relation("MerchantSettingsAction", fields: [settingsActionId], references: [id])
   webhookAction  SignedAction? @relation("MerchantWebhookAction", fields: [webhookActionId], references: [id])
@@ -100,4 +103,71 @@ model Setting {
   feeAddressAction SignedAction? @relation("SettingFeeAction", fields: [feeAddressActionId], references: [id])
 
   @@map("setting")
+}
+
+enum PaymentStatus {
+  created
+  awaiting_payment
+  paid
+  released
+  refunded
+  disputed
+  resolved
+  expired
+
+  @@map("payment_status")
+}
+
+// One row per payment. Created by `POST /api/v1/payments` (status `created`, no contract yet); the
+// buyer's checkout fills the contract columns. `amount`, `fee` and `feeBps` are frozen at creation.
+// `metadata`, `contractParams` and `txids` are JSON TEXT (never jsonb): anything hashed or verified
+// keeps its exact bytes. `artifact` / `disputedArtifact` are the compiler's files verbatim and pin
+// the contract version of this payment.
+model Payment {
+  id                 String        @id @map("id")
+  merchantPubkey     String        @map("merchant_pubkey")
+  reference          String?       @map("reference")
+  nonce              String        @map("nonce")
+  amount             Int           @map("amount")
+  fee                Int           @map("fee")
+  feeBps             Int           @map("fee_bps")
+  description        String        @map("description")
+  metadata           String?       @map("metadata")
+  successUrl         String        @map("success_url")
+  cancelUrl          String        @map("cancel_url")
+  status             PaymentStatus @default(created) @map("status")
+  buyerPubkey        String?       @map("buyer_pubkey")
+  buyerRefundAddress String?       @map("buyer_refund_address")
+  contractAddress    String?       @map("contract_address")
+  contractParams     String?       @map("contract_params")
+  artifact           String        @map("artifact")
+  disputedArtifact   String        @map("disputed_artifact")
+  claimAt            DateTime?     @map("claim_at") @db.Timestamp(6)
+  arbitrateBy        DateTime?     @map("arbitrate_by") @db.Timestamp(6)
+  expiresAt          DateTime      @map("expires_at") @db.Timestamp(6)
+  paidAt             DateTime?     @map("paid_at") @db.Timestamp(6)
+  settledAt          DateTime?     @map("settled_at") @db.Timestamp(6)
+  txids              String?       @map("txids")
+  verdict            String?       @map("verdict")
+  vtxoExpiresAt      DateTime?     @map("vtxo_expires_at") @db.Timestamp(6)
+  lastRenewedAt      DateTime?     @map("last_renewed_at") @db.Timestamp(6)
+  buyerReleasePsbt   String?       @map("buyer_release_psbt")
+  disputeReason      String?       @map("dispute_reason")
+  disputeActionId    Int?          @map("dispute_action_id")
+  verdictActionId    Int?          @map("verdict_action_id")
+  // "swept" | null
+  flag               String?       @map("flag")
+  idempotencyKey     String?       @map("idempotency_key")
+  requestHash        String?       @map("request_hash")
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamp(6)
+
+  merchant      Merchant      @relation(fields: [merchantPubkey], references: [pubkey])
+  disputeAction SignedAction? @relation("PaymentDisputeAction", fields: [disputeActionId], references: [id])
+  verdictAction SignedAction? @relation("PaymentVerdictAction", fields: [verdictActionId], references: [id])
+
+  @@unique([merchantPubkey, idempotencyKey])
+  @@index([merchantPubkey, createdAt], name: "idx_payment_merchant")
+  @@index([status], name: "idx_payment_status")
+  @@map("payment")
 }
