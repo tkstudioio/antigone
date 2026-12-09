@@ -289,6 +289,29 @@ through unsigned): the same logic as the tick for one payment (`syncPublicPaymen
 header). Answers `{ id, status }` and nothing else; 404 for an unknown id, 429 over the limit. A
 transition it wins writes its webhook event like the tick's; the next tick delivers it.
 
+## End-to-end check
+
+`pnpm e2e:happy` (`scripts/e2e-happy-path.ts`) runs the whole lifecycle on mutinynet against a
+throwaway embedded Postgres (:5436) and `next dev -p 3200` it starts and stops itself, with
+`DISPUTE_WINDOW_DAYS` / `ARBITRATION_DAYS` shortened to 240 s / 90 s. Over HTTP, as the users do:
+the admin signs the fee settings, the merchant registers, logs in (challenge–response), signs its
+payout address and webhook (a local receiver on :3201) and creates an API key; six 2,000-sat
+payments are created, registered by fresh buyer keys and verified with `verifyPaymentContract`,
+then funded from a test wallet (`E2E_KEYS`, default `spike/.keys.json`). The tick does the rest:
+
+| Payment | Leg                                                                                   | Asserted                                                                                      |
+| ------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| P1      | buyer `POST /release` (one round), merchant `verifyMerchantPayment` + `cosignRelease` | `paid` → `released`; `payment.paid` and `payment.released` webhooks pass `verifyPaymentEvent` |
+| P2      | nothing: after T the tick submits `claim`                                             | `released`, `payment.released` verified                                                       |
+| P3      | a 400-sat coin (not funded)                                                           | the tick bounces it                                                                           |
+| P4      | merchant `submitRefund`                                                               | `refunded`                                                                                    |
+| P5      | buyer `dispute`, merchant refunds the disputed coin                                   | `disputed` → `refunded`                                                                       |
+| P6      | buyer `dispute`, nobody arbitrates: after T2 the tick submits `fallback`              | `disputed` → `resolved`                                                                       |
+
+`--write-fixtures` writes the spends to `src/lib/contract/__fixtures__/` (final contract, every
+parameter known), which `classifySpend`'s tests then classify. It spends about 10,400 sats
+(outputs land at the test keys' default addresses).
+
 ## Resource → endpoint → backend
 
 | Resource         | Endpoint                                  | Backend                                                                                                      |

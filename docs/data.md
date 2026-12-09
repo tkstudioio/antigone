@@ -1,0 +1,66 @@
+# Data model (cross-cutting)
+
+PostgreSQL through Prisma 7 (`prisma/schema.prisma`, client in `src/db/index.ts`, migrations in
+`prisma/migrations/`). Columns are `snake_case` (`@map`), tables singular. The database holds **no
+key that can move funds**: what it stores is either evidence a client re-verifies (signed actions,
+contract parameters), the watcher's view of the Arkade indexer, or secrets encrypted at rest.
+
+## Rules
+
+- **Amounts are integer satoshi.** `Int` columns (32-bit: the 2,000,000,000-sat cap of
+  `POST /api/v1/payments`), `paidAmount` is `BigInt` (a number in the API).
+- **Anything hashed or verified is JSON TEXT, never `jsonb`**, so its bytes never change:
+  `signed_action.body`, `payment.contract_params`, `payment.metadata`, `payment.txids`,
+  `payment.extra_coins`, `payment.contract_leaves`, `payment.buyer_release_psbt`,
+  `webhook_event.payload`, and the compiler artifacts (`payment.artifact`, `disputed_artifact`).
+- **Evidence, not trust.** A value a client must trust is published with the signed request that
+  set it (`SignedAction`) and re-verified in the browser ([crypto.md](crypto.md)); the plain columns
+  next to it are for display and queries only.
+- **Compare-and-set** (`updateMany where { id, status, … }`) for every status move and every write
+  two jobs could race on ([lifecycle.md](lifecycle.md)); unique constraints decide races
+  (idempotency keys, signed-action nonces, delivery attempts).
+- Times are `timestamp(6)` without zone, written as UTC by Prisma.
+
+## Tables
+
+| Model (table)                          | Holds                                                                                                                                                                           | Docs                                                                                 |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `Account` (`account`)                  | `pubkey` (PK, compressed hex), `username`                                                                                                                                       | [auth.md](auth.md)                                                                   |
+| `Challenge` (`challenge`)              | login challenges by `nonce` (30 s, single use)                                                                                                                                  | [auth/flows.md](auth/flows.md)                                                       |
+| `SignedAction` (`signed_action`)       | every signed mutation: `pubkey`, `method`, `path`, `ts`, `nonce` (unique: the anti-replay store), `body_sha256`, `body` (text, null when not stored), `signature`               | [auth/flows.md](auth/flows.md), [crypto.md](crypto.md)                               |
+| `Merchant` (`merchant`)                | `display_name`, `payout_address`, `webhook_url`, `webhook_secret_enc` (AES-GCM), `settings_action_id` / `webhook_action_id` (the signed PUTs that set them), `suspended_at`     | [merchant.md](merchant.md)                                                           |
+| `ApiKey` (`api_key`)                   | `prefix` (unique lookup handle), `hash` (sha256 of the secret, never the secret), `name`, `last_used_at`, `revoked_at`                                                          | [merchant.md](merchant.md#api-keys)                                                  |
+| `Setting` (`setting`)                  | one row (`id = 1`): `fee_bps`, `fee_address_action_id` (the arbiter-signed fee settings)                                                                                        | [admin.md](admin.md)                                                                 |
+| `Payment` (`payment`)                  | below                                                                                                                                                                           | [merchant.md](merchant.md), [checkout.md](checkout.md), [lifecycle.md](lifecycle.md) |
+| `WebhookEvent` (`webhook_event`)       | the outbox: one row per status change, written in the transaction of the change; `payload` (exact JSON sent), `status`, `attempts`, `next_attempt_at` (also the delivery claim) | [merchant/webhooks.md](merchant/webhooks.md)                                         |
+| `WebhookDelivery` (`webhook_delivery`) | one row per attempt (unique per event and attempt): HTTP status or error, never the response body                                                                               | [merchant/webhooks.md](merchant/webhooks.md)                                         |
+
+## `Payment`
+
+Created by `POST /api/v1/payments` (status `created`), completed by the buyer's registration, then
+written only by the watcher. Grouped by who writes it:
+
+| Written by          | Columns                                                                                                                                                                                                                                                                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Creation            | `id` (`pay_` + 32 hex), `merchant_pubkey`, `reference`, `nonce` (32 random bytes, a `paymentRef` input), `amount`, `fee`, `fee_bps`, `fee_action_id` (frozen fee settings), `description`, `metadata`, `success_url`, `cancel_url`, `expires_at`, `artifact`, `disputed_artifact`, `idempotency_key` + `request_hash` (unique per merchant) |
+| Buyer registration  | `status = awaiting_payment`, `buyer_pubkey`, `buyer_refund_address`, `buyer_action_id`, `contract_address`, `contract_params`, `dispute_script`, `contract_leaves`, `claim_at`, `arbitrate_by`                                                                                                                                              |
+| Buyer release       | `buyer_release_psbt` (JSON `{ psbt, checkpoints }`, the buyer's one-round release signatures; [checkout.md](checkout.md#receipt-page))                                                                                                                                                                                                      |
+| Watcher (tick/sync) | `status`, `paid_at`, `paid_amount`, `coin_outpoint`, `extra_coins`, `vtxo_expires_at`, `last_renewed_at`, `settled_at`, `verdict`, `txids`, `flag` (`flags`)                                                                                                                                                                                |
+| Phase 4 (disputes)  | `dispute_reason`, `dispute_action_id`, `verdict_action_id`                                                                                                                                                                                                                                                                                  |
+
+Statuses and transitions: [lifecycle.md](lifecycle.md#statuses-and-transitions). Indexes:
+`(merchant_pubkey, created_at)` (dashboard list), `status` (the tick's watch list).
+
+## Secrets
+
+`AT_REST_KEY` (32 bytes, base64) encrypts webhook secrets (`src/lib/crypto/symmetric.ts`,
+AES-256-GCM). API keys are stored as sha256 only. No private key of any party is ever stored
+server-side: merchant keys live encrypted in the merchant's browser, buyer keys in the buyer's
+browser (`pay:<id>`, dropped after the receipt link is saved) and in the receipt link's fragment.
+
+## Migrations
+
+Created with `prisma migrate diff --from-schema <previous schema> --to-schema prisma/schema.prisma
+--script` and proven by `pnpm test:db` (a throwaway embedded Postgres on :5434 applies every
+migration). The local development database (`pnpm db:start`, :5433) is never migrated by tooling;
+`pnpm build` runs `prisma migrate deploy` against `DATABASE_URL`.

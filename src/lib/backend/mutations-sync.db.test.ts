@@ -839,7 +839,8 @@ describe("syncPayment: the coin's chain and overlapping runs (R-P2-28)", () => {
       data: { contractLeaves: JSON.stringify(leaves), claimAt: new Date(now.getTime() - MINUTE) },
     });
     onChain(f);
-    const extra = coin(f.coin.script, 1_000, {
+    // A funded extra coin (the fixture's own amount).
+    const extra = coin(f.coin.script, f.params.amount, {
       expiresAt: new Date(now.getTime() + 18 * 60 * MINUTE),
     });
     coin(f.coin.script, 500); // not funded: a bounce candidate, but not on an unfinished walk

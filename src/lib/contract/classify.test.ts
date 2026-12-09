@@ -84,6 +84,7 @@ describe("fixtures", () => {
       "open.dispute",
       "disputed.arbitrate",
       "disputed.fallback",
+      "disputed.refund",
     ]) {
       expect(seen).toContain(fn);
     }

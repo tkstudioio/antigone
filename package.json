@@ -13,6 +13,7 @@
     "test:db": "vitest run --project db --passWithNoTests",
     "derive:pubkey": "tsx src/scripts/derive-pubkey.ts",
     "contract:compile": "tsx scripts/compile-contract.ts",
+    "e2e:happy": "tsx scripts/e2e-happy-path.ts",
     "db:start": "tsx scripts/db-start.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",

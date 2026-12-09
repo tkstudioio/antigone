@@ -61,7 +61,7 @@ carry pages, entities and `resource→endpoint→backend` tables; **L3** files `
 the mechanics. Planned: `auth.md`, `checkout.md`, `merchant.md`, `admin.md` and cross-cutting
 `contract.md`, `crypto.md`, `data.md`, `lifecycle.md`, `glossary.md`. Create each one when its domain
 is built, and reference it here with `@docs/<file>.md`. Built so far: @docs/auth.md, @docs/merchant.md, @docs/admin.md, @docs/checkout.md,
-@docs/contract.md, @docs/lifecycle.md. L3 merchant-facing: `docs/merchant/webhooks.md` (webhook events,
+@docs/contract.md, @docs/lifecycle.md, @docs/data.md, @docs/crypto.md, @docs/glossary.md. L3 merchant-facing: `docs/merchant/webhooks.md` (webhook events,
 signature, retries, `verifyPaymentEvent`).
 
 **Always update the documentation.** Whenever you change a flow — pages, API endpoints, backend
@@ -79,6 +79,7 @@ pnpm db:start         # local dev Postgres (embedded, no Docker): data in .pgdat
 pnpm db:migrate:dev   # prisma migrate dev (create/apply a migration locally)
 pnpm db:generate      # prisma generate
 pnpm contract:compile # compile contracts/*.ark into the committed artifacts (see contracts/README.md)
+pnpm e2e:happy        # mutinynet end-to-end: own Postgres :5436 + next dev :3200, needs funded test keys (E2E_KEYS)
 pnpm lint             # ESLint (flat config, eslint.config.mjs)
 pnpm format           # prettier --write . (also runs on staged files via lint-staged/husky)
 ```

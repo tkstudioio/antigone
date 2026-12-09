@@ -142,26 +142,33 @@ What the spike settled:
 ## Fixtures (`src/lib/contract/__fixtures__/`)
 
 Regenerated in Task 2.7 (`spike/task27/fixtures.ts`, gitignored) from the **Task 2.2** live spends
-(task-2.2-report), replacing the spike-draft spends above. One JSON per spend: the Arkade
+(task-2.2-report), replacing the spike-draft spends above; then, per Ruling R-P2-26, the Task 2.12
+end-to-end run (`pnpm e2e:happy --write-fixtures`, [lifecycle.md](../lifecycle.md#end-to-end-check))
+replaced `open.release`, `open.claim`, `open.refund`, `open.bounce` and `disputed.fallback` with
+spends of the **final** contract made by the app itself, every parameter known, and added
+`disputed.refund` and `open.dispute-fallback` (the dispute whose coin `disputed.fallback` spends;
+`open.dispute` stays: `disputed.arbitrate` spends its coin). One JSON per spend: the Arkade
 transaction (`txid`, `psbt` as the indexer returns it, decoded `outputs`), the contract coin it
 spent (`coin`, as `getVtxos` reports it), the tap leaf the spend revealed (`leaf`, hex without the
 version byte), and the payment parameters it was spent under (`params`, `unknownParams`,
 `paramSources`, `operator`):
 
-| Fixture                    | Ran on (contract commit) | Leaf reproduced by the final artifact |
-| -------------------------- | ------------------------ | ------------------------------------- |
-| `open.release`             | a2da79e                  | no (settlement changed in 6ffb51d)    |
-| `open.claim`               | 6ffb51d                  | yes                                   |
-| `open.claim-short` (990)   | 6ffb51d                  | yes                                   |
-| `open.claim-overpaid`      | a2da79e                  | no (settlement changed in 6ffb51d)    |
-| `open.refund`              | a2da79e                  | yes; whole coin script reproduced     |
-| `open.bounce` (500)        | 6ffb51d                  | yes                                   |
-| `open.bounce-short` (987)  | 6ffb51d                  | yes                                   |
-| `open.dispute`             | 9085d53 (final)          | no: `paymentRef` unknown              |
-| `disputed.arbitrate`       | 9085d53 (final)          | yes                                   |
-| `disputed.arbitrate-split` | a2da79e                  | no (arbitrate changed in 9085d53)     |
-| `disputed.fallback`        | a2da79e                  | yes                                   |
-| `open.renew`               | 9085d53 (final)          | n/a: a renewal reveals no leaf        |
+| Fixture                    | Ran on (contract commit)     | Leaf reproduced by the final artifact |
+| -------------------------- | ---------------------------- | ------------------------------------- |
+| `open.release`             | 9085d53, e2e `9c1fdb93…6ed7` | yes; whole coin script reproduced     |
+| `open.claim`               | 9085d53, e2e `b91b7d93…037c` | yes; whole coin script reproduced     |
+| `open.claim-short` (990)   | 6ffb51d                      | yes                                   |
+| `open.claim-overpaid`      | a2da79e                      | no (settlement changed in 6ffb51d)    |
+| `open.refund`              | 9085d53, e2e `4c969e48…897a` | yes; whole coin script reproduced     |
+| `open.bounce` (400)        | 9085d53, e2e `6d1563a9…1d05` | yes; whole coin script reproduced     |
+| `open.bounce-short` (987)  | 6ffb51d                      | yes                                   |
+| `open.dispute`             | 9085d53 (final)              | no: `paymentRef` unknown              |
+| `open.dispute-fallback`    | 9085d53, e2e `06b7a5e7…df92` | yes; whole coin script reproduced     |
+| `disputed.arbitrate`       | 9085d53 (final)              | yes                                   |
+| `disputed.arbitrate-split` | a2da79e                      | no (arbitrate changed in 9085d53)     |
+| `disputed.fallback`        | 9085d53, e2e `557987a2…2c38` | yes; whole coin script reproduced     |
+| `disputed.refund`          | 9085d53, e2e `43264c63…e522` | yes; whole coin script reproduced     |
+| `open.renew`               | 9085d53 (final)              | n/a: a renewal reveals no leaf        |
 
 Parameters come from `spike/task22.ts` (amounts, fee 330, renewal settings), `spike/.keys.json`
 (keys and their default Arkade scripts) and the Arkade Script each spend executed (the emulator
@@ -169,8 +176,9 @@ packet: `claimAt`, `arbitrateBy`, `paymentRef`). `paymentRef` was random and app
 `refund`, so it is unknown (a zero placeholder) everywhere else; times a spend does not show are
 placeholders too, all listed in `unknownParams`. Each leaf was checked by deriving the contract with
 the recorded parameters. The Arkade transaction's input spends a checkpoint whose leaf is the
-contract leaf itself; the coin's `spentBy` is that checkpoint and its `arkTxId` the transaction. No
-live spend exists of `PaymentDisputed.refund` or of a final-contract `release`.
+contract leaf itself; the coin's `spentBy` is that checkpoint and its `arkTxId` the transaction.
+The e2e fixtures carry the payment's full frozen parameters (`unknownParams` empty) and the run
+asserts that the final artifact reproduces both the revealed leaf and the coin's script.
 
 A renewal has no Arkade transaction: `open.renew` holds the coin before and after one renewal (the
 old coin is `settledBy` the commitment; the new coin keeps the script, 1,000 → 998 sats).
