@@ -6,6 +6,7 @@ import type { Session } from "next-auth";
 import type { NextRequest } from "next/server";
 import type { z } from "zod";
 import { db } from "@/db";
+import { clientIp, rateLimit } from "@/lib/auth/rate-limit";
 import { requireAdminRoute, requireSessionRoute } from "@/lib/auth/session";
 import {
   bodySha256Hex,
@@ -24,9 +25,9 @@ import { pubkeySchema } from "@/validators";
  * The single server-side entry point for signed mutations. A route exports
  * `signedRoute({ ... })` instead of a bare handler; there is no other way to verify a signature.
  *
- * Pipeline: auth gating -> read raw body -> hash -> rebuild the v2 envelope -> freshness -> Schnorr
- * verify against the signer pubkey -> persist a `SignedAction` row (the unique nonce is the
- * anti-replay store) -> validate the payload with the Zod schema -> call the handler.
+ * Pipeline: auth gating -> read raw body -> pre-storage rate limit -> freshness -> rebuild the v2
+ * envelope and Schnorr verify against the signer pubkey -> persist a `SignedAction` row (the unique
+ * nonce is the anti-replay store) -> validate the payload with the Zod schema -> call the handler.
  *
  * Signer:
  *  - `session`      the logged-in user's pubkey;
@@ -44,6 +45,20 @@ export type VerifiedAction = {
   nonce: string;
   ts: number;
   bodySha256: string;
+};
+
+/**
+ * A per-client-IP request budget checked BEFORE the signature is verified or anything is stored.
+ * Public `body-pubkey` routes need it: anyone can mint a fresh key and sign, so a valid signature
+ * alone does not stop a flood of `SignedAction` rows. `name` selects the bucket.
+ */
+export type SignedRateLimit = { name: string; limit: number; windowMs: number };
+
+/** The bucket every `body-pubkey` route gets unless it names its own. */
+export const DEFAULT_PUBLIC_RATE_LIMIT: SignedRateLimit = {
+  name: "public",
+  limit: 20,
+  windowMs: 60_000,
 };
 
 type SessionFor<TSigner extends SignedSigner> = TSigner extends "body-pubkey" ? null : Session;
@@ -83,6 +98,11 @@ type JsonOptions<TSchema extends z.ZodType, TSigner extends SignedSigner> = {
   storeBody?: boolean;
   /** Body size cap (default `DEFAULT_JSON_MAX_BYTES`), same checks as raw mode; 413 beyond it. */
   maxBytes?: number;
+  /**
+   * Pre-storage rate limit, 429 beyond it. Defaults to `DEFAULT_PUBLIC_RATE_LIMIT` for
+   * `body-pubkey` routes and to none for session/admin routes (they already need a session).
+   */
+  rateLimit?: SignedRateLimit;
   handler: (ctx: SignedJsonContext<TSchema, TSigner>) => Promise<Response> | Response;
 };
 
@@ -124,6 +144,7 @@ async function verifySignedRequest(
     storeBody: boolean;
     maxBytes: number;
     maxBytesMessage?: string;
+    rateLimit?: SignedRateLimit;
   }
 ): Promise<{ ok: true; value: Verified } | { ok: false; response: Response }> {
   const { signer, mode } = opts;
@@ -188,6 +209,17 @@ async function verifySignedRequest(
     pubkey = candidate.data;
   } else {
     pubkey = session!.user.pubkey;
+  }
+
+  // 5b. Pre-storage rate limit per client IP: cheap, before the Schnorr check and any DB write.
+  // Without a proxy IP header (local development) the bucket falls back to the signer pubkey.
+  const limit = opts.rateLimit ?? (signer === "body-pubkey" ? DEFAULT_PUBLIC_RATE_LIMIT : null);
+  if (limit) {
+    const ip = clientIp(req);
+    const key = `signed:${limit.name}:${ip ? `ip:${ip}` : `pk:${pubkey}`}`;
+    if (!rateLimit(key, limit.limit, limit.windowMs)) {
+      return { ok: false, response: fail(429, "Too many requests. Try again shortly.") };
+    }
   }
 
   // 6. Freshness: stale requests and requests future-dated beyond a small clock skew are rejected,
@@ -282,6 +314,7 @@ export function signedRoute(
       mode: "json",
       storeBody: options.storeBody ?? true,
       maxBytes: options.maxBytes ?? DEFAULT_JSON_MAX_BYTES,
+      rateLimit: options.rateLimit,
     });
     if (!result.ok) return result.response;
     const { session, pubkey, action, json } = result.value;

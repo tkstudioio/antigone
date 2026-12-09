@@ -1,13 +1,18 @@
 import { randomBytes } from "node:crypto";
 import { db } from "@/db";
 import { challengeSchema } from "@/validators";
-import { rateLimit } from "@/lib/auth/rate-limit";
+import { clientIp, rateLimit } from "@/lib/auth/rate-limit";
 
+// Login challenges are keyed by their nonce: asking for a challenge never replaces another one, so
+// a third party who knows a merchant's pubkey cannot invalidate the merchant's pending login. The
+// rate limit is per client IP for the same reason (a per-pubkey bucket would let anyone exhaust a
+// merchant's quota). Without a proxy IP header (local development) it falls back to the pubkey.
 export async function POST(request: Request) {
   try {
     const body = await request.json();
     const { pubkey } = challengeSchema.parse(body);
-    if (!rateLimit(`challenge:${pubkey}`, 10, 60_000)) {
+    const ip = clientIp(request);
+    if (!rateLimit(ip ? `challenge:ip:${ip}` : `challenge:pk:${pubkey}`, 10, 60_000)) {
       return Response.json({ error: "Rate limit exceeded" }, { status: 429 });
     }
 
@@ -19,11 +24,7 @@ export async function POST(request: Request) {
       where: { expiry: { lt: new Date() } },
     });
 
-    const saved = await db.challenge.upsert({
-      where: { pubkey },
-      create: { pubkey, nonce, expiry },
-      update: { nonce, expiry },
-    });
+    const saved = await db.challenge.create({ data: { pubkey, nonce, expiry } });
 
     return Response.json(saved);
   } catch {

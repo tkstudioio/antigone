@@ -39,7 +39,7 @@ Local accounts (`useAccountsList`, `useRemoveAccount`) only touch `localStorage`
 | Session guards   | `src/lib/auth/session.ts` (`requireSessionRoute`, `requireAdminRoute`)                                     |
 | Signed mutations | `src/lib/auth/signed-route.ts` (`signedRoute`), evidence in `src/lib/backend/signed-action-record.ts`      |
 | Input formats    | `src/validators/index.ts`: `pubkeySchema`, `usernameSchema` (2..32, trimmed)                               |
-| Rate limit       | `src/lib/auth/rate-limit.ts` (in-memory, best effort)                                                      |
+| Rate limit       | `src/lib/auth/rate-limit.ts` (`rateLimit`, `clientIp`; in-memory, best effort, per client IP)              |
 | Page/API gate    | `src/proxy.ts`                                                                                             |
 | Admin key        | `src/lib/backend/admin-key.ts` (`getAdminPubkey()`), `pnpm derive:pubkey` (`src/scripts/derive-pubkey.ts`) |
 | Entities         | `Account`, `Challenge`, `SignedAction` (`prisma/schema.prisma`)                                            |
@@ -55,7 +55,8 @@ Session shape: `{ pubkey, username, isAdmin }` (`session.user`).
 - `/api/*` is not session-gated here: each route does its own auth. The proxy only requires the three
   signature headers on every mutating `/api/*` request, fail-closed, except the login endpoints and
   the public API `/api/v1/*` (Bearer API-key auth in each route, Phase 2).
-  `signedRoute` then enforces the nonce format, a 32 KiB default JSON body cap and the pubkey format
+  `signedRoute` then enforces the nonce format, a 32 KiB default JSON body cap, the pubkey format and
+  (public `body-pubkey` routes) a per-IP rate limit
   before anything is stored (see [auth/flows.md](./auth/flows.md)).
 
 ## Sub-flows (L3)

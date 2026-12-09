@@ -17,11 +17,14 @@ model Account {
   @@map("account")
 }
 
+// Login challenge, keyed by its nonce. A pubkey may have several pending challenges, so nobody can
+// replace a merchant's challenge by asking for another one for the same pubkey.
 model Challenge {
   nonce  String   @id @map("nonce")
-  pubkey String   @unique @map("pubkey")
+  pubkey String   @map("pubkey")
   expiry DateTime @map("expiry") @db.Timestamp(6)
 
+  @@index([pubkey], name: "idx_challenge_pubkey")
   @@map("challenge")
 }
 

@@ -114,3 +114,40 @@ describe("signedRoute limits (nothing is stored before they pass)", () => {
     expect(await db.signedAction.count({ where: { nonce } })).toBe(0);
   });
 });
+
+describe("signedRoute pre-storage rate limit (public body-pubkey routes)", () => {
+  const limited = () =>
+    signedRoute({
+      schema: z.object({ pubkey: z.string(), note: z.string() }),
+      signer: "body-pubkey",
+      rateLimit: { name: "test-limited", limit: 2, windowMs: 60_000 },
+      handler: () => Response.json({ ok: true }),
+    });
+
+  function fromIp(ip: string, nonce = crypto.randomUUID()) {
+    const { privateKey, pubkey } = testKey();
+    const req = signedRequest({ privateKey, path: PATH, body: { pubkey, note: "x" }, nonce });
+    req.headers.set("x-forwarded-for", `${ip}, 10.0.0.1`);
+    return req;
+  }
+
+  it("answers 429 past the per-IP limit and stores nothing for the refused request", async () => {
+    const handler = limited();
+    expect((await handler(fromIp("203.0.113.7"), ctx)).status).toBe(200);
+    expect((await handler(fromIp("203.0.113.7"), ctx)).status).toBe(200);
+    const nonce = crypto.randomUUID();
+    expect((await handler(fromIp("203.0.113.7", nonce), ctx)).status).toBe(429);
+    expect(await db.signedAction.count({ where: { nonce } })).toBe(0);
+    // Another client IP has its own bucket.
+    expect((await handler(fromIp("203.0.113.8"), ctx)).status).toBe(200);
+  });
+
+  it("applies a default limit to every body-pubkey route", async () => {
+    // `route` (above) sets no rule: the default public bucket still caps one IP.
+    let last = 200;
+    for (let i = 0; i < 40 && last === 200; i++) {
+      last = (await route(fromIp("203.0.113.9"), ctx)).status;
+    }
+    expect(last).toBe(429);
+  });
+});
