@@ -242,7 +242,8 @@ model WebhookEvent {
   @@map("webhook_event")
 }
 
-// One row per delivery attempt: the HTTP status or the error, never the response body.
+// One row per delivery attempt (unique per event and attempt number): the HTTP status or the
+// error, never the response body.
 model WebhookDelivery {
   id            Int                   @id @default(autoincrement()) @map("id")
   eventId       String                @map("event_id")
@@ -255,6 +256,6 @@ model WebhookDelivery {
 
   event WebhookEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
-  @@index([eventId, attempt], name: "idx_webhook_delivery_event")
+  @@unique([eventId, attempt], map: "uq_webhook_delivery_attempt")
   @@map("webhook_delivery")
 }
