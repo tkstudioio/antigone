@@ -46,6 +46,7 @@ model SignedAction {
   feeSettings      Setting[]  @relation("SettingFeeAction")
   paymentDisputes  Payment[]  @relation("PaymentDisputeAction")
   paymentVerdicts  Payment[]  @relation("PaymentVerdictAction")
+  paymentBuyers    Payment[]  @relation("PaymentBuyerAction")
 
   @@index([pubkey], name: "idx_signed_action_pubkey")
   @@map("signed_action")
@@ -156,6 +157,8 @@ model Payment {
   lastRenewedAt      DateTime?     @map("last_renewed_at") @db.Timestamp(6)
   buyerReleasePsbt   String?       @map("buyer_release_psbt")
   disputeReason      String?       @map("dispute_reason")
+  // The buyer's signed `POST /api/pay/<id>/contract` (its key and refund address).
+  buyerActionId      Int?          @map("buyer_action_id")
   disputeActionId    Int?          @map("dispute_action_id")
   verdictActionId    Int?          @map("verdict_action_id")
   // "swept" | null
@@ -168,6 +171,7 @@ model Payment {
   merchant      Merchant      @relation(fields: [merchantPubkey], references: [pubkey])
   disputeAction SignedAction? @relation("PaymentDisputeAction", fields: [disputeActionId], references: [id])
   verdictAction SignedAction? @relation("PaymentVerdictAction", fields: [verdictActionId], references: [id])
+  buyerAction   SignedAction? @relation("PaymentBuyerAction", fields: [buyerActionId], references: [id])
 
   @@unique([merchantPubkey, idempotencyKey])
   @@index([merchantPubkey, createdAt], name: "idx_payment_merchant")
