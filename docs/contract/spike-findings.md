@@ -3,8 +3,8 @@
 The phase-0 spike retired risks R0–R4 of the design spec on mutinynet. Every function of the payment
 contract was spent for real from Node, with the cases that must fail. The draft contracts it ran are
 in [`spike/payment.ark`](spike/payment.ark) and [`spike/payment_dispute.ark`](spike/payment_dispute.ark)
-(Task 2.2 starts from them); one real spend per function is saved under
-`src/lib/contract/__fixtures__/` for Task 2.7.
+(Task 2.2 starts from them). The spend fixtures under `src/lib/contract/__fixtures__/` were
+regenerated in Task 2.7 from the Task 2.2 spends of the final contract (see Fixtures below).
 
 ## Versions
 
@@ -141,12 +141,39 @@ What the spike settled:
 
 ## Fixtures (`src/lib/contract/__fixtures__/`)
 
-One JSON per spend: `txid`, input outpoint, decoded outputs (`script` hex, `amount`) and the PSBT
-(base64) as the indexer returns it: `open.release`, `open.claim`, `open.claim-overpaid`,
-`open.refund`, `open.bounce`, `open.dispute`, `dispute.arbitrate-split`,
-`dispute.arbitrate-buyer-only`, `dispute.refund`, `dispute.fallback`. A renewal has no Arkade
-transaction: `open.renew` holds the coin before and after one renewal (the old coin is `settledBy`
-the new commitment; the new coin keeps the script).
+Regenerated in Task 2.7 (`spike/task27/fixtures.ts`, gitignored) from the **Task 2.2** live spends
+(task-2.2-report), replacing the spike-draft spends above. One JSON per spend: the Arkade
+transaction (`txid`, `psbt` as the indexer returns it, decoded `outputs`), the contract coin it
+spent (`coin`, as `getVtxos` reports it), the tap leaf the spend revealed (`leaf`, hex without the
+version byte), and the payment parameters it was spent under (`params`, `unknownParams`,
+`paramSources`, `operator`):
+
+| Fixture                    | Ran on (contract commit) | Leaf reproduced by the final artifact |
+| -------------------------- | ------------------------ | ------------------------------------- |
+| `open.release`             | a2da79e                  | no (settlement changed in 6ffb51d)    |
+| `open.claim`               | 6ffb51d                  | yes                                   |
+| `open.claim-short` (990)   | 6ffb51d                  | yes                                   |
+| `open.claim-overpaid`      | a2da79e                  | no (settlement changed in 6ffb51d)    |
+| `open.refund`              | a2da79e                  | yes; whole coin script reproduced     |
+| `open.bounce` (500)        | 6ffb51d                  | yes                                   |
+| `open.bounce-short` (987)  | 6ffb51d                  | yes                                   |
+| `open.dispute`             | 9085d53 (final)          | no: `paymentRef` unknown              |
+| `disputed.arbitrate`       | 9085d53 (final)          | yes                                   |
+| `disputed.arbitrate-split` | a2da79e                  | no (arbitrate changed in 9085d53)     |
+| `disputed.fallback`        | a2da79e                  | yes                                   |
+| `open.renew`               | 9085d53 (final)          | n/a: a renewal reveals no leaf        |
+
+Parameters come from `spike/task22.ts` (amounts, fee 330, renewal settings), `spike/.keys.json`
+(keys and their default Arkade scripts) and the Arkade Script each spend executed (the emulator
+packet: `claimAt`, `arbitrateBy`, `paymentRef`). `paymentRef` was random and appears only in
+`refund`, so it is unknown (a zero placeholder) everywhere else; times a spend does not show are
+placeholders too, all listed in `unknownParams`. Each leaf was checked by deriving the contract with
+the recorded parameters. The Arkade transaction's input spends a checkpoint whose leaf is the
+contract leaf itself; the coin's `spentBy` is that checkpoint and its `arkTxId` the transaction. No
+live spend exists of `PaymentDisputed.refund` or of a final-contract `release`.
+
+A renewal has no Arkade transaction: `open.renew` holds the coin before and after one renewal (the
+old coin is `settledBy` the commitment; the new coin keeps the script, 1,000 → 998 sats).
 
 ## Open items carried into Phase 2
 
