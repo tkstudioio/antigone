@@ -14,6 +14,8 @@ export const PAYMENT_FLAGS = [
   "unclassified",
   /** The payment has no stored disputed script and leaves, so the watcher cannot follow it. */
   "no_watch_data",
+  /** A renewal could have produced several coins of the commitment: the watcher stopped there. */
+  "ambiguous_renewal",
 ] as const;
 
 export type PaymentFlag = (typeof PAYMENT_FLAGS)[number];

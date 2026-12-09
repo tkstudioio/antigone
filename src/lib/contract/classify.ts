@@ -96,7 +96,7 @@ export function classifySpend(
   const which = contractOfScript(contract, coin.script);
   if (!which) return "unknown";
   if (spend.kind === "batch") {
-    return renewedCoin(contract, coin, spend.successors) ? "renew" : "unknown";
+    return renewalOf(contract, coin, spend.successors).kind === "renewed" ? "renew" : "unknown";
   }
 
   const tx = decode(spend.psbt);
@@ -158,25 +158,95 @@ function hasLayout(contract: WatchedContract, fn: SpendFunction, outputs: string
   return layouts[fn].some((layout) => layout.join(",") === payouts);
 }
 
+/** What a batch did to a coin (`renewalOf`). */
+export type Renewal<C extends WatchedCoin> =
+  | { kind: "renewed"; coin: C }
+  /** Several coins of the commitment could be this coin's renewal (see `renewalOf`). */
+  | { kind: "ambiguous"; candidates: C[] }
+  | { kind: "none" };
+
+const sameOutpoint = (a: WatchedCoin, b: WatchedCoin) => a.txid === b.txid && a.vout === b.vout;
+const outpointOrder = (a: WatchedCoin, b: WatchedCoin) =>
+  `${a.txid}:${a.vout}`.localeCompare(`${b.txid}:${b.vout}`);
+
+/** Matching bound: one renewal keeps the value, minus at most `maxRenewFee`. */
+function fits(maxRenewFee: number, old: WatchedCoin, next: WatchedCoin): boolean {
+  return (
+    Number.isSafeInteger(next.value) &&
+    next.value <= old.value &&
+    next.value + maxRenewFee >= old.value
+  );
+}
+
+/** True when every coin of `olds` can be paired with its own coin of `news`. */
+function canPair(maxRenewFee: number, olds: WatchedCoin[], news: WatchedCoin[]): boolean {
+  if (olds.length === 0) return true;
+  const [first, ...rest] = olds;
+  return news.some(
+    (n, i) =>
+      fits(maxRenewFee, first, n) &&
+      canPair(
+        maxRenewFee,
+        rest,
+        news.filter((_, j) => j !== i)
+      )
+  );
+}
+
+/** Coins renewed together beyond which the pairing is not searched (it is then ambiguous). */
+const MAX_PAIRED = 8;
+
 /**
- * The coin a renewal of `coin` created: settled by a commitment, a coin of that commitment with
- * the same script and at most `maxRenewFee` less (never more). Among several, the largest.
+ * The coin a renewal of `coin` created: `coin` is settled by a commitment, and its renewal is a
+ * coin of that commitment with the same script and at most `maxRenewFee` less (never more).
+ *
+ * Other coins at the same script (an extra coin of the payment) may be renewed in the same
+ * commitment, so a candidate is kept only if the other renewed coins can still be paired with
+ * their own renewals. When the kept candidates do not all carry the same value, the coins could
+ * swap roles: "ambiguous" (equal values are interchangeable; the first by outpoint is taken).
+ * `coins` is everything the indexer reports at the coin's script.
  */
+export function renewalOf<C extends WatchedCoin>(
+  contract: WatchedContract,
+  coin: WatchedCoin,
+  coins: C[]
+): Renewal<C> {
+  const commitment = coin.settledBy;
+  if (!commitment || coin.arkTxId) return { kind: "none" };
+  const { maxRenewFee } = contract.params;
+  const sameScript = coins.filter((c) => c.script === coin.script);
+  const others = sameScript.filter(
+    (c) => c.settledBy === commitment && !c.arkTxId && !sameOutpoint(c, coin)
+  );
+  const news = sameScript.filter(
+    (c) => (c.commitmentTxIds ?? []).includes(commitment) && !sameOutpoint(c, coin)
+  );
+  const candidates = news.filter((n) => fits(maxRenewFee, coin, n)).sort(outpointOrder);
+  if (candidates.length === 0) return { kind: "none" };
+  if (others.length >= MAX_PAIRED) {
+    return new Set(candidates.map((c) => c.value)).size === 1
+      ? { kind: "renewed", coin: candidates[0] }
+      : { kind: "ambiguous", candidates };
+  }
+  const feasible = candidates.filter((c) =>
+    canPair(
+      maxRenewFee,
+      others,
+      news.filter((n) => !sameOutpoint(n, c))
+    )
+  );
+  if (feasible.length > 0 && new Set(feasible.map((c) => c.value)).size === 1) {
+    return { kind: "renewed", coin: feasible[0] };
+  }
+  return { kind: "ambiguous", candidates };
+}
+
+/** The renewal of `coin` when it is unambiguous (`renewalOf`), else null. */
 export function renewedCoin<C extends WatchedCoin>(
   contract: WatchedContract,
   coin: WatchedCoin,
-  successors: C[]
+  coins: C[]
 ): C | null {
-  if (!coin.settledBy || coin.arkTxId) return null;
-  const candidates = successors.filter(
-    (next) =>
-      next.script === coin.script &&
-      !(next.txid === coin.txid && next.vout === coin.vout) &&
-      (next.commitmentTxIds ?? []).includes(coin.settledBy!) &&
-      Number.isSafeInteger(next.value) &&
-      next.value <= coin.value &&
-      next.value + contract.params.maxRenewFee >= coin.value
-  );
-  candidates.sort((a, b) => b.value - a.value);
-  return candidates[0] ?? null;
+  const renewal = renewalOf(contract, coin, coins);
+  return renewal.kind === "renewed" ? renewal.coin : null;
 }

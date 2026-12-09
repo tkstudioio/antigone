@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   classifySpend,
+  renewalOf,
   type ContractLeaves,
   type SpendFunction,
   type WatchedCoin,
@@ -224,5 +225,83 @@ describe("classifySpend on a batch (renewal)", () => {
     expect(classifySpend(contract(), unsettled, { kind: "batch", successors: [after] })).toBe(
       "unknown"
     );
+  });
+});
+
+describe("renewalOf: coins renewed in the same commitment", () => {
+  // maxRenewFee 200; the payment's coin and an extra coin at the same script.
+  const SCRIPT = "5120" + "12".repeat(32);
+  const C = "c0".repeat(32);
+  const contract = (): WatchedContract => ({
+    params: { ...renew.params, maxRenewFee: 200 },
+    openScript: SCRIPT,
+    disputeScript: "5120" + "34".repeat(32),
+    leaves: { open: {}, disputed: {} },
+  });
+  let n = 0;
+  const old = (value: number): WatchedCoin => ({
+    txid: (++n).toString(16).padStart(64, "0"),
+    vout: 0,
+    value,
+    script: SCRIPT,
+    settledBy: C,
+    commitmentTxIds: ["aa".repeat(32)],
+  });
+  const fresh = (value: number): WatchedCoin => ({
+    txid: (++n).toString(16).padStart(64, "0"),
+    vout: 0,
+    value,
+    script: SCRIPT,
+    commitmentTxIds: [C],
+  });
+
+  it("follows the only candidate", () => {
+    const mine = old(100_000);
+    const next = fresh(99_998);
+    expect(renewalOf(contract(), mine, [mine, next])).toEqual({ kind: "renewed", coin: next });
+  });
+
+  it("pairs each coin with its own renewal when only one pairing works", () => {
+    // Both new coins fit the payment's coin, but 99,998 cannot be the extra coin's (more than it).
+    const mine = old(100_000);
+    const extra = old(99_900);
+    const a = fresh(99_998);
+    const b = fresh(99_898);
+    const coins = [mine, extra, a, b];
+    expect(renewalOf(contract(), mine, coins)).toEqual({ kind: "renewed", coin: a });
+    expect(renewalOf(contract(), extra, coins)).toEqual({ kind: "renewed", coin: b });
+  });
+
+  it("is ambiguous when the coins could swap roles", () => {
+    const mine = old(100_000);
+    const extra = old(100_000);
+    const a = fresh(99_900);
+    const b = fresh(99_850);
+    const coins = [mine, extra, a, b];
+    expect(renewalOf(contract(), mine, coins).kind).toBe("ambiguous");
+    expect(classifySpend(contract(), mine, { kind: "batch", successors: coins })).toBe("unknown");
+  });
+
+  it("takes either of two renewals of the same value (interchangeable)", () => {
+    const mine = old(100_000);
+    const extra = old(100_000);
+    const a = fresh(99_900);
+    const b = fresh(99_900);
+    const first = [a, b].sort((x, y) => x.txid.localeCompare(y.txid))[0];
+    expect(renewalOf(contract(), mine, [mine, extra, b, a])).toEqual({
+      kind: "renewed",
+      coin: first,
+    });
+  });
+
+  it("ignores coins of other commitments and scripts", () => {
+    const mine = old(100_000);
+    const other = { ...fresh(99_999), commitmentTxIds: ["bb".repeat(32)] };
+    const elsewhere = { ...fresh(99_999), script: "5120" + "56".repeat(32) };
+    const next = fresh(99_950);
+    expect(renewalOf(contract(), mine, [mine, other, elsewhere, next])).toEqual({
+      kind: "renewed",
+      coin: next,
+    });
   });
 });

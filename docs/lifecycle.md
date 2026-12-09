@@ -16,7 +16,7 @@ stored at registration (params, scripts, leaves) says what they mean.
 | `awaiting_payment`            | `paid`             | the first funded coin carries the whole `amount` (below)                                      |
 | `awaiting_payment`            | `expired`          | the tick, past `expiresAt`, not paid                                                          |
 | `expired`                     | `paid`             | a late payment (the contract ignores the checkout TTL; Review Focus 3)                        |
-| `awaiting_payment`, `expired` | `refunded`         | the merchant `refund`s an **underpaid** coin (below)                                          |
+| `awaiting_payment`, `expired` | `refunded`         | the merchant `refund`s an **underpaid** coin (below), or it is bounced (flag `bounced`)       |
 | `awaiting_payment`, `expired` | `released`         | an underpaid coin spent by `claim` after `claimAt` (or by `release`)                          |
 | `paid`                        | `released`         | the coin spent by `release` (buyer + merchant) or `claim` (keyless, after `claimAt`)          |
 | `paid`                        | `refunded`         | the coin spent by `refund` (merchant), or by `bounce` (flag `bounced`, below)                 |
@@ -31,9 +31,13 @@ is `updateMany where { id, status: from }` with the patch; it returns true only 
 that won. Two overlapping ticks, or a tick and a sync, never both apply a change (Review Focus 5):
 the loser stops working on that payment. Side effects belong to the winner only: `syncPayment` and
 `runTick` return the `Transition`s they won (`{ paymentId, from, to, at, txid?, spend? }`); Task 2.8
-sends a webhook per transition from there. Non-status updates (expiry, renewal, underpaid coin) are
-compare-and-set too, on `status` and `coinOutpoint`; flags are added by compare-and-set on the
-stored set (`addFlags`).
+sends a webhook per transition from there. `transition` takes a guard too: every transition the
+watcher makes also requires the coin it saw (`coinOutpoint`; `null` for `→ paid`, so two runs that
+saw different first coins cannot both record one). Non-status updates (expiry, renewal, underpaid
+coin, `extraCoins`) are compare-and-set too, on `status` and `coinOutpoint` (and the previous
+`extraCoins`). **A run that loses any compare-and-set stops for that payment**: it queues nothing,
+judges no other coin and adds no flag, since its view is stale (R-P2-28). Flags are added by
+compare-and-set on the stored set (`addFlags`).
 
 ## Funding: paid, underpaid, extra coins, bounce candidates (ruling R-P2-27)
 
@@ -61,9 +65,15 @@ Every other **unspent** coin at the open script:
 - not funded (an underpayment, each part of a split payment) → a `bounce` pending spend (Task 2.9
   submits it: the contract refunds it to the buyer).
 
-The watcher **never** lists `bounce` for the payment's own coin. If fee-paying renewals ever push a
-paid coin below the funded band and someone bounces it anyway, the payment moves `paid → refunded`
-with flag `bounced` (the sats went back to the buyer).
+The watcher **never** lists `bounce` for the payment's own coin. If fee-paying renewals ever push
+the payment's coin below the funded band and someone bounces it anyway, the payment moves to
+`refunded` (from `paid`, `awaiting_payment` or `expired`) with flag `bounced` (the sats went back
+to the buyer).
+
+Other coins are judged only when the walk along the payment's coin (below) reached its end: an
+unspent coin, or a settled payment. After an unfinished walk (the step limit, a renewal or a
+transaction not indexed yet, an ambiguous renewal, an unclassified spend) the next coins of the
+chain may be the payment's own, so no other coin is listed, queued or exposed in that run.
 
 Coins with a non-integer or non-positive value, or a malformed outpoint, are ignored.
 
@@ -84,7 +94,10 @@ the watcher follows `coinOutpoint` (at most 8 steps per run):
   next run;
 - **settled by a batch** (`settledBy`, a renewal): the new coin with the same script in that
   commitment, at most `maxRenewFee` smaller, becomes `coinOutpoint` (`vtxoExpiresAt`,
-  `lastRenewedAt` updated; the status stays);
+  `lastRenewedAt` updated; the status stays). When an extra coin was renewed in the same
+  commitment, each old coin is paired with its own renewal (`renewalOf`: a candidate is kept only
+  if the other renewed coins can still be paired; equal values are interchangeable). If the coins
+  could still swap roles, the walk stops with flag `ambiguous_renewal` and no coin is judged;
 - anything else (e.g. unrolled): left as it is.
 
 ## Flags
@@ -93,14 +106,15 @@ the watcher follows `coinOutpoint` (at most 8 steps per run):
 exposed as an array in the merchant API. They are what the merchant (and the owner's) dashboards
 will show; nothing alerts anyone today.
 
-| Flag            | Set when                                                                         |
-| --------------- | -------------------------------------------------------------------------------- |
-| `underpaid`     | the payment's coin is funded for the contract but short of `amount`              |
-| `extra_coin`    | other funded coins sit at the payment's address (`extraCoins`)                   |
-| `bounced`       | the coin of a paid payment was bounced back to the buyer                         |
-| `swept`         | the operator swept the payment's coin's batch                                    |
-| `unclassified`  | a spend of the payment's coin did not match a function that moves its status     |
-| `no_watch_data` | the payment has no stored `disputeScript`/`contractLeaves`: it cannot be watched |
+| Flag                | Set when                                                                                 |
+| ------------------- | ---------------------------------------------------------------------------------------- |
+| `underpaid`         | the payment's coin is funded for the contract but short of `amount`                      |
+| `extra_coin`        | other funded coins sit at the payment's address (`extraCoins`)                           |
+| `bounced`           | the coin of a paid payment was bounced back to the buyer                                 |
+| `swept`             | the operator swept the payment's coin's batch                                            |
+| `unclassified`      | a spend of the payment's coin did not match a function that moves its status             |
+| `no_watch_data`     | the payment has no stored `disputeScript`/`contractLeaves`: it cannot be watched         |
+| `ambiguous_renewal` | the payment's coin was renewed with another coin and their renewals cannot be told apart |
 
 ### `classifySpend(contract, coin, spend)` (`src/lib/contract/classify.ts`)
 
@@ -118,7 +132,7 @@ arbitrate | fallback`, or `unknown`.
   anchor, [contracts/README.md](../contracts/README.md)); the transaction id must be the coin's
   `arkTxId`.
 - **Batch.** `renew` is an intent, not an Arkade transaction: the coin is `settledBy` a commitment
-  and a coin with the same script appears in it (`renewedCoin`).
+  and a coin with the same script appears in it (`renewalOf`).
 
 Fixtures: the real spends in `src/lib/contract/__fixtures__/` (see
 [contract/spike-findings.md](contract/spike-findings.md#fixtures-srclibcontract__fixtures__)).
@@ -136,7 +150,8 @@ registered before these columns existed) is flagged `no_watch_data` and not watc
 `runTick(now)` (`src/lib/tick.ts`), served by `GET /api/internal/tick`:
 
 1. Sync the open payments: `awaiting_payment`, `paid`, `disputed`, `expired` payments with a
-   contract until their `arbitrateBy` (late payments), and any payment with `extraCoins`. Their
+   contract until their `arbitrateBy` (late payments), `expired` payments with a coin (an
+   underpaid one: until it settles), and any payment with `extraCoins`. Their
    open and disputed scripts, deduplicated, go to the indexer in batches of **≤ 200 scripts per
    `getVtxos` call** (`SCRIPTS_PER_CALL`); a
    failed batch skips its payments until the next run; a payment that throws is logged and skipped

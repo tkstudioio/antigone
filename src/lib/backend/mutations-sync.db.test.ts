@@ -660,7 +660,154 @@ describe("syncPayment: extra coins (R-P2-27)", () => {
   });
 });
 
+describe("syncPayment: the coin's chain and overlapping runs (R-P2-28)", () => {
+  it.each([
+    ["the renewed coin still funded", 100_000, 99_800],
+    ["the renewed coin out of the funded band", 99_250, 99_100],
+  ])("a run that lost the renewal judges no other coin: %s", async (_label, oldValue, newValue) => {
+    const { id, openScript } = await registered("paid");
+    const C = "c1".repeat(32);
+    const old = coin(openScript, oldValue, {
+      isSpent: true,
+      spentBy: "d1".repeat(32),
+      settledBy: C,
+    });
+    const renewed = coin(openScript, newValue, { commitmentTxIds: [C] });
+    await db.payment.update({ where: { id }, data: { coinOutpoint: `${old.txid}:0` } });
+    const stale = await db.payment.findUniqueOrThrow({
+      where: { id },
+      select: sync.watchSelect,
+    });
+    // Another run (the public sync) follows the renewal first.
+    await sync.syncPayment(id);
+    expect((await row(id)).coinOutpoint).toBe(`${renewed.txid}:0`);
+    // The overlapping run still holds the row it read before: its renewal update loses.
+    const result = await sync.syncRows([stale], new Date());
+    expect(result.pending).toEqual([]);
+    expect(await row(id)).toMatchObject({
+      status: "paid",
+      coinOutpoint: `${renewed.txid}:0`,
+      extraCoins: null,
+      flags: null,
+    });
+  });
+
+  it("stops at the step limit without judging the chain's tail, then finishes it", async () => {
+    const { id, openScript } = await registered("paid");
+    const commitment = (i: number) => String(i).padStart(64, "a");
+    const coins: FakeCoin[] = [];
+    for (let i = 0; i < 10; i++) {
+      coins.push(
+        coin(openScript, 100_000, {
+          commitmentTxIds: [commitment(i)],
+          ...(i < 9 ? { isSpent: true, settledBy: commitment(i + 1) } : {}),
+        })
+      );
+    }
+    await db.payment.update({ where: { id }, data: { coinOutpoint: `${coins[0].txid}:0` } });
+
+    const first = await sync.syncPayment(id);
+    expect(first.pending).toEqual([]);
+    expect(await row(id)).toMatchObject({
+      coinOutpoint: `${coins[8].txid}:0`, // 8 renewals followed, then the step limit
+      extraCoins: null,
+      flags: null,
+    });
+
+    await sync.syncPayment(id);
+    expect(await row(id)).toMatchObject({
+      status: "paid",
+      coinOutpoint: `${coins[9].txid}:0`,
+      extraCoins: null,
+      flags: null,
+    });
+  });
+
+  it("does not mark paid over a coin another run recorded", async () => {
+    const { id, openScript } = await registered();
+    const stale = await db.payment.findUniqueOrThrow({ where: { id }, select: sync.watchSelect });
+    const band = coin(openScript, 99_500, { createdAt: new Date(Date.now() - 2 * MINUTE) });
+    await sync.syncPayment(id); // records the underpaid coin
+    expect((await row(id)).coinOutpoint).toBe(`${band.txid}:0`);
+
+    // The stale run saw no coin recorded and only a full coin.
+    chain.coins = chain.coins.filter((c) => c !== band);
+    coin(openScript, 100_000);
+    const result = await sync.syncRows([stale], new Date());
+    expect(result.transitions).toEqual([]);
+    expect(await row(id)).toMatchObject({
+      status: "awaiting_payment",
+      coinOutpoint: `${band.txid}:0`,
+      paidAmount: BigInt(99_500),
+    });
+  });
+
+  it("moves an underpaid payment whose coin is bounced to refunded, flagged", async () => {
+    const f = fixture("open.bounce");
+    const id = await fromFixture(f, "awaiting_payment");
+    onChain(f);
+    const result = await sync.syncPayment(id);
+    expect(result.transitions).toEqual([
+      expect.objectContaining({ from: "awaiting_payment", to: "refunded", spend: "bounce" }),
+    ]);
+    expect(await row(id)).toMatchObject({ status: "refunded", flags: "bounced" });
+  });
+
+  it("stops at an ambiguous renewal: flag only, no coin judged", async () => {
+    const { id, openScript } = await registered("paid");
+    const C = "c2".repeat(32);
+    const mine = coin(openScript, 100_000, { isSpent: true, settledBy: C });
+    coin(openScript, 100_000, { isSpent: true, settledBy: C }); // an extra coin renewed with it
+    coin(openScript, 99_900, { commitmentTxIds: [C] });
+    coin(openScript, 99_850, { commitmentTxIds: [C] });
+    await db.payment.update({ where: { id }, data: { coinOutpoint: `${mine.txid}:0` } });
+    const result = await sync.syncPayment(id);
+    expect(result.pending).toEqual([]);
+    expect(await row(id)).toMatchObject({
+      coinOutpoint: `${mine.txid}:0`,
+      extraCoins: null,
+      flags: "ambiguous_renewal",
+    });
+  });
+
+  it("keeps each coin's role when an extra coin is renewed with the payment's", async () => {
+    const { id, openScript } = await registered("paid");
+    const C = "c3".repeat(32);
+    const mine = coin(openScript, 100_000, { isSpent: true, settledBy: C });
+    coin(openScript, 99_900, { isSpent: true, settledBy: C });
+    const a = coin(openScript, 99_998, { commitmentTxIds: [C] });
+    const b = coin(openScript, 99_898, { commitmentTxIds: [C] });
+    await db.payment.update({ where: { id }, data: { coinOutpoint: `${mine.txid}:0` } });
+    await sync.syncPayment(id);
+    expect(await row(id)).toMatchObject({
+      coinOutpoint: `${a.txid}:0`,
+      extraCoins: JSON.stringify([{ outpoint: `${b.txid}:0`, value: 99_898 }]),
+      flags: "extra_coin",
+    });
+  });
+});
+
 describe("runTick", () => {
+  it("keeps watching an expired payment's underpaid coin past arbitrateBy", async () => {
+    const now = new Date();
+    const { id, openScript } = await registered("expired", {
+      expiresAt: new Date(now.getTime() - 60 * MINUTE),
+      claimAt: new Date(now.getTime() - 2 * MINUTE),
+      arbitrateBy: new Date(now.getTime() - MINUTE),
+    });
+    const band = coin(openScript, 99_500);
+    await db.payment.update({
+      where: { id },
+      data: { coinOutpoint: `${band.txid}:0`, paidAmount: BigInt(99_500), flags: "underpaid" },
+    });
+    const report = await tick.runTick(now);
+    expect(report.pending).toContainEqual({
+      paymentId: id,
+      action: "claim",
+      coin: `${band.txid}:0`,
+    });
+  });
+
   it("expires unpaid checkouts past their expiry, after syncing them", async () => {
     const past = { expiresAt: new Date(Date.now() - MINUTE) };
     const created = await registered("created", {
