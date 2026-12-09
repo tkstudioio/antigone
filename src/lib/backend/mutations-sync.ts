@@ -15,13 +15,14 @@ import { RENEWALS } from "@/lib/contract/fee";
 import type { PaymentParams } from "@/lib/contract/params";
 import { addFlag, type PaymentFlag } from "@/lib/payment-flags";
 import { canTransition, type PaymentStatus } from "@/lib/payment-status";
+import { EVENT_TYPE_FOR, createPaymentEvent } from "@/lib/webhooks/events";
 
 // The payment watcher (docs/lifecycle.md): reads the coins at a payment's two contract scripts from
 // the Arkade indexer and drives the status machine with compare-and-set transitions. Only values
 // the indexer reported move a payment; the contract stored at registration (scripts, leaves,
 // params) says what they mean. The watcher never derives a contract.
 
-/** One status change this run won. Side effects (webhooks, Task 2.8) hang off these only. */
+/** One status change this run won. Its webhook event was written with it (`transition`). */
 export type Transition = {
   paymentId: string;
   from: PaymentStatus;
@@ -61,20 +62,42 @@ const MAX_STEPS = 8;
  * (`updateMany where { id, status: from }`), writing `patch` with it. True for the one caller that
  * won; false when another run moved it first. `guard` adds conditions to the compare-and-set (e.g.
  * the coin the caller saw: `{ coinOutpoint }`). Throws on a transition the machine forbids.
+ *
+ * The webhook outbox: in the same database transaction as the winning write, `options.flags` are
+ * added to the payment's flag set and the status's webhook event (if it has one) is written with
+ * the payment's data as of the change, due at `options.at` (default now). A crash cannot separate
+ * the status change from its event, and a lost compare-and-set writes none.
  */
 export async function transition(
   paymentId: string,
   from: PaymentStatus,
   to: PaymentStatus,
   patch: Prisma.PaymentUpdateManyMutationInput = {},
-  guard: Pick<Prisma.PaymentWhereInput, "coinOutpoint"> = {}
+  guard: Pick<Prisma.PaymentWhereInput, "coinOutpoint"> = {},
+  options: { at?: Date; flags?: readonly PaymentFlag[] } = {}
 ): Promise<boolean> {
   if (!canTransition(from, to)) throw new Error(`forbidden transition ${from} → ${to}`);
-  const { count } = await db.payment.updateMany({
-    where: { ...guard, id: paymentId, status: from },
-    data: { ...patch, status: to },
+  return db.$transaction(async (tx) => {
+    const { count } = await tx.payment.updateMany({
+      where: { ...guard, id: paymentId, status: from },
+      data: { ...patch, status: to },
+    });
+    if (count !== 1) return false;
+    if (options.flags?.length) {
+      // The row is locked by the write above: no concurrent flag write can be lost here.
+      const { flags } = await tx.payment.findUniqueOrThrow({
+        where: { id: paymentId },
+        select: { flags: true },
+      });
+      const next = options.flags.reduce<string | null>((text, flag) => addFlag(text, flag), flags);
+      if (next !== flags) {
+        await tx.payment.update({ where: { id: paymentId }, data: { flags: next } });
+      }
+    }
+    const type = EVENT_TYPE_FOR[to];
+    if (type) await createPaymentEvent(tx, paymentId, type, options.at ?? new Date());
+    return true;
   });
-  return count === 1;
 }
 
 /**
@@ -326,7 +349,8 @@ async function advance(
           status,
           "paid",
           { ...patch, paidAt: first.createdAt },
-          { coinOutpoint: null }
+          { coinOutpoint: null },
+          { at: now }
         );
         if (!won) return await lost();
         transitions.push({
@@ -397,9 +421,16 @@ async function advance(
         patch.settledAt = now;
       }
       if (to === "resolved") patch.verdict = fn;
-      const won = await transition(row.id, status, to, patch, { coinOutpoint: coinRef });
+      // `bounced` is written with the transition, so the payment.refunded event carries it.
+      const won = await transition(
+        row.id,
+        status,
+        to,
+        patch,
+        { coinOutpoint: coinRef },
+        { at: now, flags: fn === "bounce" ? ["bounced"] : [] }
+      );
       if (!won) return await lost();
-      if (fn === "bounce") wonFlags.add("bounced");
       transitions.push({
         paymentId: row.id,
         from: status,

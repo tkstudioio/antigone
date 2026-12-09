@@ -8,12 +8,12 @@ the layout, the settings (payout address, display name, webhook) and, in Task 1.
 `src/app/(merchant)/layout.tsx` wraps every page in `MerchantSidebar` (Dashboard, Settings, Webhooks,
 API keys, sign out).
 
-| Route        | Page                 | Component                                                        |
-| ------------ | -------------------- | ---------------------------------------------------------------- |
-| `/dashboard` | `dashboard/page.tsx` | `DashboardWelcome` (placeholder until Phase 2)                   |
-| `/settings`  | `settings/page.tsx`  | `MerchantSettingsForm`: display name + payout address (signed)   |
-| `/webhooks`  | `webhooks/page.tsx`  | `WebhookSettingsCard`: webhook URL, reveal and rotate the secret |
-| `/api-keys`  | `api-keys/page.tsx`  | `ApiKeysTable` + `CreateApiKeyDialog`, revoke via `AlertDialog`  |
+| Route        | Page                 | Component                                                                                                                          |
+| ------------ | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `/dashboard` | `dashboard/page.tsx` | `DashboardWelcome` (placeholder until Phase 2)                                                                                     |
+| `/settings`  | `settings/page.tsx`  | `MerchantSettingsForm`: display name + payout address (signed)                                                                     |
+| `/webhooks`  | `webhooks/page.tsx`  | `WebhookSettingsCard`: webhook URL, reveal and rotate the secret; `WebhookDeliveriesTable`: events and delivery attempts (`?page`) |
+| `/api-keys`  | `api-keys/page.tsx`  | `ApiKeysTable` + `CreateApiKeyDialog`, revoke via `AlertDialog`                                                                    |
 
 ## Entities
 
@@ -77,18 +77,30 @@ only encrypted (`webhookSecretEnc`, AES-256-GCM with `AT_REST_KEY`, `src/lib/cry
 A webhook `PUT` with `null` keeps the secret (no surprise rotation). It is revealed only by the
 session `GET` and replaced by a signed `POST` (rotate, refused with 409 when no URL is set).
 
+## Webhook events and deliveries
+
+Every status change of a payment (`payment.paid`, `.disputed`, `.released`, `.refunded`,
+`.resolved`, `.expired`) writes a `WebhookEvent` in the same transaction as the change (the
+outbox); the tick `POST`s it to the webhook URL signed with this secret
+(`x-gateway-signature: t=…,v1=HMAC-SHA256`), retrying after 1 m, 5 m, 30 m, 2 h and 12 h. Events
+carry the payment's contract (`params`, `nonce`, `contractAddress`) so the merchant recomputes the
+`paymentRef` and the address with `verifyPaymentEvent` instead of trusting the gateway. Events of a
+merchant without a URL are stored as `no_endpoint`. Entities, payload, retries, the verification
+helper and its code sample: [merchant/webhooks.md](merchant/webhooks.md).
+
 ## Resource to endpoint to backend
 
-| Resource      | Hook (`src/hooks/merchant.ts`)                        | Endpoint                                           | Backend                                          |
-| ------------- | ----------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------ |
-| Read settings | `useMerchantSettings` (`useMerchantSettingsQuery`)    | `GET /api/merchant/settings` (session)             | `getMerchantSettings` (`query-merchant.ts`)      |
-| Save settings | `useSaveMerchantSettings` (`requestSigned("PUT", …)`) | `PUT /api/merchant/settings` (signed)              | `saveMerchantSettings` (`mutations-merchant.ts`) |
-| Save webhook  | `useSaveMerchantWebhook` (`requestSigned("PUT", …)`)  | `PUT /api/merchant/webhook` (signed)               | `saveMerchantWebhook` (`mutations-merchant.ts`)  |
-| Reveal secret | `useRevealWebhookSecret`                              | `GET /api/merchant/webhook-secret`                 | `getWebhookSecret` (`query-merchant.ts`)         |
-| Rotate secret | `useRotateWebhookSecret` (`postSigned`)               | `POST /api/merchant/webhook-secret`                | `rotateWebhookSecret` (`mutations-merchant.ts`)  |
-| List keys     | `useApiKeysQuery` (`src/hooks/api-keys.ts`)           | `GET /api/merchant/api-keys` (session)             | `listApiKeys` (`query-api-keys.ts`)              |
-| Create key    | `useCreateApiKey` (`postSigned`)                      | `POST /api/merchant/api-keys` (signed)             | `createApiKey` (`mutations-api-keys.ts`)         |
-| Revoke key    | `useRevokeApiKey` (`postSigned`)                      | `POST /api/merchant/api-keys/[id]/revoke` (signed) | `revokeApiKey` (`mutations-api-keys.ts`)         |
+| Resource      | Hook (`src/hooks/merchant.ts`)                        | Endpoint                                                | Backend                                          |
+| ------------- | ----------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------ |
+| Read settings | `useMerchantSettings` (`useMerchantSettingsQuery`)    | `GET /api/merchant/settings` (session)                  | `getMerchantSettings` (`query-merchant.ts`)      |
+| Save settings | `useSaveMerchantSettings` (`requestSigned("PUT", …)`) | `PUT /api/merchant/settings` (signed)                   | `saveMerchantSettings` (`mutations-merchant.ts`) |
+| Save webhook  | `useSaveMerchantWebhook` (`requestSigned("PUT", …)`)  | `PUT /api/merchant/webhook` (signed)                    | `saveMerchantWebhook` (`mutations-merchant.ts`)  |
+| Reveal secret | `useRevealWebhookSecret`                              | `GET /api/merchant/webhook-secret`                      | `getWebhookSecret` (`query-merchant.ts`)         |
+| Rotate secret | `useRotateWebhookSecret` (`postSigned`)               | `POST /api/merchant/webhook-secret`                     | `rotateWebhookSecret` (`mutations-merchant.ts`)  |
+| Deliveries    | `useWebhookDeliveries({ page })`                      | `GET /api/merchant/webhook-deliveries?page=N` (session) | `listWebhookDeliveries` (`query-webhooks.ts`)    |
+| List keys     | `useApiKeysQuery` (`src/hooks/api-keys.ts`)           | `GET /api/merchant/api-keys` (session)                  | `listApiKeys` (`query-api-keys.ts`)              |
+| Create key    | `useCreateApiKey` (`postSigned`)                      | `POST /api/merchant/api-keys` (signed)                  | `createApiKey` (`mutations-api-keys.ts`)         |
+| Revoke key    | `useRevokeApiKey` (`postSigned`)                      | `POST /api/merchant/api-keys/[id]/revoke` (signed)      | `revokeApiKey` (`mutations-api-keys.ts`)         |
 
 ## API keys
 

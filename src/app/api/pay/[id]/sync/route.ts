@@ -19,7 +19,7 @@ async function handle(request: Request, { params }: Context) {
     return apiError(429, "Too many requests. Try again shortly.");
   }
   if (!isPaymentId(id)) return apiError(404, "Payment not found");
-  // Task 2.8 sends a webhook per transition this call won (`synced.result.transitions`).
+  // A transition this call wins writes its webhook event with it; the next tick delivers it.
   const synced = await syncPublicPayment(id);
   if (!synced) return apiError(404, "Payment not found");
   return Response.json({ id, status: synced.status });

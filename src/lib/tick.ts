@@ -8,14 +8,17 @@ import {
   type PendingSpend,
   type Transition,
 } from "@/lib/backend/mutations-sync";
+import { deliverDue, type DeliveryReport } from "@/lib/webhooks/deliver";
 
 export type TickReport = {
   /** Payments whose coins were read from the indexer. */
   watched: number;
-  /** Status changes this run won, in order: Task 2.8 sends a webhook for each. */
+  /** Status changes this run won, in order (each wrote its webhook event with it). */
   transitions: Transition[];
   /** Keyless spends due (bounce, claim, fallback, renew): Task 2.9 submits them. */
   pending: PendingSpend[];
+  /** The webhook deliveries this run attempted (every due event, not only this run's). */
+  webhooks: DeliveryReport;
 };
 
 /**
@@ -30,6 +33,8 @@ export type TickReport = {
  * 2. Expire the checkouts still unpaid past `expiresAt` (`created`/`awaiting_payment → expired`),
  *    after the sync so a payment that just arrived is not expired first. A payment the sync skipped
  *    (its indexer batch failed) is not expired in this run: its coins are unknown.
+ * 3. Deliver the due webhook events (`deliverDue`): those steps 1–2 just wrote, those the public
+ *    sync wrote since the last run, and the retries that are due.
  */
 export async function runTick(now: Date): Promise<TickReport> {
   const rows = await db.payment.findMany({
@@ -55,10 +60,11 @@ export async function runTick(now: Date): Promise<TickReport> {
   const skipped = new Set(synced.skipped);
   for (const { id, status } of stale) {
     if (skipped.has(id)) continue;
-    if (await transition(id, status, "expired")) {
+    if (await transition(id, status, "expired", {}, {}, { at: now })) {
       transitions.push({ paymentId: id, from: status, to: "expired", at: now });
     }
   }
 
-  return { watched: rows.length, transitions, pending: synced.pending };
+  const webhooks = await deliverDue(now);
+  return { watched: rows.length, transitions, pending: synced.pending, webhooks };
 }

@@ -26,18 +26,25 @@ stored at registration (params, scripts, leaves) says what they mean.
 
 `released`, `refunded` and `resolved` are terminal.
 
-**Compare-and-set.** `transition(paymentId, from, to, patch)` (`src/lib/backend/mutations-sync.ts`)
-is `updateMany where { id, status: from }` with the patch; it returns true only for the caller
-that won. Two overlapping ticks, or a tick and a sync, never both apply a change (Review Focus 5):
-the loser stops working on that payment. Side effects belong to the winner only: `syncPayment` and
-`runTick` return the `Transition`s they won (`{ paymentId, from, to, at, txid?, spend? }`); Task 2.8
-sends a webhook per transition from there. `transition` takes a guard too: every transition the
+**Compare-and-set.** `transition(paymentId, from, to, patch, guard?, { at?, flags? })`
+(`src/lib/backend/mutations-sync.ts`) is `updateMany where { id, status: from }` with the patch; it
+returns true only for the caller that won. Two overlapping ticks, or a tick and a sync, never both
+apply a change (Review Focus 5): the loser stops working on that payment. `syncPayment` and
+`runTick` return the `Transition`s they won (`{ paymentId, from, to, at, txid?, spend? }`).
+
+**Webhook outbox.** The winning write runs in a database transaction that also adds `flags` (e.g.
+`bounced`) and writes the status's `WebhookEvent` (`payment.paid`, `.disputed`, `.released`,
+`.refunded`, `.resolved`, `.expired`; `awaiting_payment` has none) with the payment's data as of
+the change, due at `at`. A crash or timeout cannot keep the status change without its event, a
+lost compare-and-set writes none, and two racing runs write exactly one. The tick delivers due
+events after the sync ([merchant/webhooks.md](merchant/webhooks.md)). `transition` takes a guard too: every transition the
 watcher makes also requires the coin it saw (`coinOutpoint`; `null` for `→ paid`, so two runs that
 saw different first coins cannot both record one). Non-status updates (expiry, renewal, underpaid
 coin, `extraCoins`) are compare-and-set too, on `status` and `coinOutpoint` (and the previous
 `extraCoins`). **A run that loses any compare-and-set stops for that payment**: it queues nothing,
 judges no other coin and adds no flag of its own observations, since its view is stale (R-P2-28);
-the flags tied to a write it already won (`underpaid`, `bounced`) are still saved (R-P2-29). Flags
+the flags tied to a write it already won (`underpaid`; `bounced` is written with its transition)
+are still saved (R-P2-29). Flags
 are added by compare-and-set on the stored set (`addFlags`).
 
 ## Funding: paid, underpaid, extra coins, bounce candidates (ruling R-P2-27)
@@ -167,7 +174,10 @@ registered before these columns existed) is flagged `no_watch_data` and not watc
 2. Expire unpaid checkouts: `created`/`awaiting_payment` past `expiresAt` → `expired`, each by
    compare-and-set, **after** the sync so a payment that just arrived is paid, not expired. A
    payment the sync skipped in this run is not expired: its coins are unknown.
-3. Report `{ watched, transitions, pending }`. `pending` lists the keyless spends due, for Task 2.9:
+3. Deliver the due webhook events (`deliverDue(now)`, [merchant/webhooks.md](merchant/webhooks.md)):
+   those steps 1–2 wrote, those the public sync wrote since the last run, and due retries.
+4. Report `{ watched, transitions, pending, webhooks }` (`webhooks`: attempted, delivered,
+   retrying, failed, noEndpoint; the route answers the same counts). `pending` lists the keyless spends due, for Task 2.9:
    `bounce` (unfunded coins other than the payment's), `claim` (the payment's coin unless disputed,
    and extra coins, past `claimAt`), `fallback` (`disputed`, past `arbitrateBy`), `renew` (any of
    these coins within `renewalWindow` of its expiry).
@@ -185,15 +195,16 @@ Every 5 minutes needs a Pro plan (Hobby: at most every 15 minutes, 15-minute jit
 `GET` or `POST /api/pay/[id]/sync` (public, no input but the id; the proxy lets this `POST`
 through unsigned): the same logic as the tick for one payment (`syncPublicPayment` →
 `syncPayment`), rate-limited to 30 calls per minute per client IP (per payment without an IP
-header). Answers `{ id, status }` and nothing else; 404 for an unknown id, 429 over the limit.
+header). Answers `{ id, status }` and nothing else; 404 for an unknown id, 429 over the limit. A
+transition it wins writes its webhook event like the tick's; the next tick delivers it.
 
 ## Resource → endpoint → backend
 
-| Resource         | Endpoint                                 | Backend                                                  |
-| ---------------- | ---------------------------------------- | -------------------------------------------------------- |
-| Tick             | `GET /api/internal/tick` (`CRON_SECRET`) | `runTick` (`src/lib/tick.ts`) → `syncRows`, `transition` |
-| Sync one payment | `GET`/`POST /api/pay/[id]/sync` (public) | `syncPublicPayment` (`mutations-sync.ts`)                |
-| Indexer          | operator `getVtxos`, `getVirtualTxs`     | `getIndexer()` (`src/lib/ark/indexer.ts`)                |
+| Resource         | Endpoint                                 | Backend                                                                |
+| ---------------- | ---------------------------------------- | ---------------------------------------------------------------------- |
+| Tick             | `GET /api/internal/tick` (`CRON_SECRET`) | `runTick` (`src/lib/tick.ts`) → `syncRows`, `transition`, `deliverDue` |
+| Sync one payment | `GET`/`POST /api/pay/[id]/sync` (public) | `syncPublicPayment` (`mutations-sync.ts`)                              |
+| Indexer          | operator `getVtxos`, `getVirtualTxs`     | `getIndexer()` (`src/lib/ark/indexer.ts`)                              |
 
 ## Entities
 
@@ -202,7 +213,8 @@ coin's value; a number in the API), `coinOutpoint`, `extraCoins` (JSON), `vtxoEx
 `lastRenewedAt`, `settledAt`, `verdict` (`arbitrate` | `fallback`), `txids` (JSON
 array: the funding coin's txid, then each Arkade transaction that spent the payment's coin),
 `flags` (column `flag`, above). It reads `contractAddress`, `contractParams`, `disputeScript`,
-`contractLeaves`, `claimAt`, `arbitrateBy`.
+`contractLeaves`, `claimAt`, `arbitrateBy`. Each transition with an event type also writes a
+`WebhookEvent` row (the outbox, [merchant/webhooks.md](merchant/webhooks.md#entities-and-mechanics)).
 
 ## Environment
 
