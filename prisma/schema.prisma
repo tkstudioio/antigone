@@ -184,14 +184,77 @@ model Payment {
   createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamp(6)
   updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamp(6)
 
-  merchant      Merchant      @relation(fields: [merchantPubkey], references: [pubkey])
-  disputeAction SignedAction? @relation("PaymentDisputeAction", fields: [disputeActionId], references: [id])
-  verdictAction SignedAction? @relation("PaymentVerdictAction", fields: [verdictActionId], references: [id])
-  buyerAction   SignedAction? @relation("PaymentBuyerAction", fields: [buyerActionId], references: [id])
-  feeAction     SignedAction? @relation("PaymentFeeAction", fields: [feeActionId], references: [id])
+  merchant      Merchant       @relation(fields: [merchantPubkey], references: [pubkey])
+  disputeAction SignedAction?  @relation("PaymentDisputeAction", fields: [disputeActionId], references: [id])
+  verdictAction SignedAction?  @relation("PaymentVerdictAction", fields: [verdictActionId], references: [id])
+  buyerAction   SignedAction?  @relation("PaymentBuyerAction", fields: [buyerActionId], references: [id])
+  feeAction     SignedAction?  @relation("PaymentFeeAction", fields: [feeActionId], references: [id])
+  webhookEvents WebhookEvent[]
 
   @@unique([merchantPubkey, idempotencyKey])
   @@index([merchantPubkey, createdAt], name: "idx_payment_merchant")
   @@index([status], name: "idx_payment_status")
   @@map("payment")
+}
+
+enum WebhookEventStatus {
+  // Due at `nextAttemptAt` (the first attempt at creation, then each retry).
+  pending
+  delivered
+  // Every attempt failed (1 + 5 retries).
+  failed
+  // The merchant had no webhook URL: stored, never sent.
+  no_endpoint
+
+  @@map("webhook_event_status")
+}
+
+enum WebhookDeliveryStatus {
+  delivered
+  // Failed, another attempt is scheduled (`nextAttemptAt`).
+  retrying
+  // Failed, and it was the last attempt.
+  failed
+
+  @@map("webhook_delivery_status")
+}
+
+// The webhook outbox (docs/merchant/webhooks.md): one row per status change of a payment, written
+// in the same database transaction as the winning compare-and-set (`transition`), so a status
+// change can never lose its event nor get two. `payload` is the exact JSON body sent on every
+// attempt (same `id`). `nextAttemptAt` is also the delivery claim: a run takes an attempt by
+// moving it forward (compare-and-set), so overlapping runs never send the same attempt twice.
+model WebhookEvent {
+  id            String             @id @map("id")
+  paymentId     String             @map("payment_id")
+  type          String             @map("type")
+  payload       String             @map("payload")
+  status        WebhookEventStatus @default(pending) @map("status")
+  attempts      Int                @default(0) @map("attempts")
+  nextAttemptAt DateTime?          @map("next_attempt_at") @db.Timestamp(6)
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamp(6)
+
+  payment    Payment           @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  deliveries WebhookDelivery[]
+
+  @@index([paymentId, createdAt], name: "idx_webhook_event_payment")
+  @@index([status, nextAttemptAt], name: "idx_webhook_event_due")
+  @@map("webhook_event")
+}
+
+// One row per delivery attempt: the HTTP status or the error, never the response body.
+model WebhookDelivery {
+  id            Int                   @id @default(autoincrement()) @map("id")
+  eventId       String                @map("event_id")
+  attempt       Int                   @map("attempt")
+  status        WebhookDeliveryStatus @map("status")
+  httpStatus    Int?                  @map("http_status")
+  error         String?               @map("error")
+  nextAttemptAt DateTime?             @map("next_attempt_at") @db.Timestamp(6)
+  createdAt     DateTime              @default(now()) @map("created_at") @db.Timestamp(6)
+
+  event WebhookEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([eventId, attempt], name: "idx_webhook_delivery_event")
+  @@map("webhook_delivery")
 }
