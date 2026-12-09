@@ -1,4 +1,4 @@
-import { computeFee, computeMaxRenewFee } from "./fee";
+import { RENEWALS, computeFee, computeMaxRenewFee } from "./fee";
 
 /** The thirteen constructor parameters of the payment contract, in constructor order. */
 export type PaymentParams = {
@@ -32,9 +32,6 @@ export type ParamLimits = {
   /** How long a batch lives, seconds (7 days on mutinynet). */
   batchLifetimeSec: number;
 };
-
-/** Renewals the contract tolerates before a coin counts as underfunded (`RENEWALS` in the .ark). */
-const RENEWALS = 4;
 
 const KEY = /^0[23][0-9a-f]{64}$/;
 const SCRIPT = /^5120[0-9a-f]{64}$/;

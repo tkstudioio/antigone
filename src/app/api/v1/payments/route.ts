@@ -1,0 +1,51 @@
+import { apiError, requireApiKey } from "@/lib/api-route";
+import {
+  IdempotencyConflictError,
+  MerchantNotReadyError,
+  PaymentAmountTooSmallError,
+  createPayment,
+} from "@/lib/backend/mutations-payments";
+import { GatewayNotConfiguredError } from "@/lib/backend/query-settings";
+import { createPaymentSchema, idempotencyKeySchema } from "@/validators/payments";
+
+// POST /api/v1/payments — create a payment (API-key auth, optional `Idempotency-Key`).
+// 201 for a new payment, 200 when the idempotency key replays an existing one.
+export async function POST(request: Request) {
+  const auth = await requireApiKey(request);
+  if (!auth.ok) return auth.response;
+
+  const rawKey = request.headers.get("idempotency-key");
+  const key = rawKey === null ? undefined : idempotencyKeySchema.safeParse(rawKey);
+  if (key && !key.success) {
+    return apiError(422, "Idempotency-Key must be 1 to 255 characters");
+  }
+
+  let json: unknown;
+  try {
+    json = await request.json();
+  } catch {
+    return apiError(400, "The request body must be valid JSON");
+  }
+  const parsed = createPaymentSchema.safeParse(json);
+  if (!parsed.success) {
+    return apiError(422, "Invalid payment request", {
+      issues: parsed.error.issues.map((issue) => ({
+        path: issue.path.join("."),
+        message: issue.message,
+      })),
+    });
+  }
+
+  try {
+    const { payment, created } = await createPayment(auth.merchantPubkey, parsed.data, key?.data);
+    return Response.json(payment, { status: created ? 201 : 200 });
+  } catch (error) {
+    if (error instanceof MerchantNotReadyError) return apiError(403, error.message);
+    if (error instanceof PaymentAmountTooSmallError) {
+      return apiError(422, error.message, { minimum: error.minimum });
+    }
+    if (error instanceof IdempotencyConflictError) return apiError(422, error.message);
+    if (error instanceof GatewayNotConfiguredError) return apiError(503, error.message);
+    throw error;
+  }
+}

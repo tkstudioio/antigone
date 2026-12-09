@@ -1,5 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { AmountTooSmallError, assertPayable, computeFee, computeMaxRenewFee } from "./fee";
+import {
+  AmountTooSmallError,
+  assertPayable,
+  computeFee,
+  computeMaxRenewFee,
+  isPayableAmount,
+  minimumPayableAmount,
+} from "./fee";
+
+describe("minimumPayableAmount", () => {
+  it("is the smallest amount whose net after the fee and 4 renewal budgets is at least dust", () => {
+    const min = minimumPayableAmount(250, 330);
+    expect(isPayableAmount(min, 250, 330)).toBe(true);
+    expect(isPayableAmount(min - 1, 250, 330)).toBe(false);
+    expect(min).toBeGreaterThan(2 * 330);
+  });
+
+  it("rejects the borderline amount that assertPayable alone would accept", () => {
+    const amount = 660; // fee 330 -> net 330 = dust, but 4 renewal budgets (8 sats) are missing
+    expect(() => assertPayable(amount, computeFee(amount, 250, 330), 330)).not.toThrow();
+    expect(isPayableAmount(amount, 250, 330)).toBe(false);
+  });
+});
 
 describe("computeFee", () => {
   it("takes the percentage of the amount", () => {

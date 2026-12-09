@@ -118,3 +118,65 @@ returns the hex `pkScript` (used by the payment contract in Phase 2). Onchain ad
 
 `AT_REST_KEY` (32 random bytes, base64) encrypts secrets at rest. It protects stored webhook secrets
 only; the server holds no key that can move funds.
+
+## Public API: create and read payments
+
+Server-to-server, authenticated with `Authorization: Bearer sk_…` (`requireApiKey` in
+`src/lib/api-route.ts`, on top of `authenticateApiKey`). Routes: `src/app/api/v1/payments/route.ts`
+(POST) and `src/app/api/v1/payments/[id]/route.ts` (GET); backend `createPayment`
+(`mutations-payments.ts`), `getPaymentForMerchant` / `toPaymentDto` (`query-payments.ts`); schema
+`createPaymentSchema` (`src/validators/payments.ts`).
+
+**`POST /api/v1/payments`**, body: `amount` (integer satoshi, 1..2,000,000,000), `reference?`
+(≤ 128), `description` (1..500), `metadata?` (string to string, ≤ 20 keys), `successUrl`,
+`cancelUrl` (absolute http(s) URLs). Optional header `Idempotency-Key` (1..255). Response (the
+same shape `GET` returns):
+
+```json
+{
+  "id": "pay_…",
+  "reference": "order-42",
+  "status": "created",
+  "checkoutUrl": "${APP_URL}/pay/pay_…",
+  "amount": 100000,
+  "fee": 2500,
+  "expiresAt": "ISO-8601",
+  "contractAddress": null,
+  "paidAt": null,
+  "settledAt": null,
+  "txids": []
+}
+```
+
+The row is created with status `created`; **no contract exists yet** (the buyer's key and refund
+address are needed, Task 2.6), so `contractAddress` is `null` and `contractParams` is empty. At
+creation the gateway freezes `feeBps` (from the signed fee settings), computes `fee =
+computeFee(amount, feeBps, dust)` with the operator's dust, sets `expiresAt = now +
+CHECKOUT_TTL_MINUTES`, draws a 32-byte `nonce` and stores both contract artifacts (PaymentOpen and
+PaymentDisputed) as the compiler's file text, which pins the contract version of this payment.
+`metadata` and `txids` are stored as JSON text. `APP_URL` is the base of `checkoutUrl`.
+
+| Status | When                                                                                                           |
+| ------ | -------------------------------------------------------------------------------------------------------------- |
+| 201    | Payment created                                                                                                |
+| 200    | Idempotent replay: same key and same body, the existing payment is returned (no second row)                    |
+| 400    | The body is not valid JSON                                                                                     |
+| 401    | Missing, malformed, unknown or revoked API key (`WWW-Authenticate: Bearer`)                                    |
+| 403    | The merchant is suspended, or has no settings (no payout address) yet                                          |
+| 404    | `GET` only: unknown payment id, or one that belongs to another merchant                                        |
+| 422    | Invalid fields (`issues`); bad `Idempotency-Key`; same key with a different body; amount too small (`minimum`) |
+| 503    | The gateway has no valid signed fee address yet                                                                |
+
+**Minimum amount.** The amount is refused (422, with `minimum` in the JSON) unless
+`amount − fee − 4 × maxRenewFee ≥ dust`, with `maxRenewFee = ceil(amount × 0.2 %)`: the contract's
+own `amountNet` rule (`validatePaymentParams`) which would otherwise fail when the buyer registers.
+It is stricter than `amount − fee ≥ dust` (`assertPayable`). `minimumPayableAmount` /
+`isPayableAmount` live in `src/lib/contract/fee.ts`.
+
+**Idempotency.** `(merchantPubkey, idempotencyKey)` is unique and `requestHash` holds the sha256 of
+the canonical JSON of the parsed body (keys sorted, so key order does not matter). A lookup answers
+the common replay; under concurrency the unique constraint decides: the loser catches the violation
+and re-reads the winner's row, then compares hashes (equal: 200 with the same payment; different:
+422). Keys are scoped per merchant. Without the header every call creates a payment.
+
+Amounts are `Int` columns (32-bit), hence the 2,000,000,000 sat cap.

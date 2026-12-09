@@ -1,0 +1,221 @@
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { testKey } from "@/test/sign-request";
+
+const DUST = 330;
+vi.mock("@/lib/ark/operator", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/ark/operator")>()),
+  getOperatorInfo: vi.fn(async () => ({ dust: DUST })),
+}));
+vi.mock("@/lib/backend/query-settings", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/backend/query-settings")>()),
+  getFeeConfig: vi.fn(async () => ({
+    feeBps: 250,
+    feeAddress: "tark1fee",
+    feeScript: "5120" + "ab".repeat(32),
+    feeAddressActionId: 1,
+  })),
+}));
+
+type Db = typeof import("@/db").db;
+let db: Db;
+let list: typeof import("@/app/api/v1/payments/route");
+let one: typeof import("@/app/api/v1/payments/[id]/route");
+let settings: typeof import("@/lib/backend/query-settings");
+let createApiKey: typeof import("@/lib/backend/mutations-api-keys").createApiKey;
+
+const BODY = {
+  amount: 100_000,
+  reference: "order-42",
+  description: "Two coffees",
+  successUrl: "https://shop.example/ok",
+  cancelUrl: "https://shop.example/cancel",
+};
+
+beforeAll(async () => {
+  ({ db } = await import("@/db"));
+  list = await import("@/app/api/v1/payments/route");
+  one = await import("@/app/api/v1/payments/[id]/route");
+  settings = await import("@/lib/backend/query-settings");
+  ({ createApiKey } = await import("@/lib/backend/mutations-api-keys"));
+});
+
+beforeEach(async () => {
+  await db.payment.deleteMany();
+});
+
+async function merchant(opts: { settings?: boolean } = {}) {
+  const { pubkey } = testKey();
+  await db.account.create({ data: { pubkey, username: "merchant" } });
+  if (opts.settings ?? true) {
+    const action = await db.signedAction.create({
+      data: {
+        pubkey,
+        method: "PUT",
+        path: "/api/merchant/settings",
+        ts: BigInt(Date.now()),
+        nonce: crypto.randomUUID(),
+        bodySha256: "00",
+        body: "{}",
+        signature: "00",
+      },
+    });
+    await db.merchant.create({
+      data: {
+        pubkey,
+        displayName: "Shop",
+        payoutAddress: "tark1payout",
+        settingsActionId: action.id,
+      },
+    });
+  }
+  const key = (await createApiKey(pubkey, "test"))!;
+  return { pubkey, secret: key.secret, keyId: key.id };
+}
+
+function post(secret: string | null, body: unknown, headers: Record<string, string> = {}) {
+  return list.POST(
+    new Request("http://localhost/api/v1/payments", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(secret ? { authorization: `Bearer ${secret}` } : {}),
+        ...headers,
+      },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    })
+  );
+}
+
+function get(secret: string | null, id: string) {
+  return one.GET(
+    new Request(`http://localhost/api/v1/payments/${id}`, {
+      headers: secret ? { authorization: `Bearer ${secret}` } : {},
+    }),
+    { params: Promise.resolve({ id }) }
+  );
+}
+
+describe("POST /api/v1/payments", () => {
+  it("201 with the documented shape", async () => {
+    const { secret } = await merchant();
+    const response = await post(secret, BODY);
+    expect(response.status).toBe(201);
+    const json = await response.json();
+    expect(Object.keys(json).sort()).toEqual(
+      [
+        "amount",
+        "checkoutUrl",
+        "contractAddress",
+        "expiresAt",
+        "fee",
+        "id",
+        "paidAt",
+        "reference",
+        "settledAt",
+        "status",
+        "txids",
+      ].sort()
+    );
+    expect(json).toMatchObject({ status: "created", amount: 100_000, fee: 2500 });
+    expect(json.checkoutUrl.endsWith(`/pay/${json.id}`)).toBe(true);
+  });
+
+  it("401 without a key, with garbage and with a revoked key", async () => {
+    const { secret, pubkey, keyId } = await merchant();
+    expect((await post(null, BODY)).status).toBe(401);
+    expect((await post("sk_nonsense", BODY)).status).toBe(401);
+    await db.apiKey.update({ where: { id: keyId }, data: { revokedAt: new Date() } });
+    const revoked = await post(secret, BODY);
+    expect(revoked.status).toBe(401);
+    expect(revoked.headers.get("www-authenticate")).toBe("Bearer");
+    expect(await db.payment.count({ where: { merchantPubkey: pubkey } })).toBe(0);
+  });
+
+  it("403 for a merchant without settings", async () => {
+    const { secret } = await merchant({ settings: false });
+    const response = await post(secret, BODY);
+    expect(response.status).toBe(403);
+    expect((await response.json()).error).toMatch(/payout address/);
+  });
+
+  it("403 for a suspended merchant", async () => {
+    const { secret, pubkey } = await merchant();
+    await db.merchant.update({ where: { pubkey }, data: { suspendedAt: new Date() } });
+    expect((await post(secret, BODY)).status).toBe(403);
+  });
+
+  it("422 when the merchant's share would be below dust, naming the minimum", async () => {
+    const { secret } = await merchant();
+    const response = await post(secret, { ...BODY, amount: 500 });
+    expect(response.status).toBe(422);
+    const json = await response.json();
+    expect(json.minimum).toBeGreaterThan(660);
+    expect(json.error).toContain(String(json.minimum));
+  });
+
+  it("422 for an invalid body and 400 for malformed JSON", async () => {
+    const { secret } = await merchant();
+    expect((await post(secret, { ...BODY, amount: 1.5 })).status).toBe(422);
+    expect((await post(secret, { ...BODY, amount: 0 })).status).toBe(422);
+    expect((await post(secret, { ...BODY, successUrl: "javascript:alert(1)" })).status).toBe(422);
+    expect((await post(secret, { ...BODY, description: "" })).status).toBe(422);
+    expect((await post(secret, "{nope")).status).toBe(400);
+  });
+
+  it("503 when the gateway has no fee address yet", async () => {
+    const { secret } = await merchant();
+    vi.mocked(settings.getFeeConfig).mockRejectedValueOnce(
+      new settings.GatewayNotConfiguredError("no fee settings saved")
+    );
+    const response = await post(secret, BODY);
+    expect(response.status).toBe(503);
+    expect((await response.json()).error).toMatch(/not configured/);
+  });
+
+  it("same Idempotency-Key and body: 200 with the same payment, no second row", async () => {
+    const { secret } = await merchant();
+    const first = await post(secret, BODY, { "idempotency-key": "k1" });
+    const second = await post(secret, BODY, { "idempotency-key": "k1" });
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(200);
+    expect(await second.json()).toEqual(await first.json());
+    expect(await db.payment.count()).toBe(1);
+  });
+
+  it("same Idempotency-Key and another body: 422", async () => {
+    const { secret } = await merchant();
+    await post(secret, BODY, { "idempotency-key": "k1" });
+    const response = await post(secret, { ...BODY, amount: 200_000 }, { "idempotency-key": "k1" });
+    expect(response.status).toBe(422);
+    expect(await db.payment.count()).toBe(1);
+  });
+
+  it("422 for an over-long Idempotency-Key", async () => {
+    const { secret } = await merchant();
+    expect((await post(secret, BODY, { "idempotency-key": "x".repeat(256) })).status).toBe(422);
+  });
+});
+
+describe("GET /api/v1/payments/[id]", () => {
+  it("returns the payment to its merchant", async () => {
+    const { secret } = await merchant();
+    const created = await (await post(secret, BODY)).json();
+    const response = await get(secret, created.id);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(created);
+  });
+
+  it("404 for another merchant's payment and for an unknown id", async () => {
+    const a = await merchant();
+    const b = await merchant();
+    const created = await (await post(a.secret, BODY)).json();
+    expect((await get(b.secret, created.id)).status).toBe(404);
+    expect((await get(a.secret, "pay_" + "0".repeat(32))).status).toBe(404);
+  });
+
+  it("401 without a key", async () => {
+    const a = await merchant();
+    const created = await (await post(a.secret, BODY)).json();
+    expect((await get(null, created.id)).status).toBe(401);
+  });
+});

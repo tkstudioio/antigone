@@ -44,3 +44,24 @@ export function computeMaxRenewFee(amount: number): number {
 export function assertPayable(amount: number, fee: number, dust: number): void {
   if (BigInt(amount) - BigInt(fee) < BigInt(dust)) throw new AmountTooSmallError(amount, fee, dust);
 }
+
+/** Renewals the contract tolerates before a coin counts as underfunded (`RENEWALS` in the .ark). */
+export const RENEWALS = 4;
+
+/**
+ * The creation-time form of the contract's own rule (`amountNet` in `validatePaymentParams`):
+ * after the fee and `RENEWALS` renewal budgets the merchant must still get at least dust.
+ */
+export function isPayableAmount(amount: number, feeBps: number, dust: number): boolean {
+  const fee = computeFee(amount, feeBps, dust);
+  const renewals = BigInt(RENEWALS) * BigInt(computeMaxRenewFee(amount));
+  return BigInt(amount) - BigInt(fee) - renewals >= BigInt(dust);
+}
+
+/** The smallest amount for which {@link isPayableAmount} holds (a linear scan: it is a few hundred). */
+export function minimumPayableAmount(feeBps: number, dust: number): number {
+  for (let amount = Math.max(1, dust); amount <= dust * 1000; amount++) {
+    if (isPayableAmount(amount, feeBps, dust)) return amount;
+  }
+  throw new RangeError("no payable amount for this fee and dust");
+}

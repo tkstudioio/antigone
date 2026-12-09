@@ -1,0 +1,247 @@
+import { readFileSync } from "node:fs";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { testKey } from "@/test/sign-request";
+
+// The operator is the only network boundary: dust comes from it. The fee config is verified
+// against a signed admin action elsewhere (settings.db.test.ts); here it is a fixed value.
+const DUST = 330;
+vi.mock("@/lib/ark/operator", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/ark/operator")>()),
+  getOperatorInfo: vi.fn(async () => ({ dust: DUST })),
+}));
+vi.mock("@/lib/backend/query-settings", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/backend/query-settings")>()),
+  getFeeConfig: vi.fn(async () => ({
+    feeBps: 250,
+    feeAddress: "tark1fee",
+    feeScript: "5120" + "ab".repeat(32),
+    feeAddressActionId: 1,
+  })),
+}));
+
+type Db = typeof import("@/db").db;
+let db: Db;
+let mutations: typeof import("@/lib/backend/mutations-payments");
+let queries: typeof import("@/lib/backend/query-payments");
+let settings: typeof import("@/lib/backend/query-settings");
+
+const INPUT = {
+  amount: 100_000,
+  reference: "order-42",
+  description: "Two coffees",
+  metadata: { sku: "coffee", table: "7" },
+  successUrl: "https://shop.example/ok",
+  cancelUrl: "https://shop.example/cancel",
+};
+
+beforeAll(async () => {
+  ({ db } = await import("@/db"));
+  mutations = await import("@/lib/backend/mutations-payments");
+  queries = await import("@/lib/backend/query-payments");
+  settings = await import("@/lib/backend/query-settings");
+});
+
+beforeEach(async () => {
+  await db.payment.deleteMany();
+});
+
+/** A merchant with settings (the only precondition to take payments). */
+async function merchant(withSettings = true) {
+  const { pubkey } = testKey();
+  await db.account.create({ data: { pubkey, username: "merchant" } });
+  if (withSettings) {
+    const action = await db.signedAction.create({
+      data: {
+        pubkey,
+        method: "PUT",
+        path: "/api/merchant/settings",
+        ts: BigInt(Date.now()),
+        nonce: crypto.randomUUID(),
+        bodySha256: "00",
+        body: "{}",
+        signature: "00",
+      },
+    });
+    await db.merchant.create({
+      data: {
+        pubkey,
+        displayName: "Shop",
+        payoutAddress: "tark1payout",
+        settingsActionId: action.id,
+      },
+    });
+  }
+  return pubkey;
+}
+
+describe("createPayment", () => {
+  it("freezes the fee and fee rate, sets the expiry and stores a created payment", async () => {
+    const pubkey = await merchant();
+    const before = Date.now();
+    const { payment, created } = await mutations.createPayment(pubkey, INPUT);
+
+    expect(created).toBe(true);
+    expect(payment).toMatchObject({
+      reference: "order-42",
+      status: "created",
+      amount: 100_000,
+      fee: 2500, // ceil(100000 x 250 / 10000)
+      contractAddress: null,
+      paidAt: null,
+      settledAt: null,
+      txids: [],
+    });
+    expect(payment.id).toMatch(/^pay_[0-9a-f]{32}$/);
+    const { config } = await import("@/lib/config");
+    expect(payment.checkoutUrl).toBe(`${config.appUrl}/pay/${payment.id}`);
+    const ttl = new Date(payment.expiresAt).getTime() - before;
+    expect(ttl).toBeGreaterThan(29 * 60_000);
+    expect(ttl).toBeLessThan(31 * 60_000);
+
+    const row = await db.payment.findUniqueOrThrow({ where: { id: payment.id } });
+    expect(row.feeBps).toBe(250);
+    expect(row.nonce).toMatch(/^[0-9a-f]{64}$/);
+    expect(row.metadata).toBe(JSON.stringify({ sku: "coffee", table: "7" }));
+    expect(row.contractParams).toBeNull();
+    expect(row.idempotencyKey).toBeNull();
+  });
+
+  it("uses the dust as the fee floor", async () => {
+    const pubkey = await merchant();
+    const { payment } = await mutations.createPayment(pubkey, { ...INPUT, amount: 10_000 });
+    expect(payment.fee).toBe(DUST); // ceil(10000 x 2.5 %) = 250 < dust
+  });
+
+  it("stores both artifacts verbatim: the compiler's file text", async () => {
+    const pubkey = await merchant();
+    const { payment } = await mutations.createPayment(pubkey, INPUT);
+    const row = await db.payment.findUniqueOrThrow({ where: { id: payment.id } });
+    expect(row.artifact).toBe(readFileSync("contracts/payment.artifact.json", "utf8"));
+    expect(row.disputedArtifact).toBe(
+      readFileSync("contracts/payment_disputed.artifact.json", "utf8")
+    );
+  });
+
+  it("refuses a merchant without settings", async () => {
+    const pubkey = await merchant(false);
+    await expect(mutations.createPayment(pubkey, INPUT)).rejects.toBeInstanceOf(
+      mutations.MerchantNotReadyError
+    );
+    expect(await db.payment.count()).toBe(0);
+  });
+
+  it("refuses an amount below dust after the fee, naming the minimum", async () => {
+    const pubkey = await merchant();
+    const error = await mutations
+      .createPayment(pubkey, { ...INPUT, amount: 500 })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(mutations.PaymentAmountTooSmallError);
+    expect((error as InstanceType<typeof mutations.PaymentAmountTooSmallError>).minimum).toBe(
+      (await import("@/lib/contract/fee")).minimumPayableAmount(250, DUST)
+    );
+    expect(await db.payment.count()).toBe(0);
+  });
+
+  it("refuses the amount the contract would reject once renewals are budgeted", async () => {
+    const pubkey = await merchant();
+    // fee = 330 (dust floor), net = 330 = dust: fine for assertPayable, not for the contract.
+    await expect(mutations.createPayment(pubkey, { ...INPUT, amount: 660 })).rejects.toBeInstanceOf(
+      mutations.PaymentAmountTooSmallError
+    );
+    const { minimumPayableAmount } = await import("@/lib/contract/fee");
+    const ok = await mutations.createPayment(pubkey, {
+      ...INPUT,
+      amount: minimumPayableAmount(250, DUST),
+    });
+    expect(ok.created).toBe(true);
+  });
+
+  it("propagates a gateway that is not configured", async () => {
+    const pubkey = await merchant();
+    vi.mocked(settings.getFeeConfig).mockRejectedValueOnce(
+      new settings.GatewayNotConfiguredError("no fee settings saved")
+    );
+    await expect(mutations.createPayment(pubkey, INPUT)).rejects.toBeInstanceOf(
+      settings.GatewayNotConfiguredError
+    );
+  });
+});
+
+describe("idempotency", () => {
+  it("same key and same body return the same payment, with no second row", async () => {
+    const pubkey = await merchant();
+    const first = await mutations.createPayment(pubkey, INPUT, "key-1");
+    // Key order of the body must not matter: the hash is canonical.
+    const reordered = Object.fromEntries(Object.entries(INPUT).reverse()) as typeof INPUT;
+    const second = await mutations.createPayment(pubkey, reordered, "key-1");
+
+    expect(first.created).toBe(true);
+    expect(second.created).toBe(false);
+    expect(second.payment).toEqual(first.payment);
+    expect(await db.payment.count()).toBe(1);
+    const row = await db.payment.findUniqueOrThrow({ where: { id: first.payment.id } });
+    expect(row.requestHash).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("same key and a different body is refused", async () => {
+    const pubkey = await merchant();
+    await mutations.createPayment(pubkey, INPUT, "key-1");
+    await expect(
+      mutations.createPayment(pubkey, { ...INPUT, amount: 200_000 }, "key-1")
+    ).rejects.toBeInstanceOf(mutations.IdempotencyConflictError);
+    expect(await db.payment.count()).toBe(1);
+  });
+
+  it("keys are per merchant", async () => {
+    const a = await merchant();
+    const b = await merchant();
+    const first = await mutations.createPayment(a, INPUT, "key-1");
+    const second = await mutations.createPayment(b, INPUT, "key-1");
+    expect(second.created).toBe(true);
+    expect(second.payment.id).not.toBe(first.payment.id);
+  });
+
+  it("without a key every call creates a payment", async () => {
+    const pubkey = await merchant();
+    await mutations.createPayment(pubkey, INPUT);
+    await mutations.createPayment(pubkey, INPUT);
+    expect(await db.payment.count()).toBe(2);
+  });
+
+  it("concurrent calls with one key create exactly one payment", async () => {
+    const pubkey = await merchant();
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () => mutations.createPayment(pubkey, INPUT, "race"))
+    );
+    expect(await db.payment.count()).toBe(1);
+    expect(results.filter((r) => r.created)).toHaveLength(1);
+    expect(new Set(results.map((r) => r.payment.id)).size).toBe(1);
+  });
+
+  it("concurrent calls with one key and different bodies: one wins, the rest conflict", async () => {
+    const pubkey = await merchant();
+    const results = await Promise.allSettled(
+      [100_000, 110_000, 120_000, 130_000].map((amount) =>
+        mutations.createPayment(pubkey, { ...INPUT, amount }, "race2")
+      )
+    );
+    expect(await db.payment.count()).toBe(1);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    for (const r of results) {
+      if (r.status === "rejected") {
+        expect(r.reason).toBeInstanceOf(mutations.IdempotencyConflictError);
+      }
+    }
+  });
+});
+
+describe("getPaymentForMerchant", () => {
+  it("returns the payment to its merchant and null to anyone else", async () => {
+    const owner = await merchant();
+    const other = await merchant();
+    const { payment } = await mutations.createPayment(owner, INPUT);
+    expect(await queries.getPaymentForMerchant(owner, payment.id)).toEqual(payment);
+    expect(await queries.getPaymentForMerchant(other, payment.id)).toBeNull();
+    expect(await queries.getPaymentForMerchant(owner, "pay_" + "0".repeat(32))).toBeNull();
+  });
+});
