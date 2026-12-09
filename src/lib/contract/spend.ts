@@ -10,7 +10,7 @@ import { base64, hex } from "@scure/base";
 import { OPERATOR_URL, type NetworkName } from "../ark/operator";
 import { readContractArtifacts } from "./artifacts";
 import { toContractArgs } from "./derive";
-import { RENEWALS } from "./fee";
+import { CONTRACT_DUST, RENEWALS } from "./fee";
 import type { PaymentParams } from "./params";
 
 // Spend builders for every function of the payment contract (contracts/README.md): the exact
@@ -20,7 +20,7 @@ import type { PaymentParams } from "./params";
 // operator; a signed one would be signed as built, so these must be exact.
 
 /** The contract's own dust constant (`DUST` in both `.ark` files), not the operator's. */
-export const CONTRACT_DUST = 330;
+export { CONTRACT_DUST };
 
 /** The functions a spend can go through (`exit` is a unilateral exit, not built here). */
 export type FunctionName =
@@ -164,6 +164,8 @@ export function buildSpend(fn: FunctionName, ctx: SpendContext): UnsignedSpend {
       }
       if (m !== 0 && m <= CONTRACT_DUST) throw refuse("merchant share at or below dust");
       if (b !== 0 && b <= CONTRACT_DUST) throw refuse("buyer share at or below dust");
+      // V == fee: [fee] alone would be 3 outputs where the script pins 4.
+      if (m === 0 && b === 0) throw refuse("no share for either party (the coin is only the fee)");
       const payouts: Payout[] = [];
       if (m > 0) payouts.push({ script: merchantScript, amount: m });
       if (b > 0) payouts.push({ script: buyerRefundScript, amount: b });
@@ -171,7 +173,8 @@ export function buildSpend(fn: FunctionName, ctx: SpendContext): UnsignedSpend {
       return spend(payouts, { merchantShare: m });
     }
     case "fallback":
-      if (V - fee <= 0) throw refuse("the coin does not cover the fee");
+      // The script accepts any buyer output, but one below dust cannot be created.
+      if (V - fee < CONTRACT_DUST) throw refuse("the buyer's output would be below dust");
       return spend([
         { script: buyerRefundScript, amount: V - fee },
         { script: feeScript, amount: fee },
@@ -215,9 +218,10 @@ function programsOf(texts: SpendArtifacts) {
 }
 
 /**
- * The spend's contract on `client`, derived from the payment's parameters. Throws when the coin
- * is not at that contract's script, or when a `dispute` pays anything but the disputed contract of
- * the same parameters: a spend is never built against a script the parameters do not give.
+ * The spend's contract on `client`, derived from the payment's parameters. Throws when the coin's
+ * script is not given or is not that contract's, or when a `dispute` pays anything but the
+ * disputed contract of the same parameters: a spend is never built (or signed) against a script
+ * the parameters do not give.
  */
 export function contractOf(
   client: Arkade,
@@ -228,7 +232,10 @@ export function contractOf(
   const args = toContractArgs(spend.params);
   const contract = client.contract(loaded[spend.at], args);
   const script = hex.encode(contract.pkScript);
-  if (spend.vtxo.script && spend.vtxo.script.toLowerCase() !== script) {
+  if (!spend.vtxo.script) {
+    throw new SpendRefusedError(spend.fn, "the coin's script is required to check it");
+  }
+  if (spend.vtxo.script.toLowerCase() !== script) {
     throw new SpendRefusedError(spend.fn, `coin is not at the ${spend.at} contract's script`);
   }
   if (spend.fn === "dispute") {

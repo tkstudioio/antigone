@@ -185,6 +185,10 @@ describe("buildSpend: arbitrate", () => {
   it("needs the split", () => {
     expect(() => buildSpend("arbitrate", { params: P, vtxo: coin(A) })).toThrow(/split/);
   });
+
+  it("refuses a coin worth only the fee: both legs 0 would give [fee], not 4 outputs", () => {
+    expect(() => arbitrate(F, 0)).toThrow(/no share/);
+  });
 });
 
 describe("buildSpend: fallback", () => {
@@ -192,6 +196,16 @@ describe("buildSpend: fallback", () => {
     const spend = buildSpend("fallback", { params: P, vtxo: coin(A + 3) });
     expect(spend.at).toBe("disputed");
     expect(spend.outputs).toEqual([buyer(A + 3 - F), fee(F)]);
+  });
+
+  it("refuses a buyer output below dust", () => {
+    expect(() => buildSpend("fallback", { params: P, vtxo: coin(F + CONTRACT_DUST - 1) })).toThrow(
+      /dust/
+    );
+    expect(buildSpend("fallback", { params: P, vtxo: coin(F + CONTRACT_DUST) }).outputs).toEqual([
+      buyer(CONTRACT_DUST),
+      fee(F),
+    ]);
   });
 });
 
@@ -338,6 +352,12 @@ describe("buildUnsignedTx (SDK assembly)", () => {
   it("refuses a coin that is not at the contract it names", async () => {
     const spend = buildSpend("claim", { params: P, vtxo: at(A, derived.disputeScript) });
     await expect(buildUnsignedTx(client, spend)).rejects.toThrow(/not at/);
+  });
+
+  it("refuses a coin whose script is not given (it could not be checked)", async () => {
+    const bare = { ...at(A, derived.script), script: undefined };
+    const spend = buildSpend("claim", { params: P, vtxo: bare });
+    await expect(buildUnsignedTx(client, spend)).rejects.toThrow(/script/);
   });
 
   it("refuses renew (an intent, not an Arkade transaction)", async () => {

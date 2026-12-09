@@ -49,6 +49,13 @@ export function assertPayable(amount: number, fee: number, dust: number): void {
 export const RENEWALS = 4;
 
 /**
+ * The contracts' own dust constant (`DUST` in both `.ark` files): the surplus fold and the
+ * arbitration leg rules use it, not the operator's dust. An operator whose dust is above it is
+ * refused (`operatorDust` in `validatePaymentParams`).
+ */
+export const CONTRACT_DUST = 330;
+
+/**
  * The creation-time form of the contract's own rule (`amountNet` in `validatePaymentParams`):
  * after the fee and `RENEWALS` renewal budgets the merchant must still get at least dust.
  */

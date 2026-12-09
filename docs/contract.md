@@ -13,7 +13,7 @@ batch lifetime, fees, renewal) is in [contract/spike-findings.md](contract/spike
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Sources and artifacts  | `contracts/payment.ark`, `contracts/payment_disputed.ark`, `*.artifact.json`, `artifacts.generated.ts`              |
 | Parameters, validation | `src/lib/contract/params.ts` (`PaymentParams`, `validatePaymentParams`, `buildPaymentParams`, `BATCH_LIFETIME_SEC`) |
-| Fee arithmetic         | `src/lib/contract/fee.ts` (`computeFee`, `computeMaxRenewFee`, `RENEWALS`, `isPayableAmount`)                       |
+| Fee arithmetic         | `src/lib/contract/fee.ts` (`computeFee`, `computeMaxRenewFee`, `RENEWALS`, `CONTRACT_DUST`, `isPayableAmount`)      |
 | Payment reference      | `src/lib/contract/payment-ref.ts` (`computePaymentRef`, `newPaymentId`)                                             |
 | Address derivation     | `src/lib/contract/derive.ts` (`deriveContract`, async; exactly what the SDK client derives; also every leaf)        |
 | Spend classification   | `src/lib/contract/classify.ts` (`classifySpend`, `renewalOf`; see [lifecycle.md](lifecycle.md))                     |
@@ -33,18 +33,21 @@ payouts, in order, that `fn`'s script checks for a coin of value V (`vtxo.value`
 the extension output and the P2A anchor, so the transaction has payouts + 2 outputs, which each
 function pins. A keyless spend built wrong is refused by the operator; a signed one would be
 signed as built, so the builders throw `SpendRefusedError` wherever the script would refuse.
-`CONTRACT_DUST` is the contracts' own `DUST` constant (330), not the operator's dust.
+`CONTRACT_DUST` (`fee.ts`) is the contracts' own `DUST` constant (330), not the operator's dust;
+an operator whose dust is above it is refused by `validatePaymentParams` (`operatorDust`). They
+also refuse what the operator could not create even if the script allows it (an output below
+dust).
 
-| `fn`        | Coin at          | Payouts                                                                                                 | Refused when                                                                   |
-| ----------- | ---------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `claim`     | open             | surplus V − A > 330: `[merchant A − F, fee F, buyer V − A]`; otherwise `[merchant V − F, fee F]`        | not funded                                                                     |
-| `release`   | open             | same as `claim` (signed by merchant and buyer)                                                          | not funded                                                                     |
-| `refund`    | open or disputed | `[buyer V]` (signed by the merchant)                                                                    | —                                                                              |
-| `dispute`   | open             | `[disputeScript V]` (signed by the buyer); `disputeScript` is the payment's stored one                  | not funded; no `disputeScript`                                                 |
-| `bounce`    | open             | `[buyer V]`                                                                                             | funded (it can only settle)                                                    |
-| `arbitrate` | disputed         | `[merchant m, buyer V − F − m, fee F]`, a zero leg omitted; `merchantShare` = m (signed by the arbiter) | a share < 0, in (0, 330], or m > A − F unless the buyer gets 0 and V − A ≤ 330 |
-| `fallback`  | disputed         | `[buyer V − F, fee F]`                                                                                  | V ≤ F                                                                          |
-| `renew`     | open or disputed | `[the coin's script, V]`, `minRenewedValue` = V − `maxRenewFee`                                         | no coin script                                                                 |
+| `fn`        | Coin at          | Payouts                                                                                                 | Refused when                                                                                                                             |
+| ----------- | ---------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `claim`     | open             | surplus V − A > 330: `[merchant A − F, fee F, buyer V − A]`; otherwise `[merchant V − F, fee F]`        | not funded                                                                                                                               |
+| `release`   | open             | same as `claim` (signed by merchant and buyer)                                                          | not funded                                                                                                                               |
+| `refund`    | open or disputed | `[buyer V]` (signed by the merchant)                                                                    | —                                                                                                                                        |
+| `dispute`   | open             | `[disputeScript V]` (signed by the buyer); `disputeScript` is the payment's stored one                  | not funded; no `disputeScript`                                                                                                           |
+| `bounce`    | open             | `[buyer V]`                                                                                             | funded (it can only settle)                                                                                                              |
+| `arbitrate` | disputed         | `[merchant m, buyer V − F − m, fee F]`, a zero leg omitted; `merchantShare` = m (signed by the arbiter) | a share < 0, in (0, 330], or m > A − F unless the buyer gets 0 and V − A ≤ 330; both shares 0 (V = F: `[fee]` would be 3 outputs, not 4) |
+| `fallback`  | disputed         | `[buyer V − F, fee F]`                                                                                  | V − F < 330 (a buyer output below dust)                                                                                                  |
+| `renew`     | open or disputed | `[the coin's script, V]`, `minRenewedValue` = V − `maxRenewFee`                                         | no coin script                                                                                                                           |
 
 A = `amount`, F = `fee`, funded = `amount − V ≤ 4 × maxRenewFee` (`isFundedValue`, the same
 function the watcher uses). Time conditions (`claimAt`, `arbitrateBy`, the renewal window) are
@@ -54,7 +57,8 @@ the contract would accept down to `minRenewedValue`.
 
 **Assembly** (`contractOf`, `spendBuilder`, `buildUnsignedTx(client, spend, artifacts?)`): the
 spend's contract is derived on the `Arkade` client from the payment's parameters and its stored
-artifacts (default: the bundled ones); the coin must be at that contract's script, and a `dispute`
+artifacts (default: the bundled ones); the coin's script is required and must be that contract's
+script (a coin without one is refused, so nothing is ever signed unchecked), and a `dispute`
 must pay the disputed contract of the same parameters, or assembly throws. `buildUnsignedTx`
 returns the unsigned Arkade transaction and its checkpoints for the signed paths. `offlineClient`
 (`derive.ts`) builds one without contacting the operator (a coin with `sourceTx` needs no indexer).
@@ -66,7 +70,7 @@ one intent for this coin alone (`arkade.renewProgramContractOutputs`). Returns `
 txid }` or `{ kind: "duplicate", reason }` when the operator says the coin is already spent, gone,
 registered, or the same transaction was already submitted (`isDuplicateSpendError`; mutinynet
 answers a resubmission with `INVALID_ARK_PSBT … duplicated offchain tx <txid>`). A renewal the
-operator charges for throws `RenewFeeError` (nothing spent); anything else throws. The tick's use is
+operator charges for throws `RenewFeeError` (nothing spent); anything else throws. The jobs' use (tick and renewal job) is
 in [lifecycle.md](lifecycle.md#keyless-spends-srclibbackendmutations-spendsts).
 
 **Two-party release** (R-P2-8; `.send()` refuses a leaf with two user keys): `buildUnsignedTx` →
@@ -102,7 +106,8 @@ Constructor order (Ruling R-P2-2), all baked into the script, so the address is 
 
 `validatePaymentParams(params, { dust, batchLifetimeSec })` enforces what the script does not bound
 (formats, `fee ≥ dust`, `amount − 4·maxRenewFee − fee ≥ dust`, `0 < renewalWindow <
-batchLifetimeSec`, `claimAt < arbitrateBy`, `maxRenewFee ≤ computeMaxRenewFee(amount)`). The batch
+batchLifetimeSec`, `claimAt < arbitrateBy`, `maxRenewFee ≤ computeMaxRenewFee(amount)`, and the
+operator's `dust ≤ 330`, the contracts' `DUST`, rule `operatorDust`). The batch
 lifetime is the constant `BATCH_LIFETIME_SEC` (7 days, measured on mutinynet; the operator does not
 report it). The server runs it in `buildPaymentParams`; the browser runs it again.
 

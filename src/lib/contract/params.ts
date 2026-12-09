@@ -1,4 +1,4 @@
-import { RENEWALS, computeFee, computeMaxRenewFee } from "./fee";
+import { CONTRACT_DUST, RENEWALS, computeFee, computeMaxRenewFee } from "./fee";
 
 /** The thirteen constructor parameters of the payment contract, in constructor order. */
 export type PaymentParams = {
@@ -89,6 +89,9 @@ export function validatePaymentParams(params: PaymentParams, limits: ParamLimits
       params.renewalWindow < limits.batchLifetimeSec
   );
   check("claimAt", params.claimAt < params.arbitrateBy);
+  // The contract hard-codes DUST = 330 (surplus fold, arbitration legs): an operator refusing
+  // outputs of that size would refuse spends the contract requires.
+  check("operatorDust", isSats(limits.dust) && limits.dust <= CONTRACT_DUST);
   return [...new Set(bad)];
 }
 

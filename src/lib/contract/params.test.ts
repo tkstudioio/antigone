@@ -28,6 +28,13 @@ describe("validatePaymentParams", () => {
     expect(violations({ renewalWindow: LIMITS.batchLifetimeSec - 1 })).toEqual([]);
   });
 
+  it("refuses an operator whose dust is above the contract's DUST (330)", () => {
+    expect(validatePaymentParams(PAYMENT_PARAMS, { ...LIMITS, dust: 330 })).toEqual([]);
+    expect(validatePaymentParams(PAYMENT_PARAMS, { ...LIMITS, dust: 331 })).toContain(
+      "operatorDust"
+    );
+  });
+
   it("puts claimAt before arbitrateBy", () => {
     expect(violations({ claimAt: PAYMENT_PARAMS.arbitrateBy })).toEqual(["claimAt"]);
     expect(violations({ claimAt: PAYMENT_PARAMS.arbitrateBy - 1 })).toEqual([]);

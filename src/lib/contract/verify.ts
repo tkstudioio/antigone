@@ -115,6 +115,7 @@ export const MISMATCH_LABELS: Record<string, string> = {
   feeScript: "The fee does not go to the arbiter-signed fee address",
   paymentRef: "The payment reference does not bind this payment",
   operator: "The address is not on the Arkade operator this browser talks to",
+  operatorDust: "The Arkade operator's dust limit is above the contract's (330 sats)",
   address: "The address does not match the contract parameters",
 };
 
