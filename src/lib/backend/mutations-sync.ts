@@ -56,6 +56,11 @@ export type ExtraCoin = { outpoint: string; value: number };
 export const SCRIPTS_PER_CALL = 200;
 /** Spends followed per payment per run (dispute → arbitration, renewals): a loop guard. */
 const MAX_STEPS = 8;
+/**
+ * A coin listed for renewal with less than this left to its batch expiry is flagged
+ * `renew_overdue` (R-P2-31): its renewals have been failing, and it is about to be swept.
+ */
+export const RENEW_OVERDUE_MS = 12 * 60 * 60 * 1000;
 
 /**
  * Move `paymentId` from `from` to `to` if — and only if — it is still in `from`
@@ -144,6 +149,27 @@ export const watchSelect = WATCH_SELECT;
 const OPEN: readonly PaymentStatus[] = ["awaiting_payment", "expired", "paid", "disputed"];
 /** Unpaid statuses: the payment's coin, if any, is underpaid. */
 const UNPAID: readonly PaymentStatus[] = ["awaiting_payment", "expired"];
+
+/**
+ * The payments the periodic jobs (tick, renew) sync: `awaiting_payment`, `paid`, `disputed`;
+ * `expired` payments with a contract until their `arbitrateBy` (a late payment still moves
+ * `expired → paid`) or with a coin (an underpaid one, until it settles); and any payment with extra
+ * coins, whatever its status.
+ */
+export function watchedRows(now: Date): Promise<WatchRow[]> {
+  return db.payment.findMany({
+    where: {
+      OR: [
+        { status: { in: ["awaiting_payment", "paid", "disputed"] } },
+        { status: "expired", contractAddress: { not: null }, arbitrateBy: { gt: now } },
+        { extraCoins: { not: null } },
+        { status: "expired", coinOutpoint: { not: null } },
+      ],
+    },
+    select: WATCH_SELECT,
+    orderBy: { createdAt: "asc" },
+  });
+}
 
 /** Same logic as the tick, for one payment (`/api/pay/<id>/sync`). */
 export async function syncPayment(paymentId: string, now = new Date()): Promise<SyncResult> {
@@ -315,9 +341,15 @@ async function advance(
   const openCoins = coinsByScript.get(contract.openScript) ?? [];
   const all = [...openCoins, ...(coinsByScript.get(contract.disputeScript) ?? [])];
   const { params } = contract;
-  const renewDue = (coin: IndexedCoin) =>
-    Boolean(coin.expiresAt) &&
-    coin.expiresAt!.getTime() - params.renewalWindow * 1000 <= now.getTime();
+  // Due for renewal: inside its window. A due coin with less than RENEW_OVERDUE_MS left was not
+  // renewed in time (a successful renewal replaces it with a fresh coin): flag `renew_overdue`.
+  const renewDue = (coin: IndexedCoin) => {
+    if (!coin.expiresAt) return false;
+    const left = coin.expiresAt.getTime() - now.getTime();
+    if (left > params.renewalWindow * 1000) return false;
+    if (left < RENEW_OVERDUE_MS) flags.add("renew_overdue");
+    return true;
+  };
   const claimDue = Boolean(row.claimAt && row.claimAt <= now);
   // Flags that belong to a write this run won: kept even if a later compare-and-set loses.
   const wonFlags = new Set<PaymentFlag>();

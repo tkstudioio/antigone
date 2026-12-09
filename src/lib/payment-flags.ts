@@ -21,6 +21,13 @@ export const PAYMENT_FLAGS = [
    * (R-P2-7): the coin was not renewed. An alert: the coin must be renewed before it expires.
    */
   "renew_fee",
+  /**
+   * A coin of the payment is less than 12 h from its batch expiry and has not been renewed: an
+   * alert, it is about to be swept.
+   */
+  "renew_overdue",
+  /** A keyless spend of one of the payment's coins was refused by its builder: it never goes. */
+  "unspendable",
 ] as const;
 
 export type PaymentFlag = (typeof PAYMENT_FLAGS)[number];

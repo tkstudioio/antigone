@@ -187,29 +187,27 @@ describe("submitPendingSpends", () => {
     expect(submitted).toEqual([]);
   });
 
-  it("renews a coin at either script, one intent each", async () => {
-    const open = coin(derived.script, P.amount);
-    const disputed = coin(derived.disputeScript, P.amount);
-    const id = await payment("paid", open);
-    const report = await run([
-      { paymentId: id, action: "renew", coin: open },
-      { paymentId: id, action: "renew", coin: disputed },
-    ]);
-    expect(outcomes(report).sort()).toEqual(["renew:submitted", "renew:submitted"]);
-    expect(submitted.map((s) => s.at).sort()).toEqual(["disputed", "open"]);
-    for (const s of submitted)
-      expect(s.outputs).toEqual([{ script: s.vtxo.script, amount: P.amount }]);
-  });
-
-  it("flags renew_fee and spends nothing when the operator charges for a renewal", async () => {
-    const ref = coin(derived.script, P.amount);
-    const id = await payment("paid", ref);
-    failWith.set(`renew:${ref}`, new RenewFeeError(2));
-    const report = await run([{ paymentId: id, action: "renew", coin: ref }]);
-    expect(outcomes(report)).toEqual(["renew:renew_fee"]);
+  it("flags unspendable a spend the builder refuses", async () => {
+    // A disputed coin worth fee + 329: the fallback's buyer output would be below dust.
+    const ref = coin(derived.disputeScript, P.fee + 329);
+    const id = await payment("disputed", ref);
+    const report = await run([{ paymentId: id, action: "fallback", coin: ref }]);
+    expect(outcomes(report)).toEqual(["fallback:refused"]);
+    expect(report.results[0].detail).toMatch(/dust/);
     expect(submitted).toEqual([]);
     const row = await db.payment.findUniqueOrThrow({ where: { id } });
-    expect(row.flags).toBe("renew_fee");
+    expect(row.flags).toBe("unspendable");
+  });
+
+  it("leaves renewals to the renew route (never submits one)", async () => {
+    const ref = coin(derived.script, P.amount);
+    const id = await payment("paid", ref);
+    const report = await run([
+      { paymentId: id, action: "renew", coin: ref },
+      { paymentId: id, action: "claim", coin: ref },
+    ]);
+    expect(outcomes(report)).toEqual(["claim:submitted"]);
+    expect(submitted.map((s) => s.fn)).toEqual(["claim"]);
   });
 
   it("treats a coin already spent or gone as a duplicate, without submitting", async () => {
@@ -272,27 +270,6 @@ describe("submitPendingSpends", () => {
     expect(submitted).toHaveLength(1);
   });
 
-  it("renews a coin with a claim pending only when the claim did not go through", async () => {
-    const ok = coin(derived.script, P.amount);
-    const stuck = coin(derived.script, P.amount + 1);
-    const id = await payment("paid", ok);
-    failWith.set(`claim:${stuck}`, new Error("operator down"));
-    const report = await run([
-      { paymentId: id, action: "claim", coin: ok },
-      { paymentId: id, action: "renew", coin: ok },
-      { paymentId: id, action: "claim", coin: stuck },
-      { paymentId: id, action: "renew", coin: stuck },
-    ]);
-    expect(
-      report.results.map((r) => `${r.action}:${r.coin === ok ? "ok" : "stuck"}:${r.outcome}`)
-    ).toEqual([
-      "claim:ok:submitted",
-      "claim:stuck:failed",
-      "renew:ok:skipped",
-      "renew:stuck:submitted",
-    ]);
-  });
-
   it("caps the Arkade transactions per run and defers the rest", async () => {
     const id = await payment("paid", coin(derived.script, P.amount));
     const pending: PendingSpend[] = [];
@@ -313,11 +290,11 @@ describe("submitPendingSpends", () => {
     const report = await run(
       [
         { paymentId: id, action: "claim", coin: ref },
-        { paymentId: id, action: "renew", coin: ref },
+        { paymentId: id, action: "bounce", coin: coin(derived.script, 500) },
       ],
       Date.now() - 1
     );
-    expect(outcomes(report)).toEqual(["claim:deferred", "renew:deferred"]);
+    expect(outcomes(report)).toEqual(["claim:deferred", "bounce:deferred"]);
     expect(submitted).toEqual([]);
   });
 
@@ -325,5 +302,113 @@ describe("submitPendingSpends", () => {
     const ref = coin(derived.script, P.amount);
     const report = await run([{ paymentId: "pay_nope", action: "claim", coin: ref }]);
     expect(outcomes(report)).toEqual(["claim:refused"]);
+  });
+});
+
+describe("renewPending", () => {
+  const HOUR = 60 * MINUTE;
+  const renew = (pending: PendingSpend[], deadline = Date.now() + 30_000, with_ = ports) =>
+    spends.renewPending(pending, { deadline, ports: with_ });
+
+  it("renews a coin at either script, one intent each, one at a time", async () => {
+    const open = coin(derived.script, P.amount);
+    const disputed = coin(derived.disputeScript, P.amount);
+    const id = await payment("paid", open);
+    let inFlight = 0;
+    let most = 0;
+    const counting: typeof ports = {
+      ...ports,
+      async submit(spend, options) {
+        most = Math.max(most, ++inFlight);
+        await new Promise((r) => setTimeout(r, 20));
+        inFlight--;
+        return ports.submit(spend, options);
+      },
+    };
+    const report = await renew(
+      [
+        { paymentId: id, action: "renew", coin: open },
+        { paymentId: id, action: "renew", coin: disputed },
+      ],
+      undefined,
+      counting
+    );
+    expect(outcomes(report)).toEqual(["renew:submitted", "renew:submitted"]);
+    expect(most).toBe(1);
+    expect(submitted.map((s) => s.at)).toEqual(["open", "disputed"]);
+    for (const s of submitted) {
+      expect(s.outputs).toEqual([{ script: s.vtxo.script, amount: P.amount }]);
+    }
+  });
+
+  it("ignores the other actions", async () => {
+    const ref = coin(derived.script, P.amount);
+    const id = await payment("paid", ref);
+    const report = await renew([{ paymentId: id, action: "bounce", coin: ref }]);
+    expect(report.results).toEqual([]);
+    expect(submitted).toEqual([]);
+  });
+
+  it("flags renew_fee and spends nothing when the operator charges for a renewal", async () => {
+    const ref = coin(derived.script, P.amount);
+    const id = await payment("paid", ref);
+    failWith.set(`renew:${ref}`, new RenewFeeError(2));
+    const report = await renew([{ paymentId: id, action: "renew", coin: ref }]);
+    expect(outcomes(report)).toEqual(["renew:renew_fee"]);
+    expect(submitted).toEqual([]);
+    const row = await db.payment.findUniqueOrThrow({ where: { id } });
+    expect(row.flags).toBe("renew_fee");
+  });
+
+  it("holds a coin the tick is also spending, unless it is overdue", async () => {
+    const claimed = coin(derived.script, P.amount, { expiresAt: new Date(Date.now() + 20 * HOUR) });
+    const overdue = coin(derived.script, P.amount + 1, {
+      expiresAt: new Date(Date.now() + 6 * HOUR),
+    });
+    const id = await payment("paid", claimed);
+    const report = await renew([
+      { paymentId: id, action: "claim", coin: claimed },
+      { paymentId: id, action: "renew", coin: claimed },
+      { paymentId: id, action: "claim", coin: overdue },
+      { paymentId: id, action: "renew", coin: overdue },
+    ]);
+    expect(
+      report.results.map((r) => `${r.coin === claimed ? "claimed" : "overdue"}:${r.outcome}`)
+    ).toEqual(["claimed:skipped", "overdue:submitted"]);
+    expect(submitted.map((s) => s.vtxo.value)).toEqual([P.amount + 1]);
+  });
+
+  it("aborts a renewal at the deadline and starts no other", async () => {
+    const a = coin(derived.script, P.amount);
+    const b = coin(derived.script, P.amount + 1);
+    const id = await payment("paid", a);
+    const waiting: typeof ports = {
+      ...ports,
+      // A renewal waiting for a batch that never comes before the deadline.
+      submit: (_spend, { signal }) =>
+        new Promise((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+        ),
+    };
+    const started = Date.now();
+    const report = await renew(
+      [
+        { paymentId: id, action: "renew", coin: a },
+        { paymentId: id, action: "renew", coin: b },
+      ],
+      Date.now() + 150,
+      waiting
+    );
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(outcomes(report)).toEqual(["renew:failed", "renew:deferred"]);
+    expect(report.results[0].detail).toMatch(/abort|timeout/i);
+  });
+
+  it("defers every renewal past the deadline", async () => {
+    const ref = coin(derived.script, P.amount);
+    const id = await payment("paid", ref);
+    const report = await renew([{ paymentId: id, action: "renew", coin: ref }], Date.now() - 1);
+    expect(outcomes(report)).toEqual(["renew:deferred"]);
+    expect(submitted).toEqual([]);
   });
 });

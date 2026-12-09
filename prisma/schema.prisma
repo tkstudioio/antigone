@@ -177,7 +177,8 @@ model Payment {
   disputeActionId    Int?          @map("dispute_action_id")
   verdictActionId    Int?          @map("verdict_action_id")
   // Watcher flags, a comma-separated sorted set (docs/lifecycle.md): swept, underpaid, bounced,
-  // extra_coin, unclassified, no_watch_data, ambiguous_renewal, renew_fee. Null when none.
+  // extra_coin, unclassified, no_watch_data, ambiguous_renewal, renew_fee,
+  // renew_overdue, unspendable. Null when none.
   flags              String?       @map("flag")
   idempotencyKey     String?       @map("idempotency_key")
   requestHash        String?       @map("request_hash")

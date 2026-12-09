@@ -5,6 +5,11 @@
       "schedule": "*/5 * * * *",
       "path": "/api/internal/tick",
       "requestMethod": "GET"
+    },
+    "payment-renew": {
+      "schedule": "*/5 * * * *",
+      "path": "/api/internal/renew",
+      "requestMethod": "GET"
     }
   }
 }

@@ -46,10 +46,19 @@ vi.mock("@/lib/ark/indexer", () => ({
 // The tick hands the pending spends to `submitPendingSpends` (tested on its own in
 // mutations-spends.db.test.ts): recorded here, never submitted.
 const spendCalls = vi.hoisted(() => [] as unknown[][]);
+const renewCalls = vi.hoisted(() => [] as { pending: unknown[]; deadline: number }[]);
 vi.mock("@/lib/backend/mutations-spends", () => ({
   submitPendingSpends: async (pending: { paymentId: string; action: string; coin: string }[]) => {
     spendCalls.push(pending);
     return { results: pending.map((p) => ({ ...p, outcome: "submitted", txid: "t" })) };
+  },
+  renewPending: async (
+    pending: { paymentId: string; action: string; coin: string }[],
+    options: { deadline: number }
+  ) => {
+    renewCalls.push({ pending, deadline: options.deadline });
+    const renewals = pending.filter((p) => p.action === "renew");
+    return { results: renewals.map((p) => ({ ...p, outcome: "submitted", txid: "c" })) };
   },
 }));
 
@@ -61,6 +70,8 @@ let queries: typeof import("@/lib/backend/query-payments");
 let SYNC_GET: typeof import("@/app/api/pay/[id]/sync/route").GET;
 let SYNC_POST: typeof import("@/app/api/pay/[id]/sync/route").POST;
 let TICK_GET: typeof import("@/app/api/internal/tick/route").GET;
+let RENEW_GET: typeof import("@/app/api/internal/renew/route").GET;
+let renew: typeof import("@/lib/renew");
 
 const CRON_SECRET = "test-cron-secret-0123456789";
 
@@ -72,6 +83,8 @@ beforeAll(async () => {
   queries = await import("@/lib/backend/query-payments");
   ({ GET: SYNC_GET, POST: SYNC_POST } = await import("@/app/api/pay/[id]/sync/route"));
   ({ GET: TICK_GET } = await import("@/app/api/internal/tick/route"));
+  ({ GET: RENEW_GET } = await import("@/app/api/internal/renew/route"));
+  renew = await import("@/lib/renew");
 });
 
 let merchantPubkey: string;
@@ -82,6 +95,7 @@ beforeEach(async () => {
   chain.getVtxosCalls = [];
   chain.failScripts.clear();
   spendCalls.length = 0;
+  renewCalls.length = 0;
   merchantPubkey = await merchant();
 });
 
@@ -604,7 +618,9 @@ describe("syncPayment: extra coins (R-P2-27)", () => {
       claimAt: new Date(now.getTime() - MINUTE),
     });
     const first = coin(openScript, 100_000, { createdAt: new Date(now.getTime() - 3 * MINUTE) });
-    const extra = coin(openScript, 120_000, { expiresAt: new Date(now.getTime() + 60 * MINUTE) });
+    const extra = coin(openScript, 120_000, {
+      expiresAt: new Date(now.getTime() + 18 * 60 * MINUTE),
+    });
     const unfunded = coin(openScript, 1_000);
 
     const result = await sync.syncPayment(id, now);
@@ -654,7 +670,7 @@ describe("syncPayment: extra coins (R-P2-27)", () => {
     });
     const extra = coin(settled.openScript, 100_000, {
       txid: "bb".repeat(32),
-      expiresAt: new Date(now.getTime() + 60 * MINUTE),
+      expiresAt: new Date(now.getTime() + 18 * 60 * MINUTE),
     });
     const report = await tick.runTick(now);
     expect(report.pending).toContainEqual({
@@ -787,7 +803,7 @@ describe("syncPayment: the coin's chain and overlapping runs (R-P2-28)", () => {
       claimAt: new Date(now.getTime() - MINUTE),
     });
     const C = "c4".repeat(32);
-    const soon = new Date(now.getTime() + 60 * MINUTE);
+    const soon = new Date(now.getTime() + 18 * 60 * MINUTE); // in the window, not overdue
     const mine = coin(openScript, 100_000, { isSpent: true, settledBy: C });
     coin(openScript, 100_000, { isSpent: true, settledBy: C });
     const a = coin(openScript, 99_900, { commitmentTxIds: [C], expiresAt: soon });
@@ -823,7 +839,9 @@ describe("syncPayment: the coin's chain and overlapping runs (R-P2-28)", () => {
       data: { contractLeaves: JSON.stringify(leaves), claimAt: new Date(now.getTime() - MINUTE) },
     });
     onChain(f);
-    const extra = coin(f.coin.script, 1_000, { expiresAt: new Date(now.getTime() + 60 * MINUTE) });
+    const extra = coin(f.coin.script, 1_000, {
+      expiresAt: new Date(now.getTime() + 18 * 60 * MINUTE),
+    });
     coin(f.coin.script, 500); // not funded: a bounce candidate, but not on an unfinished walk
 
     const result = await sync.syncPayment(id, now);
@@ -1011,11 +1029,89 @@ describe("runTick", () => {
     );
     expect(report.pending.filter((p) => p.paymentId === paid.id)).toHaveLength(1);
 
-    // The tick submits exactly what the sync listed, and reports what each spend did.
-    expect(spendCalls).toEqual([report.pending]);
-    expect(report.spends).toEqual(
-      report.pending.map((p) => ({ ...p, outcome: "submitted", txid: "t" }))
+    // The tick submits what the sync listed except renewals (the renew route's, R-P2-31), and
+    // reports what each spend did.
+    const txs = report.pending.filter((p) => p.action !== "renew");
+    expect(spendCalls).toEqual([txs]);
+    expect(report.spends).toEqual(txs.map((p) => ({ ...p, outcome: "submitted", txid: "t" })));
+    expect(renewCalls).toEqual([]);
+  });
+
+  it("flags renew_overdue a coin less than 12 h from expiry, not one inside the window only", async () => {
+    const hour = 60 * MINUTE;
+    const now = new Date();
+    // Renewal due (24 h window) but 18 h left: listed, not overdue.
+    const due = await registered("paid");
+    const c1 = coin(due.openScript, 100_000, { expiresAt: new Date(now.getTime() + 18 * hour) });
+    await db.payment.update({ where: { id: due.id }, data: { coinOutpoint: `${c1.txid}:0` } });
+    // 6 h left on the payment's coin, and on an extra coin of another payment.
+    const late = await registered("paid", {
+      contractAddress: addressOf("5120" + "99".repeat(32), OPERATOR),
+    });
+    const c2 = coin(late.disputeScript, 100_000, {
+      expiresAt: new Date(now.getTime() + 6 * hour),
+    });
+    await db.payment.update({
+      where: { id: late.id },
+      data: { status: "disputed", coinOutpoint: `${c2.txid}:0` },
+    });
+    const extra = await registered("paid", {
+      contractAddress: addressOf("5120" + "aa".repeat(32), OPERATOR),
+    });
+    const own = coin("5120" + "aa".repeat(32), 100_000);
+    coin("5120" + "aa".repeat(32), 100_000, { expiresAt: new Date(now.getTime() + 6 * hour) });
+    await db.payment.update({ where: { id: extra.id }, data: { coinOutpoint: `${own.txid}:0` } });
+
+    const report = await tick.runTick(now);
+    expect(report.pending).toContainEqual({
+      paymentId: due.id,
+      action: "renew",
+      coin: `${c1.txid}:0`,
+    });
+    expect((await row(due.id)).flags).toBeNull();
+    expect((await row(late.id)).flags).toBe("renew_overdue");
+    expect((await row(extra.id)).flags).toContain("renew_overdue");
+  });
+
+  it("the renew job syncs and hands every listed spend to renewPending, within 240 s", async () => {
+    const day = 24 * 60 * MINUTE;
+    const now = new Date();
+    const paid = await registered("paid", { claimAt: new Date(now.getTime() - MINUTE) });
+    const c1 = coin(paid.openScript, 100_000, { expiresAt: new Date(now.getTime() + day / 2) });
+    await db.payment.update({ where: { id: paid.id }, data: { coinOutpoint: `${c1.txid}:0` } });
+
+    const started = Date.now();
+    const report = await renew.runRenewals(now);
+    expect(renewCalls).toHaveLength(1);
+    // All of them: renewPending holds the coins the tick is also spending (here, the claim).
+    expect(renewCalls[0].pending).toEqual(report.pending);
+    expect(report.pending).toEqual(
+      expect.arrayContaining([
+        { paymentId: paid.id, action: "claim", coin: `${c1.txid}:0` },
+        { paymentId: paid.id, action: "renew", coin: `${c1.txid}:0` },
+      ])
     );
+    const budget = renewCalls[0].deadline - started;
+    expect(budget).toBeGreaterThan(renew.RENEW_BUDGET_MS - 5_000);
+    expect(budget).toBeLessThanOrEqual(renew.RENEW_BUDGET_MS);
+    expect(report.renewals).toEqual([
+      {
+        paymentId: paid.id,
+        action: "renew",
+        coin: `${c1.txid}:0`,
+        outcome: "submitted",
+        txid: "c",
+      },
+    ]);
+    expect(spendCalls).toEqual([]);
+  });
+
+  it("the renew job calls nothing when no renewal is due", async () => {
+    const { openScript } = await registered();
+    coin(openScript, 100_000);
+    const report = await renew.runRenewals(new Date());
+    expect(report.renewals).toEqual([]);
+    expect(renewCalls).toEqual([]);
   });
 
   it("submits nothing when no spend is due", async () => {
@@ -1069,5 +1165,17 @@ describe("routes", () => {
     const ok = await TICK_GET(tickReq(`Bearer ${CRON_SECRET}`));
     expect(ok.status).toBe(200);
     expect(await ok.json()).toMatchObject({ transitions: expect.any(Number), spends: {} });
+  });
+
+  it("GET /api/internal/renew requires the cron secret and answers counts", async () => {
+    const renewReq = (auth?: string) =>
+      new Request("http://localhost/api/internal/renew", {
+        headers: auth ? { authorization: auth } : {},
+      });
+    expect((await RENEW_GET(renewReq())).status).toBe(401);
+    expect((await RENEW_GET(renewReq("Bearer wrong"))).status).toBe(401);
+    const ok = await RENEW_GET(renewReq(`Bearer ${CRON_SECRET}`));
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ watched: 0, transitions: 0, renewals: {} });
   });
 });

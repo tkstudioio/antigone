@@ -3,9 +3,10 @@
 How a payment's status moves after the buyer registers (spec 7.4, 6.1). The server never signs
 anything here: it **reads** the coins at the payment's two contract scripts from the Arkade
 indexer and records what they show. Only values the indexer reported move a payment; the contract
-stored at registration (params, scripts, leaves) says what they mean. The tick also **submits**
-the spends no key is needed for (`claim`, `bounce`, `fallback`, `renew`), whose outputs the script
-fixes ([Keyless spends](#keyless-spends-srclibbackendmutations-spendsts)).
+stored at registration (params, scripts, leaves) says what they mean. The tick (`claim`, `bounce`,
+`fallback`) and the renewal job (`renew`) also **submit** the spends no key is needed for, whose
+outputs the script fixes ([Keyless spends](#keyless-spends-srclibbackendmutations-spendsts),
+[The renewal job](#the-renewal-job)).
 
 ## Statuses and transitions
 
@@ -123,16 +124,18 @@ the watcher follows `coinOutpoint` (at most 8 steps per run):
 exposed as an array in the merchant API. They are what the merchant (and the owner's) dashboards
 will show; nothing alerts anyone today.
 
-| Flag                | Set when                                                                                    |
-| ------------------- | ------------------------------------------------------------------------------------------- |
-| `underpaid`         | the payment's coin is funded for the contract but short of `amount`                         |
-| `extra_coin`        | other funded coins sit at the payment's address (`extraCoins`)                              |
-| `bounced`           | the payment's own coin was bounced back to the buyer                                        |
-| `swept`             | the operator swept the payment's coin's batch                                               |
-| `unclassified`      | a spend of the payment's coin did not match a function that moves its status                |
-| `no_watch_data`     | the payment has no stored `disputeScript`/`contractLeaves`: it cannot be watched            |
-| `ambiguous_renewal` | the payment's coin was renewed with another coin and their renewals cannot be told apart    |
-| `renew_fee`         | the operator charged for a renewal the tick submitted: the coin was **not** renewed (below) |
+| Flag                | Set when                                                                                   |
+| ------------------- | ------------------------------------------------------------------------------------------ |
+| `underpaid`         | the payment's coin is funded for the contract but short of `amount`                        |
+| `extra_coin`        | other funded coins sit at the payment's address (`extraCoins`)                             |
+| `bounced`           | the payment's own coin was bounced back to the buyer                                       |
+| `swept`             | the operator swept the payment's coin's batch                                              |
+| `unclassified`      | a spend of the payment's coin did not match a function that moves its status               |
+| `no_watch_data`     | the payment has no stored `disputeScript`/`contractLeaves`: it cannot be watched           |
+| `ambiguous_renewal` | the payment's coin was renewed with another coin and their renewals cannot be told apart   |
+| `renew_fee`         | the operator charged for a renewal the job submitted: the coin was **not** renewed (below) |
+| `renew_overdue`     | a coin listed for `renew` has less than 12 h to its batch expiry: it is about to be swept  |
+| `unspendable`       | a keyless spend of one of its coins is refused by the builder: it never goes, ask a person |
 
 ### `classifySpend(contract, coin, spend)` (`src/lib/contract/classify.ts`)
 
@@ -179,22 +182,25 @@ registered before these columns existed) is flagged `no_watch_data` and not watc
    payment the sync skipped in this run is not expired: its coins are unknown.
 3. At the same time: deliver the due webhook events (`deliverDue(now)`,
    [merchant/webhooks.md](merchant/webhooks.md)): those steps 1–2 wrote, those the public sync
-   wrote since the last run, and due retries; and submit the keyless spends the sync listed
-   (`submitPendingSpends`, below).
+   (or the renewal job) wrote since the last run, and due retries; and submit the `claim`,
+   `bounce` and `fallback` spends the sync listed (`submitPendingSpends`, below). Renewals are not
+   the tick's: the renewal job submits them ([below](#the-renewal-job)).
 4. Report `{ watched, transitions, pending, spends, webhooks }` (`webhooks`: attempted, delivered,
    retrying, failed, noEndpoint). `pending` lists the keyless spends due: `bounce` (unfunded coins
    other than the payment's), `claim` (the payment's coin unless disputed, and extra coins, past
    `claimAt`), `fallback` (`disputed`, past `arbitrateBy`), `renew` (any of these coins within
-   `renewalWindow` of its expiry). `spends` is what this run did with each (outcomes below). The
-   route answers counts only: `{ watched, transitions, pending, spends: { <outcome>: n }, webhooks }`.
+   `renewalWindow` of its expiry). `spends` is what this run did with each claim, bounce and
+   fallback (outcomes below). The route answers counts only:
+   `{ watched, transitions, pending, spends: { <outcome>: n }, webhooks }`.
 
 ### Keyless spends (`src/lib/backend/mutations-spends.ts`)
 
-`submitPendingSpends(pending, { deadline, ports? })` builds each pending spend from the payment's
-**stored** contract (`contractParams`, the open script from `contractAddress`, `disputeScript`, the
-stored artifacts) with `buildSpend` ([contract.md](contract.md#spend-builders)) and submits it with
-no key (`submitUnsigned`): the operator runs the script and cosigns, so the script, not the
-gateway, decides who is paid. The public `/sync` lists spends but never submits them.
+`submitPendingSpends(pending, { deadline, ports? })` (the tick) and `renewPending(pending,
+{ deadline, ports? })` (the renewal job) build each pending spend from the payment's **stored**
+contract (`contractParams`, the open script from `contractAddress`, `disputeScript`, the stored
+artifacts) with `buildSpend` ([contract.md](contract.md#spend-builders)) and submit it with no key
+(`submitUnsigned`): the operator runs the script and cosigns, so the script, not the gateway,
+decides who is paid. The public `/sync` lists spends but never submits them.
 
 - **Fresh coin first.** Each coin is read again from the indexer by outpoint
   (`getVtxos({ outpoints })`). Already spent (or unknown) → `duplicate`, nothing submitted; swept
@@ -202,35 +208,34 @@ gateway, decides who is paid. The public `/sync` lists spends but never submits 
   contract: open or disputed script of the payment, anything else → `refused`.
 - **Rules enforced again.** `bounce` is refused for the payment's own coin (`coinOutpoint`) and,
   by the builder, for any funded coin; `claim` only at the open script, `fallback` only at the
-  disputed one. A spend the builder refuses is `refused` and never submitted.
+  disputed one. A spend the builder refuses (e.g. a `fallback` whose buyer output would be below
+  dust) is `refused`, never submitted, and flags the payment **`unspendable`**: it would be
+  refused on every run, so it needs a person.
 - **Duplicates are no-ops.** Identical entries are merged; two overlapping runs may still submit
   the same spend: the operator's "already spent" / "not found" / "duplicated offchain tx" answers
-  (`isDuplicateSpendError`) make it a `duplicate`, never an error. Nothing retries within a run.
+  (`isDuplicateSpendError`) make it a `duplicate`, never an error, logged at info with the
+  operator's reason (so a change in its wording shows up). Nothing retries within a run.
 - **Isolated.** Every spend runs in its own `try`: an operator or network error is logged and
-  reported as `failed` (a later run lists it again), the others go on. The tick never throws
-  because of a spend.
-- **Order and caps.** Renewals start first, concurrently, one intent each (the contract renews one
-  coin per intent), at most `MAX_RENEWALS_PER_RUN` (5); a coin that also has a `claim`, `bounce`
-  or `fallback` listed is renewed only if that spend did not go through (else `skipped`). Then the
-  Arkade transactions run one by one, `fallback` → `claim` → `bounce`, at most
-  `MAX_TX_SPENDS_PER_RUN` (8). Past the caps or the deadline (`SPEND_BUDGET_MS`, 45 s from the start
-  of the run; the route's `maxDuration` is 60 s) a spend is `deferred`; renewals are aborted at the
-  deadline (the SDK deletes an intent aborted before the batch's forfeits).
-- **Renewal fee (R-P2-7).** The tick renews only inside `renewalWindow` (default 24 h), where
-  mutinynet charges no intent fee. The pinned SDK (0.5.20) refuses any renewal the operator charges
-  for; the spend is then not made: outcome `renew_fee`, flag `renew_fee` on the payment and a
-  warning in the log. The coin still has to be renewed before it expires (by hand, or once the SDK
-  pays fees within `maxRenewFee`).
+  reported as `failed` (a later run lists it again), the others go on. Neither job throws because
+  of a spend.
+- **Tick: order and cap.** `fallback` → `claim` → `bounce`, one by one, at most
+  `MAX_TX_SPENDS_PER_RUN` (8), none started past `SPEND_BUDGET_MS` (45 s from the start of the
+  run; the tick's `maxDuration` is 60 s); the rest is `deferred`. `renew` entries are ignored.
+- **Renewal fee (R-P2-7).** Renewals happen only inside `renewalWindow` (default 24 h), where
+  mutinynet charges no intent fee. The pinned SDK (0.5.20) refuses any renewal the operator
+  charges for; the renewal is then not made: outcome `renew_fee`, flag `renew_fee` on the payment
+  and a warning in the log. The coin still has to be renewed before it expires (by hand, or once
+  the SDK pays fees within `maxRenewFee`); `renew_overdue` follows if it is not.
 
-| Outcome     | Meaning                                                                                |
-| ----------- | -------------------------------------------------------------------------------------- |
-| `submitted` | accepted by the operator (`txid`: the Arkade transaction, or the renewal's commitment) |
-| `duplicate` | the coin was already spent or gone, or the same transaction was already submitted      |
-| `skipped`   | swept, past its expiry, or spent by another spend of this run (renewal)                |
-| `refused`   | the contract or a rule above forbids it: never submitted                               |
-| `renew_fee` | the operator charges for the renewal: not renewed, flag `renew_fee`                    |
-| `failed`    | the operator or the network failed: retried by a later run                             |
-| `deferred`  | not attempted (cap or deadline): a later run lists it again                            |
+| Outcome     | Meaning                                                                                  |
+| ----------- | ---------------------------------------------------------------------------------------- |
+| `submitted` | accepted by the operator (`txid`: the Arkade transaction, or the renewal's commitment)   |
+| `duplicate` | the coin was already spent or gone, or the same transaction was already submitted        |
+| `skipped`   | swept, past its expiry, or (renewal) held while the tick spends the coin                 |
+| `refused`   | the contract or a rule above forbids it: never submitted (flag `unspendable` if builder) |
+| `renew_fee` | the operator charges for the renewal: not renewed, flag `renew_fee`                      |
+| `failed`    | the operator or the network failed, or the renewal was aborted at the deadline           |
+| `deferred`  | not attempted (cap or deadline): a later run lists it again                              |
 
 What a spend did is recorded by the next sync, which sees it on the indexer and classifies it
 (`claim` → `released`, `fallback` → `resolved`, a renewal → the new coin; a `bounce` of another
@@ -239,10 +244,42 @@ coin changes nothing).
 **Schedule.** `vercel.json` `schedules.payment-tick`: every 5 minutes, path target
 `/api/internal/tick`, `requestMethod: "GET"` (Vercel Schedules; a path target rather than a private
 function target so the route stays callable by hand and in tests). The route requires
-`Authorization: Bearer ${CRON_SECRET}` (`cronSecret()` in `src/lib/config.ts`: unset or shorter than
-16 characters refuses every call), compared in constant time, and answers with counts only.
-Every 5 minutes needs a Pro plan (Hobby: at most every 15 minutes, 15-minute jitter). `maxDuration`
-60 s.
+`Authorization: Bearer ${CRON_SECRET}` (`isCronAuthorized` in `src/lib/cron-auth.ts`;
+`cronSecret()` in `src/lib/config.ts`: unset or shorter than 16 characters refuses every call),
+compared in constant time, and answers with counts only. Every 5 minutes needs a Pro plan (Hobby:
+at most every 15 minutes, 15-minute jitter). `maxDuration` 60 s.
+
+## The renewal job
+
+A renewal is an intent that waits for the operator's next batch (14–61 s on mutinynet), too long
+for the tick's budget, so renewals have their own route and schedule (R-P2-31):
+`runRenewals(now)` (`src/lib/renew.ts`), served by `GET /api/internal/renew`.
+
+1. The tick's sync over the same payments (`watchedRows`, `syncRows`): transitions are
+   compare-and-set as in the tick, so the two jobs overlap safely; the webhook events it writes
+   are delivered by the next tick; it expires no checkout.
+2. `renewPending(pending, { deadline: start + RENEW_BUDGET_MS })`: each coin listed for `renew`,
+   **one intent per coin and one at a time**, none started past `RENEW_BUDGET_MS` (240 s, the
+   rest `deferred`). The one in flight is aborted at the deadline (outcome `failed`, "aborted at
+   the deadline"): the SDK deletes an intent aborted before the batch's forfeits and finishes one
+   already forfeiting, which is what the 60 s left to `maxDuration` (300 s) is for. A coin the tick
+   is also spending (`claim`, `bounce` or `fallback` listed) is held (`skipped`) unless it is less
+   than 12 h from expiry, so the two do not race for it while there is time.
+3. Report `{ watched, transitions, pending, renewals }`; the route answers
+   `{ watched, transitions, renewals: { <outcome>: n } }`.
+
+Two overlapping runs (a slow run past the next 5-minute mark) may register the same coin twice:
+the second is refused by the operator (a `duplicate` or a `failed`), never spent twice.
+
+**`renew_overdue`.** Every sync (tick, renewal job, public `/sync`) flags `renew_overdue` on a
+payment with a coin listed for `renew` that has less than `RENEW_OVERDUE_MS` (12 h) left to its
+batch expiry: a successful renewal replaces the coin with a fresh one, so such a coin has missed
+half of its default 24 h window. It is an alert for the dashboards (nothing escalates further
+yet); the coin is swept if nobody renews it.
+
+**Schedule.** `vercel.json` `schedules.payment-renew`: every 5 minutes, path target
+`/api/internal/renew`, `requestMethod: "GET"`, the same `CRON_SECRET` check as the tick.
+`maxDuration` 300 s (Pro).
 
 ## Sync one payment now
 
@@ -256,9 +293,10 @@ transition it wins writes its webhook event like the tick's; the next tick deliv
 
 | Resource         | Endpoint                                  | Backend                                                                                                      |
 | ---------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Tick             | `GET /api/internal/tick` (`CRON_SECRET`)  | `runTick` (`src/lib/tick.ts`) → `syncRows`, `transition`, `deliverDue`, `submitPendingSpends`                |
+| Tick             | `GET /api/internal/tick` (`CRON_SECRET`)  | `runTick` (`src/lib/tick.ts`) → `watchedRows`, `syncRows`, `transition`, `deliverDue`, `submitPendingSpends` |
+| Renewal job      | `GET /api/internal/renew` (`CRON_SECRET`) | `runRenewals` (`src/lib/renew.ts`) → `watchedRows`, `syncRows`, `renewPending`                               |
 | Sync one payment | `GET`/`POST /api/pay/[id]/sync` (public)  | `syncPublicPayment` (`mutations-sync.ts`); lists spends, submits none                                        |
-| Keyless spends   | operator `submitTx`/`finalizeTx`, intents | `submitPendingSpends` (`mutations-spends.ts`) → `buildSpend`, `submitUnsigned` (`src/lib/contract/spend.ts`) |
+| Keyless spends   | operator `submitTx`/`finalizeTx`, intents | `submitPendingSpends`, `renewPending` (`mutations-spends.ts`) → `buildSpend`, `submitUnsigned` (`spend.ts`)  |
 | Indexer          | operator `getVtxos`, `getVirtualTxs`      | `getIndexer()` (`src/lib/ark/indexer.ts`); a spend's coin by outpoint through the spend client               |
 
 ## Entities
