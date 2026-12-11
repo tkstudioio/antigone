@@ -17,7 +17,8 @@
     "db:start": "tsx scripts/db-start.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
-    "db:migrate:dev": "prisma migrate dev"
+    "db:migrate:dev": "prisma migrate dev",
+    "db:seed:dispute": "tsx src/db/seed-dispute.ts"
   },
   "lint-staged": {
     "*.{ts,tsx,js,jsx}": [

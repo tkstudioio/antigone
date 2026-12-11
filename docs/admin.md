@@ -5,7 +5,7 @@ The gateway owner is the **admin** and also the dispute **arbiter**: the `ADMIN_
 arbiter key every payment contract will carry. The server never holds the matching private key.
 
 Built so far: the admin shell (sidebar) and the fee percentage and signed fee address (Task 2.4), and the merchants list with suspension (Task 3.2).
-Disputes and verdicts come with the later admin tasks.
+The disputes list and detail (read-only, Task 3.3) are built; verdicts come with the later admin tasks.
 
 ## Pages
 
@@ -16,10 +16,29 @@ the page content only) calls `notFound()` unless the session has `isAdmin`. `Adm
 (`src/components/admin-sidebar.tsx`) lists the pages from its `links` array (add one entry per new
 page) and signs out like the merchant sidebar.
 
-| Route              | Page                       | Component                                                                              |
-| ------------------ | -------------------------- | -------------------------------------------------------------------------------------- |
-| `/admin/settings`  | `admin/settings/page.tsx`  | `AdminSettingsForm`: fee in basis points + fee address (signed)                        |
-| `/admin/merchants` | `admin/merchants/page.tsx` | `AdminMerchantsTable` (`?page`): merchants, suspend/restore via `AlertDialog` (signed) |
+| Route                  | Page                           | Component                                                                              |
+| ---------------------- | ------------------------------ | -------------------------------------------------------------------------------------- |
+| `/admin/settings`      | `admin/settings/page.tsx`      | `AdminSettingsForm`: fee in basis points + fee address (signed)                        |
+| `/admin/merchants`     | `admin/merchants/page.tsx`     | `AdminMerchantsTable` (`?page`): merchants, suspend/restore via `AlertDialog` (signed) |
+| `/admin/disputes`      | `admin/disputes/page.tsx`      | `AdminDisputesTable` (`?page`, `?filter=disputed\|attention`): by arbitration deadline |
+| `/admin/disputes/[id]` | `admin/disputes/[id]/page.tsx` | `AdminDisputeDetail` behind `Suspense` (`use(params)`): read-only                      |
+
+## Disputes (read-only)
+
+`GET /api/admin/disputes?page&filter` (admin session, 20 per page, `adminDisputesQuerySchema`, 422 for
+a bad query) lists payments by `arbitrateBy` ascending: the default `filter=disputed` lists status
+`disputed`; `filter=attention` lists payments flagged `swept` (any status; the coin needs a person).
+Rows: `{ id, merchantName, amount, fee, disputedAt, arbitrateBy, flag }`; the time left is computed
+in the browser (`timeLeft`). `disputedAt` is the row's `updatedAt` (the watcher's last write), since
+no column records the dispute time. `GET /api/admin/disputes/[id]` answers 404 unless the payment is
+`disputed` or flagged `swept`; it returns the row fields plus the stored `contractParams`,
+`contractAddress`, the coin (`coinOutpoint`, `coinValue` = `paidAmount`, as the watcher stores them),
+and `disputeReason` / `disputeAction` (null until the buyer-side flow of Phase 4). The detail shows
+the stored parameters read-only, marked "not verified in this browser": `verifyPaymentContract`
+needs the buyer's own inputs (key, entered refund address, registration time) and
+`verifyMerchantPayment` the merchant's key, neither of which the arbiter has. An empty chat card
+stands in until Phase 4. `pnpm db:seed:dispute` seeds a disputed and a swept payment into the
+`DATABASE_URL` database (explicit run only).
 
 ## Merchants and suspension
 
@@ -88,6 +107,8 @@ checkout yet). Treat the arbiter key as long-lived.
 | Fee settings (read) | `GET /api/admin/settings`                    | admin session          | `getSettingsRow` (`query-settings.ts`): `{ settings, feeAddressAction }`                          |
 | Fee settings (save) | `PUT /api/admin/settings`                    | signed, signer `admin` | `saveAdminSettings` (`mutations-settings.ts`), then `getSettingsRow`                              |
 | Public config       | `GET /api/public/config`                     | none (no secrets)      | `getPublicConfig`: `{ arbiterPubkey, feeAddressAction, network, timing }`                         |
+| Disputes (list)     | `GET /api/admin/disputes`                    | admin session          | `listAdminDisputes` (`query-admin-disputes.ts`); hook `useAdminDisputes`                          |
+| Dispute (detail)    | `GET /api/admin/disputes/[id]`               | admin session          | `getAdminDispute` (`query-admin-disputes.ts`); hook `useAdminDispute`                             |
 | Merchants (list)    | `GET /api/admin/merchants`                   | admin session          | `listAdminMerchants` (`query-admin-merchants.ts`); hook `useAdminMerchants`                       |
 | Suspend / restore   | `POST /api/admin/merchants/[pubkey]/suspend` | signed, signer `admin` | `setMerchantSuspended` (`mutations-admin-merchants.ts`); hook `useSuspendMerchant` (`postSigned`) |
 

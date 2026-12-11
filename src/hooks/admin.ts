@@ -9,6 +9,11 @@ import { toast } from "react-toastify";
 import * as z from "zod";
 import { signingKey, useMerchantKey } from "@/hooks/accounts";
 import { postSigned, requestSigned } from "@/lib/auth/signed-request";
+import type {
+  AdminDisputeDetail,
+  AdminDisputeFilter,
+  AdminDisputeRow,
+} from "@/lib/backend/query-admin-disputes";
 import type { AdminMerchantRow } from "@/lib/backend/query-admin-merchants";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { backend } from "@/lib/backend";
@@ -79,6 +84,26 @@ export function useAdminMerchants(page: number) {
           { params: { page } }
         )
       ).data,
+  });
+}
+
+export function useAdminDisputes(page: number, filter: AdminDisputeFilter) {
+  return useQuery({
+    queryKey: ["admin", "disputes", filter, page],
+    queryFn: async () =>
+      (
+        await backend.get<{ data: AdminDisputeRow[]; total: number; pageSize: number }>(
+          "/admin/disputes",
+          { params: { page, filter } }
+        )
+      ).data,
+  });
+}
+
+export function useAdminDispute(id: string) {
+  return useQuery({
+    queryKey: ["admin", "dispute", id],
+    queryFn: async () => (await backend.get<AdminDisputeDetail>(`/admin/disputes/${id}`)).data,
   });
 }
 

@@ -90,6 +90,12 @@ export const adminMerchantsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(10_000).default(1),
 });
 
+/** Query of `GET /api/admin/disputes`: the default view is disputed payments, `attention` swept ones. */
+export const adminDisputesQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  filter: z.enum(["disputed", "attention"]).default("disputed"),
+});
+
 /** Body of the signed `POST /api/admin/merchants/[pubkey]/suspend`. */
 export const suspendMerchantSchema = z.object({ suspended: z.boolean() });
 

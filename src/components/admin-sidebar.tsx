@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { signOut, useSession } from "next-auth/react";
-import { Settings, Store } from "lucide-react";
+import { Gavel, Settings, Store } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -25,6 +25,7 @@ import useProfileStore from "@/stores/profile";
 
 // Add an entry here for each new admin page.
 const links = [
+  { label: "Disputes", href: "/admin/disputes", icon: Gavel },
   { label: "Merchants", href: "/admin/merchants", icon: Store },
   { label: "Settings", href: "/admin/settings", icon: Settings },
 ];

@@ -1,0 +1,111 @@
+import "server-only";
+
+import type { Prisma } from "@prisma/client";
+import { db } from "@/db";
+import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
+import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
+import { parseFlags } from "@/lib/payment-flags";
+
+export const ADMIN_DISPUTES_PAGE_SIZE = 20;
+
+export type AdminDisputeRow = {
+  id: string;
+  merchantName: string;
+  amount: number;
+  fee: number;
+  /** ponytail: no dedicated column yet; the watcher's last write to the row (the transition). */
+  disputedAt: string;
+  arbitrateBy: string | null;
+  /** "swept" when the operator swept the coin's batch, else null. */
+  flag: "swept" | null;
+};
+
+export type AdminDisputeFilter = "disputed" | "attention";
+
+// The default view is disputed payments; "attention" is swept ones (any status, they need a person).
+const WHERE: Record<AdminDisputeFilter, Prisma.PaymentWhereInput> = {
+  disputed: { status: "disputed" },
+  attention: { flags: { contains: "swept" } },
+};
+// What the detail accepts: either view.
+const DETAIL_WHERE: Prisma.PaymentWhereInput = { OR: [WHERE.disputed, WHERE.attention] };
+
+/** Disputes by arbitration deadline, soonest first (`GET /api/admin/disputes`). */
+export async function listAdminDisputes(
+  page: number,
+  filter: AdminDisputeFilter = "disputed",
+  pageSize = ADMIN_DISPUTES_PAGE_SIZE
+): Promise<{ data: AdminDisputeRow[]; total: number; pageSize: number }> {
+  const [rows, total] = await Promise.all([
+    db.payment.findMany({
+      where: WHERE[filter],
+      orderBy: [{ arbitrateBy: { sort: "asc", nulls: "last" } }, { id: "asc" }],
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+      include: { merchant: { select: { displayName: true } } },
+    }),
+    db.payment.count({ where: WHERE[filter] }),
+  ]);
+  return {
+    data: rows.map((p) => ({
+      id: p.id,
+      merchantName: p.merchant.displayName,
+      amount: p.amount,
+      fee: p.fee,
+      disputedAt: p.updatedAt.toISOString(),
+      arbitrateBy: p.arbitrateBy?.toISOString() ?? null,
+      flag: parseFlags(p.flags).includes("swept") ? "swept" : null,
+    })),
+    total,
+    pageSize,
+  };
+}
+
+export type AdminDisputeDetail = AdminDisputeRow & {
+  status: string;
+  flags: ReturnType<typeof parseFlags>;
+  merchantPubkey: string;
+  buyerPubkey: string | null;
+  description: string;
+  contractAddress: string | null;
+  contractParams: unknown;
+  /** The payment's coin as the watcher stores it (at the dispute script once disputed). */
+  coinOutpoint: string | null;
+  coinValue: number | null;
+  /** The buyer's reason and its signed action: both null until the Phase 4 buyer flow. */
+  disputeReason: string | null;
+  disputeAction: SignedActionRecord | null;
+};
+
+/** One disputed or swept payment, or null (404). */
+export async function getAdminDispute(id: string): Promise<AdminDisputeDetail | null> {
+  const p = await db.payment.findFirst({
+    where: { id, ...DETAIL_WHERE },
+    include: {
+      merchant: { select: { displayName: true } },
+      disputeAction: { select: SIGNED_ACTION_SELECT },
+    },
+  });
+  if (!p) return null;
+  const flags = parseFlags(p.flags);
+  return {
+    id: p.id,
+    merchantName: p.merchant.displayName,
+    amount: p.amount,
+    fee: p.fee,
+    disputedAt: p.updatedAt.toISOString(),
+    arbitrateBy: p.arbitrateBy?.toISOString() ?? null,
+    flag: flags.includes("swept") ? "swept" : null,
+    status: p.status,
+    flags,
+    merchantPubkey: p.merchantPubkey,
+    buyerPubkey: p.buyerPubkey,
+    description: p.description,
+    contractAddress: p.contractAddress,
+    contractParams: p.contractParams ? (JSON.parse(p.contractParams) as unknown) : null,
+    coinOutpoint: p.coinOutpoint,
+    coinValue: p.paidAmount === null ? null : Number(p.paidAmount),
+    disputeReason: p.disputeReason,
+    disputeAction: toSignedActionRecord(p.disputeAction),
+  };
+}
