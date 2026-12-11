@@ -4,13 +4,17 @@ The gateway owner is the **admin** and also the dispute **arbiter**: the `ADMIN_
 (public key only, see `src/lib/backend/admin-key.ts`) is both the `isAdmin` check at login and the
 arbiter key every payment contract will carry. The server never holds the matching private key.
 
-Built so far: fee percentage and signed fee address (Task 2.4). Disputes, verdicts and the merchant
-list come with the later admin tasks.
+Built so far: the admin shell (sidebar) and the fee percentage and signed fee address (Task 2.4).
+Disputes, verdicts and the merchant list come with the later admin tasks.
 
 ## Pages
 
-`src/app/(admin)/layout.tsx` is a bare layout and the second gate: `src/proxy.ts` redirects
-non-admin sessions to `/login`, and the layout calls `notFound()` unless the session has `isAdmin`.
+`src/app/(admin)/layout.tsx` wraps every page in the same shell as the merchant area
+(`SidebarProvider` + `AdminSidebar` behind `Suspense` + `SidebarInset`) and is the second gate:
+`src/proxy.ts` redirects non-admin sessions to `/login`, and `AdminGate` (inside `Suspense`, around
+the page content only) calls `notFound()` unless the session has `isAdmin`. `AdminSidebar`
+(`src/components/admin-sidebar.tsx`) lists the pages from its `links` array (add one entry per new
+page) and signs out like the merchant sidebar.
 
 | Route             | Page                      | Component                                                       |
 | ----------------- | ------------------------- | --------------------------------------------------------------- |
