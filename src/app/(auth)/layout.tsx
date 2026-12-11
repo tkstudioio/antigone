@@ -96,9 +96,10 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
               <Logo />
             </Link>
             <Button variant="ghost" action="muted" size="sm" asChild>
-              <Link href="/">
+              <Link href="/" aria-label="Back to home">
                 <ArrowLeft />
-                Back to home
+                <span className="hidden sm:inline">Back to home</span>
+                <span className="sm:hidden">Home</span>
               </Link>
             </Button>
           </div>
