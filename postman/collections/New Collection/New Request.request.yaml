@@ -1,0 +1,28 @@
+$kind: http-request
+url: https://antigone-theta.vercel.app/api/v1/payments
+method: POST
+headers:
+  Content-Type: application/json
+  Idempotency-Key: order-10012e
+body:
+  type: json
+  content: "{\r
+
+    \    \"amount\": 668,\r
+
+    \    \"reference\": \"order-10101\",\r
+
+    \    \"description\": \"Caffe e cornetto\",\r
+
+    \    \"metadata\": {\r
+
+    \        \"customer\": \"mario\"\r
+
+    \    },\r
+
+    \    \"successUrl\": \"https://example.com/ok\",\r
+
+    \    \"cancelUrl\": \"https://example.com/cancel\"\r
+
+    }"
+order: 2000

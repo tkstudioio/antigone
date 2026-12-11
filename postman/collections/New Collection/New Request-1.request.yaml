@@ -1,0 +1,29 @@
+$kind: http-request
+name: New Request
+url: http://localhost:3000/api/pay/pay_c06bad9f565b32a32c81a6eeba9d2a92/sync
+method: POST
+headers:
+  Content-Type: application/json
+  Idempotency-Key: order-1001
+body:
+  type: json
+  content: "{\r
+
+    \    \"amount\": 10000,\r
+
+    \    \"reference\": \"order-1001\",\r
+
+    \    \"description\": \"Caffe e cornetto\",\r
+
+    \    \"metadata\": {\r
+
+    \        \"customer\": \"mario\"\r
+
+    \    },\r
+
+    \    \"successUrl\": \"https://example.com/ok\",\r
+
+    \    \"cancelUrl\": \"https://example.com/cancel\"\r
+
+    }"
+order: 1025
