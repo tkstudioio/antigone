@@ -125,6 +125,40 @@ a server. The page loads the same public view, config and operator info as the c
   The buyer never returns: no second round.
 - **Renew now** when the coin is within `renewalWindow` of its batch expiry (otherwise "renewal opens
   …"): the keyless `useRenewCoin` (the renewal job does the same every 15 minutes).
+- **Open a dispute** (`ReceiptDisputeDialog`, `useOpenDispute`): offered only while the status is
+  `paid`, the contract is verified, the receipt key is the buyer's and this browser's clock is
+  before `claimAt` (afterwards a neutral line says the window ended). The dialog warns that the
+  whole coin moves to the arbiter-controlled `PaymentDisputed` contract and cannot be undone, lists
+  the one output, and takes a reason (1..2,000 characters). The browser re-reads the coin by
+  outpoint (`readContractCoin`, must be at the open script), builds `buildSpend("dispute")` from the
+  verified params and the `disputeScript` it **derived itself** (`verified.derived`, never the
+  server's), and `submitDispute` (`.send()` on a client with the receipt key; the leaf needs buyer
+  and operator) submits it. Only then is the reason posted (below). If the operator accepted but
+  the post failed, `DisputeReasonNotSentError` carries the txid: the dialog says the dispute is
+  open on-chain and retries only the reason. The status moves only when the watcher sees the
+  transaction (`paid` → `disputed`, `payment.disputed` webhook); the hook asks `/sync` to read it now.
+  Once the reason is stored the view's `disputeOpened` is true and the card shows "Dispute opened".
+
+**`POST /api/pay/[id]/dispute`** (`src/app/api/pay/[id]/dispute/route.ts`): `signedRoute`, signer
+`payment-buyer`, body `{ reason, txid }` (`disputeSchema`: reason trimmed, 1..2,000 characters;
+txid 64 hex), `maxBytes` 16 KiB, own rate-limit bucket `dispute` (10/min per IP). The `SignedAction`
+keeps its body (reason and txid are the buyer's signed evidence). `storeDispute`
+(`mutations-dispute.ts`) is a compare-and-set `updateMany where { id, disputeActionId: null,
+status in (paid, disputed), claimAt > now }` setting `disputeReason` and `disputeActionId`: only the
+first reason is kept, and the status is never changed here. The admin's dispute detail shows it
+([admin.md](admin.md)). The server does not check that `txid` exists: the reason is only a note,
+the funds moved (or not) on the operator.
+
+| Status | When                                                                              |
+| ------ | --------------------------------------------------------------------------------- |
+| 200    | Stored (`{ ok: true }`)                                                           |
+| 400    | Body is not JSON                                                                  |
+| 401    | Not signed by the payment's buyer key (or headers, freshness)                     |
+| 404    | Unknown payment                                                                   |
+| 409    | No buyer; not `paid`/`disputed`; after `claimAt`; a reason already stored; replay |
+| 413    | Body over 16 KiB                                                                  |
+| 422    | Body schema                                                                       |
+| 429    | Rate limit                                                                        |
 
 **`POST /api/pay/[id]/release`** (`src/app/api/pay/[id]/release/route.ts`): `signedRoute`, signer
 `payment-buyer` (the payment's `buyerPubkey`, [auth/flows.md](auth/flows.md)), body
@@ -224,7 +258,7 @@ registration, `Payment.payoutActionId`, so a later payout change does not make a
 checkout or receipt look tampered; before registration, and for payments registered before the
 column existed, the merchant's current one), `feeAddressAction` (the action frozen with the
 payment), `paidAmount` (the payment's coin as the watcher saw it, or null), `coinOutpoint` (the coin
-the watcher follows), `buyerRelease` (true once the buyer stored a signed release that parses, `parseBuyerRelease`), and `contract { params,
+the watcher follows), `buyerRelease` (true once the buyer stored a signed release that parses, `parseBuyerRelease`), `disputeOpened` (true once the buyer's reason is stored; the reason is never public), and `contract { params,
 address, buyerPubkey, buyerRefundAddress, claimAt, arbitrateBy }` once registered (else null).
 
 Never returned: the webhook URL or secret, `metadata`, the idempotency key, the artifacts.
@@ -236,17 +270,18 @@ saves its settings again.
 
 ## Resource → endpoint → backend
 
-| Resource        | Hook (`src/hooks/checkout.ts`)                   | Endpoint                                               | Backend                                                                 |
-| --------------- | ------------------------------------------------ | ------------------------------------------------------ | ----------------------------------------------------------------------- |
-| Checkout view   | `useCheckoutView`                                | `GET /api/pay/[id]` (public)                           | `getCheckoutView` (`query-checkout.ts`)                                 |
-| Gateway config  | `useGatewayConfig`                               | `GET /api/public/config` (public)                      | `getPublicConfig` (`query-settings.ts`)                                 |
-| Operator info   | `useOperatorInfo`                                | operator `GET /v1/info` (from the browser)             | —                                                                       |
-| Register buyer  | `useRegisterBuyer` (`postSigned`)                | `POST /api/pay/[id]/contract` (signed, `body-pubkey`)  | `registerBuyer` (`mutations-checkout.ts`)                               |
-| Verify contract | `useContractVerification`                        | none (in the browser)                                  | `verifyPaymentContract` (`src/lib/contract/verify.ts`)                  |
-| Sync now        | `useCheckoutView` (each poll while awaiting)     | `GET`/`POST /api/pay/[id]/sync` (public, per-IP limit) | `syncPublicPayment` (`mutations-sync.ts`, [lifecycle.md](lifecycle.md)) |
-| Receipt coin    | `useReceiptCoin`                                 | operator indexer `getVtxos` (from the browser)         | —                                                                       |
-| Buyer release   | `useBuyerRelease` (`postSigned`)                 | `POST /api/pay/[id]/release` (signed, `payment-buyer`) | `storeBuyerRelease` (`mutations-checkout.ts`)                           |
-| Renew now       | `useRenewCoin` (`src/hooks/payments.ts`, no key) | the operator (intent), then `/sync`                    | `submitUnsigned` (`src/lib/contract/spend.ts`)                          |
+| Resource        | Hook (`src/hooks/checkout.ts`)                      | Endpoint                                                                         | Backend                                                                 |
+| --------------- | --------------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Checkout view   | `useCheckoutView`                                   | `GET /api/pay/[id]` (public)                                                     | `getCheckoutView` (`query-checkout.ts`)                                 |
+| Gateway config  | `useGatewayConfig`                                  | `GET /api/public/config` (public)                                                | `getPublicConfig` (`query-settings.ts`)                                 |
+| Operator info   | `useOperatorInfo`                                   | operator `GET /v1/info` (from the browser)                                       | —                                                                       |
+| Register buyer  | `useRegisterBuyer` (`postSigned`)                   | `POST /api/pay/[id]/contract` (signed, `body-pubkey`)                            | `registerBuyer` (`mutations-checkout.ts`)                               |
+| Verify contract | `useContractVerification`                           | none (in the browser)                                                            | `verifyPaymentContract` (`src/lib/contract/verify.ts`)                  |
+| Sync now        | `useCheckoutView` (each poll while awaiting)        | `GET`/`POST /api/pay/[id]/sync` (public, per-IP limit)                           | `syncPublicPayment` (`mutations-sync.ts`, [lifecycle.md](lifecycle.md)) |
+| Receipt coin    | `useReceiptCoin`                                    | operator indexer `getVtxos` (from the browser)                                   | —                                                                       |
+| Buyer release   | `useBuyerRelease` (`postSigned`)                    | `POST /api/pay/[id]/release` (signed, `payment-buyer`)                           | `storeBuyerRelease` (`mutations-checkout.ts`)                           |
+| Renew now       | `useRenewCoin` (`src/hooks/payments.ts`, no key)    | the operator (intent), then `/sync`                                              | `submitUnsigned` (`src/lib/contract/spend.ts`)                          |
+| Open dispute    | `useOpenDispute` (`postSigned`, key in the browser) | the operator (`dispute`), `POST /api/pay/[id]/dispute` (signed, `payment-buyer`) | `submitDispute` (`spend.ts`), `storeDispute` (`mutations-dispute.ts`)   |
 
 `GET /api/public/config` also publishes `timing: { disputeWindowSec, arbitrationSec,
 renewalWindowSec }` (`gatewayTiming()` in `src/lib/config.ts`), which the browser checks the

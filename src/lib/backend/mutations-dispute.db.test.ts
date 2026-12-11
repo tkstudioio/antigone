@@ -1,0 +1,169 @@
+import { ArkAddress } from "@arkade-os/sdk";
+import { schnorr } from "@noble/curves/secp256k1.js";
+import { hex } from "@scure/base";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { signMessage } from "@/lib/auth/signature";
+import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
+import { OPERATOR } from "@/lib/contract/fixtures";
+import { FEE_SETTINGS_PATH } from "@/lib/fee-address";
+import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
+import { signedRequest, testKey } from "@/test/sign-request";
+
+const OPERATOR_INFO = { ...OPERATOR, dust: 330 };
+vi.mock("@/lib/ark/operator", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/ark/operator")>()),
+  getOperatorInfo: vi.fn(async () => OPERATOR_INFO),
+}));
+
+type Db = typeof import("@/db").db;
+let db: Db;
+let payments: typeof import("@/lib/backend/mutations-payments");
+let settings: typeof import("@/lib/backend/mutations-settings");
+let POST: typeof import("@/app/api/pay/[id]/dispute/route").POST;
+let adminDispute: typeof import("@/lib/backend/query-admin-disputes");
+
+const arbiter = testKey();
+const signerXOnly = hex.decode(OPERATOR.signerPubkey).slice(1);
+const arkAddress = () =>
+  new ArkAddress(
+    signerXOnly,
+    schnorr.getPublicKey(schnorr.utils.randomSecretKey()),
+    "tark"
+  ).encode();
+
+beforeAll(async () => {
+  process.env.ADMIN_PUBKEY = arbiter.pubkey;
+  process.env.NEXTAUTH_SECRET = "test-secret";
+  ({ db } = await import("@/db"));
+  payments = await import("@/lib/backend/mutations-payments");
+  settings = await import("@/lib/backend/mutations-settings");
+  adminDispute = await import("@/lib/backend/query-admin-disputes");
+  ({ POST } = await import("@/app/api/pay/[id]/dispute/route"));
+});
+
+beforeEach(async () => {
+  await db.payment.deleteMany();
+  await db.setting.deleteMany();
+});
+
+async function signedPut(key: ReturnType<typeof testKey>, path: string, body: object) {
+  const text = JSON.stringify(body);
+  const bodySha256 = bodySha256Hex(new TextEncoder().encode(text));
+  const envelope = { method: "PUT", path, ts: Date.now(), nonce: crypto.randomUUID() };
+  const row = await db.signedAction.create({
+    data: {
+      pubkey: key.pubkey,
+      ...envelope,
+      ts: BigInt(envelope.ts),
+      bodySha256,
+      body: text,
+      signature: signMessage(canonicalSignedMessage({ ...envelope, bodySha256 }), key.privateKey),
+    },
+  });
+  return row.id;
+}
+
+/** A payment that a buyer registered for and paid (status set directly: the watcher's job). */
+async function paidPayment(claimAt = new Date(Date.now() + 3_600_000)) {
+  const feeBody = { feeBps: 100, feeAddress: arkAddress() };
+  await settings.saveAdminSettings(feeBody, await signedPut(arbiter, FEE_SETTINGS_PATH, feeBody));
+  const m = testKey();
+  const body = { displayName: "Acme Coffee", payoutAddress: arkAddress() };
+  await db.account.create({ data: { pubkey: m.pubkey, username: "merchant" } });
+  await db.merchant.create({
+    data: {
+      pubkey: m.pubkey,
+      displayName: body.displayName,
+      payoutAddress: body.payoutAddress,
+      settingsActionId: await signedPut(m, MERCHANT_SETTINGS_PATH, body),
+    },
+  });
+  const { payment } = await payments.createPayment(m.pubkey, {
+    amount: 100_000,
+    description: "Two coffees",
+    successUrl: "https://shop.example/ok",
+    cancelUrl: "https://shop.example/cancel",
+  });
+  const buyer = testKey();
+  await db.payment.update({
+    where: { id: payment.id },
+    data: { status: "paid", buyerPubkey: buyer.pubkey, claimAt },
+  });
+  return { id: payment.id, buyer, merchant: m };
+}
+
+let ip = 0;
+const TXID = "ab".repeat(32);
+function dispute(
+  id: string,
+  signer: { privateKey: string },
+  body: unknown = { reason: "  Never arrived  ", txid: TXID }
+) {
+  const path = `/api/pay/${id}/dispute`;
+  const req = signedRequest({ privateKey: signer.privateKey, path, body });
+  req.headers.set("x-forwarded-for", `198.51.100.${++ip}`);
+  return POST(req, { params: Promise.resolve({ id }) });
+}
+
+describe("POST /api/pay/[id]/dispute (storeDispute)", () => {
+  it("stores the first reason (trimmed) with the signed action as evidence", async () => {
+    const { id, buyer } = await paidPayment();
+    const res = await dispute(id, buyer);
+    expect(res.status).toBe(200);
+    const row = await db.payment.findUniqueOrThrow({
+      where: { id },
+      include: { disputeAction: true },
+    });
+    expect(row.status).toBe("paid"); // only the watcher moves the status
+    expect(row.disputeReason).toBe("Never arrived");
+    expect(row.disputeAction?.pubkey).toBe(buyer.pubkey);
+    expect(JSON.parse(row.disputeAction!.body!)).toMatchObject({ txid: TXID });
+  });
+
+  it("also accepts a payment the watcher already moved to disputed", async () => {
+    const { id, buyer } = await paidPayment();
+    await db.payment.update({ where: { id }, data: { status: "disputed" } });
+    expect((await dispute(id, buyer)).status).toBe(200);
+  });
+
+  it("refuses a second reason (409) and keeps the first", async () => {
+    const { id, buyer } = await paidPayment();
+    expect((await dispute(id, buyer, { reason: "first", txid: TXID })).status).toBe(200);
+    expect((await dispute(id, buyer, { reason: "second", txid: TXID })).status).toBe(409);
+    expect((await db.payment.findUniqueOrThrow({ where: { id } })).disputeReason).toBe("first");
+  });
+
+  it("refuses a request signed by anyone but the buyer (401)", async () => {
+    const { id, merchant } = await paidPayment();
+    expect((await dispute(id, merchant)).status).toBe(401);
+    expect((await db.payment.findUniqueOrThrow({ where: { id } })).disputeReason).toBeNull();
+  });
+
+  it("refuses after claimAt (409)", async () => {
+    const { id, buyer } = await paidPayment(new Date(Date.now() - 1000));
+    expect((await dispute(id, buyer)).status).toBe(409);
+  });
+
+  it("refuses a payment that is not paid or disputed (409)", async () => {
+    const { id, buyer } = await paidPayment();
+    await db.payment.update({ where: { id }, data: { status: "released" } });
+    expect((await dispute(id, buyer)).status).toBe(409);
+  });
+
+  it("answers 422 for a bad body and 404 for an unknown payment", async () => {
+    const { id, buyer } = await paidPayment();
+    expect((await dispute(id, buyer, { reason: "   ", txid: TXID })).status).toBe(422);
+    expect((await dispute(id, buyer, { reason: "x".repeat(2001), txid: TXID })).status).toBe(422);
+    expect((await dispute(id, buyer, { reason: "ok", txid: "nope" })).status).toBe(422);
+    expect((await dispute("pay_" + "0".repeat(32), buyer)).status).toBe(404);
+  });
+
+  it("shows the reason to the admin once the payment is disputed", async () => {
+    const { id, buyer } = await paidPayment();
+    await dispute(id, buyer);
+    await db.payment.update({ where: { id }, data: { status: "disputed" } });
+    const detail = await adminDispute.getAdminDispute(id);
+    expect(detail?.disputeReason).toBe("Never arrived");
+    expect(detail?.disputeAction?.pubkey).toBe(buyer.pubkey);
+  });
+});

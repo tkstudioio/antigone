@@ -24,7 +24,7 @@ Every mutation is signed by the client (`postSigned`) and verified by `signedRou
    `body-pubkey` (the `pubkey` field of the JSON body, for pre-session routes such as register),
    `payment-buyer` (JSON only: the `buyerPubkey` of the payment named by the route's `id`, read
    after the rate limit; unknown payment → 404, no buyer registered yet → 409; any other key fails
-   the signature check → 401; used by the receipt's `POST /api/pay/[id]/release`).
+   the signature check → 401; used by the receipt's `POST /api/pay/[id]/release` and `/dispute`).
 2. Missing headers, a nonce that does not match `NONCE_PATTERN` (`^[A-Za-z0-9_-]{8,64}$`; the client
    sends `crypto.randomUUID()`) or a non-integer timestamp → 401.
 3. Body size cap: JSON bodies default to 32 KiB (`DEFAULT_JSON_MAX_BYTES`, overridable per route with

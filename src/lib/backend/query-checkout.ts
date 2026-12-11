@@ -55,6 +55,8 @@ export type CheckoutView = {
   coinOutpoint: string | null;
   /** True once the buyer stored a signed release (receipt page) for the merchant to co-sign. */
   buyerRelease: boolean;
+  /** True once the buyer's reason for a dispute is stored (the reason itself is never public). */
+  disputeOpened: boolean;
   /** Null until a buyer registered: then the frozen parameters and the address the server derived. */
   contract: {
     params: unknown;
@@ -92,6 +94,7 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
       paidAmount: true,
       coinOutpoint: true,
       buyerReleasePsbt: true,
+      disputeActionId: true,
       feeAction: { select: SIGNED_ACTION_SELECT },
       payoutAction: { select: SIGNED_ACTION_SELECT },
       merchant: {
@@ -135,6 +138,7 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
     paidAmount: row.paidAmount === null ? null : Number(row.paidAmount),
     coinOutpoint: row.coinOutpoint,
     buyerRelease: parseBuyerRelease(row.buyerReleasePsbt) !== null,
+    disputeOpened: row.disputeActionId !== null,
     contract: registered
       ? {
           params: JSON.parse(row.contractParams!) as unknown,

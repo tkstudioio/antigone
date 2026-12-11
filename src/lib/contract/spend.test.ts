@@ -20,6 +20,7 @@ import {
   receiptCoins,
   renewFeeOf,
   submitCosigned,
+  submitDispute,
   type FunctionName,
   type SpendCoin,
 } from "./spend";
@@ -612,5 +613,20 @@ describe("buildUnsignedTx (SDK assembly)", () => {
       ).rejects.toThrow(/buyer's signature/);
       expect(op.calls.submit).toBeUndefined();
     });
+  });
+});
+
+describe("submitDispute guards", () => {
+  const disputeScript = "5120" + "ab".repeat(32);
+  const client = {} as Arkade; // no identity: refused before any network call
+
+  it("refuses another function", async () => {
+    const spend = buildSpend("refund", { params: P, vtxo: coin(A) });
+    await expect(submitDispute(client, spend)).rejects.toThrow(/not a dispute/);
+  });
+
+  it("needs the buyer's key", async () => {
+    const spend = buildSpend("dispute", { params: P, vtxo: coin(A), disputeScript });
+    await expect(submitDispute(client, spend)).rejects.toThrow(/needs the buyer's key/);
   });
 });

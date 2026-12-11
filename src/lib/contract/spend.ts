@@ -590,6 +590,31 @@ export async function submitRefund(
 }
 
 /**
+ * The buyer's `dispute` (signed by the buyer's key, from its browser): the whole coin into the
+ * payment's disputed contract. `spend` comes from `buildSpend("dispute")` with the `disputeScript`
+ * the browser derived itself; `client` carries the buyer's identity. `contractOf` refuses a spend
+ * whose output 0 is not the disputed contract of the same parameters. A coin the operator already
+ * reports spent returns `duplicate` (e.g. the buyer retried after a lost response).
+ */
+export async function submitDispute(
+  client: Arkade,
+  spend: UnsignedSpend,
+  artifacts?: SpendArtifacts
+): Promise<SubmitOutcome> {
+  if (spend.fn !== "dispute") throw new SpendRefusedError(spend.fn, "not a dispute");
+  if (!client.identity) throw new SpendRefusedError("dispute", "needs the buyer's key");
+  try {
+    const res = await spendBuilder(client, spend, artifacts).send();
+    return { kind: "submitted", txid: res.txid };
+  } catch (error) {
+    if (isDuplicateSpendError(error)) {
+      return { kind: "duplicate", reason: (error as Error).message };
+    }
+    throw error;
+  }
+}
+
+/**
  * Submits a keyless spend (`claim`, `bounce`, `fallback`, `renew`) with no key. A coin already
  * spent or gone is a `duplicate` (two runs, or anyone, may submit the same spend), never an error.
  * `renew` registers one intent for this coin alone (`renewProgramContractOutputs`); a renewal the

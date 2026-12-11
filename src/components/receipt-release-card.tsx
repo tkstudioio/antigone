@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import type { VirtualCoin } from "@arkade-os/sdk";
-import { Coins, HandCoins, Loader2 } from "lucide-react";
+import { Coins, HandCoins, Loader2, Scale } from "lucide-react";
 
+import { ReceiptDisputeDialog } from "@/components/receipt-dispute-dialog";
 import { RenewNowButton } from "@/components/renew-now-button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -49,6 +50,19 @@ export function ReceiptReleaseCard({
   const [now] = useState(() => Date.now());
   const claimAt = verified.params.claimAt * 1000;
 
+  if (view.disputeOpened) {
+    return (
+      <Alert action="muted">
+        <Scale />
+        <AlertTitle>Dispute opened</AlertTitle>
+        <AlertDescription>
+          The payment is in the arbiter&apos;s contract. If nobody decides before{" "}
+          {formatDate(verified.params.arbitrateBy * 1000)}, it is refunded to you minus the gateway
+          fee.
+        </AlertDescription>
+      </Alert>
+    );
+  }
   if (coins.isPending) return <Skeleton className="h-32 w-full" />;
   const coin = coins.data?.coin ?? null;
   const funded = coins.data?.funded ?? [];
@@ -140,6 +154,26 @@ export function ReceiptReleaseCard({
                 </AlertDialogContent>
               </AlertDialog>
             </div>
+          ))}
+        {view.status === "paid" &&
+          (claimAt > now ? (
+            <div className="space-y-2">
+              <p className="text-sm">
+                Something wrong with your order? You can open a dispute until {formatDate(claimAt)}.
+              </p>
+              <ReceiptDisputeDialog
+                paymentId={view.id}
+                verified={verified}
+                coin={coin}
+                outpoint={outpoint}
+                privateKey={privateKey}
+              />
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              The dispute window ended on {formatDate(claimAt)}: the payment is released to the
+              merchant.
+            </p>
           ))}
         {renewable ? (
           <div className="space-y-2">

@@ -64,6 +64,17 @@ export const buyerReleaseSchema = z.object({
 
 export type BuyerReleaseInput = z.infer<typeof buyerReleaseSchema>;
 
+/**
+ * Body of the buyer's signed `POST /api/pay/[id]/dispute` (signer `payment-buyer`): why the buyer
+ * disputes, and the txid of the `dispute` Arkade transaction the buyer's browser already submitted.
+ */
+export const disputeSchema = z.object({
+  reason: z.string().trim().min(1, "Describe the problem").max(2000),
+  txid: z.string().regex(/^[0-9a-f]{64}$/, "Must be a transaction id"),
+});
+
+export type DisputeInput = z.infer<typeof disputeSchema>;
+
 /** Query of `GET /api/merchant/payments`: page, a status (or all) and a free-text search. */
 export const merchantPaymentsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(10_000).default(1),

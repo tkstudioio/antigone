@@ -1,0 +1,44 @@
+import "server-only";
+
+import { db } from "@/db";
+import { CheckoutConflictError } from "@/lib/backend/mutations-checkout";
+import type { DisputeInput } from "@/validators/payments";
+
+/**
+ * Store the buyer's reason for a dispute (`POST /api/pay/[id]/dispute`, signer `payment-buyer`).
+ * The dispute itself is the buyer's `dispute` Arkade transaction, already submitted by the browser;
+ * the status moves only when the watcher sees it (`paid` → `disputed`), so this never touches it.
+ *
+ * Compare-and-set: only the first reason is kept (`disputeActionId` null), only for a payment the
+ * sync still shows as `paid` or already `disputed`, and only before `claimAt`. `action` is the
+ * request's `SignedAction` (its stored body holds the reason and txid: the evidence).
+ */
+export async function storeDispute(
+  paymentId: string,
+  body: DisputeInput,
+  action: { id: number },
+  now = new Date()
+): Promise<void> {
+  const { count } = await db.payment.updateMany({
+    where: {
+      id: paymentId,
+      disputeActionId: null,
+      status: { in: ["paid", "disputed"] },
+      claimAt: { gt: now },
+    },
+    data: { disputeReason: body.reason, disputeActionId: action.id },
+  });
+  if (count > 0) return;
+
+  const row = await db.payment.findUnique({
+    where: { id: paymentId },
+    select: { status: true, disputeActionId: true, claimAt: true },
+  });
+  if (row?.disputeActionId !== null && row?.disputeActionId !== undefined) {
+    throw new CheckoutConflictError("A reason for this dispute was already sent");
+  }
+  if (row?.claimAt && row.claimAt.getTime() <= now.getTime()) {
+    throw new CheckoutConflictError("The dispute window has ended");
+  }
+  throw new CheckoutConflictError("Only a paid payment can be disputed");
+}

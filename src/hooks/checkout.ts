@@ -3,6 +3,7 @@
 import { SingleKey, type VirtualCoin } from "@arkade-os/sdk";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { isAxiosError } from "axios";
 import { useMemo, useSyncExternalStore } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "react-toastify";
@@ -34,6 +35,7 @@ import {
   presignRelease,
   readContractCoin,
   receiptCoins,
+  submitDispute,
 } from "@/lib/contract/spend";
 import {
   verifyPaymentContract,
@@ -43,6 +45,7 @@ import {
 } from "@/lib/contract/verify";
 
 import { arkadeAddressSchema } from "@/validators";
+import { disputeSchema } from "@/validators/payments";
 
 export type { CheckoutView };
 
@@ -338,6 +341,93 @@ export function useBuyerRelease(id: string) {
     onSuccess: () => toast.success("Release signed: the merchant can now collect the payment"),
     onSettled: () => queryClient.invalidateQueries({ queryKey: viewKey(id) }),
     onError: (err) => toast.error(err instanceof Error ? err.message : "Could not release"),
+  });
+}
+
+/**
+ * The dispute is open on the operator but the gateway did not get the reason (network error, rate
+ * limit, ...): the transaction `txid` is the proof, and only the reason needs to be sent again.
+ */
+export class DisputeReasonNotSentError extends Error {
+  constructor(
+    readonly txid: string,
+    detail: string
+  ) {
+    super(`Your dispute is open, but the reason could not be sent: ${detail}`);
+    this.name = "DisputeReasonNotSentError";
+  }
+}
+
+/**
+ * The buyer's dispute (spec 7.5): this browser builds `dispute` from the VERIFIED contract, the
+ * `disputeScript` it derived itself (never the server's) and the coin re-read from the operator,
+ * signs it with the receipt key and submits it; then the reason is posted (`POST
+ * /api/pay/<id>/dispute`, signed by that key). With `txid` set (a retry after
+ * `DisputeReasonNotSentError`) only the reason is posted. The status moves when the watcher sees
+ * the transaction: `/sync` is asked to read it now.
+ */
+export function useOpenDispute(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: ["checkout", id, "dispute"],
+    mutationFn: async ({
+      verified,
+      outpoint,
+      privateKey,
+      reason,
+      txid: known,
+    }: {
+      verified: VerifiedPayment;
+      outpoint: string;
+      privateKey: string;
+      reason: string;
+      txid?: string;
+    }) => {
+      let txid = known;
+      if (!txid) {
+        const client = await connectSpendClient({ identity: SingleKey.fromHex(privateKey) });
+        const { coin, at } = await readContractCoin(client, verified.derived, outpoint);
+        if (at !== "open") throw new Error("The payment is already disputed");
+        const spend = buildSpend("dispute", {
+          params: verified.params,
+          vtxo: coin,
+          disputeScript: verified.derived.disputeScript,
+        });
+        const outcome = await submitDispute(client, spend);
+        if (outcome.kind === "duplicate") {
+          throw new Error("The coin was spent in the meantime: reload the receipt");
+        }
+        txid = outcome.txid;
+      }
+      try {
+        await postSigned(`/pay/${id}/dispute`, { reason, txid }, privateKey);
+      } catch (error) {
+        const detail = isAxiosError<{ error?: string }>(error)
+          ? (error.response?.data?.error ?? error.message)
+          : error instanceof Error
+            ? error.message
+            : "unknown error";
+        throw new DisputeReasonNotSentError(txid, detail);
+      }
+      await backend.post(`/pay/${id}/sync`).catch(() => null);
+    },
+    onSuccess: () => toast.success("Dispute opened: the arbiter will review it"),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: viewKey(id) });
+      queryClient.invalidateQueries({ queryKey: ["receipt-coin"] });
+    },
+    onError: (err) =>
+      toast.error(err instanceof Error ? err.message : "Could not open the dispute"),
+  });
+}
+
+const disputeFormSchema = disputeSchema.pick({ reason: true });
+export type DisputeFormValues = z.infer<typeof disputeFormSchema>;
+
+export function useDisputeForm() {
+  return useForm<DisputeFormValues>({
+    defaultValues: { reason: "" },
+    resolver: zodResolver(disputeFormSchema),
   });
 }
 
