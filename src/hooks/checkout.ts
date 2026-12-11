@@ -66,9 +66,18 @@ async function fetchView(id: string) {
 }
 
 export function useCheckoutView(id: string) {
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: viewKey(id),
-    queryFn: () => fetchView(id),
+    queryFn: async () => {
+      // While it waits for funds, ask the server to read the indexer now (rate-limited, errors
+      // ignored) so the buyer sees "paid" without waiting for the tick.
+      const cached = queryClient.getQueryData<CheckoutView>(viewKey(id));
+      if (cached?.status === "awaiting_payment") {
+        await backend.post(`/pay/${id}/sync`).catch(() => null);
+      }
+      return fetchView(id);
+    },
     refetchInterval: (query) => (query.state.data?.status === "awaiting_payment" ? 10_000 : false),
   });
 }

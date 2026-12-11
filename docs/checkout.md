@@ -74,8 +74,10 @@ registeredAt }`) and drops the other attempts with their keys.
    `bitcoin:?ark=<address>&amount=<BTC>` (`satsToBtc`, integer arithmetic), both built **only from
    the verified result** (re-derived address, verified amount), never from the server's raw values.
 7. **Detection** is the watcher's job (`awaiting_payment → paid`, [lifecycle.md](lifecycle.md)): the
-   tick, or `GET`/`POST /api/pay/[id]/sync` for this payment now; the page polls the view and shows
-   `settled` once the status moves.
+   tick, or `GET`/`POST /api/pay/[id]/sync` for this payment now. While the status is
+   `awaiting_payment`, `useCheckoutView` polls every 10 s and `POST`s `/sync` before each refetch
+   (errors, e.g. the 429 of the per-IP limit, are ignored), so the page shows `settled` without
+   waiting for the tick.
 
 **Reload mid-checkout** (Review Focus 1): the attempts in `pay:<id>` survive, so the page restores
 the key, re-verifies the same contract and shows the same address. After the link is saved, the
@@ -241,7 +243,7 @@ saves its settings again.
 | Operator info   | `useOperatorInfo`                                | operator `GET /v1/info` (from the browser)             | —                                                                       |
 | Register buyer  | `useRegisterBuyer` (`postSigned`)                | `POST /api/pay/[id]/contract` (signed, `body-pubkey`)  | `registerBuyer` (`mutations-checkout.ts`)                               |
 | Verify contract | `useContractVerification`                        | none (in the browser)                                  | `verifyPaymentContract` (`src/lib/contract/verify.ts`)                  |
-| Sync now        | none yet (the page polls the view)               | `GET`/`POST /api/pay/[id]/sync` (public, per-IP limit) | `syncPublicPayment` (`mutations-sync.ts`, [lifecycle.md](lifecycle.md)) |
+| Sync now        | `useCheckoutView` (each poll while awaiting)     | `GET`/`POST /api/pay/[id]/sync` (public, per-IP limit) | `syncPublicPayment` (`mutations-sync.ts`, [lifecycle.md](lifecycle.md)) |
 | Receipt coin    | `useReceiptCoin`                                 | operator indexer `getVtxos` (from the browser)         | —                                                                       |
 | Buyer release   | `useBuyerRelease` (`postSigned`)                 | `POST /api/pay/[id]/release` (signed, `payment-buyer`) | `storeBuyerRelease` (`mutations-checkout.ts`)                           |
 | Renew now       | `useRenewCoin` (`src/hooks/payments.ts`, no key) | the operator (intent), then `/sync`                    | `submitUnsigned` (`src/lib/contract/spend.ts`)                          |
