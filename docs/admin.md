@@ -52,6 +52,8 @@ returns `{ data, total, pageSize }` with `pubkey`, `displayName`, `payoutAddress
 
 ## Verdict (split, signed in the browser)
 
+The whole dispute path (who signs what, the three outcomes, timing): [contract/dispute.md](contract/dispute.md).
+
 `AdminVerdictForm` (`src/components/admin-verdict-form.tsx`), shown on the dispute detail while the
 payment is `disputed`, has a coin value and no verdict is recorded yet (afterwards the page shows
 "Verdict signed: buyer X, transaction …"): a slider and number input for the buyer amount, with the

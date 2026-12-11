@@ -25,7 +25,8 @@ Status: Phase 1 (merchant onboarding) done — passwordless auth, signed merchan
 (verified in the browser against the browser's own key), API keys. Phase 2 done on `feat/payments`, pending
 merge: payments API, hosted checkout and receipt with client-side contract verification, the
 merchant payments UI, watcher/tick/renewal jobs, webhooks and the mutinynet e2e (spike:
-`docs/contract/spike-findings.md`; SDK pinned to 0.5.20). The app is built by porting from Antigone (see below).
+`docs/contract/spike-findings.md`; SDK pinned to 0.5.20). Phase 3 (admin UI: fee, merchants, disputes) and Phase 4 (disputes: buyer opens, E2E chat,
+signed arbiter verdict, `pnpm e2e:dispute`) are built on `feat/disputes`, pending merge. The app is built by porting from Antigone (see below).
 
 ### Planned structure
 
@@ -61,7 +62,7 @@ the mechanics. Planned: `auth.md`, `checkout.md`, `merchant.md`, `admin.md` and 
 `contract.md`, `crypto.md`, `data.md`, `lifecycle.md`, `glossary.md`. Create each one when its domain
 is built, and reference it here with `@docs/<file>.md`. Built so far: @docs/auth.md, @docs/merchant.md, @docs/admin.md, @docs/checkout.md,
 @docs/contract.md, @docs/lifecycle.md, @docs/data.md, @docs/crypto.md, @docs/glossary.md. L3 merchant-facing: `docs/merchant/webhooks.md` (webhook events,
-signature, retries, `verifyPaymentEvent`); `docs/crypto/chat.md` (E2E dispute chat).
+signature, retries, `verifyPaymentEvent`); `docs/crypto/chat.md` (E2E dispute chat); `docs/contract/dispute.md` (the dispute path end to end).
 
 **Always update the documentation.** Whenever you change a flow — pages, API endpoints, backend
 functions, hooks, the payment lifecycle, or anything else the docs describe — update the relevant file
@@ -79,6 +80,7 @@ pnpm db:migrate:dev   # prisma migrate dev (create/apply a migration locally)
 pnpm db:generate      # prisma generate
 pnpm contract:compile # compile contracts/*.ark into the committed artifacts (see contracts/README.md)
 pnpm e2e:happy        # mutinynet end-to-end: own Postgres :5436 + next dev :3200, needs funded test keys (E2E_KEYS)
+pnpm e2e:dispute      # mutinynet dispute path (arbitrate + fallback): Postgres :5438 + next dev :3202, needs funded test keys
 pnpm lint             # ESLint (flat config, eslint.config.mjs)
 pnpm format           # prettier --write . (also runs on staged files via lint-staged/husky)
 ```

@@ -323,6 +323,17 @@ rewrites), close the webhook receiver, stop Postgres.
 parameter known), which `classifySpend`'s tests then classify. It spends about 10,400 sats
 (outputs land at the test keys' default addresses).
 
+### Dispute path (`pnpm e2e:dispute`)
+
+`scripts/e2e-dispute.ts` (Postgres :5438, `next dev -p 3202`, webhooks :3203, `.next-e2e-dispute/`;
+windows 300 s / 150 s; about 4,000 sats) covers the dispute outcomes. Details:
+[contract/dispute.md](contract/dispute.md#end-to-end-check).
+
+| Payment | Leg                                                                                   | Asserted                                                                                                  |
+| ------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| D1      | buyer `dispute` + reason, three chat messages, arbiter verifies and `arbitrate` 70/30 | `paid` → `disputed` → `resolved`; outputs `[merchant, buyer, fee]`; `payment.disputed`/`.resolved` verify |
+| D2      | buyer `dispute`, nobody arbitrates: after T2 the tick submits `fallback`              | `resolved`; outputs `[buyer V − F, fee F]`                                                                |
+
 ## Known limits
 
 - **Late coins are not discovered.** A coin sent to the contract address after the payment reached
