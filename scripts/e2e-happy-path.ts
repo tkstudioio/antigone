@@ -149,18 +149,55 @@ async function init() {
 
 const cleanups: (() => Promise<void> | void)[] = [];
 
-function kill(child: ChildProcess) {
-  if (child.pid === undefined || child.exitCode !== null) return;
-  if (process.platform === "win32") {
-    try {
-      execSync(`taskkill /pid ${child.pid} /T /F`, { stdio: "ignore" });
-    } catch {
-      // already gone
+let cleaning: Promise<void> | undefined;
+/** Runs every cleanup once, newest first (the normal exit, an error and Ctrl+C share it). */
+function cleanUp(): Promise<void> {
+  cleaning ??= (async () => {
+    for (const cleanup of [...cleanups].reverse()) {
+      try {
+        await cleanup();
+      } catch (error) {
+        console.error("cleanup:", error);
+      }
     }
-  } else {
-    process.kill(-child.pid, "SIGTERM");
-  }
+  })();
+  return cleaning;
 }
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, () => {
+    log(`${signal}: cleaning up`);
+    void cleanUp().finally(() => process.exit(130));
+  });
+}
+
+/** Stops `child` and its process tree, and waits (up to 15 s) until it has exited. */
+async function kill(child: ChildProcess) {
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  try {
+    if (process.platform === "win32") {
+      execSync(`taskkill /pid ${child.pid} /T /F`, { stdio: "ignore" });
+    } else {
+      process.kill(-child.pid, "SIGTERM");
+    }
+  } catch {
+    // already gone
+  }
+  await Promise.race([exited, sleep(15_000)]);
+}
+
+/**
+ * The only variables of this shell the app's processes inherit (a developer's shell may hold
+ * secrets and a DATABASE_URL): what Windows, Node, pnpm/corepack and Prisma need to run, matched
+ * case-insensitively. Everything else the app reads is set by `startApp`.
+ */
+const INHERITED_ENV =
+  /^(PATH|PATHEXT|HOME|USERPROFILE|SYSTEMROOT|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|APPDATA|LOCALAPPDATA|XDG_[A-Z_]+|PNPM_HOME|COREPACK_[A-Z_]+|NODE[A-Z_]*)$/i;
+const inheritedEnv = (): NodeJS.ProcessEnv =>
+  Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => INHERITED_ENV.test(name))
+  ) as NodeJS.ProcessEnv;
 
 async function startPostgres(): Promise<string> {
   const dir = mkdtempSync(join(tmpdir(), "antigone-pay-e2e-"));
@@ -191,7 +228,7 @@ const secrets = {
 
 async function startApp(databaseUrl: string) {
   const env = {
-    ...process.env,
+    ...inheritedEnv(),
     DATABASE_URL: databaseUrl,
     NEXT_PUBLIC_ARK_OPERATOR_URL: OPERATOR_URL,
     APP_URL: APP,
@@ -204,8 +241,9 @@ async function startApp(databaseUrl: string) {
     DISPUTE_WINDOW_DAYS: String(DISPUTE_SEC / 86_400),
     ARBITRATION_DAYS: String(ARBITRATION_SEC / 86_400),
     RENEW_WINDOW_HOURS: "24",
-    // Its own build directory: `next dev` allows one server per distDir, and a developer's may run.
-    NEXT_DIST_DIR: ".next/e2e",
+    // Its own build directory, outside `.next`: `next dev` allows one server per distDir, and a
+    // developer's may run on `.next`.
+    NEXT_DIST_DIR: ".next-e2e",
   };
   execSync("pnpm exec prisma migrate deploy", { stdio: "ignore", env });
   // `next dev` adds its distDir's type folders to tsconfig.json and rewrites next-env.d.ts: put
@@ -840,13 +878,7 @@ void (async () => {
     failed = true;
     console.error(error);
   } finally {
-    for (const cleanup of cleanups.reverse()) {
-      try {
-        await cleanup();
-      } catch (error) {
-        console.error("cleanup:", error);
-      }
-    }
+    await cleanUp();
   }
   process.exit(failed ? 1 : 0);
 })();

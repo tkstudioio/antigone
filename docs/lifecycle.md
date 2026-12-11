@@ -308,6 +308,13 @@ then funded from a test wallet (`E2E_KEYS`, default `spike/.keys.json`). The tic
 | P5      | buyer `dispute`, merchant refunds the disputed coin                                   | `disputed` → `refunded`                                                                       |
 | P6      | buyer `dispute`, nobody arbitrates: after T2 the tick submits `fallback`              | `disputed` → `resolved`                                                                       |
 
+The app builds into its own `.next-e2e/` (`NEXT_DIST_DIR`, gitignored), so a developer's `next dev`
+on `.next` can keep running, and inherits only the shell variables it needs to run (`PATH`, home and
+temp directories, `SystemRoot`, `NODE*`, pnpm/corepack), never the developer's secrets or
+`DATABASE_URL`. On exit, on an error and on Ctrl+C (SIGINT/SIGTERM) the same cleanups run: stop
+`next dev` and wait for it to exit, restore `tsconfig.json` and `next-env.d.ts` (which `next dev`
+rewrites), close the webhook receiver, stop Postgres.
+
 `--write-fixtures` writes the spends to `src/lib/contract/__fixtures__/` (final contract, every
 parameter known), which `classifySpend`'s tests then classify. It spends about 10,400 sats
 (outputs land at the test keys' default addresses).

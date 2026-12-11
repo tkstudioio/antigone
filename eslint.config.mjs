@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
+    // `pnpm e2e:happy`'s own build directory.
+    ".next-e2e/**",
     "out/**",
     "build/**",
     "next-env.d.ts",
