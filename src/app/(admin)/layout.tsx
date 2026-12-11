@@ -22,20 +22,20 @@ async function AdminGate({ children }: { children: React.ReactNode }) {
 // area never renders for anyone but the admin session.
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   return (
-    <SidebarProvider>
-      <Suspense fallback={null}>
-        <AdminSidebar />
-      </Suspense>
-      <SidebarInset>
-        <header className="flex items-center px-4 py-3 md:hidden">
-          <SidebarTrigger />
-        </header>
-        <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-8 md:py-12">
-          <Suspense fallback={<Skeleton className="h-72 w-full" />}>
-            <AdminGate>{children}</AdminGate>
+    <Suspense fallback={<Skeleton className="h-screen w-full" />}>
+      <AdminGate>
+        <SidebarProvider>
+          <Suspense fallback={null}>
+            <AdminSidebar />
           </Suspense>
-        </div>
-      </SidebarInset>
-    </SidebarProvider>
+          <SidebarInset>
+            <header className="flex items-center px-4 py-3 md:hidden">
+              <SidebarTrigger />
+            </header>
+            <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-8 md:py-12">{children}</div>
+          </SidebarInset>
+        </SidebarProvider>
+      </AdminGate>
+    </Suspense>
   );
 }
