@@ -194,6 +194,17 @@ returns the hex `pkScript` (used by the payment contract). Onchain addresses are
 `isOnOperator(address, signerPubkey, network)` also requires the address's server key to be the
 operator's signer key: the checkout requires it of the payout, fee and refund addresses.
 
+`arkadeAddressForPubkey(pubkey, info)` derives the Arkade address a key controls: the SDK's default
+VTXO script (`DefaultVtxo.Script`) with the operator's signer key and unilateral exit delay from
+`fetchOperatorInfo()` (`GET` on `config.operatorUrl`). Pure apart from that fetch.
+
+**Payout prefill:** when a key is unlocked and the merchant has no settings row yet,
+`useOwnArkadeAddress` (`src/hooks/merchant.ts`) derives the address of that key and
+`MerchantSettingsForm` prefills it into the empty payout field. It is only a suggestion: the
+merchant can edit it, and nothing is saved until they sign. It is derived in the browser from the
+unlocked key, so the server cannot change it. Once a settings row exists, the verified stored value
+is used instead and the suggestion is not applied.
+
 ## Environment
 
 `AT_REST_KEY` (32 random bytes, base64) encrypts secrets at rest. It protects stored webhook secrets

@@ -10,6 +10,7 @@ import * as z from "zod";
 import { signingKey, useMerchantKey } from "@/hooks/accounts";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { postSigned, requestSigned } from "@/lib/auth/signed-request";
+import { arkadeAddressForPubkey, fetchOperatorInfo } from "@/lib/ark/address";
 import { backend } from "@/lib/backend";
 import {
   settingsFormPrefill,
@@ -109,6 +110,22 @@ export function useSaveMerchantWebhook() {
       toast.success("Webhook saved");
     },
     onError: (err) => toast.error(err instanceof Error ? err.message : "Could not save"),
+  });
+}
+
+/**
+ * The Arkade address of the key unlocked in this browser: the default payout suggestion for a
+ * merchant without settings. Derived locally from the key and the operator's info, never read from
+ * the server. Null while no key is unlocked; the query fails quietly (the form stays empty).
+ */
+export function useOwnArkadeAddress() {
+  const key = useMerchantKey();
+  const pubkey = key?.pubkey ?? null;
+  return useQuery({
+    queryKey: ["merchant", "own-arkade-address", pubkey],
+    queryFn: async () => arkadeAddressForPubkey(pubkey!, await fetchOperatorInfo()),
+    enabled: pubkey !== null,
+    staleTime: Infinity,
   });
 }
 

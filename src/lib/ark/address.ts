@@ -1,8 +1,43 @@
-import { ArkAddress, networks } from "@arkade-os/sdk";
+import {
+  ArkAddress,
+  DefaultVtxo,
+  networks,
+  RestOperatorProvider,
+  toXOnlySignerHex,
+  type OperatorInfo,
+} from "@arkade-os/sdk";
 import { hex } from "@scure/base";
 import { config } from "@/lib/config";
 
 type NetworkName = keyof typeof networks;
+
+/**
+ * Arkade address controlled by the secp256k1 key `pubkeyHex` (compressed or x-only), using the
+ * default VTXO script of the operator described by `info`: its signer key and its unilateral exit
+ * delay. The same script the SDK uses for a single-key wallet, so funds sent to it are spendable
+ * with that key. Pure: no network access.
+ */
+export function arkadeAddressForPubkey(
+  pubkeyHex: string,
+  info: Pick<OperatorInfo, "signerPubkey" | "unilateralExitDelay">,
+  network: NetworkName = config.network
+): string {
+  const delay = info.unilateralExitDelay;
+  // Same unit rule as the SDK's `delaySequence`: below 512 the value counts blocks, else seconds.
+  const csvTimelock = { value: delay, type: delay < BigInt(512) ? "blocks" : "seconds" } as const;
+  const serverPubKey = hex.decode(toXOnlySignerHex(info.signerPubkey));
+  const script = new DefaultVtxo.Script({
+    pubKey: hex.decode(toXOnlySignerHex(pubkeyHex)),
+    serverPubKey,
+    csvTimelock,
+  });
+  return script.address(networks[network].hrp, serverPubKey).encode();
+}
+
+/** Fetch the operator's info (signer key, exit delay) from `config.operatorUrl`. */
+export function fetchOperatorInfo(): Promise<OperatorInfo> {
+  return new RestOperatorProvider(config.operatorUrl).getInfo();
+}
 
 /**
  * True when `value` decodes as an Arkade address (bech32m) with version 0 and a prefix that belongs

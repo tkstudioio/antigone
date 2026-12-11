@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { Controller } from "react-hook-form";
 
 import { SettingsIntegrityBanner } from "@/components/settings-integrity-banner";
@@ -19,6 +20,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   useMerchantProfileForm,
   useMerchantSettings,
+  useOwnArkadeAddress,
   useSaveMerchantSettings,
   type ProfileFormValues,
 } from "@/hooks/merchant";
@@ -29,8 +31,17 @@ export function MerchantSettingsForm() {
   const { query, merchant, settings: view } = useMerchantSettings();
   const form = useMerchantProfileForm(view?.prefill ?? null);
   const save = useSaveMerchantSettings();
+  const ownAddress = useOwnArkadeAddress();
   // Signing cannot work (locked) or would sign for the wrong identity.
   const blocked = view?.status === "locked" || view?.status === "identity-mismatch";
+
+  // First payout address: suggest the Arkade address of the logged-in key. Only when there is no
+  // stored merchant, and never over a value the merchant already typed.
+  const suggestion = ownAddress.data;
+  useEffect(() => {
+    if (!query.isSuccess || merchant || !suggestion) return;
+    if (form.getValues("payoutAddress") === "") form.setValue("payoutAddress", suggestion);
+  }, [query.isSuccess, merchant, suggestion, form]);
 
   if (query.isLoading) return <Skeleton className="h-72 w-full" />;
   if (query.isError) {
