@@ -15,11 +15,19 @@ vi.mock("@/lib/ark/operator", async (importOriginal) => ({
   getOperatorInfo: vi.fn(async () => OPERATOR_INFO),
 }));
 
+// The session the admin guard sees: set per test.
+let session: { user: { pubkey: string; isAdmin: boolean } } | null = null;
+vi.mock("next-auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next-auth")>()),
+  getServerSession: vi.fn(async () => session),
+}));
+
 type Db = typeof import("@/db").db;
 let db: Db;
 let payments: typeof import("@/lib/backend/mutations-payments");
 let settings: typeof import("@/lib/backend/mutations-settings");
 let POST: typeof import("@/app/api/pay/[id]/dispute/route").POST;
+let VERDICT: typeof import("@/app/api/admin/disputes/[id]/verdict/route").POST;
 let adminDispute: typeof import("@/lib/backend/query-admin-disputes");
 
 const arbiter = testKey();
@@ -39,6 +47,7 @@ beforeAll(async () => {
   settings = await import("@/lib/backend/mutations-settings");
   adminDispute = await import("@/lib/backend/query-admin-disputes");
   ({ POST } = await import("@/app/api/pay/[id]/dispute/route"));
+  ({ POST: VERDICT } = await import("@/app/api/admin/disputes/[id]/verdict/route"));
 });
 
 beforeEach(async () => {
@@ -165,5 +174,85 @@ describe("POST /api/pay/[id]/dispute (storeDispute)", () => {
     const detail = await adminDispute.getAdminDispute(id);
     expect(detail?.disputeReason).toBe("Never arrived");
     expect(detail?.disputeAction?.pubkey).toBe(buyer.pubkey);
+  });
+});
+
+function verdict(
+  id: string,
+  signer: { privateKey: string; pubkey: string } = arbiter,
+  body: unknown = { buyerAmount: 40_000, txid: TXID }
+) {
+  const path = `/api/admin/disputes/${id}/verdict`;
+  const req = signedRequest({ privateKey: signer.privateKey, path, body });
+  req.headers.set("x-forwarded-for", `203.0.113.${++ip}`);
+  return VERDICT(req, { params: Promise.resolve({ id }) });
+}
+
+describe("POST /api/admin/disputes/[id]/verdict (storeVerdict)", () => {
+  async function disputed(arbitrateBy = new Date(Date.now() + 3_600_000)) {
+    const made = await paidPayment();
+    await db.payment.update({
+      where: { id: made.id },
+      data: { status: "disputed", arbitrateBy },
+    });
+    session = { user: { pubkey: arbiter.pubkey, isAdmin: true } };
+    return made.id;
+  }
+
+  it("stores the verdict once, with the signed action as evidence", async () => {
+    const id = await disputed();
+    expect((await verdict(id)).status).toBe(200);
+    const row = await db.payment.findUniqueOrThrow({
+      where: { id },
+      include: { verdictAction: true },
+    });
+    expect(row.status).toBe("disputed"); // only the watcher moves the status
+    expect(row.verdictAction?.pubkey).toBe(arbiter.pubkey);
+    expect(JSON.parse(row.verdictAction!.body!)).toEqual({ buyerAmount: 40_000, txid: TXID });
+    const detail = await adminDispute.getAdminDispute(id);
+    expect(detail?.verdictAction?.pubkey).toBe(arbiter.pubkey);
+  });
+
+  it("refuses a second verdict (409) and keeps the first", async () => {
+    const id = await disputed();
+    expect((await verdict(id)).status).toBe(200);
+    expect((await verdict(id, arbiter, { buyerAmount: 1, txid: TXID })).status).toBe(409);
+    const row = await db.payment.findUniqueOrThrow({
+      where: { id },
+      include: { verdictAction: true },
+    });
+    expect(JSON.parse(row.verdictAction!.body!).buyerAmount).toBe(40_000);
+  });
+
+  it("refuses after arbitrateBy (409)", async () => {
+    const id = await disputed(new Date(Date.now() - 1000));
+    expect((await verdict(id)).status).toBe(409);
+  });
+
+  it("refuses a payment that is not disputed (409)", async () => {
+    const id = await disputed();
+    await db.payment.update({ where: { id }, data: { status: "paid" } });
+    expect((await verdict(id)).status).toBe(409);
+  });
+
+  it("rejects a non-admin session (403) and no session (401), storing nothing", async () => {
+    const id = await disputed();
+    const other = testKey();
+    session = { user: { pubkey: other.pubkey, isAdmin: false } };
+    expect((await verdict(id, other)).status).toBe(403);
+    session = null;
+    expect((await verdict(id)).status).toBe(401);
+    expect((await db.payment.findUniqueOrThrow({ where: { id } })).verdictActionId).toBeNull();
+  });
+
+  it("answers 422 for a bad body and 404 for an unknown payment", async () => {
+    const id = await disputed();
+    expect((await verdict(id, arbiter, { buyerAmount: -1, txid: TXID })).status).toBe(422);
+    expect((await verdict(id, arbiter, { buyerAmount: 1.5, txid: TXID })).status).toBe(422);
+    expect((await verdict(id, arbiter, { buyerAmount: 3_000_000_000, txid: TXID })).status).toBe(
+      422
+    );
+    expect((await verdict(id, arbiter, { buyerAmount: 1, txid: "nope" })).status).toBe(422);
+    expect((await verdict("pay_" + "0".repeat(32))).status).toBe(404);
   });
 });

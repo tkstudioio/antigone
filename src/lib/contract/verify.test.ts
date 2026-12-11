@@ -16,8 +16,10 @@ import { OPERATOR } from "./fixtures";
 import type { PaymentParams } from "./params";
 import { computePaymentRef } from "./payment-ref";
 import {
+  verifyDisputeForArbiter,
   verifyMerchantPayment,
   verifyPaymentContract,
+  type VerifyArbiterInput,
   type VerifyMerchantInput,
   type VerifyPaymentInput,
 } from "./verify";
@@ -386,5 +388,50 @@ describe("verifyMerchantPayment", () => {
 
   it("blocks without any signed payout", async () => {
     expect(await merchantMismatches({ payoutActions: [] })).toEqual(["merchantScript"]);
+  });
+});
+
+describe("verifyDisputeForArbiter", () => {
+  const arbiterInput = (overrides: Partial<VerifyArbiterInput> = {}): VerifyArbiterInput => ({
+    params: honestParams,
+    address: honestAddress,
+    arbiterPubkey: arbiter.pubkey,
+    operator,
+    expected: { amount: AMOUNT, fee: honestParams.fee },
+    ...overrides,
+  });
+
+  it("accepts the honest contract and returns the derived scripts", async () => {
+    const result = await verifyDisputeForArbiter(arbiterInput());
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.derived.address).toBe(honestAddress);
+      expect(result.params).toEqual(honestParams);
+    }
+  });
+
+  it("flags an address that is not the parameters' contract", async () => {
+    const other = await deriveContract({ ...honestParams, claimAt: 1 }, operator);
+    const result = await verifyDisputeForArbiter(arbiterInput({ address: other.address }));
+    expect(result).toEqual({ ok: false, mismatches: ["address"] });
+  });
+
+  it("flags parameters naming another arbiter", async () => {
+    const forged = { ...honestParams, arbiterPk: testKey().pubkey };
+    const { address } = await deriveContract(forged, operator);
+    const result = await verifyDisputeForArbiter(arbiterInput({ params: forged, address }));
+    expect(result).toEqual({ ok: false, mismatches: ["arbiterPk"] });
+  });
+
+  it("flags an amount or fee that differs from the one shown", async () => {
+    const result = await verifyDisputeForArbiter(
+      arbiterInput({ expected: { amount: AMOUNT + 1, fee: honestParams.fee + 1 } })
+    );
+    expect(result).toEqual({ ok: false, mismatches: ["amount", "fee"] });
+  });
+
+  it("flags malformed parameters without throwing", async () => {
+    const result = await verifyDisputeForArbiter(arbiterInput({ params: { amount: "x" } }));
+    expect(result).toEqual({ ok: false, mismatches: ["params"] });
   });
 });

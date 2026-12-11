@@ -60,6 +60,28 @@ export function AdminDisputeDetail({ params }: { params: Promise<{ id: string }>
   );
 }
 
+function VerdictSigned({ action }: { action: NonNullable<Dispute["verdictAction"]> }) {
+  let body: { buyerAmount?: number; txid?: string } = {};
+  try {
+    body = JSON.parse(action.body ?? "{}") as typeof body;
+  } catch {
+    // an unreadable record is shown without details
+  }
+  return (
+    <Alert action="positive">
+      <AlertTitle>Verdict signed</AlertTitle>
+      <AlertDescription>
+        Buyer {typeof body.buyerAmount === "number" ? formatPrice(body.buyerAmount) : "—"}
+        {body.txid && (
+          <>
+            , transaction <span className="font-mono text-xs break-all">{body.txid}</span>
+          </>
+        )}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 function DisputeView({ dispute: d }: { dispute: Dispute }) {
   return (
     <>
@@ -80,8 +102,8 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
         <AlertTitle>Not verified in this browser</AlertTitle>
         <AlertDescription>
           These are the contract parameters the gateway stored. Re-checking them against the
-          buyer&apos;s and merchant&apos;s own inputs happens in their browsers; the arbiter&apos;s
-          verdict form below only previews the split.
+          buyer&apos;s and merchant&apos;s own inputs happens in their browsers; the verdict form
+          below re-derives the contract and reads the coin from the operator before it signs.
         </AlertDescription>
       </Alert>
 
@@ -116,8 +138,9 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
         </CardContent>
       </Card>
 
-      {d.status === "disputed" && d.coinValue !== null && (
-        <AdminVerdictForm coinValue={d.coinValue} amount={d.amount} fee={d.fee} />
+      {d.verdictAction ? <VerdictSigned action={d.verdictAction} /> : null}
+      {d.status === "disputed" && d.coinValue !== null && !d.verdictAction && (
+        <AdminVerdictForm dispute={d} />
       )}
 
       <Card>

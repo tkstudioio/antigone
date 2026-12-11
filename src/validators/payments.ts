@@ -83,3 +83,14 @@ export const merchantPaymentsQuerySchema = z.object({
 });
 
 export type MerchantPaymentsQuery = z.infer<typeof merchantPaymentsQuerySchema>;
+
+/**
+ * Body of the arbiter's signed `POST /api/admin/disputes/[id]/verdict` (signer `admin`): what the
+ * buyer gets, and the txid of the `arbitrate` Arkade transaction the arbiter's browser submitted.
+ */
+export const verdictSchema = z.object({
+  buyerAmount: z.number().int().min(0).max(2_000_000_000),
+  txid: z.string().regex(/^[0-9a-f]{64}$/, "Must be a transaction id"),
+});
+
+export type VerdictInput = z.infer<typeof verdictSchema>;

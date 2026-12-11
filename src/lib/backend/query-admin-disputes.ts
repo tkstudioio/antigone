@@ -75,6 +75,8 @@ export type AdminDisputeDetail = AdminDisputeRow & {
   /** The buyer's reason and its signed action: both null until the Phase 4 buyer flow. */
   disputeReason: string | null;
   disputeAction: SignedActionRecord | null;
+  /** The arbiter's signed verdict record (body `{ buyerAmount, txid }`), null until posted. */
+  verdictAction: SignedActionRecord | null;
 };
 
 /** One disputed or swept payment, or null (404). */
@@ -84,6 +86,7 @@ export async function getAdminDispute(id: string): Promise<AdminDisputeDetail | 
     include: {
       merchant: { select: { displayName: true } },
       disputeAction: { select: SIGNED_ACTION_SELECT },
+      verdictAction: { select: SIGNED_ACTION_SELECT },
     },
   });
   if (!p) return null;
@@ -107,5 +110,6 @@ export async function getAdminDispute(id: string): Promise<AdminDisputeDetail | 
     coinValue: p.paidAmount === null ? null : Number(p.paidAmount),
     disputeReason: p.disputeReason,
     disputeAction: toSignedActionRecord(p.disputeAction),
+    verdictAction: toSignedActionRecord(p.verdictAction),
   };
 }

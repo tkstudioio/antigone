@@ -33,7 +33,9 @@ use the x-only form (BIP340).
 - **Arkade spends** (BIP340 tapscript signatures): `release` needs merchant + buyer + operator,
   `refund` merchant + operator, `dispute` buyer + operator, `arbitrate` arbiter + operator; `claim`,
   `bounce`, `fallback` and `renew` need only the operator, which runs the Arkade Script first
-  ([contract.md](contract.md)). A signer signs only a transaction its own browser built from
+  ([contract.md](contract.md)). The arbiter's `arbitrate` follows the same rule: the admin's browser re-derives the contract from
+  the stored parameters (the address must match) and reads the coin from the indexer at the derived
+  disputed script before it signs. A signer signs only a transaction its own browser built from
   **verified** parameters and a coin read from the operator's indexer; `release` is one round per
   party (R-P2-32): the buyer's signatures are copied into the merchant's own build only after the
   txids match.

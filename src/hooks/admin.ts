@@ -1,13 +1,16 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import { SingleKey } from "@arkade-os/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { isAxiosError } from "axios";
 import { useSession } from "next-auth/react";
 import { useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "react-toastify";
 import * as z from "zod";
 import { signingKey, useMerchantKey } from "@/hooks/accounts";
+import { getOperatorInfo } from "@/lib/ark/operator";
 import { postSigned, requestSigned } from "@/lib/auth/signed-request";
 import type {
   AdminDisputeDetail,
@@ -17,6 +20,16 @@ import type {
 import type { AdminMerchantRow } from "@/lib/backend/query-admin-merchants";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { backend } from "@/lib/backend";
+import { CONTRACT_DUST } from "@/lib/contract/fee";
+import {
+  buildSpend,
+  connectSpendClient,
+  readContractCoin,
+  submitArbitrate,
+  type UnsignedSpend,
+} from "@/lib/contract/spend";
+import { MISMATCH_LABELS, verifyDisputeForArbiter } from "@/lib/contract/verify";
+import { computeVerdictSplit } from "@/lib/verdict";
 import { claimedFeeSettings, feeFormPrefill, type AdminSettings } from "@/lib/fee-address";
 import { arkadeAddressSchema, feeBpsSchema } from "@/validators";
 
@@ -148,5 +161,183 @@ export function useFeeForm(current: AdminSettings | null) {
       ? { feeBps: String(current.feeBps), feeAddress: current.feeAddress }
       : undefined,
     resolver: zodResolver(feeFormSchema),
+  });
+}
+
+// ---- Arbiter verdict ---------------------------------------------------------------------------
+
+/** The verdict is on the operator but the gateway did not get its record: only the POST is retried. */
+export class VerdictNotRecordedError extends Error {
+  constructor(
+    readonly txid: string,
+    detail: string
+  ) {
+    super(
+      `The verdict is on the operator (transaction ${txid}) but could not be recorded: ${detail}`
+    );
+    this.name = "VerdictNotRecordedError";
+  }
+}
+
+/**
+ * Everything the arbiter's browser checks and builds before signing (spec: arbiter trusts nothing
+ * the gateway says about funds). Throws a user-facing error on any mismatch; signs nothing.
+ *  1. the unlocked key is the session's (and so the admin's);
+ *  2. the stored parameters name this key as arbiter, the amount and fee shown, and re-derive to the
+ *     gateway's address on the operator this browser reads itself;
+ *  3. the coin, re-read from the operator's indexer by outpoint, is unspent, not swept or expired
+ *     and sits at the DERIVED PaymentDisputed script: that is what proves the parameters (payees
+ *     included) are the real on-chain contract;
+ *  4. the split and the `arbitrate` spend are built from those verified values.
+ */
+async function prepareVerdict(input: {
+  dispute: AdminDisputeDetail;
+  buyerAmount: number;
+  key: { pubkey: string; privateKey: string };
+  sessionPubkey: string | undefined;
+}) {
+  const { dispute: d, buyerAmount, key, sessionPubkey } = input;
+  if (sessionPubkey !== key.pubkey) {
+    throw new Error("Identity mismatch: the unlocked key is not the signed-in account's");
+  }
+  if (!d.contractAddress || !d.coinOutpoint)
+    throw new Error("This dispute has no contract coin yet");
+  const operator = await getOperatorInfo();
+  const verified = await verifyDisputeForArbiter({
+    params: d.contractParams,
+    address: d.contractAddress,
+    arbiterPubkey: key.pubkey,
+    operator,
+    expected: { amount: d.amount, fee: d.fee },
+  });
+  if (!verified.ok) {
+    throw new Error(
+      `Not verified: ${verified.mismatches.map((m) => MISMATCH_LABELS[m] ?? m).join("; ")}`
+    );
+  }
+  const client = await connectSpendClient({ identity: SingleKey.fromHex(key.privateKey) });
+  const { coin, at } = await readContractCoin(client, verified.derived, d.coinOutpoint);
+  if (at !== "disputed") throw new Error("The coin is not in the disputed contract");
+  const split = computeVerdictSplit({
+    value: coin.value,
+    fee: verified.params.fee,
+    dust: CONTRACT_DUST,
+    buyerAmount,
+    amount: verified.params.amount,
+  });
+  const spend = buildSpend("arbitrate", {
+    params: verified.params,
+    vtxo: coin,
+    at,
+    split: { merchantShare: split.merchant },
+  });
+  return { client, spend, params: verified.params };
+}
+
+export type VerdictPreview = {
+  spend: UnsignedSpend;
+  /** Each payout with who it goes to, from the verified parameters. */
+  payouts: { to: "merchant" | "buyer" | "fee"; amount: number }[];
+};
+
+/**
+ * The verified outputs the arbiter confirms before signing: runs `prepareVerdict` (reads the
+ * operator, signs nothing) while `enabled`.
+ */
+export function useVerdictPreview(args: {
+  dispute: AdminDisputeDetail;
+  buyerAmount: number;
+  enabled: boolean;
+}) {
+  const key = useMerchantKey();
+  const { data: session } = useSession();
+  return useQuery({
+    queryKey: ["admin", "verdict-preview", args.dispute.id, args.buyerAmount],
+    enabled: args.enabled && key !== null,
+    retry: false,
+    gcTime: 0,
+    queryFn: async (): Promise<VerdictPreview> => {
+      const { spend, params } = await prepareVerdict({
+        dispute: args.dispute,
+        buyerAmount: args.buyerAmount,
+        key: key!,
+        sessionPubkey: session?.user.pubkey,
+      });
+      const who = (script: string) =>
+        script === params.merchantScript
+          ? "merchant"
+          : script === params.buyerRefundScript
+            ? "buyer"
+            : "fee";
+      return {
+        spend,
+        payouts: spend.outputs.map((o) => ({ to: who(o.script), amount: o.amount })),
+      };
+    },
+  });
+}
+
+/**
+ * Sign and submit the verdict: re-runs `prepareVerdict` (a fresh coin), refuses when the outputs
+ * differ from the previewed ones, sends the `arbitrate` spend to the operator with the arbiter
+ * key, then posts the signed record (`POST /api/admin/disputes/<id>/verdict`) and asks `/sync`
+ * to read the transaction now. With `txid` set (a retry after `VerdictNotRecordedError`) only
+ * the record is posted.
+ */
+export function useSubmitVerdict(id: string) {
+  const key = useMerchantKey();
+  const { data: session } = useSession();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: ["admin", "dispute", id, "verdict"],
+    mutationFn: async ({
+      dispute,
+      buyerAmount,
+      previewed,
+      txid: known,
+    }: {
+      dispute: AdminDisputeDetail;
+      buyerAmount: number;
+      previewed?: VerdictPreview["payouts"];
+      txid?: string;
+    }) => {
+      if (!key) throw new Error("Unlock your key to sign the verdict");
+      let txid = known;
+      if (!txid) {
+        const { client, spend } = await prepareVerdict({
+          dispute,
+          buyerAmount,
+          key,
+          sessionPubkey: session?.user.pubkey,
+        });
+        if (
+          previewed &&
+          JSON.stringify(previewed.map((p) => p.amount)) !==
+            JSON.stringify(spend.outputs.map((o) => o.amount))
+        ) {
+          throw new Error("The coin changed since the preview: review the verdict again");
+        }
+        const outcome = await submitArbitrate(client, spend);
+        if (outcome.kind === "duplicate") {
+          throw new Error("The coin was spent in the meantime: reload the dispute");
+        }
+        txid = outcome.txid;
+      }
+      try {
+        await postSigned(`/admin/disputes/${id}/verdict`, { buyerAmount, txid }, key.privateKey);
+      } catch (error) {
+        const detail = isAxiosError<{ error?: string }>(error)
+          ? (error.response?.data?.error ?? error.message)
+          : error instanceof Error
+            ? error.message
+            : "unknown error";
+        throw new VerdictNotRecordedError(txid, detail);
+      }
+      await backend.post(`/pay/${id}/sync`).catch(() => null);
+    },
+    onSuccess: () => toast.success("Verdict signed and sent"),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["admin", "dispute", id] }),
+    onError: (err) =>
+      toast.error(err instanceof Error ? err.message : "Could not sign the verdict"),
   });
 }

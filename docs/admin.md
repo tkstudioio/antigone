@@ -5,7 +5,7 @@ The gateway owner is the **admin** and also the dispute **arbiter**: the `ADMIN_
 arbiter key every payment contract will carry. The server never holds the matching private key.
 
 Built so far: the admin shell (sidebar) and the fee percentage and signed fee address (Task 2.4), and the merchants list with suspension (Task 3.2).
-The disputes list and detail (read-only, Task 3.3) are built; the verdict form (split only, Task 3.4) is built; signing comes with Phase 4 (task 4.3).
+The disputes list and detail (read-only, Task 3.3) are built; the verdict form and its signing (Task 3.4, 4.3) are built.
 
 ## Pages
 
@@ -16,12 +16,12 @@ the page content only) calls `notFound()` unless the session has `isAdmin`. `Adm
 (`src/components/admin-sidebar.tsx`) lists the pages from its `links` array (add one entry per new
 page) and signs out like the merchant sidebar.
 
-| Route                  | Page                           | Component                                                                              |
-| ---------------------- | ------------------------------ | -------------------------------------------------------------------------------------- |
-| `/admin/settings`      | `admin/settings/page.tsx`      | `AdminSettingsForm`: fee in basis points + fee address (signed)                        |
-| `/admin/merchants`     | `admin/merchants/page.tsx`     | `AdminMerchantsTable` (`?page`): merchants, suspend/restore via `AlertDialog` (signed) |
-| `/admin/disputes`      | `admin/disputes/page.tsx`      | `AdminDisputesTable` (`?page`, `?filter=disputed\|attention`): by arbitration deadline |
-| `/admin/disputes/[id]` | `admin/disputes/[id]/page.tsx` | `AdminDisputeDetail` behind `Suspense` (`use(params)`): read-only                      |
+| Route                  | Page                           | Component                                                                                   |
+| ---------------------- | ------------------------------ | ------------------------------------------------------------------------------------------- |
+| `/admin/settings`      | `admin/settings/page.tsx`      | `AdminSettingsForm`: fee in basis points + fee address (signed)                             |
+| `/admin/merchants`     | `admin/merchants/page.tsx`     | `AdminMerchantsTable` (`?page`): merchants, suspend/restore via `AlertDialog` (signed)      |
+| `/admin/disputes`      | `admin/disputes/page.tsx`      | `AdminDisputesTable` (`?page`, `?filter=disputed\|attention`): by arbitration deadline      |
+| `/admin/disputes/[id]` | `admin/disputes/[id]/page.tsx` | `AdminDisputeDetail` behind `Suspense` (`use(params)`): verdict form, or the signed verdict |
 
 ## Disputes (read-only)
 
@@ -50,12 +50,52 @@ unaffected. The list (`GET /api/admin/merchants?page=N`, admin session, 20 per p
 returns `{ data, total, pageSize }` with `pubkey`, `displayName`, `payoutAddress`, `suspendedAt`,
 `createdAt`, `paymentCount`.
 
-## Verdict form (split only)
+## Verdict (split, signed in the browser)
 
 `AdminVerdictForm` (`src/components/admin-verdict-form.tsx`), shown on the dispute detail while the
-payment is `disputed` and has a coin value: a slider and number input for the buyer amount, with the
-merchant, buyer and fee amounts previewed live. No network calls; "Sign verdict" is disabled until
-task 4.3. `computeVerdictSplit({ value, fee, dust, buyerAmount, amount? })` (`src/lib/verdict.ts`)
+payment is `disputed`, has a coin value and no verdict is recorded yet (afterwards the page shows
+"Verdict signed: buyer X, transaction …"): a slider and number input for the buyer amount, with the
+merchant, buyer and fee amounts previewed live, and "Sign verdict" behind a confirmation
+`AlertDialog`. States: key locked ("Unlock your key to sign"), identity mismatch (the unlocked key
+is not the session's), verifying, not verified (each mismatch listed), could not be checked.
+
+**What the arbiter's browser checks before signing** (`prepareVerdict`, `useVerdictPreview` /
+`useSubmitVerdict` in `src/hooks/admin.ts`; nothing is signed on any failure). The arbiter key is the
+one unlocked in this browser (`useMerchantKey`, the pubkey derived from the private key), which must
+equal the session pubkey:
+
+1. `verifyDisputeForArbiter` (`src/lib/contract/verify.ts`): the stored parameters are well formed,
+   `arbiterPk` is this browser's key, `amount`/`fee` equal the ones shown, and
+   `deriveContract(params, operatorInfo)` (operator info fetched from the operator by the browser)
+   gives the gateway's `contractAddress`.
+2. The coin is re-read from the operator's indexer by outpoint (`readContractCoin`): unspent, not
+   swept, not past its batch expiry, and at the **derived PaymentDisputed script**. That is what
+   proves the stored parameters, payees included, are the real on-chain contract: the payee
+   scripts are baked into the script, so forged parameters would derive another script. The arbiter
+   cannot check the payees against the buyer's or merchant's own evidence (it lacks their keys).
+3. `computeVerdictSplit` with the coin's fresh value, then `buildSpend("arbitrate", { split })`; the
+   dialog shows these exact outputs. On confirming, the same preparation runs again (a fresh coin)
+   and is refused if its outputs differ from the previewed ones.
+4. `submitArbitrate` ([contract.md](contract.md#spend-builders)) signs with the arbiter key and
+   submits to the operator; then `POST /api/admin/disputes/[id]/verdict` (signed, below) and
+   `POST /api/pay/[id]/sync`.
+
+If the operator accepted the spend but the record could not be posted, the form says the verdict is
+on the operator with its txid and offers to retry only the record (`VerdictNotRecordedError`).
+
+`POST /api/admin/disputes/[id]/verdict` (`signedRoute`, signer `admin`; non-admin session 403, none
+401), body `{ buyerAmount, txid }` (`verdictSchema`: integer 0..2,000,000,000, 64-hex txid; 422
+otherwise). `storeVerdict` (`mutations-dispute.ts`) is a compare-and-set on
+`verdictActionId = null`, status `disputed` and `arbitrateBy > now`, storing the request's
+`SignedAction` id in `verdict_action_id` (the signed body is the evidence). 404 unknown payment;
+409 for a second verdict, a deadline in the past, or a payment the watcher does not show as
+`disputed` (the dispute page shows the form only then, and the browser posts the verdict **before**
+it asks `/sync`, so the sync cannot have moved the status first). It never touches the status:
+the watcher moves `disputed → resolved` (verdict `arbitrate`, webhook `payment.resolved`) when it
+sees the transaction. No per-IP rate limit (admin session). `GET /api/admin/disputes/[id]` also
+returns `status` and `verdictAction` (the signed record or null).
+
+`computeVerdictSplit({ value, fee, dust, buyerAmount, amount? })` (`src/lib/verdict.ts`)
 returns `{ merchant, buyer, fee, outputs }` (merchant = value − fee − buyer, zero legs omitted) and
 throws exactly where `buildSpend("arbitrate")` refuses ([contract.md](contract.md#spend-builders)):
 a non-zero leg at or below dust (`CONTRACT_DUST`, 330), a buyer amount above value − fee, a merchant
@@ -122,6 +162,7 @@ checkout yet). Treat the arbiter key as long-lived.
 | Public config       | `GET /api/public/config`                     | none (no secrets)      | `getPublicConfig`: `{ arbiterPubkey, feeAddressAction, network, timing }`                         |
 | Disputes (list)     | `GET /api/admin/disputes`                    | admin session          | `listAdminDisputes` (`query-admin-disputes.ts`); hook `useAdminDisputes`                          |
 | Dispute (detail)    | `GET /api/admin/disputes/[id]`               | admin session          | `getAdminDispute` (`query-admin-disputes.ts`); hook `useAdminDispute`                             |
+| Verdict             | `POST /api/admin/disputes/[id]/verdict`      | signed, signer `admin` | `storeVerdict` (`mutations-dispute.ts`); hooks `useVerdictPreview`, `useSubmitVerdict`            |
 | Merchants (list)    | `GET /api/admin/merchants`                   | admin session          | `listAdminMerchants` (`query-admin-merchants.ts`); hook `useAdminMerchants`                       |
 | Suspend / restore   | `POST /api/admin/merchants/[pubkey]/suspend` | signed, signer `admin` | `setMerchantSuspended` (`mutations-admin-merchants.ts`); hook `useSuspendMerchant` (`postSigned`) |
 

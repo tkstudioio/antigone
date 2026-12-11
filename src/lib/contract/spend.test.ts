@@ -20,6 +20,7 @@ import {
   receiptCoins,
   renewFeeOf,
   submitCosigned,
+  submitArbitrate,
   submitDispute,
   type FunctionName,
   type SpendCoin,
@@ -628,5 +629,23 @@ describe("submitDispute guards", () => {
   it("needs the buyer's key", async () => {
     const spend = buildSpend("dispute", { params: P, vtxo: coin(A), disputeScript });
     await expect(submitDispute(client, spend)).rejects.toThrow(/needs the buyer's key/);
+  });
+});
+
+describe("submitArbitrate guards", () => {
+  const client = {} as Arkade; // no identity: refused before any network call
+
+  it("refuses another function", async () => {
+    const spend = buildSpend("refund", { params: P, vtxo: coin(A) });
+    await expect(submitArbitrate(client, spend)).rejects.toThrow(/not an arbitrate/);
+  });
+
+  it("needs the arbiter's key", async () => {
+    const spend = buildSpend("arbitrate", {
+      params: P,
+      vtxo: coin(A),
+      split: { merchantShare: 60_000 },
+    });
+    await expect(submitArbitrate(client, spend)).rejects.toThrow(/needs the arbiter's key/);
   });
 });

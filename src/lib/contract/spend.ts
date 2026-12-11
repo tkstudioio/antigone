@@ -615,6 +615,31 @@ export async function submitDispute(
 }
 
 /**
+ * The arbiter's `arbitrate` (signed by the arbiter's key, from its browser): splits a disputed coin
+ * as `buildSpend("arbitrate")` fixed it. `spend` is built from parameters the browser re-derived
+ * and the coin as the indexer reports it; `client` carries the arbiter's identity (the leaf needs
+ * the arbiter's and the operator's signatures). A coin the operator already reports spent returns
+ * `duplicate` (e.g. a retry after a lost response).
+ */
+export async function submitArbitrate(
+  client: Arkade,
+  spend: UnsignedSpend,
+  artifacts?: SpendArtifacts
+): Promise<SubmitOutcome> {
+  if (spend.fn !== "arbitrate") throw new SpendRefusedError(spend.fn, "not an arbitrate");
+  if (!client.identity) throw new SpendRefusedError("arbitrate", "needs the arbiter's key");
+  try {
+    const res = await spendBuilder(client, spend, artifacts).send();
+    return { kind: "submitted", txid: res.txid };
+  } catch (error) {
+    if (isDuplicateSpendError(error)) {
+      return { kind: "duplicate", reason: (error as Error).message };
+    }
+    throw error;
+  }
+}
+
+/**
  * Submits a keyless spend (`claim`, `bounce`, `fallback`, `renew`) with no key. A coin already
  * spent or gone is a `duplicate` (two runs, or anyone, may submit the same spend), never an error.
  * `renew` registers one intent for this coin alone (`renewProgramContractOutputs`); a renewal the
