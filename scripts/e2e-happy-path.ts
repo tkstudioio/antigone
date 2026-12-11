@@ -267,12 +267,18 @@ type HttpOptions = {
   sign?: string;
 };
 
+/**
+ * The app's JSON, read loosely: the script checks what it needs with its own assertions (and the
+ * browser's verification code), so field access is not typed.
+ */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any;
+
 async function http(
   method: string,
   path: string,
   opts: HttpOptions = {}
-): Promise<{ status: number; data: any }> {
+): Promise<{ status: number; data: unknown }> {
   const headers: Record<string, string> = {};
   let body: string | undefined;
   if (opts.json !== undefined) {
@@ -312,8 +318,7 @@ async function http(
   return { status: res.status, data };
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function ok(res: { status: number; data: any }, what: string) {
+function ok(res: { status: number; data: unknown }, what: string): Json {
   if (res.status >= 300) throw new Error(`${what}: HTTP ${res.status} ${JSON.stringify(res.data)}`);
   return res.data;
 }
