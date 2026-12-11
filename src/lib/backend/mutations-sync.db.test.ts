@@ -1092,9 +1092,10 @@ describe("runTick", () => {
         { paymentId: paid.id, action: "renew", coin: `${c1.txid}:0` },
       ])
     );
-    const budget = renewCalls[0].deadline - started;
-    expect(budget).toBeGreaterThan(renew.RENEW_BUDGET_MS - 5_000);
-    expect(budget).toBeLessThanOrEqual(renew.RENEW_BUDGET_MS);
+    // The deadline is RENEW_BUDGET_MS from the job's start, which lies within [before, after].
+    const startedAt = renewCalls[0].deadline - renew.RENEW_BUDGET_MS;
+    expect(startedAt).toBeGreaterThanOrEqual(before);
+    expect(startedAt).toBeLessThanOrEqual(after);
     expect(report.renewals).toEqual([
       {
         paymentId: paid.id,
