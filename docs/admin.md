@@ -5,7 +5,7 @@ The gateway owner is the **admin** and also the dispute **arbiter**: the `ADMIN_
 arbiter key every payment contract will carry. The server never holds the matching private key.
 
 Built so far: the admin shell (sidebar) and the fee percentage and signed fee address (Task 2.4), and the merchants list with suspension (Task 3.2).
-The disputes list and detail (read-only, Task 3.3) are built; verdicts come with the later admin tasks.
+The disputes list and detail (read-only, Task 3.3) are built; the verdict form (split only, Task 3.4) is built; signing comes with Phase 4 (task 4.3).
 
 ## Pages
 
@@ -49,6 +49,19 @@ unknown or malformed pubkey; 401/403 from the admin guard). A suspended merchant
 unaffected. The list (`GET /api/admin/merchants?page=N`, admin session, 20 per page, newest first)
 returns `{ data, total, pageSize }` with `pubkey`, `displayName`, `payoutAddress`, `suspendedAt`,
 `createdAt`, `paymentCount`.
+
+## Verdict form (split only)
+
+`AdminVerdictForm` (`src/components/admin-verdict-form.tsx`), shown on the dispute detail while the
+payment is `disputed` and has a coin value: a slider and number input for the buyer amount, with the
+merchant, buyer and fee amounts previewed live. No network calls; "Sign verdict" is disabled until
+task 4.3. `computeVerdictSplit({ value, fee, dust, buyerAmount, amount? })` (`src/lib/verdict.ts`)
+returns `{ merchant, buyer, fee, outputs }` (merchant = value − fee − buyer, zero legs omitted) and
+throws exactly where `buildSpend("arbitrate")` refuses ([contract.md](contract.md#spend-builders)):
+a non-zero leg at or below dust (`CONTRACT_DUST`, 330), a buyer amount above value − fee, a merchant
+share above amount − fee unless the buyer gets 0 and the surplus value − amount is at most dust, or
+a coin that is only the fee. Nothing is folded or rounded: the arbiter must pick a valid split. A
+test cross-checks every returned split against `buildSpend`.
 
 ## Entities
 

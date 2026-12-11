@@ -9,6 +9,7 @@ import { match } from "ts-pattern";
 import { timeLeft } from "@/components/admin-disputes-table";
 import { PaymentFlags, PaymentStatusBadge } from "@/components/payment-status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { AdminVerdictForm } from "@/components/admin-verdict-form";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -80,7 +81,7 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
         <AlertDescription>
           These are the contract parameters the gateway stored. Re-checking them against the
           buyer&apos;s and merchant&apos;s own inputs happens in their browsers; the arbiter&apos;s
-          verdict form comes with Phase 3.4.
+          verdict form below only previews the split.
         </AlertDescription>
       </Alert>
 
@@ -114,6 +115,10 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
           </dl>
         </CardContent>
       </Card>
+
+      {d.status === "disputed" && d.coinValue !== null && (
+        <AdminVerdictForm coinValue={d.coinValue} amount={d.amount} fee={d.fee} />
+      )}
 
       <Card>
         <CardHeader>
