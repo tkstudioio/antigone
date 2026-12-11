@@ -8,7 +8,8 @@ import { useForm } from "react-hook-form";
 import { toast } from "react-toastify";
 import * as z from "zod";
 import { signingKey, useMerchantKey } from "@/hooks/accounts";
-import { requestSigned } from "@/lib/auth/signed-request";
+import { postSigned, requestSigned } from "@/lib/auth/signed-request";
+import type { AdminMerchantRow } from "@/lib/backend/query-admin-merchants";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { backend } from "@/lib/backend";
 import { claimedFeeSettings, feeFormPrefill, type AdminSettings } from "@/lib/fee-address";
@@ -63,6 +64,41 @@ export function useSaveAdminSettings() {
       toast.success("Fee settings saved");
     },
     onError: (err) => toast.error(err instanceof Error ? err.message : "Could not save"),
+  });
+}
+
+const MERCHANTS_KEY = ["admin", "merchants"] as const;
+
+export function useAdminMerchants(page: number) {
+  return useQuery({
+    queryKey: [...MERCHANTS_KEY, page],
+    queryFn: async () =>
+      (
+        await backend.get<{ data: AdminMerchantRow[]; total: number; pageSize: number }>(
+          "/admin/merchants",
+          { params: { page } }
+        )
+      ).data,
+  });
+}
+
+export function useSuspendMerchant() {
+  const key = useMerchantKey();
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationKey: ["admin", "suspend-merchant"],
+    mutationFn: async ({ pubkey, suspended }: { pubkey: string; suspended: boolean }) =>
+      postSigned<{ ok: true }>(
+        `/admin/merchants/${pubkey}/suspend`,
+        { suspended },
+        signingKey(key)
+      ),
+    onSuccess: (_data, { suspended }) => {
+      void queryClient.invalidateQueries({ queryKey: MERCHANTS_KEY });
+      toast.success(suspended ? "Merchant suspended" : "Merchant restored");
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not update"),
   });
 }
 

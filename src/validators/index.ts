@@ -85,6 +85,14 @@ export const webhookDeliveriesQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(10_000).default(1),
 });
 
+/** Query of `GET /api/admin/merchants`. */
+export const adminMerchantsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+});
+
+/** Body of the signed `POST /api/admin/merchants/[pubkey]/suspend`. */
+export const suspendMerchantSchema = z.object({ suspended: z.boolean() });
+
 export const MAX_ACTIVE_API_KEYS = 10;
 
 /** Body of the signed `POST /api/merchant/api-keys`. The secret is never part of any body. */

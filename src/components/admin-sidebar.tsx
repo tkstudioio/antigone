@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { signOut, useSession } from "next-auth/react";
-import { Settings } from "lucide-react";
+import { Settings, Store } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -24,7 +24,10 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import useProfileStore from "@/stores/profile";
 
 // Add an entry here for each new admin page.
-const links = [{ label: "Settings", href: "/admin/settings", icon: Settings }];
+const links = [
+  { label: "Merchants", href: "/admin/merchants", icon: Store },
+  { label: "Settings", href: "/admin/settings", icon: Settings },
+];
 
 export function AdminSidebar() {
   const pathname = usePathname();

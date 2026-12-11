@@ -4,8 +4,8 @@ The gateway owner is the **admin** and also the dispute **arbiter**: the `ADMIN_
 (public key only, see `src/lib/backend/admin-key.ts`) is both the `isAdmin` check at login and the
 arbiter key every payment contract will carry. The server never holds the matching private key.
 
-Built so far: the admin shell (sidebar) and the fee percentage and signed fee address (Task 2.4).
-Disputes, verdicts and the merchant list come with the later admin tasks.
+Built so far: the admin shell (sidebar) and the fee percentage and signed fee address (Task 2.4), and the merchants list with suspension (Task 3.2).
+Disputes and verdicts come with the later admin tasks.
 
 ## Pages
 
@@ -16,9 +16,20 @@ the page content only) calls `notFound()` unless the session has `isAdmin`. `Adm
 (`src/components/admin-sidebar.tsx`) lists the pages from its `links` array (add one entry per new
 page) and signs out like the merchant sidebar.
 
-| Route             | Page                      | Component                                                       |
-| ----------------- | ------------------------- | --------------------------------------------------------------- |
-| `/admin/settings` | `admin/settings/page.tsx` | `AdminSettingsForm`: fee in basis points + fee address (signed) |
+| Route              | Page                       | Component                                                                              |
+| ------------------ | -------------------------- | -------------------------------------------------------------------------------------- |
+| `/admin/settings`  | `admin/settings/page.tsx`  | `AdminSettingsForm`: fee in basis points + fee address (signed)                        |
+| `/admin/merchants` | `admin/merchants/page.tsx` | `AdminMerchantsTable` (`?page`): merchants, suspend/restore via `AlertDialog` (signed) |
+
+## Merchants and suspension
+
+`Merchant.suspendedAt` is set (or cleared) by `POST /api/admin/merchants/[pubkey]/suspend`
+(`signedRoute`, signer `admin`, body `{ suspended: boolean }`, `suspendMerchantSchema`; 404 for an
+unknown or malformed pubkey; 401/403 from the admin guard). A suspended merchant's API keys answer
+403 on `/api/v1` (`authenticateApiKey`, [merchant.md](merchant.md#api-keys)); existing payments are
+unaffected. The list (`GET /api/admin/merchants?page=N`, admin session, 20 per page, newest first)
+returns `{ data, total, pageSize }` with `pubkey`, `displayName`, `payoutAddress`, `suspendedAt`,
+`createdAt`, `paymentCount`.
 
 ## Entities
 
@@ -72,11 +83,13 @@ checkout yet). Treat the arbiter key as long-lived.
 
 ## Resource → endpoint → backend
 
-| Resource            | Endpoint                  | Auth                   | Backend                                                                   |
-| ------------------- | ------------------------- | ---------------------- | ------------------------------------------------------------------------- |
-| Fee settings (read) | `GET /api/admin/settings` | admin session          | `getSettingsRow` (`query-settings.ts`): `{ settings, feeAddressAction }`  |
-| Fee settings (save) | `PUT /api/admin/settings` | signed, signer `admin` | `saveAdminSettings` (`mutations-settings.ts`), then `getSettingsRow`      |
-| Public config       | `GET /api/public/config`  | none (no secrets)      | `getPublicConfig`: `{ arbiterPubkey, feeAddressAction, network, timing }` |
+| Resource            | Endpoint                                     | Auth                   | Backend                                                                                           |
+| ------------------- | -------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------- |
+| Fee settings (read) | `GET /api/admin/settings`                    | admin session          | `getSettingsRow` (`query-settings.ts`): `{ settings, feeAddressAction }`                          |
+| Fee settings (save) | `PUT /api/admin/settings`                    | signed, signer `admin` | `saveAdminSettings` (`mutations-settings.ts`), then `getSettingsRow`                              |
+| Public config       | `GET /api/public/config`                     | none (no secrets)      | `getPublicConfig`: `{ arbiterPubkey, feeAddressAction, network, timing }`                         |
+| Merchants (list)    | `GET /api/admin/merchants`                   | admin session          | `listAdminMerchants` (`query-admin-merchants.ts`); hook `useAdminMerchants`                       |
+| Suspend / restore   | `POST /api/admin/merchants/[pubkey]/suspend` | signed, signer `admin` | `setMerchantSuspended` (`mutations-admin-merchants.ts`); hook `useSuspendMerchant` (`postSigned`) |
 
 `GET /api/public/config` is what a buyer's browser reads to verify a payment's fee script:
 `arbiterPubkey` is `ADMIN_PUBKEY` (null when unset), `feeAddressAction` the full signed record (null
