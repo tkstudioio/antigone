@@ -1,11 +1,13 @@
 "use client";
 
-import { HandCoins, Loader2 } from "lucide-react";
+import { HandCoins, Loader2, RefreshCw } from "lucide-react";
 
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useCosignRelease } from "@/hooks/payments";
 import type { StoredBuyerRelease } from "@/lib/backend/query-payments";
+import { ReleaseStaleCoinError } from "@/lib/contract/spend";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import { formatPrice } from "@/lib/utils";
 
@@ -44,7 +46,18 @@ export function CosignReleaseCard({
           Your browser rebuilds the release from the verified contract and signs only that.
         </CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-4">
+        {release.error instanceof ReleaseStaleCoinError && (
+          <Alert action="muted">
+            <RefreshCw />
+            <AlertTitle>The buyer must sign again</AlertTitle>
+            <AlertDescription>
+              The coin changed since the buyer signed (it was renewed), so their release no longer
+              applies. Nothing was signed. The buyer can sign again from their receipt; otherwise
+              the payment is released to you automatically after the dispute window.
+            </AlertDescription>
+          </Alert>
+        )}
         <Button
           action="positive"
           disabled={!verified || release.isPending}

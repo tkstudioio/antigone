@@ -11,6 +11,7 @@ import {
   SpendRefusedError,
   buildSpend,
   connectSpendClient,
+  isCoinSpent,
   submitUnsigned,
   type ContractName,
   type SpendArtifacts,
@@ -77,9 +78,6 @@ export function operatorPorts(connect: () => Promise<Arkade> = defaultConnect): 
 const defaultConnect = () => connectSpendClient({ network: config.network });
 
 const TX_ORDER: PendingSpend["action"][] = ["fallback", "claim", "bounce"];
-
-const isSpent = (c: SpendCoin) =>
-  Boolean(c.isSpent || c.spentBy || c.arkTxId || c.settledBy || c.isUnrolled);
 
 const dedupe = (pending: PendingSpend[]) => {
   const unique = new Map<string, PendingSpend>();
@@ -223,7 +221,7 @@ async function attempt(
       return result("refused", { detail: "the payment's own coin" });
     }
     const coin = await ports.getCoin(p.coin);
-    if (!coin || isSpent(coin)) return result("duplicate", { detail: "coin spent or gone" });
+    if (!coin || isCoinSpent(coin)) return result("duplicate", { detail: "coin spent or gone" });
     if (coin.isSwept) return result("skipped", { detail: "swept" });
     if (coin.expiresAt && coin.expiresAt.getTime() <= Date.now()) {
       return result("skipped", { detail: "expired" });

@@ -88,6 +88,9 @@ rebuilds the release from `spend` (verified params + the coin as the indexer rep
 (exactly the same inputs and outputs) and carry a signature by `buyerPk`; then signs **its own**
 build, copies only the buyer's signatures into it, `submitTx`, adds both parties' signatures to the
 operator's returned checkpoints and `finalizeTx`. Nobody signs a PSBT someone else assembled.
+When the buyer's checkpoints spend another coin than this build's (the coin was renewed after the
+buyer signed), the error is `ReleaseStaleCoinError` (a `ReleaseMismatchError`): "the coin changed
+since the buyer signed (renewed); the buyer must sign again".
 
 **Refund** (`submitRefund(client, spend)`): `.send()` on a client with the merchant's identity
 (`connectSpendClient({ identity })`); the leaf has one user key.

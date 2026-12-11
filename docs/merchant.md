@@ -152,14 +152,15 @@ disabled unless verified.**
 shows the payment's coin (`coinOutpoint`, while the payment is `awaiting_payment`, `expired`, `paid`
 or `disputed`) and each extra coin labeled "last seen" (the watcher's list can name a coin spent
 since); each has **Refund** and **Renew now**. Every action first reads the coin from the operator's
-indexer by outpoint (`readContractCoin`, `src/lib/contract/spend.ts`): spent, unknown, or not at the
-verified open or disputed script → refused with a message, nothing signed.
+indexer by outpoint (`readContractCoin`, `src/lib/contract/spend.ts`): spent (`isCoinSpent`, the
+watcher's rule), swept or past its expiry, unknown, or not at the verified open or disputed script →
+refused with a message, nothing signed.
 
-| Action          | Who signs                     | How (`src/lib/contract/spend.ts`)                                                                                                                                                                                                                             |
-| --------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Refund          | merchant key (`RefundDialog`) | `buildSpend("refund")` from the verified params and the fresh coin, `submitRefund` (`.send()` on a client with the merchant's identity): the whole coin to the buyer's refund script                                                                          |
-| Co-sign release | merchant key                  | `CosignReleaseCard` when the buyer stored a release and the payment is `paid`: `cosignRelease` rebuilds the release, requires the buyer's PSBTs to be that build (same txids) and signed by `buyerPk`, signs its own build, submits and finalizes (one round) |
-| Renew now       | nobody (`RenewNowButton`)     | refused before `expiresAt − renewalWindow` of the fresh coin; `submitUnsigned(buildSpend("renew"))`, one intent for this coin, waits for the next batch; a fee the operator charges is shown (`RenewFeeError`: nothing spent)                                 |
+| Action          | Who signs                     | How (`src/lib/contract/spend.ts`)                                                                                                                                                                                                                                                                                                                                  |
+| --------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Refund          | merchant key (`RefundDialog`) | `buildSpend("refund")` from the verified params and the fresh coin, `submitRefund` (`.send()` on a client with the merchant's identity): the whole coin to the buyer's refund script                                                                                                                                                                               |
+| Co-sign release | merchant key                  | `CosignReleaseCard` when the buyer stored a release and the payment is `paid`: `cosignRelease` rebuilds the release, requires the buyer's PSBTs to be that build (same txids) and signed by `buyerPk`, signs its own build, submits and finalizes (one round); a release signed over a coin since renewed is "the buyer must sign again" (`ReleaseStaleCoinError`) |
+| Renew now       | nobody (`RenewNowButton`)     | refused before `expiresAt − renewalWindow` of the fresh coin; `submitUnsigned(buildSpend("renew"))`, one intent for this coin, waits for the next batch; a fee the operator charges is shown (`RenewFeeError`: nothing spent)                                                                                                                                      |
 
 The browser never signs a PSBT the server (or the buyer) assembled: it signs its own build only.
 

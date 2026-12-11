@@ -443,7 +443,17 @@ describe("syncPayment: the funded coin", () => {
     expect(await row(id)).toMatchObject({ status: "paid", extraCoins: null });
   });
 
-  it("follows a renewal: same status, the new coin and its expiry", async () => {
+  it("lists no spend of an unrolled coin (isCoinSpent), its own or another", async () => {
+    const { id, openScript } = await registered("paid", { claimAt: new Date(Date.now() - MINUTE) });
+    const own = coin(openScript, 100_000, { isUnrolled: true });
+    coin(openScript, 100_000, { isUnrolled: true });
+    await db.payment.update({ where: { id }, data: { coinOutpoint: `${own.txid}:0` } });
+    const result = await sync.syncPayment(id);
+    expect(result.pending).toEqual([]);
+    expect(await row(id)).toMatchObject({ status: "paid", extraCoins: null });
+  });
+
+  it("follows a renewal: same status, the new coin and its expiry, the stale release dropped", async () => {
     const renew = fixture<{
       params: PaymentParams;
       operator: DeriveOperator;
@@ -472,6 +482,8 @@ describe("syncPayment: the funded coin", () => {
         paidAmount: BigInt(before.value),
         coinOutpoint: `${before.txid}:${before.vout}`,
         txids: JSON.stringify([before.txid]),
+        // Signed by the buyer over the old coin: the renewed coin needs a new signature.
+        buyerReleasePsbt: JSON.stringify({ psbt: "cHNidP8=", checkpoints: ["cHNidP8="] }),
       },
     });
     for (const c of renew.vtxos) {
@@ -491,6 +503,7 @@ describe("syncPayment: the funded coin", () => {
       vtxoExpiresAt: new Date(after.expiresAt),
       lastRenewedAt: now,
       paidAmount: BigInt(before.value),
+      buyerReleasePsbt: null,
     });
   });
 });
@@ -526,7 +539,13 @@ describe("syncPayment: spends of real fixtures", () => {
     const stored = await row(id);
     const leaves = JSON.parse(stored.contractLeaves!);
     leaves.disputed.arbitrate = arbitrate.leaf;
-    await db.payment.update({ where: { id }, data: { contractLeaves: JSON.stringify(leaves) } });
+    await db.payment.update({
+      where: { id },
+      data: {
+        contractLeaves: JSON.stringify(leaves),
+        buyerReleasePsbt: JSON.stringify({ psbt: "cHNidP8=", checkpoints: ["cHNidP8="] }),
+      },
+    });
     onChain(dispute);
     onChain(arbitrate);
 
@@ -539,6 +558,7 @@ describe("syncPayment: spends of real fixtures", () => {
       status: "resolved",
       verdict: "arbitrate",
       coinOutpoint: `${dispute.txid}:0`,
+      buyerReleasePsbt: null,
       txids: JSON.stringify([dispute.coin.txid, dispute.txid, arbitrate.txid]),
     });
   });
@@ -1081,8 +1101,9 @@ describe("runTick", () => {
     const c1 = coin(paid.openScript, 100_000, { expiresAt: new Date(now.getTime() + day / 2) });
     await db.payment.update({ where: { id: paid.id }, data: { coinOutpoint: `${c1.txid}:0` } });
 
-    const started = Date.now();
+    const before = Date.now();
     const report = await renew.runRenewals(now);
+    const after = Date.now();
     expect(renewCalls).toHaveLength(1);
     // All of them: renewPending holds the coins the tick is also spending (here, the claim).
     expect(renewCalls[0].pending).toEqual(report.pending);

@@ -95,7 +95,9 @@ Coins with a non-integer or non-positive value, or a malformed outpoint, are ign
 ## Following the coin
 
 Once the payment has a coin (`paid`, `disputed`, or an underpaid `awaiting_payment`/`expired`),
-the watcher follows `coinOutpoint` (at most 8 steps per run):
+the watcher follows `coinOutpoint` (at most 8 steps per run). A coin is spent when the indexer
+reports `isSpent`, `spentBy`, `arkTxId`, `settledBy` or `isUnrolled` (`isCoinSpent`,
+`src/lib/contract/spend.ts`: the one rule the watcher, the spend jobs and the browsers share):
 
 - **unspent**: record `vtxoExpiresAt`; flag `swept` when the indexer reports it swept (the funds
   then need a batch swap to recover); list `claim` (past `claimAt`, not disputed), `fallback`
@@ -103,13 +105,15 @@ the watcher follows `coinOutpoint` (at most 8 steps per run):
 - **spent by an Arkade transaction** (`arkTxId`): fetch it (`getVirtualTxs`) and classify it with
   `classifySpend`, then transition (`settledAt = now` on a terminal status; `verdict` = `arbitrate`
   or `fallback` on `resolved`; `txids` gets the transaction). `dispute` moves `coinOutpoint` to the
-  disputed coin (`<txid>:0`) and the loop continues there. A spend that does not classify, or whose
+  disputed coin (`<txid>:0`), drops the buyer's stored release (`buyerReleasePsbt`) and the loop
+  continues there. A spend that does not classify, or whose
   function does not move the current status (e.g. a `dispute` of an underpaid coin), sets flag
   `unclassified` and leaves the status; a transaction the indexer does not return yet is retried
   next run;
 - **settled by a batch** (`settledBy`, a renewal): the new coin with the same script in that
   commitment, at most `maxRenewFee` smaller, becomes `coinOutpoint` (`vtxoExpiresAt`,
-  `lastRenewedAt` updated; the status stays). When an extra coin was renewed in the same
+  `lastRenewedAt` updated; the status stays). The buyer's stored release spent the old coin, so
+  `buyerReleasePsbt` is cleared with it: the receipt offers "Release now" again. When an extra coin was renewed in the same
   commitment, each old coin is paired with its own renewal (`renewalOf`: a candidate is kept only
   if the other renewed coins can still be paired; equal values are interchangeable). Only batch
   outputs of the commitment count (not preconfirmed coins, which list their ancestors'

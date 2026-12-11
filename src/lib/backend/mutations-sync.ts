@@ -12,7 +12,7 @@ import {
   type WatchedContract,
 } from "@/lib/contract/classify";
 import type { PaymentParams } from "@/lib/contract/params";
-import { isFundedValue } from "@/lib/contract/spend";
+import { isCoinSpent, isFundedValue } from "@/lib/contract/spend";
 import { addFlag, type PaymentFlag } from "@/lib/payment-flags";
 import { canTransition, type PaymentStatus } from "@/lib/payment-status";
 import { EVENT_TYPE_FOR, createPaymentEvent } from "@/lib/webhooks/events";
@@ -265,8 +265,7 @@ function isValidCoin(coin: IndexedCoin): boolean {
 }
 
 const outpoint = (coin: { txid: string; vout: number }) => `${coin.txid}:${coin.vout}`;
-const spent = (coin: IndexedCoin) =>
-  Boolean(coin.isSpent || coin.spentBy || coin.arkTxId || coin.settledBy);
+const spent = isCoinSpent;
 const appendTxid = (txids: string[], txid: string) =>
   txids.includes(txid) ? txids : [...txids, txid];
 const byAge = (a: IndexedCoin, b: IndexedCoin) =>
@@ -448,8 +447,10 @@ async function advance(
       const patch: Prisma.PaymentUpdateManyMutationInput = { txids: JSON.stringify(txids) };
       const nextRef = to === "disputed" ? `${coin.arkTxId}:0` : coinRef;
       if (to === "disputed") {
-        // `dispute` pays the whole coin to output 0, the disputed contract's coin.
+        // `dispute` pays the whole coin to output 0, the disputed contract's coin. A release the
+        // buyer signed spent the old coin: it can never be co-signed now.
         patch.coinOutpoint = nextRef;
+        patch.buyerReleasePsbt = null;
       } else {
         patch.settledAt = now;
       }
@@ -495,6 +496,8 @@ async function advance(
           coinOutpoint: outpoint(next),
           vtxoExpiresAt: next.expiresAt ?? null,
           lastRenewedAt: now,
+          // The buyer's release spends the old coin: the buyer must sign the renewed one again.
+          buyerReleasePsbt: null,
         },
       });
       if (count === 0) return await lost();

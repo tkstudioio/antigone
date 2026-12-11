@@ -6,6 +6,7 @@ import { OPERATOR, PAYMENT_PARAMS } from "./fixtures";
 import {
   CONTRACT_DUST,
   ReleaseMismatchError,
+  ReleaseStaleCoinError,
   RenewFeeError,
   buildSpend,
   buildUnsignedTx,
@@ -13,7 +14,9 @@ import {
   cosignRelease,
   presignRelease,
   finalizeCosigned,
+  isCoinSpent,
   isDuplicateSpendError,
+  readContractCoin,
   renewFeeOf,
   submitCosigned,
   type FunctionName,
@@ -267,6 +270,54 @@ describe("error classifiers", () => {
 // Assembly through the SDK, offline: a client fed the fixture operator, the coin's previous Arkade
 // transaction given inline (`sourceTx`), so `.build()` needs no network. The SDK appends the
 // Arkade Script extension output (OP_RETURN, value 0) and the P2A anchor (value 0).
+// The browser reads a coin before signing anything over it: spent the way the watcher and the jobs
+// count it (mutations-sync, mutations-spends), or past its expiry, is a plain message, never a
+// spend the operator refuses.
+describe("readContractCoin", () => {
+  const derived = { script: "5120" + "aa".repeat(32), disputeScript: "5120" + "bb".repeat(32) };
+  const outpoint = `${TXID}:0`;
+  const clientWith = (extra: object) =>
+    ({
+      indexer: {
+        getVtxos: async () => ({
+          vtxos: [{ txid: TXID, vout: 0, value: A, script: derived.script, ...extra }],
+        }),
+      },
+    }) as never;
+
+  it("returns the coin and the contract it is at", async () => {
+    const { coin: found, at } = await readContractCoin(clientWith({}), derived, outpoint);
+    expect(found.value).toBe(A);
+    expect(at).toBe("open");
+  });
+
+  it.each([
+    { isSpent: true },
+    { spentBy: "cd".repeat(32) },
+    { arkTxId: "ef".repeat(32) },
+    { settledBy: "12".repeat(32) },
+    { isUnrolled: true },
+  ])("refuses a spent coin (%o) as already spent", async (spent) => {
+    expect(isCoinSpent(spent)).toBe(true);
+    await expect(readContractCoin(clientWith(spent), derived, outpoint)).rejects.toThrow(
+      "This coin is already spent"
+    );
+  });
+
+  it("counts empty spend fields (the indexer's default) as unspent", () => {
+    expect(isCoinSpent({ isSpent: false, spentBy: "", arkTxId: "", settledBy: "" })).toBe(false);
+  });
+
+  it.each([{ isSwept: true }, { expiresAt: new Date(Date.now() - 1000) }])(
+    "refuses an expired coin (%o)",
+    async (expired) => {
+      await expect(readContractCoin(clientWith(expired), derived, outpoint)).rejects.toThrow(
+        /expired/
+      );
+    }
+  );
+});
+
 describe("buildUnsignedTx (SDK assembly)", () => {
   let client: Arkade;
   let derived: DerivedContract;
@@ -474,6 +525,22 @@ describe("buildUnsignedTx (SDK assembly)", () => {
       await expect(
         cosignRelease(client, ours, buyer, merchantKey, P.buyerPk, { provider: op })
       ).rejects.toBeInstanceOf(ReleaseMismatchError);
+      expect(op.calls.submit).toBeUndefined();
+    });
+
+    it("cosignRelease: says the buyer must sign again when the coin changed (a renewal)", async () => {
+      // The buyer signed over the coin before a renewal; this browser builds over the renewed one.
+      const old = { ...at(A, derived.script), txid: "ee".repeat(32) };
+      const buyer = await presignRelease(
+        client,
+        buildSpend("release", { params: P, vtxo: old }),
+        buyerKey
+      );
+      const ours = buildSpend("release", { params: P, vtxo: at(A, derived.script) });
+      const op = operator([]);
+      const attempt = cosignRelease(client, ours, buyer, merchantKey, P.buyerPk, { provider: op });
+      await expect(attempt).rejects.toBeInstanceOf(ReleaseStaleCoinError);
+      await expect(attempt).rejects.toThrow(/coin changed since the buyer signed/);
       expect(op.calls.submit).toBeUndefined();
     });
 

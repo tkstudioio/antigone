@@ -338,8 +338,28 @@ export class ReleaseMismatchError extends Error {
   }
 }
 
+/**
+ * The buyer signed a release of another coin than the payment's current one (a renewal, or the
+ * watcher moved on): nothing is signed; the buyer must sign the release again.
+ */
+export class ReleaseStaleCoinError extends ReleaseMismatchError {
+  constructor() {
+    super("the coin changed since the buyer signed (renewed); the buyer must sign again");
+    this.name = "ReleaseStaleCoinError";
+  }
+}
+
 const b64 = (tx: Transaction) => base64.encode(tx.toPSBT());
 const fromB64 = (psbt: string) => Transaction.fromPSBT(base64.decode(psbt));
+/** The coins a release's checkpoints spend ("txid:vout", sorted): the coins it releases. */
+const coinsOf = (checkpoints: Transaction[]) =>
+  checkpoints
+    .map((cp) => {
+      const input = cp.getInput(0);
+      return `${input.txid ? hex.encode(input.txid) : ""}:${input.index}`;
+    })
+    .sort()
+    .join(",");
 
 /** `signer` signs input 0 of the release and of each of its checkpoints, before submission. */
 export async function presignRelease(
@@ -398,6 +418,7 @@ export async function cosignRelease(
     throw new ReleaseMismatchError("the buyer's release is not a valid PSBT");
   }
   if (theirs.id !== arkTx.id) {
+    if (coinsOf(theirCheckpoints) !== coinsOf(checkpoints)) throw new ReleaseStaleCoinError();
     throw new ReleaseMismatchError("the buyer signed another transaction than this release");
   }
   if (
@@ -494,10 +515,26 @@ export async function connectSpendClient(
 }
 
 /**
+ * A coin the indexer reports as spent in any way: by an Arkade transaction (`spentBy`, `arkTxId`),
+ * settled into a batch (`settledBy`, e.g. renewed) or unrolled onchain. The one rule shared by the
+ * watcher, the jobs and the browsers. The indexer reports "" for an unset field.
+ */
+export function isCoinSpent(coin: {
+  isSpent?: boolean;
+  spentBy?: string;
+  arkTxId?: string;
+  settledBy?: string;
+  isUnrolled?: boolean;
+}): boolean {
+  return Boolean(coin.isSpent || coin.spentBy || coin.arkTxId || coin.settledBy || coin.isUnrolled);
+}
+
+/**
  * The coin at `outpoint` (`txid:vout`) as the operator's indexer reports it NOW, never the
  * gateway's word, and which of the payment's two contracts it is at (`derived`: the scripts the
  * browser derived from VERIFIED parameters). Throws a user-facing error when the outpoint is
- * malformed, the coin is unknown or spent, or it is at neither script.
+ * malformed, the coin is unknown, spent (`isCoinSpent`), swept or past its expiry, or it is at
+ * neither script.
  */
 export async function readContractCoin(
   client: Arkade,
@@ -511,7 +548,10 @@ export async function readContractCoin(
   const { vtxos } = await client.indexer.getVtxos({ outpoints: [point] });
   const coin = vtxos.find((v) => v.txid === point.txid && v.vout === point.vout);
   if (!coin) throw new Error("The Arkade operator does not know this coin");
-  if (coin.isSpent) throw new Error("This coin is already spent");
+  if (isCoinSpent(coin)) throw new Error("This coin is already spent");
+  if (coin.isSwept || (coin.expiresAt && coin.expiresAt.getTime() <= Date.now())) {
+    throw new Error("This coin has expired (past its batch expiry): it can no longer be spent");
+  }
   const script = coin.script?.toLowerCase();
   if (script === derived.script) return { coin, at: "open" };
   if (script === derived.disputeScript) return { coin, at: "disputed" };

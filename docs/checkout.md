@@ -107,7 +107,8 @@ a server. The page loads the same public view, config and operator info as the c
   `presignRelease` signs input 0 of the Arkade transaction and of every checkpoint with the
   receipt key, and `POST /api/pay/<id>/release` stores them, signed by the same key. The merchant's
   dashboard co-signs, submits and finalizes ([merchant.md](merchant.md#payments-dashboard)). Once
-  stored the card says so ("Sign the release again" re-signs, e.g. after a renewal moved the coin).
+  stored the card says so ("Sign the release again" re-signs). A renewal (or a dispute) moves the
+  coin: the watcher drops the stored release, and the card offers "Release now" again.
   The buyer never returns: no second round.
 - **Renew now** when the coin is within `renewalWindow` of its batch expiry (otherwise "renewal opens
   …"): the keyless `useRenewCoin` (the renewal job does the same every 5 minutes).
