@@ -51,7 +51,7 @@ signed payout body.
    pinned TOFU **in the query function, before it is used for anything**, `trustedArbiter` is null
    on a mismatch), `useOperatorInfo` (`getOperatorInfo()` called **from the browser straight to the
    operator**, never through the gateway), `useCheckoutKeys` (the `pay:<id>` attempts).
-2. **Refund address** (`CheckoutRefundStep`, `useRefundAddressForm`): an Arkade address of the
+2. **Refund address** (`CheckoutRefundStep`, `useRefundAddressForm`; prefilled with the wallet address of a signed-in buyer, [wallet.md](wallet.md)): an Arkade address of the
    network whose operator key is the browser's operator `signerPubkey` (`isOnOperator`).
 3. **Register** (`useRegisterBuyer`): a **fresh key per attempt** (`newBuyerKey`); the attempt
    `{ privateKey, pubkey, refundAddress, registeredAt }` is **appended to `pay:<id>` before anything

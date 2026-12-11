@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { signOut, useSession } from "next-auth/react";
-import { Gavel, Settings, Store } from "lucide-react";
+import { Gavel, Settings, Store, Wallet } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -27,6 +27,7 @@ import useProfileStore from "@/stores/profile";
 const links = [
   { label: "Disputes", href: "/admin/disputes", icon: Gavel },
   { label: "Merchants", href: "/admin/merchants", icon: Store },
+  { label: "Wallet", href: "/admin/wallet", icon: Wallet },
   { label: "Settings", href: "/admin/settings", icon: Settings },
 ];
 

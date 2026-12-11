@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
 import { ThemeProvider } from "next-themes";
 import { SessionProvider } from "next-auth/react";
+import { WalletRuntime } from "@/components/wallet-runtime";
 import { UnlockDialog } from "@/components/unlock-dialog";
 import { ToastContainer } from "react-toastify";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -22,6 +23,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
             <TooltipProvider>
               {children}
               <UnlockDialog />
+              <WalletRuntime />
               <ToastContainer />
             </TooltipProvider>
           </NuqsAdapter>

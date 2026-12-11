@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { signOut, useSession } from "next-auth/react";
-import { KeyRound, LayoutDashboard, Settings, Webhook } from "lucide-react";
+import { KeyRound, LayoutDashboard, Settings, Wallet, Webhook } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -25,6 +25,7 @@ import useProfileStore from "@/stores/profile";
 
 const links = [
   { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
+  { label: "Wallet", href: "/wallet", icon: Wallet },
   { label: "Settings", href: "/settings", icon: Settings },
   { label: "Webhooks", href: "/webhooks", icon: Webhook },
   { label: "API keys", href: "/api-keys", icon: KeyRound },

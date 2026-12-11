@@ -61,7 +61,7 @@ carry pages, entities and `resource→endpoint→backend` tables; **L3** files `
 the mechanics. Planned: `auth.md`, `checkout.md`, `merchant.md`, `admin.md` and cross-cutting
 `contract.md`, `crypto.md`, `data.md`, `lifecycle.md`, `glossary.md`. Create each one when its domain
 is built, and reference it here with `@docs/<file>.md`. Built so far: @docs/auth.md, @docs/merchant.md, @docs/admin.md, @docs/checkout.md,
-@docs/contract.md, @docs/lifecycle.md, @docs/data.md, @docs/crypto.md, @docs/glossary.md. L3 merchant-facing: `docs/merchant/webhooks.md` (webhook events,
+@docs/wallet.md, @docs/contract.md, @docs/lifecycle.md, @docs/data.md, @docs/crypto.md, @docs/glossary.md. L3 merchant-facing: `docs/merchant/webhooks.md` (webhook events,
 signature, retries, `verifyPaymentEvent`); `docs/crypto/chat.md` (E2E dispute chat); `docs/contract/dispute.md` (the dispute path end to end).
 
 **Always update the documentation.** Whenever you change a flow — pages, API endpoints, backend

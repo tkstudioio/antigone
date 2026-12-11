@@ -16,12 +16,13 @@ the page content only) calls `notFound()` unless the session has `isAdmin`. `Adm
 (`src/components/admin-sidebar.tsx`) lists the pages from its `links` array (add one entry per new
 page) and signs out like the merchant sidebar.
 
-| Route                  | Page                           | Component                                                                                   |
-| ---------------------- | ------------------------------ | ------------------------------------------------------------------------------------------- |
-| `/admin/settings`      | `admin/settings/page.tsx`      | `AdminSettingsForm`: fee in basis points + fee address (signed)                             |
-| `/admin/merchants`     | `admin/merchants/page.tsx`     | `AdminMerchantsTable` (`?page`): merchants, suspend/restore via `AlertDialog` (signed)      |
-| `/admin/disputes`      | `admin/disputes/page.tsx`      | `AdminDisputesTable` (`?page`, `?filter=disputed\|attention`): by arbitration deadline      |
-| `/admin/disputes/[id]` | `admin/disputes/[id]/page.tsx` | `AdminDisputeDetail` behind `Suspense` (`use(params)`): verdict form, or the signed verdict |
+| Route                  | Page                           | Component                                                                                           |
+| ---------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------- |
+| `/admin/wallet`        | `admin/wallet/page.tsx`        | `WalletOverview`: the arbiter's wallet, where fees and verdict shares land ([wallet.md](wallet.md)) |
+| `/admin/settings`      | `admin/settings/page.tsx`      | `AdminSettingsForm`: fee in basis points + fee address (signed)                                     |
+| `/admin/merchants`     | `admin/merchants/page.tsx`     | `AdminMerchantsTable` (`?page`): merchants, suspend/restore via `AlertDialog` (signed)              |
+| `/admin/disputes`      | `admin/disputes/page.tsx`      | `AdminDisputesTable` (`?page`, `?filter=disputed\|attention`): by arbitration deadline              |
+| `/admin/disputes/[id]` | `admin/disputes/[id]/page.tsx` | `AdminDisputeDetail` behind `Suspense` (`use(params)`): verdict form, or the signed verdict         |
 
 ## Disputes (read-only)
 

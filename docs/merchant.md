@@ -204,9 +204,9 @@ operator's signer key: the checkout requires it of the payout, fee and refund ad
 VTXO script (`DefaultVtxo.Script`) with the operator's signer key and unilateral exit delay from
 `fetchOperatorInfo()` (`GET` on `config.operatorUrl`). Pure apart from that fetch.
 
-**Payout prefill:** when a key is unlocked and the merchant has no settings row yet,
+**Payout prefill** (the payout address is the wallet of the same key, [wallet.md](wallet.md)): when a key is unlocked and the merchant has no settings row yet,
 `useOwnArkadeAddress` (`src/hooks/merchant.ts`) derives the address of that key and
-`MerchantSettingsForm` prefills it into the empty payout field. It is only a suggestion: the
+`MerchantSettingsForm` prefills it into the empty payout field, and the username into the empty display name. It is only a suggestion: the
 merchant can edit it, and nothing is saved until they sign. It is derived in the browser from the
 unlocked key, so the server cannot change it. Once a settings row exists, the verified stored value
 is used instead and the suggestion is not applied.

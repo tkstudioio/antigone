@@ -24,6 +24,7 @@ import {
   useSaveMerchantSettings,
   type ProfileFormValues,
 } from "@/hooks/merchant";
+import useProfileStore from "@/stores/profile";
 import { SETTINGS_FIELD_LABELS } from "@/lib/merchant/settings";
 
 /** Display name + payout address: the whole signed settings body. */
@@ -33,15 +34,20 @@ export function MerchantSettingsForm() {
   const save = useSaveMerchantSettings();
   const ownAddress = useOwnArkadeAddress();
   // Signing cannot work (locked) or would sign for the wrong identity.
+  const username = useProfileStore((s) => s.account?.username);
   const blocked = view?.status === "locked" || view?.status === "identity-mismatch";
 
-  // First payout address: suggest the Arkade address of the logged-in key. Only when there is no
-  // stored merchant, and never over a value the merchant already typed.
+  // First setup: the display name is the account's username and the payout address is the wallet
+  // of the logged-in key, so saving is one click. Only when there is no stored merchant, and never
+  // over a value the merchant already typed.
   const suggestion = ownAddress.data;
   useEffect(() => {
-    if (!query.isSuccess || merchant || !suggestion) return;
-    if (form.getValues("payoutAddress") === "") form.setValue("payoutAddress", suggestion);
-  }, [query.isSuccess, merchant, suggestion, form]);
+    if (!query.isSuccess || merchant) return;
+    if (suggestion && form.getValues("payoutAddress") === "") {
+      form.setValue("payoutAddress", suggestion);
+    }
+    if (username && form.getValues("displayName") === "") form.setValue("displayName", username);
+  }, [query.isSuccess, merchant, suggestion, username, form]);
 
   if (query.isLoading) return <Skeleton className="h-72 w-full" />;
   if (query.isError) {
@@ -107,7 +113,10 @@ export function MerchantSettingsForm() {
                       spellCheck={false}
                       className="font-mono text-xs"
                     />
-                    <FieldDescription>An Arkade address that you control.</FieldDescription>
+                    <FieldDescription>
+                      Your wallet&apos;s Arkade address by default, so payouts land in the wallet
+                      you can spend from. Change it only to pay out somewhere else.
+                    </FieldDescription>
                     {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
                   </Field>
                 )}

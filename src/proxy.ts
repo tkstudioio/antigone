@@ -12,7 +12,14 @@ import { NONCE_HEADER, SIGNATURE_HEADER, TIMESTAMP_HEADER } from "@/lib/auth/sig
 //     verification lives in `signedRoute` (src/lib/auth/signed-route.ts), which has the session and
 //     returns the typed payload. API routes do their own auth.
 
-const MERCHANT_PREFIXES = ["/dashboard", "/settings", "/api-keys", "/webhooks", "/payments"];
+const MERCHANT_PREFIXES = [
+  "/dashboard",
+  "/wallet",
+  "/settings",
+  "/api-keys",
+  "/webhooks",
+  "/payments",
+];
 const ADMIN_PREFIX = "/admin";
 
 function under(pathname: string, prefix: string): boolean {

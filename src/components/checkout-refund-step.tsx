@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { Controller } from "react-hook-form";
 
 import { Button } from "@/components/ui/button";
@@ -14,6 +15,7 @@ import {
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { useRefundAddressForm, useRegisterBuyer } from "@/hooks/checkout";
+import { useOwnArkadeAddress } from "@/hooks/merchant";
 import type { OperatorInfo } from "@/lib/ark/operator";
 
 type Props = {
@@ -30,6 +32,15 @@ type Props = {
 export function CheckoutRefundStep({ paymentId, operator, initialRefundAddress }: Props) {
   const form = useRefundAddressForm(operator, initialRefundAddress);
   const register = useRegisterBuyer(paymentId);
+  const ownAddress = useOwnArkadeAddress().data;
+
+  // A buyer signed in to their own account refunds to that account's wallet: prefill it, unless a
+  // previous attempt or the buyer already filled the field.
+  useEffect(() => {
+    if (ownAddress && form.getValues("refundAddress") === "") {
+      form.setValue("refundAddress", ownAddress);
+    }
+  }, [ownAddress, form]);
 
   const onSubmit = (values: { refundAddress: string }) =>
     register.mutate({ refundAddress: values.refundAddress.trim() });
@@ -62,6 +73,9 @@ export function CheckoutRefundStep({ paymentId, operator, initialRefundAddress }
                     className="font-mono text-xs"
                   />
                   <FieldDescription>
+                    {ownAddress && field.value === ownAddress
+                      ? "Your wallet address, filled in for you. "
+                      : ""}
                     A key for this payment is created in this browser; it never leaves it except in
                     the receipt link you will save next.
                   </FieldDescription>

@@ -1,0 +1,52 @@
+# Domain: wallet (every signed-in user)
+
+A basic Arkade wallet for the unlocked key, for merchants and the admin alike: see the balance,
+**receive** (Arkade address, or on-chain boarding address) and **send** (to an Arkade address, or
+to an on-chain address) outside the gateway. Ported from Antigone's wallet, on SDK 0.5.20 (`Wallet`,
+`Ramps`), without Lightning, swaps or the camera QR scanner.
+
+## One key, one address
+
+The account key that signs in is the wallet's key: `Wallet.create({ identity: SingleKey.fromHex(key) })`.
+Its Arkade address is the SDK's single-key default VTXO script, which is exactly what
+`arkadeAddressForPubkey` derives ([merchant.md](merchant.md#arkade-addresses)); checked against
+mutinynet, the two are identical. So the **payout address, the refund address and the wallet are the
+same address**: payouts and refunds land where the user can spend them, and nothing has to be typed.
+The server never sees the key or the wallet.
+
+## Pages
+
+| Route           | Page                            | Component                                                  |
+| --------------- | ------------------------------- | ---------------------------------------------------------- |
+| `/wallet`       | `(merchant)/wallet/page.tsx`    | `WalletOverview`: balance, Receive, Send, transactions     |
+| `/admin/wallet` | `(admin)/admin/wallet/page.tsx` | the same component, for the arbiter's key (fees land here) |
+
+Both are linked from their sidebar; `/wallet` is session-gated in `src/proxy.ts`. `ReceiveDialog` (QR
+and copy, tabs Arkade / On-chain) and `SendDialog` (paste a destination, amount in sats unless a BIP21
+URI carries one; an on-chain destination shows that the exit is slower).
+
+## Code
+
+| Piece                                        | Path                                                                                                                                |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Wallet store (`wallet`, `addresses`, `init`) | `src/stores/wallet.ts`; IndexedDB per identity (`antigone-pay-wallet-<pubkey>`)                                                     |
+| Hooks                                        | `src/hooks/wallet.ts`: `useWalletAutoInit`, `useWalletNotifications`, `useWalletBalance`, `useWalletTransactions`, `useSendPayment` |
+| Mounted once                                 | `WalletRuntime` in `AppProviders` (`src/components/wallet-runtime.tsx`)                                                             |
+| Destination parser                           | `src/lib/ark/payment-uri.ts` (`parseDestination`: Arkade, on-chain, BIP21; no Lightning)                                            |
+
+`useWalletAutoInit` builds the wallet when a key is unlocked (retrying with backoff while the operator
+is unreachable) and clears it when the key goes (sign out). Incoming funds refresh the queries
+(`notifyIncomingFunds`); the 10 s / 30 s polling is the fallback. Sending to an Arkade address is
+`wallet.send`; to an on-chain address it is `new Ramps(wallet).offboard(address, fees, amount)`, a
+collaborative exit settled in the next batch.
+
+## Prefilled addresses
+
+- **Merchant settings** (first setup, no stored merchant): the payout address is the wallet's address
+  and the display name is the username; saving is one signed click. Never over something the merchant
+  typed, and a stored merchant keeps its signed values.
+- **Checkout refund address**: a buyer who is signed in has their wallet address filled in; an
+  anonymous buyer (no account) still enters one.
+
+Known limits: the wallet needs the operator reachable; the on-chain balance shows as "Onboarding"
+until the next batch settles it; a lost key is a lost wallet (the seed phrase is the backup).
