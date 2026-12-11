@@ -6,7 +6,7 @@ import { Eye, KeyRound, Loader2, ShieldAlert, ShieldCheck, TriangleAlert } from 
 import { match } from "ts-pattern";
 
 import { Identicon } from "@/components/identicon";
-import { PaymentStatusBadge } from "@/components/payment-status-badge";
+import { PaymentStatusBadge, STATUS_LABELS } from "@/components/payment-status-badge";
 import { ReceiptReleaseCard } from "@/components/receipt-release-card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -24,7 +24,7 @@ import {
 import { samePubkey } from "@/lib/auth/verify-signed-action";
 import { findCheckoutKey, type CheckoutKeyRecord } from "@/lib/checkout-key";
 import { MISMATCH_LABELS, type VerifiedPayment } from "@/lib/contract/verify";
-import type { PaymentStatus } from "@/lib/payment-status";
+import { receiptActsOnCoin, type PaymentStatus } from "@/lib/payment-status";
 import { formatPrice } from "@/lib/utils";
 
 /** "6 days 23 hours", "45 minutes": the time left until `ms`, or null when it has passed. */
@@ -43,8 +43,9 @@ function timeLeft(ms: number): string | null {
  * The buyer's receipt (spec 7.5). The key comes from the URL fragment only (`#k=<hex>`), never from
  * a server; without it the page is read-only. With it, the contract is verified in this browser
  * before anything can be signed: against this browser's checkout record when it has one, else
- * against the refund address and dispute deadline recorded at checkout (which the buyer's
- * checkout verified before paying).
+ * against the key alone, with the refund address and dispute deadline as the gateway reports them
+ * (the page says so: this browser cannot verify those). The release card is shown only while the
+ * coin can still move (`receiptActsOnCoin`).
  */
 export function Receipt({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -96,7 +97,7 @@ export function Receipt({ params }: { params: Promise<{ id: string }> }) {
 
   return (
     <div className="space-y-6">
-      <ReceiptSummary view={v} verified={verified} />
+      <ReceiptSummary view={v} verified={verified} local={Boolean(stored)} />
       {match({ key: Boolean(key), ours, contract: Boolean(contract) })
         .with({ contract: false }, () => (
           <Alert action="muted">
@@ -169,16 +170,38 @@ export function Receipt({ params }: { params: Promise<{ id: string }> }) {
             </Alert>
           ) : (
             <>
-              <Alert action="positive">
-                <ShieldCheck />
-                <AlertTitle>Verified in this browser</AlertTitle>
-                <AlertDescription>
-                  {stored
-                    ? "Checked against the key, refund address and time this browser registered."
-                    : "Checked against the key in your receipt link; the refund address and dispute deadline are the ones recorded at checkout, which your browser verified before you paid."}
-                </AlertDescription>
-              </Alert>
-              <ReceiptReleaseCard view={v} verified={verified} privateKey={key!.privateKey} />
+              {stored ? (
+                <Alert action="positive">
+                  <ShieldCheck />
+                  <AlertTitle>Verified in this browser</AlertTitle>
+                  <AlertDescription>
+                    Checked against the key, refund address and time this browser registered at
+                    checkout.
+                  </AlertDescription>
+                </Alert>
+              ) : (
+                <Alert action="positive">
+                  <ShieldCheck />
+                  <AlertTitle>Contract verified against your receipt key</AlertTitle>
+                  <AlertDescription>
+                    The contract is checked against the key in your receipt link. This browser has
+                    no record of the checkout, so the refund address and the dispute deadline are as
+                    reported by the gateway: not verified by this browser. Check that the refund
+                    address is yours:{" "}
+                    <span className="font-mono text-xs break-all">
+                      {contract!.buyerRefundAddress}
+                    </span>
+                  </AlertDescription>
+                </Alert>
+              )}
+              {receiptActsOnCoin(v.status as PaymentStatus, v.paidAmount) ? (
+                <ReceiptReleaseCard view={v} verified={verified} privateKey={key!.privateKey} />
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  This payment is {STATUS_LABELS[v.status as PaymentStatus].toLowerCase()}: there is
+                  nothing to sign with this receipt.
+                </p>
+              )}
             </>
           )
         )}
@@ -190,9 +213,12 @@ export function Receipt({ params }: { params: Promise<{ id: string }> }) {
 function ReceiptSummary({
   view,
   verified,
+  local,
 }: {
   view: CheckoutView;
   verified: VerifiedPayment | null;
+  /** The verification used this browser's checkout record (refund address, deadline). */
+  local: boolean;
 }) {
   const claimAt = verified
     ? verified.params.claimAt * 1000
@@ -213,7 +239,7 @@ function ReceiptSummary({
             Receipt · {verified?.displayName ?? view.merchant.displayName}
             {verified ? (
               <Badge action="positive" variant="outline">
-                verified
+                {local ? "verified" : "key verified"}
               </Badge>
             ) : (
               <Badge action="muted" variant="outline">

@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { HandCoins, Loader2 } from "lucide-react";
+import type { VirtualCoin } from "@arkade-os/sdk";
+import { Coins, HandCoins, Loader2 } from "lucide-react";
 
 import { RenewNowButton } from "@/components/renew-now-button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -20,10 +21,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useBuyerRelease, useReceiptCoin, type CheckoutView } from "@/hooks/checkout";
+import type { PaymentParams } from "@/lib/contract/params";
+import { buildSpend } from "@/lib/contract/spend";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import { formatPrice } from "@/lib/utils";
 
 const formatDate = (ms: number) => new Date(ms).toLocaleString("en-US");
+const outpointOf = (coin: { txid: string; vout: number }) => `${coin.txid}:${coin.vout}`;
 
 /**
  * What the buyer can do with the receipt key, for a VERIFIED contract only: release the payment to
@@ -39,28 +43,34 @@ export function ReceiptReleaseCard({
   verified: VerifiedPayment;
   privateKey: string;
 }) {
-  const coin = useReceiptCoin(verified, view.coinOutpoint);
+  const coins = useReceiptCoin(verified, view.coinOutpoint);
   const release = useBuyerRelease(view.id);
   // The page's clock at mount: good enough to show the renewal button (the hook re-checks it).
   const [now] = useState(() => Date.now());
   const claimAt = verified.params.claimAt * 1000;
 
-  if (coin.isPending) return <Skeleton className="h-32 w-full" />;
-  if (coin.isError || !coin.data) {
+  if (coins.isPending) return <Skeleton className="h-32 w-full" />;
+  const coin = coins.data?.coin ?? null;
+  const funded = coins.data?.funded ?? [];
+  const paidTwice = funded.length > 1 && (
+    <PaidMoreThanOnce funded={funded} current={coin} claimAt={claimAt} />
+  );
+  if (coins.isError || !coin) {
     return (
       <Alert action="muted">
         <AlertTitle>No coin to act on</AlertTitle>
         <AlertDescription>
-          {coin.isError
+          {coins.isError
             ? "The Arkade operator could not be reached from this browser. Try again later."
             : "The Arkade operator reports no unspent coin this receipt can identify as the payment's. If you paid, contact the merchant."}
+          {paidTwice}
         </AlertDescription>
       </Alert>
     );
   }
 
-  const outpoint = `${coin.data.txid}:${coin.data.vout}`;
-  const expiresAt = coin.data.expiresAt?.getTime() ?? null;
+  const outpoint = outpointOf(coin);
+  const expiresAt = coin.expiresAt?.getTime() ?? null;
   const renewOpens = expiresAt === null ? null : expiresAt - verified.params.renewalWindow * 1000;
   const renewable = renewOpens !== null && renewOpens <= now;
 
@@ -72,11 +82,12 @@ export function ReceiptReleaseCard({
           Your payment
         </CardTitle>
         <CardDescription>
-          {formatPrice(coin.data.value)} in the contract
+          {formatPrice(coin.value)} in the contract
           {expiresAt !== null && `, batch expiry ${formatDate(expiresAt)}`}.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        {paidTwice}
         {view.status === "paid" &&
           (view.buyerRelease ? (
             <div className="space-y-2">
@@ -112,11 +123,11 @@ export function ReceiptReleaseCard({
                   <AlertDialogHeader>
                     <AlertDialogTitle>Release the payment to the merchant?</AlertDialogTitle>
                     <AlertDialogDescription>
-                      Your browser signs the release of this contract: the merchant gets the amount
-                      minus the gateway fee, and any overpayment above 330 sats comes back to your
-                      refund address. Once the merchant co-signs, it cannot be undone.
+                      Your browser signs this release of the contract ({formatPrice(coin.value)}).
+                      Once the merchant co-signs, it cannot be undone.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
+                  <ReleaseOutputs params={verified.params} coin={coin} />
                   <AlertDialogFooter>
                     <AlertDialogCancel>Cancel</AlertDialogCancel>
                     <AlertDialogAction
@@ -145,5 +156,70 @@ export function ReceiptReleaseCard({
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/** The outputs of the release this browser will sign, from the verified contract and this coin. */
+function ReleaseOutputs({ params, coin }: { params: PaymentParams; coin: VirtualCoin }) {
+  let outputs: { script: string; amount: number }[];
+  try {
+    outputs = buildSpend("release", { params, vtxo: coin }).outputs;
+  } catch {
+    return (
+      <p className="text-sm text-negative">
+        This coin cannot be released (it is not funded): nothing will be signed.
+      </p>
+    );
+  }
+  const label = (script: string) =>
+    script === params.merchantScript
+      ? "To the merchant"
+      : script === params.feeScript
+        ? "Gateway fee"
+        : script === params.buyerRefundScript
+          ? "Back to your refund address (overpayment)"
+          : "Other";
+  return (
+    <dl className="space-y-1 text-sm">
+      {outputs.map((out, i) => (
+        <div key={i} className="flex justify-between gap-4">
+          <dt className="text-muted-foreground">{label(out.script)}</dt>
+          <dd className="font-medium">{formatPrice(out.amount)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** More than one funded coin at the contract: the buyer paid more than once. */
+function PaidMoreThanOnce({
+  funded,
+  current,
+  claimAt,
+}: {
+  funded: VirtualCoin[];
+  current: VirtualCoin | null;
+  claimAt: number;
+}) {
+  return (
+    <Alert action="negative" className="mt-2">
+      <Coins />
+      <AlertTitle>You paid more than once</AlertTitle>
+      <AlertDescription>
+        <p>
+          The contract holds {funded.length} payments. Ask the merchant to refund the others before{" "}
+          {formatDate(claimAt)}: after that they are released to the merchant with this one.
+        </p>
+        <ul className="space-y-1">
+          {funded.map((c) => (
+            <li key={outpointOf(c)}>
+              {formatPrice(c.value)}{" "}
+              <span className="font-mono text-xs break-all">{outpointOf(c)}</span>
+              {current && outpointOf(c) === outpointOf(current) && " (this payment's)"}
+            </li>
+          ))}
+        </ul>
+      </AlertDescription>
+    </Alert>
   );
 }

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { ALLOWED, PAYMENT_STATUSES, canTransition, type PaymentStatus } from "./payment-status";
+import {
+  ALLOWED,
+  PAYMENT_STATUSES,
+  canTransition,
+  receiptActsOnCoin,
+  type PaymentStatus,
+} from "./payment-status";
 
 // The status machine of docs/lifecycle.md: every pair not listed here is forbidden.
 const EXPECTED: [PaymentStatus, PaymentStatus][] = [
@@ -60,5 +66,21 @@ describe("payment status machine", () => {
     for (const terminal of ["released", "refunded", "resolved"] as const) {
       expect(ALLOWED[terminal]).toEqual([]);
     }
+  });
+});
+
+describe("receiptActsOnCoin", () => {
+  it("is true while the buyer's coin can still be released or renewed from the receipt", () => {
+    expect(receiptActsOnCoin("paid", 100_000)).toBe(true);
+    expect(receiptActsOnCoin("awaiting_payment", null)).toBe(true);
+    expect(receiptActsOnCoin("awaiting_payment", 99_500)).toBe(true);
+    expect(receiptActsOnCoin("expired", 99_500)).toBe(true); // underpaid
+  });
+
+  it("is false once the coin settled, went to dispute, or nothing was paid", () => {
+    for (const status of ["released", "refunded", "resolved", "disputed", "created"] as const) {
+      expect(receiptActsOnCoin(status, 100_000)).toBe(false);
+    }
+    expect(receiptActsOnCoin("expired", null)).toBe(false);
   });
 });

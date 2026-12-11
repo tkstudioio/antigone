@@ -31,9 +31,9 @@ import type { PaymentParams } from "@/lib/contract/params";
 import {
   buildSpend,
   connectSpendClient,
-  isFundedValue,
   presignRelease,
   readContractCoin,
+  receiptCoins,
 } from "@/lib/contract/spend";
 import {
   verifyPaymentContract,
@@ -279,25 +279,23 @@ export function useReceiptKey(): {
 }
 
 /**
- * The payment's coin as the Arkade operator's indexer reports it (never the gateway's word): the
- * unspent coins at the VERIFIED open script; the one the watcher follows when it is among them,
- * else the only funded one. Null when there is none or several could be it.
+ * The payment's coins as the Arkade operator's indexer reports them (never the gateway's word), at
+ * the VERIFIED open script (`receiptCoins`): `coin`, the one to act on (the coin the watcher
+ * follows when it is among them, else the only funded one; null when none or several could be
+ * it), and `funded`, every funded coin (more than one: the buyer paid more than once).
  */
 export function useReceiptCoin(verified: VerifiedPayment | null, coinOutpoint: string | null) {
   return useQuery({
     queryKey: ["receipt-coin", verified?.derived.script, coinOutpoint],
     enabled: Boolean(verified),
-    queryFn: async (): Promise<VirtualCoin | null> => {
+    queryFn: async (): Promise<{ coin: VirtualCoin | null; funded: VirtualCoin[] }> => {
       const client = await connectSpendClient();
       if (!client.indexer) throw new Error("No Arkade indexer");
       const { vtxos } = await client.indexer.getVtxos({
         scripts: [verified!.derived.script],
         spendableOnly: true,
       });
-      const tracked = vtxos.find((v) => `${v.txid}:${v.vout}` === coinOutpoint);
-      if (tracked) return tracked;
-      const funded = vtxos.filter((v) => isFundedValue(verified!.params, v.value));
-      return funded.length === 1 ? funded[0] : null;
+      return receiptCoins(vtxos, verified!.params, coinOutpoint);
     },
     refetchInterval: 60_000,
   });

@@ -103,6 +103,21 @@ export function isFundedValue(params: PaymentParams, value: number): boolean {
 const isSats = (value: number) => Number.isSafeInteger(value) && value > 0;
 
 /**
+ * The receipt's view of the unspent coins at the VERIFIED open script: `coin` is the one to act
+ * on (the coin the watcher follows, `tracked`, when it is among them, else the only funded coin,
+ * else none) and `funded` every funded coin (more than one: the buyer paid more than once).
+ */
+export function receiptCoins<C extends { txid: string; vout: number; value: number }>(
+  coins: C[],
+  params: PaymentParams,
+  tracked: string | null
+): { coin: C | null; funded: C[] } {
+  const funded = coins.filter((c) => isFundedValue(params, c.value));
+  const own = coins.find((c) => `${c.txid}:${c.vout}` === tracked);
+  return { coin: own ?? (funded.length === 1 ? funded[0] : null), funded };
+}
+
+/**
  * The spend of `ctx.vtxo` through `fn`, with exactly the payouts `fn`'s script requires. Throws
  * `SpendRefusedError` when the script would refuse it (e.g. `bounce` of a funded coin, `claim` of
  * one that is not funded, an arbitration share the contract forbids). Time conditions (`claimAt`,

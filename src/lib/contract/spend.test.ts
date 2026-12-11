@@ -17,6 +17,7 @@ import {
   isCoinSpent,
   isDuplicateSpendError,
   readContractCoin,
+  receiptCoins,
   renewFeeOf,
   submitCosigned,
   type FunctionName,
@@ -316,6 +317,33 @@ describe("readContractCoin", () => {
       );
     }
   );
+});
+
+describe("receiptCoins", () => {
+  const at = (txid: string, value: number) => ({ txid: txid.repeat(64), vout: 0, value });
+  const tracked = at("a", A);
+  const second = at("b", A);
+  const dust = at("c", 500);
+
+  it("acts on the coin the watcher follows, and lists every funded coin", () => {
+    expect(receiptCoins([dust, second, tracked], P, `${tracked.txid}:0`)).toEqual({
+      coin: tracked,
+      funded: [second, tracked],
+    });
+  });
+
+  it("acts on the tracked coin even when underpaid (it can still be renewed)", () => {
+    const short = at("d", A - 500);
+    expect(receiptCoins([short], P, `${short.txid}:0`).coin).toBe(short);
+  });
+
+  it("without the tracked coin, acts on the only funded coin, and on none of several", () => {
+    expect(receiptCoins([dust, second], P, null)).toEqual({ coin: second, funded: [second] });
+    expect(receiptCoins([tracked, second], P, `${"e".repeat(64)}:0`)).toEqual({
+      coin: null,
+      funded: [tracked, second],
+    });
+  });
 });
 
 describe("buildUnsignedTx (SDK assembly)", () => {

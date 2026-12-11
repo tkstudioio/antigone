@@ -94,14 +94,25 @@ a server. The page loads the same public view, config and operator info as the c
   pubkey is not the contract's `buyerPubkey` is refused ("not this payment's").
 - **With the key**, the contract is verified in this browser (`useContractVerification` →
   `verifyPaymentContract`) against the key from the fragment and, when this browser has the
-  checkout record for that key (`pay:<id>`), its refund address and registration time; otherwise
-  against the refund address and `claimAt` recorded at checkout (the checkout verified both before
-  the buyer paid; the page says which). Pin mismatch, mismatches or no verdict block everything
-  below. Nothing is signed for an unverified contract.
-- **The coin** (`useReceiptCoin`): the unspent coins at the **verified** open script, read from the
-  operator's indexer; the watcher's `coinOutpoint` when it is among them, else the only funded one;
-  none or several → "no coin to act on, contact the merchant".
-- **Release now** (status `paid`, confirmation dialog; `useBuyerRelease`): one round (R-P2-32,
+  checkout record for that key (`pay:<id>`), its refund address and registration time ("Verified
+  in this browser"); otherwise against the key alone, with the refund address and `claimAt` as the
+  gateway reports them ("Contract verified against your receipt key": the page says this browser
+  did not verify those, shows the refund address and the badge reads "key verified"). Pin
+  mismatch, mismatches or no verdict block everything below. Nothing is signed for an unverified
+  contract.
+- **The release card** is shown only while the coin can still move (`receiptActsOnCoin`,
+  `src/lib/payment-status.ts`: `awaiting_payment`, `expired` with an underpaid coin, `paid`);
+  otherwise one neutral line ("This payment is released: there is nothing to sign with this
+  receipt").
+- **The coin** (`useReceiptCoin` → `receiptCoins`, `src/lib/contract/spend.ts`): the unspent coins
+  at the **verified** open script, read from the operator's indexer; the one acted on is the
+  watcher's `coinOutpoint` when it is among them, else the only funded one; none or several → "no
+  coin to act on, contact the merchant". More than one funded coin: "You paid more than once",
+  every funded coin listed (value, outpoint, which is this payment's), ask the merchant to refund
+  the others before `claimAt` (after it they are claimed with this one).
+- **Release now** (status `paid`, confirmation dialog listing the exact outputs of the release
+  built from the verified params and the coin: to the merchant, the gateway fee, any overpayment
+  back to the refund address; `useBuyerRelease`): one round (R-P2-32,
   [contract.md](contract.md#spend-builders)). The coin is re-read by outpoint (`readContractCoin`,
   must be at the verified open script), `buildSpend("release")` from the verified params,
   `presignRelease` signs input 0 of the Arkade transaction and of every checkpoint with the
