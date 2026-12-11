@@ -12,20 +12,20 @@ outputs the script fixes ([Keyless spends](#keyless-spends-srclibbackendmutation
 
 `ALLOWED` in `src/lib/payment-status.ts` (pure); every other pair is refused, staying put included.
 
-| From                          | To                 | What moves it                                                                                 |
-| ----------------------------- | ------------------ | --------------------------------------------------------------------------------------------- |
-| `created`                     | `awaiting_payment` | the buyer registers (`registerBuyer`, [checkout.md](checkout.md#server-register-the-buyer))   |
-| `created`                     | `expired`          | the tick, past `expiresAt` (no buyer registered)                                              |
-| `awaiting_payment`            | `paid`             | the first funded coin carries the whole `amount` (below)                                      |
-| `awaiting_payment`            | `expired`          | the tick, past `expiresAt`, not paid                                                          |
-| `expired`                     | `paid`             | a late payment (the contract ignores the checkout TTL; Review Focus 3)                        |
-| `awaiting_payment`, `expired` | `refunded`         | the merchant `refund`s an **underpaid** coin (below), or it is bounced (flag `bounced`)       |
-| `awaiting_payment`, `expired` | `released`         | an underpaid coin spent by `claim` after `claimAt` (or by `release`)                          |
-| `paid`                        | `released`         | the coin spent by `release` (buyer + merchant) or `claim` (keyless, after `claimAt`)          |
-| `paid`                        | `refunded`         | the coin spent by `refund` (merchant), or by `bounce` (flag `bounced`, below)                 |
-| `paid`                        | `disputed`         | the coin spent by `dispute` (buyer): the payment now follows the disputed coin (output 0)     |
-| `disputed`                    | `resolved`         | the disputed coin spent by `arbitrate` (arbiter) or `fallback` (keyless, after `arbitrateBy`) |
-| `disputed`                    | `refunded`         | the disputed coin spent by `refund` (merchant)                                                |
+| From                          | To                 | What moves it                                                                                                          |
+| ----------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `created`                     | `awaiting_payment` | the buyer registers (`registerBuyer`, [checkout.md](checkout.md#server-register-the-buyer))                            |
+| `created`                     | `expired`          | the tick, past `expiresAt` (no buyer registered)                                                                       |
+| `awaiting_payment`            | `paid`             | the first funded coin carries the whole `amount` (below)                                                               |
+| `awaiting_payment`            | `expired`          | the tick, past `expiresAt`, not paid                                                                                   |
+| `expired`                     | `paid`             | a late payment (the contract ignores the checkout TTL; Review Focus 3)                                                 |
+| `awaiting_payment`, `expired` | `refunded`         | the merchant `refund`s an **underpaid** coin (below), or it is bounced (flag `bounced`)                                |
+| `awaiting_payment`, `expired` | `released`         | an underpaid coin spent by `claim` after `claimAt` (or by `release`)                                                   |
+| `paid`                        | `released`         | the coin spent by `release` (buyer + merchant) or `claim` (keyless, after `claimAt`)                                   |
+| `paid`                        | `refunded`         | the coin spent by `refund` (merchant), or by `bounce` (flag `bounced`, below)                                          |
+| `paid`                        | `disputed`         | the coin spent by `dispute` (buyer): the payment now follows the disputed coin (output 0)                              |
+| `disputed`                    | `resolved`         | the disputed coin spent by `arbitrate` (arbiter) or `fallback` (keyless, after `arbitrateBy`)                          |
+| `disputed`                    | `refunded`         | the merchant concedes: the disputed coin spent by `refund` (whole coin to the buyer, no fee, no arbiter, no `verdict`) |
 
 `released`, `refunded` and `resolved` are terminal.
 

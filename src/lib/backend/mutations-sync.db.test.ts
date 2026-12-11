@@ -571,6 +571,25 @@ describe("syncPayment: spends of real fixtures", () => {
     expect(await row(id)).toMatchObject({ status: "resolved", verdict: "fallback" });
   });
 
+  it("moves disputed → refunded when the merchant concedes with a refund, without a verdict", async () => {
+    const f = fixture("disputed.refund");
+    const id = await fromFixture(f, "disputed");
+    onChain(f);
+    const now = new Date();
+    const result = await sync.syncPayment(id, now);
+    expect(result.transitions).toEqual([
+      { paymentId: id, from: "disputed", to: "refunded", at: now, txid: f.txid, spend: "refund" },
+    ]);
+    expect(await row(id)).toMatchObject({
+      status: "refunded",
+      verdict: null,
+      settledAt: now,
+      txids: JSON.stringify([f.coin.txid, f.txid]),
+    });
+    const events = await db.webhookEvent.findMany({ where: { paymentId: id } });
+    expect(events.map((e) => e.type)).toEqual(["payment.refunded"]);
+  });
+
   it("leaves the status when the spend cannot be classified", async () => {
     const f = fixture("open.claim");
     const id = await fromFixture(f, "paid");
