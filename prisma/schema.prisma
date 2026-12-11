@@ -48,6 +48,7 @@ model SignedAction {
   paymentVerdicts  Payment[]  @relation("PaymentVerdictAction")
   paymentBuyers    Payment[]  @relation("PaymentBuyerAction")
   paymentFees      Payment[]  @relation("PaymentFeeAction")
+  paymentPayouts   Payment[]  @relation("PaymentPayoutAction")
 
   @@index([pubkey], name: "idx_signed_action_pubkey")
   @@map("signed_action")
@@ -139,6 +140,9 @@ model Payment {
   // The arbiter-signed fee settings in force at creation (fee rate and fee address): frozen with
   // the fee, served to the checkout, which verifies it against the pinned arbiter key.
   feeActionId        Int?          @map("fee_action_id")
+  // The merchant's signed payout settings the contract was built from, frozen at registration:
+  // served to the checkout and receipt so a later payout change does not look like tampering.
+  payoutActionId     Int?          @map("payout_action_id")
   description        String        @map("description")
   metadata           String?       @map("metadata")
   successUrl         String        @map("success_url")
@@ -190,6 +194,7 @@ model Payment {
   verdictAction SignedAction?  @relation("PaymentVerdictAction", fields: [verdictActionId], references: [id])
   buyerAction   SignedAction?  @relation("PaymentBuyerAction", fields: [buyerActionId], references: [id])
   feeAction     SignedAction?  @relation("PaymentFeeAction", fields: [feeActionId], references: [id])
+  payoutAction  SignedAction?  @relation("PaymentPayoutAction", fields: [payoutActionId], references: [id])
   webhookEvents WebhookEvent[]
 
   @@unique([merchantPubkey, idempotencyKey])

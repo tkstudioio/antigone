@@ -60,7 +60,8 @@ function assertRegistrable(row: PaymentRow, now: Date): void {
 
 /**
  * Register the buyer of a `created` payment and freeze its contract (spec 7.3 steps 2–3): build
- * the parameters from the buyer's key and refund address, the merchant's SIGNED payout address,
+ * the parameters from the buyer's key and refund address, the merchant's SIGNED payout address
+ * (its action frozen in `payoutActionId`),
  * the arbiter-signed fee settings frozen with the payment at creation (rate and fee address),
  * `ADMIN_PUBKEY` as arbiter and the gateway timing
  * (`claimAt = now + dispute window`, `arbitrateBy = claimAt + arbitration`), derive the address
@@ -90,7 +91,13 @@ export async function registerBuyer(
       artifact: true,
       disputedArtifact: true,
       feeAction: { select: SIGNED_ACTION_SELECT },
-      merchant: { select: { pubkey: true, settingsAction: { select: SIGNED_ACTION_SELECT } } },
+      merchant: {
+        select: {
+          pubkey: true,
+          settingsActionId: true,
+          settingsAction: { select: SIGNED_ACTION_SELECT },
+        },
+      },
     },
   });
   if (!payment) throw new CheckoutNotFoundError();
@@ -179,6 +186,8 @@ export async function registerBuyer(
       buyerPubkey: buyerPk,
       buyerRefundAddress,
       buyerActionId: action.id,
+      // The payout settings this contract pays, frozen like the fee action (checkout and receipt).
+      payoutActionId: payment.merchant.settingsActionId,
       contractAddress: derived.address,
       contractParams: JSON.stringify(params),
       // What the watcher needs, derived once here and never in the tick (R3).

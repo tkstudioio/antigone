@@ -190,7 +190,8 @@ limit bucket `checkout` (10/min per client IP, see [auth/flows.md](auth/flows.md
    otherwise: only a changed operator dust can cause it);
 6. `deriveContract`, then a compare-and-set `updateMany where { id, status: created, expiresAt > now }`
    sets `awaiting_payment`, `buyerPubkey`, `buyerRefundAddress`, `buyerActionId` (the signed
-   request), `contractAddress`, `contractParams` (JSON text), `disputeScript` and `contractLeaves`
+   request), `payoutActionId` (the merchant's settings action of step 3, frozen like the fee
+   action), `contractAddress`, `contractParams` (JSON text), `disputeScript` and `contractLeaves`
    (what the watcher reads instead of deriving, [lifecycle.md](lifecycle.md)), `claimAt`,
    `arbitrateBy`. If another
    registration won, the loser gets 409 (or 410 if it expired meanwhile).
@@ -216,7 +217,10 @@ buyer then sees the `foreign` stage and pays nothing; the merchant can issue a n
 `GET /api/pay/[id]` (`src/app/api/pay/[id]/route.ts`) → `getCheckoutView` (`query-checkout.ts`),
 404 for an unknown or malformed id. Returns `CheckoutView`: `id`, `status`, `amount`, `fee`,
 `feeBps`, `description`, `reference`, `nonce`, `expiresAt`, `successUrl`, `cancelUrl`, `network`,
-`merchant { pubkey, displayName, payoutAction }`, `feeAddressAction` (the action frozen with the
+`merchant { pubkey, displayName, payoutAction }` (`payoutAction`: the settings action frozen at
+registration, `Payment.payoutActionId`, so a later payout change does not make an open payment's
+checkout or receipt look tampered; before registration, and for payments registered before the
+column existed, the merchant's current one), `feeAddressAction` (the action frozen with the
 payment), `paidAmount` (the payment's coin as the watcher saw it, or null), `coinOutpoint` (the coin
 the watcher follows), `buyerRelease` (true once the buyer stored a signed release that parses, `parseBuyerRelease`), and `contract { params,
 address, buyerPubkey, buyerRefundAddress, claimAt, arbitrateBy }` once registered (else null).

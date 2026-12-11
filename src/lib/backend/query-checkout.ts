@@ -35,7 +35,8 @@ export type CheckoutView = {
     /** The stored column, for display only: the checkout shows the SIGNED name once verified. */
     displayName: string;
     /**
-     * The merchant's signed payout settings, published only when the signed body is exactly
+     * The merchant's signed payout settings the contract was built from (frozen at registration;
+     * the current ones before it), published only when the signed body is exactly
      * `{ displayName, payoutAddress }` (older bodies also carried the webhook URL); else null.
      */
     payoutAction: SignedActionRecord | null;
@@ -92,6 +93,7 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
       coinOutpoint: true,
       buyerReleasePsbt: true,
       feeAction: { select: SIGNED_ACTION_SELECT },
+      payoutAction: { select: SIGNED_ACTION_SELECT },
       merchant: {
         select: {
           pubkey: true,
@@ -103,7 +105,9 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
   });
   if (!row) return null;
 
-  const payoutAction = toSignedActionRecord(row.merchant.settingsAction);
+  // Frozen at registration; before it (or for rows from before the column) the current one.
+  const payoutAction =
+    toSignedActionRecord(row.payoutAction) ?? toSignedActionRecord(row.merchant.settingsAction);
   const feeAddressAction =
     toSignedActionRecord(row.feeAction) ?? (await getSettingsRow()).feeAddressAction;
   const registered =

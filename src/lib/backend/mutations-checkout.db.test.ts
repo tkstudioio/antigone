@@ -208,6 +208,38 @@ describe("POST /api/pay/[id]/contract (registerBuyer)", () => {
     if (result.ok) expect(result.params.feeScript).toBe(addressToScript(feeAddress));
   });
 
+  // The payout is frozen at registration like the fee: a later payout change must not make an open
+  // payment look tampered.
+  it("keeps the payout action frozen at registration when the merchant changes payout later", async () => {
+    const m = await merchant();
+    const id = await newPayment(m.pubkey);
+    const before = Math.floor(Date.now() / 1000);
+    const { response, buyer, refundAddress } = register(id);
+    expect((await response).status).toBe(200);
+    const { settingsActionId: original } = await db.merchant.findUniqueOrThrow({
+      where: { pubkey: m.pubkey },
+    });
+    expect((await db.payment.findUniqueOrThrow({ where: { id } })).payoutActionId).toBe(original);
+
+    const newPayout = { displayName: "Acme Coffee", payoutAddress: arkAddress() };
+    await db.merchant.update({
+      where: { pubkey: m.pubkey },
+      data: {
+        payoutAddress: newPayout.payoutAddress,
+        settingsActionId: await signedPut(m, MERCHANT_SETTINGS_PATH, newPayout),
+      },
+    });
+
+    const { body: v } = await view(id);
+    expect((v.merchant as { payoutAction: { id: number } }).payoutAction.id).toBe(original);
+    const result = await browserVerify(id, buyer.pubkey, refundAddress, before);
+    expect(result).toMatchObject({ ok: true });
+    // A payment registered after the change uses the new payout.
+    const next = await newPayment(m.pubkey);
+    const { body: fresh } = await view(next);
+    expect((fresh.merchant as { payoutAction: { id: number } }).payoutAction.id).not.toBe(original);
+  });
+
   // R-P2-23c: the payment pins its contract version; the bundled code must be that version.
   it("refuses with 409 when the payment's stored artifacts are not the bundled contract", async () => {
     const m = await merchant();
