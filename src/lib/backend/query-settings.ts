@@ -5,15 +5,9 @@ import { getAdminPubkey } from "@/lib/backend/admin-key";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
 import { verifyFeeSettings } from "@/lib/fee-address";
 import { addressToScript } from "@/lib/ark/address";
-import { gatewayTiming } from "@/lib/config";
+import { GatewayNotConfiguredError, gatewayTiming } from "@/lib/config";
 
-/** The gateway cannot take payments yet: the admin has not signed a fee address (or it is invalid). */
-export class GatewayNotConfiguredError extends Error {
-  constructor(reason: string) {
-    super(`Gateway not configured: ${reason}`);
-    this.name = "GatewayNotConfiguredError";
-  }
-}
+export { GatewayNotConfiguredError };
 
 /**
  * The stored fee column plus the signed action that should have produced it (row id 1). The admin

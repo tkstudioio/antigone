@@ -6,7 +6,7 @@ import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import type { ExtraCoin } from "@/lib/backend/mutations-sync";
 import { getSettingsRow } from "@/lib/backend/query-settings";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
-import { config } from "@/lib/config";
+import { appUrl } from "@/lib/config";
 import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
 import { parseFlags, type PaymentFlag } from "@/lib/payment-flags";
 import type { MerchantPaymentsQuery } from "@/validators/payments";
@@ -39,7 +39,7 @@ export function toPaymentDto(row: Payment): PaymentDto {
     id: row.id,
     reference: row.reference,
     status: row.status,
-    checkoutUrl: `${config.appUrl}/pay/${row.id}`,
+    checkoutUrl: `${appUrl()}/pay/${row.id}`,
     amount: row.amount,
     fee: row.fee,
     expiresAt: row.expiresAt.toISOString(),

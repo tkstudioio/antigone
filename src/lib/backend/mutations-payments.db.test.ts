@@ -109,8 +109,8 @@ describe("createPayment", () => {
       txids: [],
     });
     expect(payment.id).toMatch(/^pay_[0-9a-f]{32}$/);
-    const { config } = await import("@/lib/config");
-    expect(payment.checkoutUrl).toBe(`${config.appUrl}/pay/${payment.id}`);
+    const { appUrl } = await import("@/lib/config");
+    expect(payment.checkoutUrl).toBe(`${appUrl()}/pay/${payment.id}`);
     const ttl = new Date(payment.expiresAt).getTime() - before;
     expect(ttl).toBeGreaterThan(29 * 60_000);
     expect(ttl).toBeLessThan(31 * 60_000);

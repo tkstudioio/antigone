@@ -239,7 +239,9 @@ the contract later gets its fee address, and the checkout verifies that record),
 computeFee(amount, feeBps, dust)` with the operator's dust, sets `expiresAt = now +
 CHECKOUT_TTL_MINUTES`, draws a 32-byte `nonce` and stores both contract artifacts (PaymentOpen and
 PaymentDisputed) as the compiler's file text, which pins the contract version of this payment.
-`metadata` and `txids` are stored as JSON text. `APP_URL` is the base of `checkoutUrl`.
+`metadata` and `txids` are stored as JSON text. `APP_URL` is the base of `checkoutUrl` (`appUrl()`,
+`src/lib/config.ts`): required in production, where an unset value makes creation answer 503 rather
+than hand out localhost links; elsewhere it defaults to `http://localhost:3000`.
 
 After creation the status moves as [lifecycle.md](lifecycle.md) describes (the watcher and the
 tick). `paidAmount` is the value, in sats, of the payment's coin (the first coin at the contract
@@ -265,7 +267,7 @@ the funding coin's txid then each Arkade transaction that spent the payment's co
 | 403    | The merchant is suspended, or has no settings (no payout address) yet                                          |
 | 404    | `GET` only: unknown payment id, or one that belongs to another merchant                                        |
 | 422    | Invalid fields (`issues`); bad `Idempotency-Key`; same key with a different body; amount too small (`minimum`) |
-| 503    | The gateway has no valid signed fee address yet                                                                |
+| 503    | The gateway has no valid signed fee address yet, or (production) `APP_URL` is not set                          |
 
 **Minimum amount.** The amount is refused (422, with `minimum` in the JSON) unless
 `amount − fee − 4 × maxRenewFee ≥ dust`, with `maxRenewFee = ceil(amount × 0.2 %)`: the contract's

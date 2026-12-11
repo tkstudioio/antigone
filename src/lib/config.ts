@@ -14,13 +14,35 @@ export const config = {
   // Read from NEXT_PUBLIC_ARK_OPERATOR_URL so the buyer's browser sees the same operator.
   operatorUrl: OPERATOR_URL,
   emulatorUrl: process.env.ARK_EMULATOR_URL || "https://emulator.mutinynet.arkade.sh",
-  // Public base URL of the app (checkout links). No trailing slash.
-  appUrl: (process.env.APP_URL || "http://localhost:3100").replace(/\/+$/, ""),
   checkoutTtlMs: num("CHECKOUT_TTL_MINUTES", 30) * MINUTE,
   disputeWindowMs: num("DISPUTE_WINDOW_DAYS", 7) * DAY,
   arbitrationMs: num("ARBITRATION_DAYS", 3) * DAY,
   renewWindowMs: num("RENEW_WINDOW_HOURS", 24) * HOUR,
 };
+
+/**
+ * The gateway cannot take payments yet: the admin has not signed a fee address (or it is invalid),
+ * or the deployment misses a setting it needs (`APP_URL`). Routes answer 503.
+ */
+export class GatewayNotConfiguredError extends Error {
+  constructor(reason: string) {
+    super(`Gateway not configured: ${reason}`);
+    this.name = "GatewayNotConfiguredError";
+  }
+}
+
+/**
+ * Public base URL of the app (checkout links), no trailing slash. Read per call. In production an
+ * unset `APP_URL` throws {@link GatewayNotConfiguredError} instead of handing out localhost links;
+ * elsewhere it defaults to the dev server, `http://localhost:3000`.
+ */
+export function appUrl(): string {
+  const url = (process.env.APP_URL ?? "").replace(/\/+$/, "");
+  if (url) return url;
+  if (process.env.NODE_ENV === "production")
+    throw new GatewayNotConfiguredError("APP_URL is not set");
+  return "http://localhost:3000";
+}
 
 /**
  * The bearer secret `GET /api/internal/tick` requires (the schedule sends

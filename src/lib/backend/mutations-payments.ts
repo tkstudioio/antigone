@@ -4,7 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { db } from "@/db";
 import { getOperatorInfo } from "@/lib/ark/operator";
-import { config } from "@/lib/config";
+import { appUrl, config } from "@/lib/config";
 import { readContractArtifacts } from "@/lib/contract/artifacts";
 import { computeFee, isPayableAmount, minimumPayableAmount } from "@/lib/contract/fee";
 import { newPaymentId } from "@/lib/contract/payment-ref";
@@ -79,6 +79,7 @@ export async function createPayment(
   idempotencyKey?: string
 ): Promise<{ payment: PaymentDto; created: boolean }> {
   const hash = requestHash(input);
+  appUrl(); // fail fast (503) before storing a payment whose checkout link cannot be built
 
   if (idempotencyKey) {
     const existing = await findByKey(merchantPubkey, idempotencyKey);
