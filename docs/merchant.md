@@ -67,7 +67,7 @@ never trusts the stored columns **nor the pubkey the server reports**:
   of proceeding. The dashboard's `AccountPubkeyCard` shows the browser's key.
 
 **Known limit (rollback):** the browser cannot detect the server serving an **older**, validly
-signed settings or webhook record; detection is planned for Phase 2.
+signed settings or webhook record. This is a residual known limit, left for Phase 3 or later.
 
 The checkout applies the same rule to the payout address: it verifies the payout action against the
 contract's merchant key in the buyer's browser and never sees a settings body that also carries the
@@ -90,8 +90,8 @@ outbox); the tick `POST`s it to the webhook URL signed with this secret
 `contractVersion`, `contractAddress`); `verifyPaymentEvent` requires the merchant's own key,
 accepted payout scripts and pins (arbiter key, highest fee, timing), checks the contract against
 them, and recomputes the `paymentRef` and the address, instead of trusting the gateway (which holds
-the HMAC secret). Events of a merchant without a URL are stored as `no_endpoint`. Entities, payload, retries, the verification
-helper and its code sample: [merchant/webhooks.md](merchant/webhooks.md).
+the HMAC secret). Events of a merchant without a URL are stored as `no_endpoint`. Entities, payload,
+retries, the verification helper and its code sample: [merchant/webhooks.md](merchant/webhooks.md).
 
 ## Resource to endpoint to backend
 

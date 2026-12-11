@@ -38,7 +38,7 @@ describe("computeFee", () => {
   });
 
   it("stays exact at the largest supply", () => {
-    // 21e14 sats × 150 bps = 3.15e16 exactly: beyond 2^53, so a float product would be off.
+    // 21e14 sats × 150 bps = 3.15e17 exactly: beyond 2^53, so a float product would be off.
     expect(computeFee(2_100_000_000_000_000, 150, 330)).toBe(31_500_000_000_000);
     expect(computeFee(2_100_000_000_000_001, 150, 330)).toBe(31_500_000_000_001);
   });

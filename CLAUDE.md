@@ -22,11 +22,10 @@ the payment contract, flows, data model, risks R0–R4 to retire in the phase-0 
 support for compiler 0.1.0 artifacts, blocks everything else).
 
 Status: Phase 1 (merchant onboarding) done — passwordless auth, signed merchant settings and webhook
-(verified in the browser against the browser's own key), API keys. Phase 2 (payments, checkout) in
-progress: the mutinynet spike retired R0–R4 (`docs/contract/spike-findings.md`; SDK pinned to
-0.5.20); payment creation API, the hosted checkout with client-side contract verification, the
-watcher/tick/renewal jobs, webhooks and the merchant payments dashboard (verify, refund, one-round
-co-signed release, renew) are built. The app is built by porting from Antigone (see below).
+(verified in the browser against the browser's own key), API keys. Phase 2 done on `feat/payments`, pending
+merge: payments API, hosted checkout and receipt with client-side contract verification, the
+merchant payments UI, watcher/tick/renewal jobs, webhooks and the mutinynet e2e (spike:
+`docs/contract/spike-findings.md`; SDK pinned to 0.5.20). The app is built by porting from Antigone (see below).
 
 ### Planned structure
 
@@ -91,9 +90,9 @@ under `allowBuilds`. Git hooks (husky): pre-commit runs `lint-staged`, pre-push 
 ## Conventions
 
 - **Arkade SDK only** for everything Bitcoin (`@arkade-os/sdk` ≥ 0.5.8; covenants written in `.ark`
-  and compiled with `arkadec` 0.1.1 (`@arkade-os/compiler`) — see the Arkade contract skills; the payment covenant and its
-  artifacts live in `contracts/`, never hand-edit an artifact). Use current Arkade
-  terminology (operator, batch swap, Arkade address, Arkade transaction).
+  and compiled with `arkadec` 0.1.1 (`@arkade-os/compiler`) — see the Arkade contract skills; the
+  payment covenant and its artifacts live in `contracts/`, never hand-edit an artifact). Use current
+  Arkade terminology (operator, batch swap, Arkade address, Arkade transaction).
 - **Amounts are integer satoshi**, displayed as `"1,234 sats"` via `formatPrice()`; never floats or fiat.
 - Network: mutinynet operator `https://mutinynet.arkade.sh`, emulator
   `https://emulator.mutinynet.arkade.sh`. Mainnet later, behind config.
@@ -109,7 +108,8 @@ under `allowBuilds`. Git hooks (husky): pre-commit runs `lint-staged`, pre-push 
 - `skills/fe-patterns` — frontend conventions (rigid).
 - `skills/{shadcn-ui,tanstack-query,react-hook-form,conventional-commit-message-generator}` — domain skills.
 - `skills/{arkade-product,writing-arkade-contracts,covenant-viz,arkade-contract,arkade-product-ui,arkade-regtest}`
-  — Arkade contract workflow, in that order (from `arkade-os/skills`, SDK ≥ 0.5.8, `arkadec` 0.1.0).
+  — Arkade contract workflow, in that order (from `arkade-os/skills`, SDK ≥ 0.5.8, `arkadec` 0.1.1;
+  the vendored skills still say 0.1.0).
 - `skills/arkade` — frozen copy of the retired upstream SDK guide (wallet, Lightning, swaps,
   terminology); predates SDK 0.5, verify APIs before use.
 - Vendored third-party skills (`neon`, `neon-postgres` and the `arkade-os/skills` set) are tracked in

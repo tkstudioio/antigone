@@ -323,6 +323,16 @@ rewrites), close the webhook receiver, stop Postgres.
 parameter known), which `classifySpend`'s tests then classify. It spends about 10,400 sats
 (outputs land at the test keys' default addresses).
 
+## Known limits
+
+- **Late coins are not discovered.** A coin sent to the contract address after the payment reached
+  a terminal status (`released`, `refunded`, `resolved`), or after it left the tick's watch list
+  (e.g. an `expired` payment past its `arbitrateBy`), is never read by the watcher: nothing lists a
+  `bounce` or `claim` for it, nobody renews it, and the operator sweeps it at its batch expiry.
+- **`ambiguous_renewal` stops the walk.** When renewals cannot be paired with their old coins, the
+  watcher stays at the old `coinOutpoint` (already spent) and moves nothing for that payment until
+  the ambiguity is resolved.
+
 ## Resource → endpoint → backend
 
 | Resource         | Endpoint                                  | Backend                                                                                                      |
