@@ -46,10 +46,11 @@ export const registerBuyerSchema = z.object({
 
 export type RegisterBuyerInput = z.infer<typeof registerBuyerSchema>;
 
+/** A base64 PSBT of a release: about 1,500 characters measured, capped with a 5x margin. */
 const psbtSchema = z
   .string()
   .min(1)
-  .max(32_000)
+  .max(8_000)
   .regex(/^[A-Za-z0-9+/]+={0,2}$/, "Must be a base64 PSBT");
 
 /**

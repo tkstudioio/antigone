@@ -115,20 +115,25 @@ a server. The page loads the same public view, config and operator info as the c
 
 **`POST /api/pay/[id]/release`** (`src/app/api/pay/[id]/release/route.ts`): `signedRoute`, signer
 `payment-buyer` (the payment's `buyerPubkey`, [auth/flows.md](auth/flows.md)), body
-`{ psbt, checkpoints }` (`buyerReleaseSchema`: base64 PSBTs ≤ 32,000 characters, 1–4 checkpoints;
-`maxBytes` 160 KiB), own rate-limit bucket `release` (10/min per IP). `storeBuyerRelease` writes JSON
-`{ psbt, checkpoints }` to `Payment.buyerReleasePsbt` by compare-and-set on `status = paid` (a later
-call replaces it). The server validates nothing else: it cannot move funds with it, and the
+`{ psbt, checkpoints }` (`buyerReleaseSchema`: base64 PSBTs ≤ 8,000 characters, 1–4 checkpoints;
+`maxBytes` 48 KiB; a release measures about 3 KB: one ~1,500-character PSBT and one checkpoint),
+own rate-limit bucket `release` (10/min per IP, checked before the payment lookup).
+`storeBuyerRelease` writes JSON `{ psbt, checkpoints }` to `Payment.buyerReleasePsbt` by
+compare-and-set on `status = paid` (a later call replaces it). That column is the evidence: the
+request's `SignedAction` row keeps only the body hash (`storeBody: false`), so the PSBTs are not
+stored twice. The server validates nothing else: it cannot move funds with it, and the
 merchant's browser refuses anything that is not exactly the release it builds.
 
 | Status | When                                                          |
 | ------ | ------------------------------------------------------------- |
 | 200    | Stored (`{ ok: true }`)                                       |
+| 400    | Body is not JSON                                              |
 | 401    | Not signed by the payment's buyer key (or headers, freshness) |
 | 404    | Unknown payment                                               |
 | 409    | No buyer registered; the payment is not `paid`; replay        |
+| 413    | Body over 48 KiB (nothing stored)                             |
 | 422    | Body schema                                                   |
-| 429    | Rate limit                                                    |
+| 429    | Rate limit (before the payment lookup, nothing stored)        |
 
 ## Buyer key storage (`src/lib/checkout-key.ts`)
 
