@@ -166,6 +166,12 @@ refused with a message, nothing signed.
 
 The browser never signs a PSBT the server (or the buyer) assembled: it signs its own build only.
 
+**Dispute chat.** While the payment is `disputed` or the buyer's dispute reason was recorded
+(`disputeOpened` in the detail), the page mounts `DisputeChatThread` once the contract is verified:
+the E2E chat with the buyer and the arbiter, read and written with the key unlocked in this browser
+(`useMerchantKey`), the buyer key coming from the verified params ([crypto/chat.md](crypto/chat.md)).
+The payment detail also answers `disputeOpened`.
+
 ## API keys
 
 `ApiKey` (`api_key` table): `id`, `merchantPubkey` (FK `Account`), `prefix` (unique), `hash`, `name`,

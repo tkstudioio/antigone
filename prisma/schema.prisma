@@ -49,6 +49,7 @@ model SignedAction {
   paymentBuyers    Payment[]  @relation("PaymentBuyerAction")
   paymentFees      Payment[]  @relation("PaymentFeeAction")
   paymentPayouts   Payment[]  @relation("PaymentPayoutAction")
+  chatMessage      Message?
 
   @@index([pubkey], name: "idx_signed_action_pubkey")
   @@map("signed_action")
@@ -196,6 +197,7 @@ model Payment {
   feeAction     SignedAction?  @relation("PaymentFeeAction", fields: [feeActionId], references: [id])
   payoutAction  SignedAction?  @relation("PaymentPayoutAction", fields: [payoutActionId], references: [id])
   webhookEvents WebhookEvent[]
+  chat          Chat?
 
   @@unique([merchantPubkey, idempotencyKey])
   @@index([merchantPubkey, createdAt], name: "idx_payment_merchant")
@@ -264,4 +266,52 @@ model WebhookDelivery {
 
   @@unique([eventId, attempt], map: "uq_webhook_delivery_attempt")
   @@map("webhook_delivery")
+}
+
+// The dispute chat of a payment (docs/crypto/chat.md): created lazily by its first message, text
+// only. One per payment; the parties are the payment's merchant, buyer and the arbiter.
+model Chat {
+  id        Int      @id @default(autoincrement()) @map("id")
+  paymentId String   @unique @map("payment_id")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+
+  payment  Payment   @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  messages Message[]
+
+  @@map("chat")
+}
+
+// One signed, end-to-end encrypted message. `senderPubkey` is plain text, not an Account FK (the
+// buyer has no account). `ciphertext` is the ECIES envelope content (`v1:...`, TEXT); `prevHash` is
+// the hash of the previous message's signed action (the chat genesis for the first), unique per chat
+// so the chain stays linear.
+model Message {
+  id             Int      @id @default(autoincrement()) @map("id")
+  chatId         Int      @map("chat_id")
+  senderPubkey   String   @map("sender_pubkey")
+  ciphertext     String   @map("ciphertext")
+  prevHash       String   @map("prev_hash")
+  signedActionId Int      @unique @map("signed_action_id")
+  sentAt         DateTime @default(now()) @map("sent_at") @db.Timestamp(6)
+
+  chat         Chat         @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  signedAction SignedAction @relation(fields: [signedActionId], references: [id])
+  keys         MessageKey[]
+
+  @@unique([chatId, prevHash], name: "uq_message_chain")
+  @@map("message")
+}
+
+// The content key of one message wrapped for one party (ECDH with the wrapper's key).
+model MessageKey {
+  id              Int    @id @default(autoincrement()) @map("id")
+  messageId       Int    @map("message_id")
+  recipientPubkey String @map("recipient_pubkey")
+  wrapperPubkey   String @map("wrapper_pubkey")
+  wrappedCek      String @map("wrapped_cek")
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, recipientPubkey], name: "uq_message_recipient")
+  @@map("message_key")
 }

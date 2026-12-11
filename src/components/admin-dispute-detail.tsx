@@ -7,6 +7,7 @@ import { ArrowLeft } from "lucide-react";
 import { match } from "ts-pattern";
 
 import { timeLeft } from "@/components/admin-disputes-table";
+import { DisputeChatThread } from "@/components/dispute-chat-thread";
 import { PaymentFlags, PaymentStatusBadge } from "@/components/payment-status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AdminVerdictForm } from "@/components/admin-verdict-form";
@@ -14,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { H1 } from "@/components/ui/typography";
+import { useMerchantKey } from "@/hooks/accounts";
 import { useAdminDispute } from "@/hooks/admin";
 import type { AdminDisputeDetail as Dispute } from "@/lib/backend/query-admin-disputes";
 import type { PaymentStatus } from "@/lib/payment-status";
@@ -83,6 +85,7 @@ function VerdictSigned({ action }: { action: NonNullable<Dispute["verdictAction"
 }
 
 function DisputeView({ dispute: d }: { dispute: Dispute }) {
+  const key = useMerchantKey();
   return (
     <>
       <div className="space-y-2">
@@ -173,14 +176,21 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Chat</CardTitle>
-          <CardDescription>
-            The encrypted chat between buyer, merchant and arbiter arrives with Phase 4.
-          </CardDescription>
-        </CardHeader>
-      </Card>
+      {d.buyerPubkey ? (
+        // The merchant and buyer keys are the gateway's claim here (the arbiter cannot verify the
+        // contract); the arbiter side is this browser's pinned key.
+        <DisputeChatThread
+          paymentId={d.id}
+          privateKey={key?.privateKey ?? null}
+          merchant={d.merchantPubkey}
+          buyer={d.buyerPubkey}
+        />
+      ) : (
+        <Alert action="muted">
+          <AlertTitle>No chat yet</AlertTitle>
+          <AlertDescription>No buyer registered for this payment.</AlertDescription>
+        </Alert>
+      )}
     </>
   );
 }

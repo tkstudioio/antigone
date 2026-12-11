@@ -125,6 +125,9 @@ a server. The page loads the same public view, config and operator info as the c
   The buyer never returns: no second round.
 - **Renew now** when the coin is within `renewalWindow` of its batch expiry (otherwise "renewal opens
   …"): the keyless `useRenewCoin` (the renewal job does the same every 15 minutes).
+- **Dispute chat**: once a dispute is opened (`CheckoutView.disputeOpened`) and the contract is
+  verified, `DisputeChatThread` shows the E2E chat with the merchant and the arbiter, keyed by the
+  receipt key and the verified contract's merchant and buyer keys ([crypto/chat.md](crypto/chat.md)).
 - **Open a dispute** (`ReceiptDisputeDialog`, `useOpenDispute`): offered only while the status is
   `paid`, the contract is verified, the receipt key is the buyer's and this browser's clock is
   before `claimAt` (afterwards a neutral line says the window ended). The dialog warns that the

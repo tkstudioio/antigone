@@ -63,6 +63,9 @@ use the x-only form (BIP340).
 | Merchant | each webhook (HMAC, then the contract against its own key, payout scripts, arbiter pin, max fee and timing)                                                       | `verifyPaymentEvent`                        |
 | Operator | the Arkade Script of every spend and the signatures of its leaf                                                                                                   | the operator                                |
 
+The dispute chat (ECIES envelope for merchant, buyer and arbiter, signer `chat-party`, hash chain) is
+in [crypto/chat.md](crypto/chat.md).
+
 Known limits (rollback of older signed actions, server-sourced merchant identity and amount, TOFU
 arbiter pin): [contract.md](contract.md#how-the-buyers-browser-verifies-a-contract),
 [merchant.md](merchant.md).

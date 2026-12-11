@@ -24,7 +24,11 @@ Every mutation is signed by the client (`postSigned`) and verified by `signedRou
    `body-pubkey` (the `pubkey` field of the JSON body, for pre-session routes such as register),
    `payment-buyer` (JSON only: the `buyerPubkey` of the payment named by the route's `id`, read
    after the rate limit; unknown payment → 404, no buyer registered yet → 409; any other key fails
-   the signature check → 401; used by the receipt's `POST /api/pay/[id]/release` and `/dispute`).
+   the signature check → 401; used by the receipt's `POST /api/pay/[id]/release` and `/dispute`),
+   `chat-party` (JSON only: the `pubkey` field of the body, which must be the merchant, the buyer or
+   `ADMIN_PUBKEY` of the payment named by the route's `id`; unknown payment → 404, any other key →
+   403, then the signature check → 401; used by `POST /api/chat/[id]/messages` and `/read`,
+   [crypto/chat.md](../crypto/chat.md)).
 2. Missing headers, a nonce that does not match `NONCE_PATTERN` (`^[A-Za-z0-9_-]{8,64}$`; the client
    sends `crypto.randomUUID()`) or a non-integer timestamp → 401.
 3. Body size cap: JSON bodies default to 32 KiB (`DEFAULT_JSON_MAX_BYTES`, overridable per route with
@@ -33,7 +37,7 @@ Every mutation is signed by the client (`postSigned`) and verified by `signedRou
    (`pubkeySchema`, `^0[23][0-9a-f]{64}$`) → 400.
 5. Pre-storage rate limit (`rateLimit: { name, limit, windowMs }`) per client IP (`clientIp`: first
    `x-forwarded-for` hop, else `x-real-ip`; without either header the bucket falls back to the signer
-   pubkey, or the payment id for `payment-buyer`) → 429. Every `body-pubkey` and `payment-buyer`
+   pubkey, or the payment id for `payment-buyer`) → 429. Every `body-pubkey`, `payment-buyer` and `chat-party`
    route gets `DEFAULT_PUBLIC_RATE_LIMIT` (20/min, bucket
    `public`) unless it names its own: anyone can mint a key and sign, so a valid signature alone would
    not stop a flood of `SignedAction` rows. Session/admin routes have no default. The in-memory

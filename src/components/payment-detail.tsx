@@ -6,16 +6,18 @@ import { isAxiosError } from "axios";
 import { ArrowLeft } from "lucide-react";
 import { match } from "ts-pattern";
 
+import { DisputeChatThread } from "@/components/dispute-chat-thread";
 import { CosignReleaseCard } from "@/components/cosign-release-card";
 import { PaymentFlags, PaymentStatusBadge } from "@/components/payment-status-badge";
 import { PaymentVerificationBadge } from "@/components/payment-verification-badge";
 import { RefundDialog } from "@/components/refund-dialog";
 import { RenewNowButton } from "@/components/renew-now-button";
-import { Alert, AlertTitle } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { H1 } from "@/components/ui/typography";
+import { useMerchantKey } from "@/hooks/accounts";
 import {
   useMerchantPayment,
   useMerchantVerification,
@@ -80,6 +82,7 @@ function PaymentView({
   verification: MerchantVerification;
 }) {
   const verified = verification.status === "verified" ? verification.verified : null;
+  const key = useMerchantKey();
   const coin =
     payment.coinOutpoint && COIN_LIVE.includes(payment.status) ? payment.coinOutpoint : null;
   const unix = (seconds: number) => new Date(seconds * 1000).toISOString();
@@ -121,6 +124,23 @@ function PaymentView({
           buyerRelease={payment.buyerRelease}
         />
       )}
+
+      {(payment.status === "disputed" || payment.disputeOpened) &&
+        (verified ? (
+          <DisputeChatThread
+            paymentId={payment.id}
+            privateKey={key?.privateKey ?? null}
+            merchant={verified.params.merchantPk}
+            buyer={verified.params.buyerPk}
+          />
+        ) : (
+          <Alert action="muted">
+            <AlertTitle>Dispute chat</AlertTitle>
+            <AlertDescription>
+              The chat opens once this payment&apos;s contract is verified in this browser.
+            </AlertDescription>
+          </Alert>
+        ))}
 
       <Card>
         <CardHeader>

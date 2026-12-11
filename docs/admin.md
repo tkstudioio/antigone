@@ -36,8 +36,8 @@ no column records the dispute time. `GET /api/admin/disputes/[id]` answers 404 u
 and `disputeReason` / `disputeAction` (set by the buyer's `POST /api/pay/[id]/dispute`, [checkout.md](checkout.md#receipt-page); null until the buyer sends a reason, `disputeAction` being that signed request). The detail shows
 the stored parameters read-only, marked "not verified in this browser": `verifyPaymentContract`
 needs the buyer's own inputs (key, entered refund address, registration time) and
-`verifyMerchantPayment` the merchant's key, neither of which the arbiter has. An empty chat card
-stands in until Phase 4. `pnpm db:seed:dispute` seeds a disputed and a swept payment into the
+`verifyMerchantPayment` the merchant's key, neither of which the arbiter has. The E2E chat with the buyer and
+merchant ([crypto/chat.md](crypto/chat.md)) is mounted below it (`DisputeChatThread`, the admin's unlocked key; the merchant and buyer keys are the gateway's claim here, the arbiter is the pinned key). `pnpm db:seed:dispute` seeds a disputed and a swept payment into the
 `DATABASE_URL` database (explicit run only).
 
 ## Merchants and suspension

@@ -168,6 +168,8 @@ export type MerchantPaymentDetail = PaymentDto & {
   feeAddressAction: SignedActionRecord | null;
   payoutActions: SignedActionRecord[];
   buyerRelease: StoredBuyerRelease | null;
+  /** True once the buyer's dispute reason was recorded (the dispute chat is open). */
+  disputeOpened: boolean;
 };
 
 const PAYOUT_ACTIONS_LIMIT = 50;
@@ -204,5 +206,6 @@ export async function getMerchantPaymentDetail(
       toSignedActionRecord(row.feeAction) ?? (await getSettingsRow()).feeAddressAction,
     payoutActions: payoutActions.map((a) => toSignedActionRecord(a)!),
     buyerRelease: parseBuyerRelease(row.buyerReleasePsbt),
+    disputeOpened: row.disputeActionId !== null,
   };
 }

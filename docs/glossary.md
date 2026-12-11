@@ -35,6 +35,7 @@ gateway's own terms.
 | Flag                     | A watcher alert on a payment (`underpaid`, `extra_coin`, `renew_overdue`, …, [lifecycle.md](lifecycle.md#flags)).                                              |
 | Signed action            | A stored signed request (`SignedAction`): the evidence clients re-verify ([crypto.md](crypto.md)).                                                             |
 | Arbiter pin              | The arbiter key a browser trusts on first sight (TOFU) and checks every fee settings action against.                                                           |
+| Dispute chat             | The E2E encrypted text chat of a disputed payment between merchant, buyer and arbiter; every message is signed and chained ([crypto/chat.md](crypto/chat.md)). |
 | Receipt link             | `/receipt/<id>#k=<buyer key>`: the buyer's only copy of its key; the fragment never reaches a server.                                                          |
 | One-round release        | Each party signs the release and its checkpoints once, before submission (R-P2-32).                                                                            |
 | Outbox                   | Webhook events written in the same transaction as the status change ([merchant/webhooks.md](merchant/webhooks.md)).                                            |

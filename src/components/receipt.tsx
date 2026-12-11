@@ -5,6 +5,7 @@ import { isAxiosError } from "axios";
 import { Eye, KeyRound, Loader2, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
 import { match } from "ts-pattern";
 
+import { DisputeChatThread } from "@/components/dispute-chat-thread";
 import { Identicon } from "@/components/identicon";
 import { PaymentStatusBadge, STATUS_LABELS } from "@/components/payment-status-badge";
 import { ReceiptReleaseCard } from "@/components/receipt-release-card";
@@ -201,6 +202,14 @@ export function Receipt({ params }: { params: Promise<{ id: string }> }) {
                   This payment is {STATUS_LABELS[v.status as PaymentStatus].toLowerCase()}: there is
                   nothing to sign with this receipt.
                 </p>
+              )}
+              {v.disputeOpened && (
+                <DisputeChatThread
+                  paymentId={v.id}
+                  privateKey={key!.privateKey}
+                  merchant={verified.params.merchantPk}
+                  buyer={verified.params.buyerPk}
+                />
               )}
             </>
           )

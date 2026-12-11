@@ -18,6 +18,7 @@ import {
   SIGNED_REQUEST_TTL_MS,
   TIMESTAMP_HEADER,
 } from "@/lib/auth/signed-envelope";
+import { chatPartyKeys } from "@/lib/backend/query-chat";
 import { toXOnly } from "@/lib/utils";
 import { pubkeySchema } from "@/validators";
 
@@ -35,14 +36,17 @@ import { pubkeySchema } from "@/validators";
  *  - `body-pubkey`  the `pubkey` field inside the JSON body (pre-session routes, i.e. register).
  *  - `payment-buyer` the buyer key of the payment named by the route's `id` (`Payment.buyerPubkey`):
  *                   404 for an unknown payment, 409 when no buyer registered yet (JSON mode only).
+ *  - `chat-party`   the `pubkey` field inside the JSON body, which must be the payment's merchant,
+ *                   buyer or the arbiter (`ADMIN_PUBKEY`) of the route's `id`: 404 for an unknown
+ *                   payment, 403 for any other key, then the signature must verify (401).
  */
 
-export type SignedSigner = "session" | "admin" | "body-pubkey" | "payment-buyer";
+export type SignedSigner = "session" | "admin" | "body-pubkey" | "payment-buyer" | "chat-party";
 
 /** Signers without a session: anyone may call, so a pre-storage rate limit applies by default. */
-type PublicSigner = "body-pubkey" | "payment-buyer";
+type PublicSigner = "body-pubkey" | "payment-buyer" | "chat-party";
 const isPublicSigner = (signer: SignedSigner) =>
-  signer === "body-pubkey" || signer === "payment-buyer";
+  signer === "body-pubkey" || signer === "payment-buyer" || signer === "chat-party";
 
 /** The persisted evidence row of the request being handled. */
 export type VerifiedAction = {
@@ -246,6 +250,19 @@ async function verifySignedRequest(
       return { ok: false, response: fail(409, "No buyer has registered for this payment") };
     }
     pubkey = payment.buyerPubkey;
+  } else if (signer === "chat-party") {
+    const candidate = pubkeySchema.safeParse((json as { pubkey?: unknown } | null)?.pubkey);
+    if (!candidate.success) {
+      return { ok: false, response: fail(400, "Invalid request body") };
+    }
+    const id = opts.params.id ?? "";
+    if (overLimit(`payment:${id}`)) return tooMany();
+    const parties = id ? await chatPartyKeys(id) : null;
+    if (!parties) return { ok: false, response: fail(404, "Payment not found") };
+    if (!parties.includes(candidate.data)) {
+      return { ok: false, response: fail(403, "Not a party of this payment") };
+    }
+    pubkey = candidate.data;
   } else {
     pubkey = session!.user.pubkey;
     if (overLimit(`pk:${pubkey}`)) return tooMany();
