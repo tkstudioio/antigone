@@ -87,10 +87,10 @@ Every status change of a payment (`payment.paid`, `.disputed`, `.released`, `.re
 outbox); the tick `POST`s it to the webhook URL signed with this secret
 (`x-gateway-signature: t=…,v1=HMAC-SHA256`), retrying after at least 1 m, 5 m, 30 m, 2 h and 12 h
 (at the next tick after each wait). Events carry the payment's contract (`params`, `nonce`,
-`contractVersion`, `contractAddress`); `verifyPaymentEvent` requires the merchant's own key and
-accepted payout scripts, checks the contract against them, and recomputes the `paymentRef` and the
-address, instead of trusting the gateway (which holds the HMAC secret). Events of a
-merchant without a URL are stored as `no_endpoint`. Entities, payload, retries, the verification
+`contractVersion`, `contractAddress`); `verifyPaymentEvent` requires the merchant's own key,
+accepted payout scripts and pins (arbiter key, highest fee, timing), checks the contract against
+them, and recomputes the `paymentRef` and the address, instead of trusting the gateway (which holds
+the HMAC secret). Events of a merchant without a URL are stored as `no_endpoint`. Entities, payload, retries, the verification
 helper and its code sample: [merchant/webhooks.md](merchant/webhooks.md).
 
 ## Resource to endpoint to backend

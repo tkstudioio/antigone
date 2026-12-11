@@ -96,9 +96,12 @@ describe("verifyPaymentEvent", () => {
     };
     address = (await deriveContract(params, OPERATOR)).address;
     mine = {
-      operator: OPERATOR,
+      operator: { ...OPERATOR, dust: 330 },
       merchantPk: PAYMENT_PARAMS.merchantPk,
       payoutScripts: [PAYMENT_PARAMS.merchantScript],
+      arbiterPk: PAYMENT_PARAMS.arbiterPk,
+      maxFeeBps: 100,
+      timing: { arbitrationSec: 259_200, renewalWindowSec: 86_400 },
     };
   });
 
@@ -170,6 +173,57 @@ describe("verifyPaymentEvent", () => {
     await expect(call({ ...mine, payoutScripts: [] })).rejects.toThrow(/payoutScripts/);
     await expect(call({ ...mine, payoutScripts: [""] })).rejects.toThrow(/payoutScripts/);
     await expect(call({ ...mine, payoutScripts: "5120" })).rejects.toThrow(/payoutScripts/);
+    await expect(call({ ...mine, arbiterPk: undefined })).rejects.toThrow(/arbiterPk/);
+    await expect(call({ ...mine, arbiterPk: "03" })).rejects.toThrow(/arbiterPk/);
+    await expect(call({ ...mine, maxFeeBps: undefined })).rejects.toThrow(/maxFeeBps/);
+    await expect(call({ ...mine, maxFeeBps: 1.5 })).rejects.toThrow(/maxFeeBps/);
+    await expect(call({ ...mine, maxFeeBps: 10_001 })).rejects.toThrow(/maxFeeBps/);
+    await expect(call({ ...mine, timing: undefined })).rejects.toThrow(/timing/);
+    await expect(call({ ...mine, timing: { arbitrationSec: 1 } })).rejects.toThrow(/timing/);
+  });
+
+  /** An event the gateway made internally consistent: params changed, address re-derived. */
+  async function rebuilt(changes: Partial<PaymentParams>) {
+    const theirs = { ...params, ...changes };
+    const theirAddress = (await deriveContract(theirs, OPERATOR)).address;
+    return event({ params: theirs, contractAddress: theirAddress, fee: theirs.fee });
+  }
+
+  it("rejects an arbiter key the merchant did not pin", async () => {
+    await expect(verify(await rebuilt({ arbiterPk: PAYMENT_PARAMS.buyerPk }))).rejects.toThrow(
+      /arbiterPk/
+    );
+    // Case-insensitive match on the pinned key.
+    await expect(
+      verify(event(), undefined, { arbiterPk: PAYMENT_PARAMS.arbiterPk.toUpperCase() })
+    ).resolves.toBeTruthy();
+  });
+
+  it("rejects a fee above the merchant's maximum percentage", async () => {
+    await expect(verify(await rebuilt({ fee: params.fee + 1 }))).rejects.toThrow(/fee/);
+    await expect(verify(event(), undefined, { maxFeeBps: 99 })).rejects.toThrow(/fee/);
+    // A lower fee is the merchant's gain, not a risk.
+    await expect(verify(await rebuilt({ fee: 330 }))).resolves.toBeTruthy();
+  });
+
+  it("rejects a renewal cap that is not the standard one", async () => {
+    await expect(verify(await rebuilt({ maxRenewFee: params.maxRenewFee - 1 }))).rejects.toThrow(
+      /maxRenewFee/
+    );
+    await expect(verify(await rebuilt({ maxRenewFee: params.maxRenewFee + 1 }))).rejects.toThrow(
+      /maxRenewFee/
+    );
+  });
+
+  it("rejects timing that is not the gateway's published timing", async () => {
+    await expect(verify(await rebuilt({ renewalWindow: 3_600 }))).rejects.toThrow(/renewalWindow/);
+    await expect(verify(await rebuilt({ arbitrateBy: params.claimAt + 60 }))).rejects.toThrow(
+      /arbitrateBy/
+    );
+  });
+
+  it("rejects params the contract's own rules refuse", async () => {
+    await expect(verify(await rebuilt({ fee: 1 }))).rejects.toThrow(/invalid payment parameters/);
   });
 
   it("rejects a contract for another merchant key", async () => {

@@ -4,16 +4,22 @@
 // The HMAC only proves the gateway sent the event, and the gateway holds the secret: a compromised
 // gateway can make any event internally consistent. What it cannot forge is the MERCHANT's own
 // evidence, so the helper requires it — the merchant's key and the payout scripts it accepts — and
-// checks the contract against them, then recomputes `paymentRef` and the address. The merchant
-// still reads the coin from the Arkade indexer before shipping.
+// checks the contract against them, then recomputes `paymentRef` and the address. The arbiter key,
+// the fee and the timing are set by the gateway too, so the helper also requires the merchant's
+// own pins for them. The merchant still reads the coin from the Arkade indexer before shipping.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, concatBytes, utf8ToBytes } from "@noble/hashes/utils.js";
 import { hex } from "@scure/base";
-import { getOperatorInfo } from "@/lib/ark/operator";
+import { getOperatorInfo, type OperatorInfo } from "@/lib/ark/operator";
 import { readContractArtifacts } from "@/lib/contract/artifacts";
 import { deriveContract, type DeriveOperator } from "@/lib/contract/derive";
-import type { PaymentParams } from "@/lib/contract/params";
+import { computeFee, computeMaxRenewFee } from "@/lib/contract/fee";
+import {
+  BATCH_LIFETIME_SEC,
+  validatePaymentParams,
+  type PaymentParams,
+} from "@/lib/contract/params";
 import { computePaymentRef } from "@/lib/contract/payment-ref";
 
 /** The header that carries the signature. */
@@ -122,10 +128,25 @@ export type VerifyPaymentEventOptions = {
    */
   payoutScripts: readonly string[];
   /**
+   * The arbiter key the merchant pinned (33-byte compressed hex; the gateway's `ADMIN_PUBKEY` as
+   * the merchant recorded it once, not re-read per event): `params.arbiterPk` must be it.
+   */
+  arbiterPk: string;
+  /**
+   * The highest fee percentage the merchant accepts, basis points (0..10000):
+   * `params.fee` must be at most `computeFee(amount, maxFeeBps, operator dust)`.
+   */
+  maxFeeBps: number;
+  /**
+   * The gateway's published timing (`timing` of `GET /api/public/config`, recorded by the
+   * merchant): `params.renewalWindow` and `params.arbitrateBy - params.claimAt` must equal it.
+   */
+  timing: { arbitrationSec: number; renewalWindowSec: number };
+  /**
    * The Arkade operator's info, fetched by the merchant from the operator itself. Default:
    * `getOperatorInfo()` (`GET <operator>/v1/info`, `NEXT_PUBLIC_ARK_OPERATOR_URL`).
    */
-  operator?: DeriveOperator;
+  operator?: DeriveOperator & Pick<OperatorInfo, "dust">;
   now?: Date;
 };
 
@@ -147,6 +168,18 @@ function assertOptions(options: VerifyPaymentEventOptions | undefined) {
   const scripts = options.payoutScripts;
   if (!Array.isArray(scripts) || scripts.length === 0 || !isStringArray(scripts, SCRIPT)) {
     throw new Error("options.payoutScripts (the accepted payout pkScripts) is required");
+  }
+  if (typeof options.arbiterPk !== "string" || !KEY.test(options.arbiterPk)) {
+    throw new Error("options.arbiterPk (the arbiter key the merchant pinned) is required");
+  }
+  if (!isSats(options.maxFeeBps) || options.maxFeeBps > 10_000) {
+    throw new Error("options.maxFeeBps (the highest accepted fee, 0..10000 bps) is required");
+  }
+  const timing = options.timing;
+  if (!isObject(timing) || !isSats(timing.arbitrationSec) || !isSats(timing.renewalWindowSec)) {
+    throw new Error(
+      "options.timing (the gateway's arbitrationSec and renewalWindowSec) is required"
+    );
   }
 }
 
@@ -182,7 +215,11 @@ function assertShape(event: unknown): asserts event is PaymentEvent {
  * 1. The HMAC and its timestamp ({@link verifyWebhookSignature}) — proves only who sent it.
  * 2. Against the merchant's OWN evidence (required `options`): `params.merchantPk` is
  *    `options.merchantPk` and `params.merchantScript` is one of `options.payoutScripts`.
- * 3. Against the event itself: `amount`/`fee` are the contract's; `paymentRef = sha256(merchantPk ‖
+ * 3. Against the merchant's pins: `params.arbiterPk` is `options.arbiterPk`; `params.fee` is at
+ *    most `computeFee(amount, options.maxFeeBps, dust)`; `maxRenewFee` is
+ *    `computeMaxRenewFee(amount)`; `renewalWindow` and `arbitrateBy - claimAt` are
+ *    `options.timing`'s; and `validatePaymentParams` (the contract's own rules) passes.
+ * 4. Against the event itself: `amount`/`fee` are the contract's; `paymentRef = sha256(merchantPk ‖
  *    paymentId ‖ len ‖ reference ‖ nonce)` equals `params.paymentRef` (the contract is this
  *    payment's, not another order's); `contractVersion` is the one this code derives with, and
  *    `deriveContract(params, operator)` gives `contractAddress`.
@@ -223,6 +260,34 @@ export async function verifyPaymentEvent(
   if (params.amount !== data.amount) throw new Error("amount differs from the contract's");
   if (params.fee !== data.fee) throw new Error("fee differs from the contract's");
 
+  // What the gateway sets, against the merchant's pins: nothing here comes from the event.
+  if (
+    typeof params.arbiterPk !== "string" ||
+    params.arbiterPk.toLowerCase() !== options.arbiterPk.toLowerCase()
+  ) {
+    throw new Error("arbiterPk is not the arbiter key this merchant pinned");
+  }
+  const operator = options.operator ?? (await getOperatorInfo());
+  const violations = validatePaymentParams(params, {
+    dust: operator.dust,
+    batchLifetimeSec: BATCH_LIFETIME_SEC,
+  });
+  if (violations.length > 0) {
+    throw new Error(`invalid payment parameters: ${violations.join(", ")}`);
+  }
+  if (params.fee > computeFee(params.amount, options.maxFeeBps, operator.dust)) {
+    throw new Error(`fee is above ${options.maxFeeBps} bps of the amount`);
+  }
+  if (params.maxRenewFee !== computeMaxRenewFee(params.amount)) {
+    throw new Error("maxRenewFee is not the standard renewal cap");
+  }
+  if (params.renewalWindow !== options.timing.renewalWindowSec) {
+    throw new Error("renewalWindow is not the gateway's published renewal window");
+  }
+  if (params.arbitrateBy - params.claimAt !== options.timing.arbitrationSec) {
+    throw new Error("arbitrateBy - claimAt is not the gateway's published arbitration window");
+  }
+
   let paymentRef: string;
   try {
     paymentRef = computePaymentRef({
@@ -243,7 +308,6 @@ export async function verifyPaymentEvent(
       `contractVersion ${data.contractVersion} is not the contract this verifier derives with`
     );
   }
-  const operator = options.operator ?? (await getOperatorInfo());
   let address: string;
   try {
     address = (await deriveContract(params, operator)).address;

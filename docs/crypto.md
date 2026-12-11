@@ -38,8 +38,8 @@ use the x-only form (BIP340).
   party (R-P2-32): the buyer's signatures are copied into the merchant's own build only after the
   txids match.
 - **Webhooks**: `x-gateway-signature: t=<unix>,v1=<HMAC-SHA256(secret, "t.body")>`;
-  `verifyPaymentEvent` also checks the contract against the merchant's own key and payout scripts,
-  recomputes `paymentRef` and re-derives the address ([merchant/webhooks.md](merchant/webhooks.md)).
+  `verifyPaymentEvent` also checks the contract against the merchant's own key, payout scripts and
+  pins (arbiter key, highest fee, gateway timing), recomputes `paymentRef` and re-derives the address ([merchant/webhooks.md](merchant/webhooks.md)).
 
 ## Hashes and derivations
 
@@ -58,7 +58,7 @@ use the x-only form (BIP340).
 | Buyer    | the whole contract before paying (payout signed by the merchant, fee by the pinned arbiter, own key and refund address, timing, `paymentRef`, re-derived address) | `verifyPaymentContract`                     |
 | Buyer    | the same contract on the receipt before signing the release; the coin from the indexer                                                                            | `useContractVerification`, `useReceiptCoin` |
 | Merchant | each payment's contract against the key in its browser and any payout address it signed; every coin from the indexer before refund, co-sign or renew              | `verifyMerchantPayment`, `readContractCoin` |
-| Merchant | each webhook (HMAC, then the contract against its own key and payout scripts)                                                                                     | `verifyPaymentEvent`                        |
+| Merchant | each webhook (HMAC, then the contract against its own key, payout scripts, arbiter pin, max fee and timing)                                                       | `verifyPaymentEvent`                        |
 | Operator | the Arkade Script of every spend and the signatures of its leaf                                                                                                   | the operator                                |
 
 Known limits (rollback of older signed actions, server-sourced merchant identity and amount, TOFU

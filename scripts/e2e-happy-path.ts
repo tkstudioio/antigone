@@ -6,7 +6,8 @@
 // each payment a buyer key registers and the contract is verified with the browser's own code
 // (`verifyPaymentContract`) before a mutinynet wallet funds it. The tick (`GET /api/internal/tick`)
 // does the watching, the keyless spends and the webhook deliveries; webhooks are checked with
-// `verifyPaymentEvent` against the merchant's own key and payout script.
+// `verifyPaymentEvent` against the merchant's own key, payout script and pins (arbiter key, fee,
+// timing).
 //
 //   P1 release   buyer signs once (POST /api/pay/<id>/release), merchant verifies the contract
 //                (verifyMerchantPayment) and co-signs (cosignRelease): released, payment.released
@@ -91,6 +92,7 @@ const APP = `http://localhost:${APP_PORT}`;
 const AMOUNT = 2_000;
 const DISPUTE_SEC = 240;
 const ARBITRATION_SEC = 90;
+const FEE_BPS = 100;
 const WRITE_FIXTURES = process.argv.includes("--write-fixtures");
 const FIXTURES = join(process.cwd(), "src/lib/contract/__fixtures__");
 
@@ -439,6 +441,9 @@ async function webhook(p: Payment, type: string, timeoutMs = 120_000) {
       const event = await verifyPaymentEvent(hit.body, hit.header, webhookSecret, 300, {
         merchantPk: merchant.pubkey,
         payoutScripts: [addressToScript(payoutAddress)],
+        arbiterPk: arbiter.pubkey,
+        maxFeeBps: FEE_BPS,
+        timing,
         operator,
       });
       assert(event.type === type && event.data.paymentId === p.id, `${p.label}: webhook ${type}`);
@@ -527,7 +532,7 @@ async function main() {
   ok(
     await http("PUT", "/api/admin/settings", {
       jar: adminJar,
-      json: { feeBps: 100, feeAddress },
+      json: { feeBps: FEE_BPS, feeAddress },
       sign: arbiter.privateKey,
     }),
     "admin settings"

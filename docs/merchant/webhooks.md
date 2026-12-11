@@ -93,7 +93,9 @@ Signing (`signWebhook(secret, body, t)` in `src/lib/webhooks/sign.ts`) and check
   Attempts go out from the tick (every 5 minutes), each at the first run after its due time: the
   1-minute retry in practice arrives about 5 minutes after the first attempt.
 - The URL must be `https:`. `http:` is accepted for `localhost` / `127.0.0.1` in development only:
-  in production such a URL fails every attempt.
+  in production such a URL fails every attempt. An `https:` URL whose host is private or
+  link-local (e.g. `10.x`, `192.168.x`, `169.254.x`) is accepted today: the gateway only learns the
+  status code, never the body (a blind oracle); resolving and refusing such hosts is a later phase.
 - Events are sent by the gateway's periodic tick (every 5 minutes), so an event may arrive up to a
   few minutes after the change.
 - Without a webhook URL the events are still recorded (shown as **No endpoint**) and never sent,
@@ -108,19 +110,24 @@ status or error) and the next attempt.
 The gateway holds the webhook secret, so a valid HMAC proves only that the gateway sent the event.
 A compromised gateway can make an event internally consistent — build `params` with its own
 payout script, then compute the matching `paymentRef` and address itself. What it cannot forge is
-**your** evidence: your key and the payout addresses you set. So the helper requires them.
+**your** evidence: your key and the payout addresses you set. Nor can it change, unnoticed, what
+you pinned once: the arbiter key, the highest fee you accept and the gateway's timing. So the helper
+requires all of them.
 
 `verifyPaymentEvent(body, header, secret, toleranceSec = 300, options)` (`src/lib/webhooks/sign.ts`),
 with **required** `options`:
 
-| Option          | Required | Meaning                                                                                                                   |
-| --------------- | -------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `merchantPk`    | yes      | your public key (33-byte compressed hex); `params.merchantPk` must be it                                                  |
-| `payoutScripts` | yes      | the pkScripts (`5120…` hex) of the payout addresses you accept (current and older ones); `params.merchantScript` in it    |
-| `operator`      | no       | the operator's info; default `getOperatorInfo()` (`GET <operator>/v1/info`), fetched from the operator, never the gateway |
-| `now`           | no       | the clock for the timestamp check                                                                                         |
+| Option          | Required | Meaning                                                                                                                                    |
+| --------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `merchantPk`    | yes      | your public key (33-byte compressed hex); `params.merchantPk` must be it                                                                   |
+| `payoutScripts` | yes      | the pkScripts (`5120…` hex) of the payout addresses you accept (current and older ones); `params.merchantScript` in it                     |
+| `arbiterPk`     | yes      | the arbiter key you pinned once (the gateway's `ADMIN_PUBKEY`, `arbiterPubkey` of `GET /api/public/config`); `params.arbiterPk` must be it |
+| `maxFeeBps`     | yes      | the highest fee percentage you accept, basis points (0..10000); `params.fee ≤ computeFee(amount, maxFeeBps, dust)`                         |
+| `timing`        | yes      | `{ arbitrationSec, renewalWindowSec }` as you recorded them from `timing` of `GET /api/public/config`                                      |
+| `operator`      | no       | the operator's info; default `getOperatorInfo()` (`GET <operator>/v1/info`), fetched from the operator, never the gateway                  |
+| `now`           | no       | the clock for the timestamp check                                                                                                          |
 
-A missing, empty or malformed `merchantPk` or `payoutScripts` throws: the check can never be
+A missing, empty or malformed required option throws: the check can never be
 skipped by an unset environment variable. Then, in order (any mismatch throws):
 
 1. the HMAC (constant time) and `t` within `toleranceSec`;
@@ -130,10 +137,15 @@ skipped by an unset environment variable. Then, in order (any mismatch throws):
 3. **your evidence**: `params.merchantPk` is `options.merchantPk`, `params.merchantScript` is one of
    `options.payoutScripts` (case-insensitive);
 4. `data.amount` / `data.fee` equal `params.amount` / `params.fee`;
-5. `paymentRef = sha256(merchantPk[33] ‖ utf8(paymentId) ‖ u16be(len(reference)) ‖ utf8(reference) ‖ nonce[32])`
+5. **your pins**: `params.arbiterPk` is `options.arbiterPk`; `validatePaymentParams` (the contract's
+   own rules, with the operator's dust) passes; `params.fee` is at most
+   `computeFee(amount, maxFeeBps, dust)`; `params.maxRenewFee` is `computeMaxRenewFee(amount)`
+   (0.2 %, rounded up); `params.renewalWindow` is `timing.renewalWindowSec` and
+   `params.arbitrateBy - params.claimAt` is `timing.arbitrationSec`;
+6. `paymentRef = sha256(merchantPk[33] ‖ utf8(paymentId) ‖ u16be(len(reference)) ‖ utf8(reference) ‖ nonce[32])`
    (`computePaymentRef`) from the event's own fields equals `params.paymentRef`: the contract is
    bound to this payment, so the gateway cannot claim the money paid for order X settled order Y;
-6. `data.contractVersion` is the version this code derives with (`CURRENT_CONTRACT_VERSION`), and
+7. `data.contractVersion` is the version this code derives with (`CURRENT_CONTRACT_VERSION`), and
    `deriveContract(params, operator)` (the Arkade SDK, offline) gives `data.contractAddress`.
 
 It returns the parsed event. What remains for you: compare `reference` / `amount` with your order,
@@ -156,6 +168,15 @@ const MERCHANT_PUBKEY = requiredEnv("MERCHANT_PUBKEY"); // throws when unset
 const PAYOUT_SCRIPTS = requiredEnv("PAYOUT_ADDRESSES") // comma-separated Arkade addresses
   .split(",")
   .map((address) => hex.encode(ArkAddress.decode(address.trim()).pkScript));
+// Pinned once (e.g. from GET /api/public/config when you signed up), then never re-read per event.
+const PINS = {
+  arbiterPk: requiredEnv("ARBITER_PUBKEY"),
+  maxFeeBps: Number(requiredEnv("MAX_FEE_BPS")), // e.g. 100 = 1 %
+  timing: {
+    arbitrationSec: Number(requiredEnv("ARBITRATION_SEC")),
+    renewalWindowSec: Number(requiredEnv("RENEWAL_WINDOW_SEC")),
+  },
+};
 
 export async function POST(request: Request) {
   const body = await request.text(); // the raw body: never re-serialize before verifying
@@ -166,7 +187,7 @@ export async function POST(request: Request) {
       request.headers.get("x-gateway-signature") ?? "",
       requiredEnv("WEBHOOK_SECRET"),
       300,
-      { merchantPk: MERCHANT_PUBKEY, payoutScripts: PAYOUT_SCRIPTS }
+      { merchantPk: MERCHANT_PUBKEY, payoutScripts: PAYOUT_SCRIPTS, ...PINS }
     );
   } catch {
     return new Response(null, { status: 400 });
