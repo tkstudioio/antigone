@@ -13,8 +13,9 @@ in the browser from a BIP39 mnemonic + passphrase and **never leaves the client*
 | `/restore` | `restore/page.tsx`        | inline form (seed phrase, passphrase, username)                                |
 
 `(auth)/layout.tsx` redirects signed-in users to `/dashboard`. After login the user lands on
-`/dashboard` (`(merchant)/dashboard`, placeholder `DashboardWelcome` with `AccountPubkeyCard`; sign out lives in the
-`MerchantSidebar`). `UnlockDialog` (global, in `AppProviders`) restores the in-memory key after a
+`/dashboard` (`(merchant)/dashboard`: `DashboardWelcome` with `AccountPubkeyCard`, the key unlocked
+in this browser, then the merchant's `PaymentsTable`, see [merchant.md](./merchant.md); sign out
+lives in the `MerchantSidebar`). `UnlockDialog` (global, in `AppProviders`) restores the in-memory key after a
 reload; see [auth/keys-vault.md](./auth/keys-vault.md).
 
 ### Client to API
