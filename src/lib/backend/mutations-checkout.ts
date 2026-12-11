@@ -1,0 +1,231 @@
+import "server-only";
+
+import { hex } from "@scure/base";
+import { db } from "@/db";
+import { addressToScript, isOnOperator } from "@/lib/ark/address";
+import { getOperatorInfo } from "@/lib/ark/operator";
+import { getAdminPubkey } from "@/lib/backend/admin-key";
+import { GatewayNotConfiguredError, getSettingsRow } from "@/lib/backend/query-settings";
+import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
+import { gatewayTiming } from "@/lib/config";
+import { readContractArtifacts } from "@/lib/contract/artifacts";
+import { deriveContract } from "@/lib/contract/derive";
+import { BATCH_LIFETIME_SEC, buildPaymentParams, type PaymentParams } from "@/lib/contract/params";
+import { computePaymentRef, isPaymentId } from "@/lib/contract/payment-ref";
+import { verifyFeeSettings } from "@/lib/fee-address";
+import { verifyPayoutAction } from "@/lib/merchant/settings";
+
+/** No such payment (404). */
+export class CheckoutNotFoundError extends Error {
+  constructor() {
+    super("Payment not found");
+    this.name = "CheckoutNotFoundError";
+  }
+}
+
+/** The checkout expired before a buyer registered (410). */
+export class CheckoutExpiredError extends Error {
+  constructor() {
+    super("This checkout has expired. Ask the merchant for a new payment link.");
+    this.name = "CheckoutExpiredError";
+  }
+}
+
+/** The payment cannot take a buyer registration in its current state (409). */
+export class CheckoutConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CheckoutConflictError";
+  }
+}
+
+/** The refund address is not usable on this operator (422). */
+export class InvalidRefundAddressError extends Error {
+  constructor() {
+    super("The refund address must be an Arkade address of this Arkade operator");
+    this.name = "InvalidRefundAddressError";
+  }
+}
+
+type PaymentRow = { status: string; expiresAt: Date };
+
+/** 410 when the checkout expired (by status or by time), 409 when it is not `created`. */
+function assertRegistrable(row: PaymentRow, now: Date): void {
+  if (row.status === "expired") throw new CheckoutExpiredError();
+  if (row.status !== "created") {
+    throw new CheckoutConflictError("A buyer already started this checkout");
+  }
+  if (row.expiresAt.getTime() <= now.getTime()) throw new CheckoutExpiredError();
+}
+
+/**
+ * Register the buyer of a `created` payment and freeze its contract (spec 7.3 steps 2–3): build
+ * the parameters from the buyer's key and refund address, the merchant's SIGNED payout address
+ * (its action frozen in `payoutActionId`),
+ * the arbiter-signed fee settings frozen with the payment at creation (rate and fee address),
+ * `ADMIN_PUBKEY` as arbiter and the gateway timing
+ * (`claimAt = now + dispute window`, `arbitrateBy = claimAt + arbitration`), derive the address
+ * and move the payment to `awaiting_payment`. `action` is the buyer's signed request (evidence).
+ *
+ * The checks here only fail early: the buyer's browser re-verifies everything independently.
+ * A compare-and-set on `status = created` decides concurrent registrations: one wins, the other
+ * gets a 409 (Review Focus 1).
+ */
+export async function registerBuyer(
+  paymentId: string,
+  buyerPk: string,
+  buyerRefundAddress: string,
+  action: { id: number }
+): Promise<{ params: PaymentParams; address: string; nonce: string }> {
+  if (!isPaymentId(paymentId)) throw new CheckoutNotFoundError();
+  const payment = await db.payment.findUnique({
+    where: { id: paymentId },
+    select: {
+      status: true,
+      expiresAt: true,
+      amount: true,
+      fee: true,
+      feeBps: true,
+      reference: true,
+      nonce: true,
+      artifact: true,
+      disputedArtifact: true,
+      feeAction: { select: SIGNED_ACTION_SELECT },
+      merchant: {
+        select: {
+          pubkey: true,
+          settingsActionId: true,
+          settingsAction: { select: SIGNED_ACTION_SELECT },
+        },
+      },
+    },
+  });
+  if (!payment) throw new CheckoutNotFoundError();
+  assertRegistrable(payment, new Date());
+
+  // The payment pinned its contract version at creation; the buyer's browser derives with the
+  // artifacts bundled in this app, so both must be the same text.
+  const bundled = readContractArtifacts();
+  if (
+    payment.artifact !== bundled.artifact ||
+    payment.disputedArtifact !== bundled.disputedArtifact
+  ) {
+    throw new CheckoutConflictError(
+      "This payment was created for another contract version. Ask the merchant for a new payment link."
+    );
+  }
+
+  const arbiterPk = getAdminPubkey();
+  if (!arbiterPk) throw new GatewayNotConfiguredError("ADMIN_PUBKEY is not set");
+  // The fee settings frozen at creation (spec 6): the arbiter-signed action the payment points at,
+  // the very record the checkout verifies. Payments from before that column use the current one.
+  const feeRecord =
+    toSignedActionRecord(payment.feeAction) ?? (await getSettingsRow()).feeAddressAction;
+  const fee = verifyFeeSettings(feeRecord, arbiterPk);
+  if (!fee.ok || fee.body.feeBps !== payment.feeBps) {
+    throw new CheckoutConflictError("The fee settings of this payment cannot be verified");
+  }
+  const feeAddress = fee.body.feeAddress;
+  const operator = await getOperatorInfo();
+
+  const merchantPk = payment.merchant.pubkey;
+  const payout = verifyPayoutAction(
+    toSignedActionRecord(payment.merchant.settingsAction),
+    merchantPk
+  );
+  if (!payout.ok) {
+    throw new CheckoutConflictError("The merchant's payout settings cannot be verified");
+  }
+  if (!isOnOperator(payout.body.payoutAddress, operator.signerPubkey, operator.network)) {
+    throw new CheckoutConflictError("The merchant's payout address is not on this Arkade operator");
+  }
+  if (!isOnOperator(feeAddress, operator.signerPubkey, operator.network)) {
+    throw new GatewayNotConfiguredError("the fee address is not on this Arkade operator");
+  }
+  if (!isOnOperator(buyerRefundAddress, operator.signerPubkey, operator.network)) {
+    throw new InvalidRefundAddressError();
+  }
+
+  const timing = gatewayTiming();
+  const claimAt = Math.floor(Date.now() / 1000) + timing.disputeWindowSec;
+  const params = buildPaymentParams(
+    {
+      amount: payment.amount,
+      feeBps: payment.feeBps,
+      merchantPk,
+      buyerPk,
+      arbiterPk,
+      merchantScript: addressToScript(payout.body.payoutAddress),
+      buyerRefundScript: addressToScript(buyerRefundAddress),
+      feeScript: addressToScript(feeAddress),
+      claimAt,
+      arbitrateBy: claimAt + timing.arbitrationSec,
+      renewalWindow: timing.renewalWindowSec,
+      paymentRef: computePaymentRef({
+        merchantPk,
+        paymentId,
+        reference: payment.reference ?? undefined,
+        nonce: hex.decode(payment.nonce),
+      }),
+    },
+    { dust: operator.dust, batchLifetimeSec: BATCH_LIFETIME_SEC }
+  );
+  // The fee was quoted to the merchant at creation; only a changed operator dust can move it.
+  if (params.fee !== payment.fee) {
+    throw new CheckoutConflictError(
+      "The operator's dust limit changed after this payment was created. Ask the merchant for a new payment link."
+    );
+  }
+  const derived = await deriveContract(params, operator);
+
+  const now = new Date();
+  const { count } = await db.payment.updateMany({
+    where: { id: paymentId, status: "created", expiresAt: { gt: now } },
+    data: {
+      status: "awaiting_payment",
+      buyerPubkey: buyerPk,
+      buyerRefundAddress,
+      buyerActionId: action.id,
+      // The payout settings this contract pays, frozen like the fee action (checkout and receipt).
+      payoutActionId: payment.merchant.settingsActionId,
+      contractAddress: derived.address,
+      contractParams: JSON.stringify(params),
+      // What the watcher needs, derived once here and never in the tick (R3).
+      disputeScript: derived.disputeScript,
+      contractLeaves: JSON.stringify(derived.leaves),
+      claimAt: new Date(params.claimAt * 1000),
+      arbitrateBy: new Date(params.arbitrateBy * 1000),
+    },
+  });
+  if (count === 0) {
+    // Another registration (or the expiry) won the race: report what the row is now.
+    const current = await db.payment.findUniqueOrThrow({
+      where: { id: paymentId },
+      select: { status: true, expiresAt: true },
+    });
+    assertRegistrable(current, now);
+    throw new CheckoutConflictError("A buyer already started this checkout");
+  }
+  return { params, address: derived.address, nonce: payment.nonce };
+}
+
+/**
+ * Store the buyer's one-round release (`POST /api/pay/[id]/release`, signer `payment-buyer`): the
+ * release's Arkade transaction and checkpoints signed by the buyer, as JSON `{ psbt, checkpoints }`
+ * in `buyerReleasePsbt`, for the merchant's browser to rebuild, compare and co-sign. Only for a
+ * `paid` payment (409 otherwise); a later call replaces it (e.g. after a renewal moved the coin).
+ * The server checks nothing else: it cannot move funds with it, and the merchant's browser
+ * refuses anything that is not exactly the release it builds itself.
+ */
+export async function storeBuyerRelease(
+  paymentId: string,
+  release: { psbt: string; checkpoints: string[] }
+): Promise<void> {
+  const { count } = await db.payment.updateMany({
+    where: { id: paymentId, status: "paid" },
+    data: {
+      buyerReleasePsbt: JSON.stringify({ psbt: release.psbt, checkpoints: release.checkpoints }),
+    },
+  });
+  if (count === 0) throw new CheckoutConflictError("Only a paid payment can be released");
+}

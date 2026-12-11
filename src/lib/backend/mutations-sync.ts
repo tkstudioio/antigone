@@ -1,0 +1,577 @@
+import "server-only";
+
+import type { Prisma } from "@prisma/client";
+import { db } from "@/db";
+import { addressToScript } from "@/lib/ark/address";
+import { getIndexer, type IndexedCoin } from "@/lib/ark/indexer";
+import {
+  classifySpend,
+  renewalOf,
+  type ContractLeaves,
+  type SpendFunction,
+  type WatchedContract,
+} from "@/lib/contract/classify";
+import type { PaymentParams } from "@/lib/contract/params";
+import { isCoinSpent, isFundedValue } from "@/lib/contract/spend";
+import { addFlag, type PaymentFlag } from "@/lib/payment-flags";
+import { canTransition, type PaymentStatus } from "@/lib/payment-status";
+import { EVENT_TYPE_FOR, createPaymentEvent } from "@/lib/webhooks/events";
+
+// The payment watcher (docs/lifecycle.md): reads the coins at a payment's two contract scripts from
+// the Arkade indexer and drives the status machine with compare-and-set transitions. Only values
+// the indexer reported move a payment; the contract stored at registration (scripts, leaves,
+// params) says what they mean. The watcher never derives a contract.
+
+/** One status change this run won. Its webhook event was written with it (`transition`). */
+export type Transition = {
+  paymentId: string;
+  from: PaymentStatus;
+  to: PaymentStatus;
+  at: Date;
+  /** The funding coin's txid (→ paid) or the Arkade transaction that spent the coin. */
+  txid?: string;
+  /** The contract function that spent the coin. */
+  spend?: SpendFunction;
+};
+
+/** A spend no key is needed for, due now: the tick submits these (`submitPendingSpends`). */
+export type PendingSpend = {
+  paymentId: string;
+  action: "bounce" | "claim" | "fallback" | "renew";
+  /** "txid:vout" of the coin to spend. */
+  coin: string;
+};
+
+export type SyncResult = {
+  transitions: Transition[];
+  pending: PendingSpend[];
+  /** Payments not synced in this run (their indexer batch failed, or they threw). */
+  skipped: string[];
+};
+
+/** An unspent funded coin at the open script other than the payment's own (shown to the merchant). */
+export type ExtraCoin = { outpoint: string; value: number };
+
+/** Scripts per indexer call (R3: one `getVtxos` answers ≤ 200 scripts in ~130 ms). */
+export const SCRIPTS_PER_CALL = 200;
+/** Spends followed per payment per run (dispute → arbitration, renewals): a loop guard. */
+const MAX_STEPS = 8;
+/**
+ * A coin listed for renewal with less than this left to its batch expiry is flagged
+ * `renew_overdue` (R-P2-31): its renewals have been failing, and it is about to be swept.
+ */
+export const RENEW_OVERDUE_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * Move `paymentId` from `from` to `to` if — and only if — it is still in `from`
+ * (`updateMany where { id, status: from }`), writing `patch` with it. True for the one caller that
+ * won; false when another run moved it first. `guard` adds conditions to the compare-and-set (e.g.
+ * the coin the caller saw: `{ coinOutpoint }`). Throws on a transition the machine forbids.
+ *
+ * The webhook outbox: in the same database transaction as the winning write, `options.flags` are
+ * added to the payment's flag set and the status's webhook event (if it has one) is written with
+ * the payment's data as of the change, due at `options.at` (default now). A crash cannot separate
+ * the status change from its event, and a lost compare-and-set writes none.
+ */
+export async function transition(
+  paymentId: string,
+  from: PaymentStatus,
+  to: PaymentStatus,
+  patch: Prisma.PaymentUpdateManyMutationInput = {},
+  guard: Pick<Prisma.PaymentWhereInput, "coinOutpoint"> = {},
+  options: { at?: Date; flags?: readonly PaymentFlag[] } = {}
+): Promise<boolean> {
+  if (!canTransition(from, to)) throw new Error(`forbidden transition ${from} → ${to}`);
+  return db.$transaction(async (tx) => {
+    const { count } = await tx.payment.updateMany({
+      where: { ...guard, id: paymentId, status: from },
+      data: { ...patch, status: to },
+    });
+    if (count !== 1) return false;
+    if (options.flags?.length) {
+      // The row is locked by the write above: no concurrent flag write can be lost here.
+      const { flags } = await tx.payment.findUniqueOrThrow({
+        where: { id: paymentId },
+        select: { flags: true },
+      });
+      const next = options.flags.reduce<string | null>((text, flag) => addFlag(text, flag), flags);
+      if (next !== flags) {
+        await tx.payment.update({ where: { id: paymentId }, data: { flags: next } });
+      }
+    }
+    const type = EVENT_TYPE_FOR[to];
+    if (type) await createPaymentEvent(tx, paymentId, type, options.at ?? new Date());
+    return true;
+  });
+}
+
+/**
+ * Add `flags` to the payment's flag set: a compare-and-set on the stored text, retried a few times
+ * so concurrent runs adding different flags do not lose one.
+ */
+export async function addFlags(paymentId: string, flags: Iterable<PaymentFlag>): Promise<void> {
+  const wanted = [...flags];
+  if (wanted.length === 0) return;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const row = await db.payment.findUnique({ where: { id: paymentId }, select: { flags: true } });
+    if (!row) return;
+    const next = wanted.reduce<string | null>((text, flag) => addFlag(text, flag), row.flags);
+    if (next === row.flags) return;
+    const { count } = await db.payment.updateMany({
+      where: { id: paymentId, flags: row.flags },
+      data: { flags: next },
+    });
+    if (count === 1) return;
+  }
+}
+
+const WATCH_SELECT = {
+  id: true,
+  status: true,
+  contractAddress: true,
+  contractParams: true,
+  disputeScript: true,
+  contractLeaves: true,
+  coinOutpoint: true,
+  extraCoins: true,
+  txids: true,
+  claimAt: true,
+  arbitrateBy: true,
+  vtxoExpiresAt: true,
+  flags: true,
+} satisfies Prisma.PaymentSelect;
+
+export type WatchRow = Prisma.PaymentGetPayload<{ select: typeof WATCH_SELECT }>;
+
+export const watchSelect = WATCH_SELECT;
+
+/** Statuses whose own coin can still move the payment. */
+const OPEN: readonly PaymentStatus[] = ["awaiting_payment", "expired", "paid", "disputed"];
+/** Unpaid statuses: the payment's coin, if any, is underpaid. */
+const UNPAID: readonly PaymentStatus[] = ["awaiting_payment", "expired"];
+
+/**
+ * The payments the periodic jobs (tick, renew) sync: `awaiting_payment`, `paid`, `disputed`;
+ * `expired` payments with a contract until their `arbitrateBy` (a late payment still moves
+ * `expired → paid`) or with a coin (an underpaid one, until it settles); and any payment with extra
+ * coins, whatever its status.
+ */
+export function watchedRows(now: Date): Promise<WatchRow[]> {
+  return db.payment.findMany({
+    where: {
+      OR: [
+        { status: { in: ["awaiting_payment", "paid", "disputed"] } },
+        { status: "expired", contractAddress: { not: null }, arbitrateBy: { gt: now } },
+        { extraCoins: { not: null } },
+        { status: "expired", coinOutpoint: { not: null } },
+      ],
+    },
+    select: WATCH_SELECT,
+    orderBy: { createdAt: "asc" },
+  });
+}
+
+/** Same logic as the tick, for one payment (`/api/pay/<id>/sync`). */
+export async function syncPayment(paymentId: string, now = new Date()): Promise<SyncResult> {
+  const row = await db.payment.findUnique({ where: { id: paymentId }, select: WATCH_SELECT });
+  if (!row) return { transitions: [], pending: [], skipped: [] };
+  return syncRows([row], now);
+}
+
+/**
+ * `syncPayment` for the public `/api/pay/<id>/sync`: the payment's status afterwards (the only
+ * thing that route reveals), or null for an unknown payment.
+ */
+export async function syncPublicPayment(
+  paymentId: string
+): Promise<{ result: SyncResult; status: PaymentStatus } | null> {
+  const exists = await db.payment.findUnique({ where: { id: paymentId }, select: { id: true } });
+  if (!exists) return null;
+  const result = await syncPayment(paymentId);
+  const { status } = await db.payment.findUniqueOrThrow({
+    where: { id: paymentId },
+    select: { status: true },
+  });
+  return { result, status };
+}
+
+/**
+ * Sync payments against the indexer: the coins at all their scripts in batches of
+ * {@link SCRIPTS_PER_CALL}, then each payment on its own. Watched: the open statuses, and any
+ * payment with extra coins (whatever its status). A payment whose batch failed, or that throws,
+ * is logged, reported in `skipped` and left for the next run; the others go on.
+ */
+export async function syncRows(rows: WatchRow[], now: Date): Promise<SyncResult> {
+  const result: SyncResult = { transitions: [], pending: [], skipped: [] };
+  const watched: { row: WatchRow; contract: WatchedContract }[] = [];
+  for (const row of rows) {
+    if (!OPEN.includes(row.status) && !row.extraCoins) continue;
+    try {
+      const contract = await watchedContract(row);
+      if (contract) watched.push({ row, contract });
+    } catch (error) {
+      console.error("[sync] cannot watch", row.id, error);
+      result.skipped.push(row.id);
+    }
+  }
+  if (watched.length === 0) return result;
+
+  const scripts = [
+    ...new Set(watched.flatMap(({ contract }) => [contract.openScript, contract.disputeScript])),
+  ];
+  const coins = new Map<string, IndexedCoin[]>();
+  const failed = new Set<string>();
+  const indexer = getIndexer();
+  for (let i = 0; i < scripts.length; i += SCRIPTS_PER_CALL) {
+    const batch = scripts.slice(i, i + SCRIPTS_PER_CALL);
+    try {
+      const { vtxos } = await indexer.getVtxos({ scripts: batch });
+      for (const coin of vtxos) {
+        if (!isValidCoin(coin)) continue;
+        coins.set(coin.script, [...(coins.get(coin.script) ?? []), coin]);
+      }
+    } catch (error) {
+      console.error("[sync] indexer getVtxos failed", error);
+      for (const script of batch) failed.add(script);
+    }
+  }
+
+  for (const { row, contract } of watched) {
+    if (failed.has(contract.openScript) || failed.has(contract.disputeScript)) {
+      result.skipped.push(row.id);
+      continue;
+    }
+    try {
+      const one = await advance(row, contract, coins, now);
+      result.transitions.push(...one.transitions);
+      result.pending.push(...one.pending);
+    } catch (error) {
+      console.error("[sync] payment", row.id, error);
+      result.skipped.push(row.id);
+    }
+  }
+  return result;
+}
+
+/** Integer sats and a well-formed outpoint: anything else from the indexer is ignored. */
+function isValidCoin(coin: IndexedCoin): boolean {
+  return (
+    /^[0-9a-f]{64}$/.test(coin.txid) &&
+    Number.isSafeInteger(coin.vout) &&
+    coin.vout >= 0 &&
+    Number.isSafeInteger(coin.value) &&
+    coin.value > 0
+  );
+}
+
+const outpoint = (coin: { txid: string; vout: number }) => `${coin.txid}:${coin.vout}`;
+const spent = isCoinSpent;
+const appendTxid = (txids: string[], txid: string) =>
+  txids.includes(txid) ? txids : [...txids, txid];
+const byAge = (a: IndexedCoin, b: IndexedCoin) =>
+  a.createdAt.getTime() - b.createdAt.getTime() || outpoint(a).localeCompare(outpoint(b));
+
+/**
+ * The contract's own rule (`funded` in payment.ark): short of `amount` by at most the budget. The
+ * same function the spend builders check (`bounce` refuses a funded coin, settlement an unfunded).
+ */
+export const isFunded = isFundedValue;
+
+/**
+ * The stored contract of a registered payment, or null. A payment registered without the stored
+ * disputed script and leaves is flagged `no_watch_data`, never re-derived here.
+ */
+async function watchedContract(row: WatchRow): Promise<WatchedContract | null> {
+  if (!row.contractAddress || !row.contractParams) return null;
+  if (!row.disputeScript || !row.contractLeaves) {
+    await addFlags(row.id, ["no_watch_data"]);
+    return null;
+  }
+  return {
+    params: JSON.parse(row.contractParams) as PaymentParams,
+    openScript: addressToScript(row.contractAddress),
+    disputeScript: row.disputeScript,
+    leaves: JSON.parse(row.contractLeaves) as ContractLeaves,
+  };
+}
+
+/** Where a spend of the payment's coin takes it, by the function that spent it. */
+const UNPAID_NEXT: Partial<Record<SpendFunction, PaymentStatus>> = {
+  release: "released",
+  claim: "released",
+  refund: "refunded",
+  // Not expected (a funded coin cannot be bounced) unless fee-paying renewals shrank it.
+  bounce: "refunded",
+};
+const NEXT: Partial<Record<PaymentStatus, Partial<Record<SpendFunction, PaymentStatus>>>> = {
+  // An underpaid coin (funded for the contract, short of `amount`): refunded or claimed after T.
+  awaiting_payment: UNPAID_NEXT,
+  expired: UNPAID_NEXT,
+  // `bounce` of a paid coin: only if renewal fees pushed it out of the funded band (R-P2-27).
+  paid: {
+    release: "released",
+    claim: "released",
+    refund: "refunded",
+    dispute: "disputed",
+    bounce: "refunded",
+  },
+  disputed: { arbitrate: "resolved", fallback: "resolved", refund: "refunded" },
+};
+
+/** Why the walk along the payment's coin stopped. */
+type Stop =
+  /** The coin is unspent, or the payment settled: every other coin can be judged. */
+  | "settled"
+  /** Another run moved the row first: this run's view is stale, it writes nothing more. */
+  | "lost"
+  /** The walk did not reach the end of the coin's chain (lag, step limit, ambiguity): the coins
+   * after it may be the payment's own, so no other coin is judged in this run. */
+  | "unfinished";
+
+async function advance(
+  row: WatchRow,
+  contract: WatchedContract,
+  coinsByScript: Map<string, IndexedCoin[]>,
+  now: Date
+): Promise<Omit<SyncResult, "skipped">> {
+  const transitions: Transition[] = [];
+  const pending: PendingSpend[] = [];
+  const flags = new Set<PaymentFlag>();
+  const openCoins = coinsByScript.get(contract.openScript) ?? [];
+  const all = [...openCoins, ...(coinsByScript.get(contract.disputeScript) ?? [])];
+  const { params } = contract;
+  // Due for renewal: inside its window. A due coin with less than RENEW_OVERDUE_MS left was not
+  // renewed in time (a successful renewal replaces it with a fresh coin): flag `renew_overdue`.
+  const renewDue = (coin: IndexedCoin) => {
+    if (!coin.expiresAt) return false;
+    const left = coin.expiresAt.getTime() - now.getTime();
+    if (left > params.renewalWindow * 1000) return false;
+    if (left < RENEW_OVERDUE_MS) flags.add("renew_overdue");
+    return true;
+  };
+  const claimDue = Boolean(row.claimAt && row.claimAt <= now);
+  // Flags that belong to a write this run won: kept even if a later compare-and-set loses.
+  const wonFlags = new Set<PaymentFlag>();
+  const lost = async () => {
+    await addFlags(row.id, wonFlags);
+    return { transitions, pending: [] };
+  };
+
+  let status = row.status;
+  let coinRef = row.coinOutpoint;
+  let txids = row.txids ? (JSON.parse(row.txids) as string[]) : [];
+
+  // 1. Funding: the first coin the contract counts as funded becomes the payment's coin. `paid`
+  // only when it carries the whole `amount` (R-P2-27); a coin within the renewal budget short of
+  // it is `underpaid`: the payment stays unpaid, the coin is still followed (refund, claim). Both
+  // writes require that no coin was recorded meanwhile.
+  if (UNPAID.includes(status) && !coinRef) {
+    const first = openCoins.filter((coin) => isFunded(params, coin.value)).sort(byAge)[0];
+    if (first) {
+      txids = appendTxid(txids, first.txid);
+      const patch = {
+        paidAmount: BigInt(first.value),
+        coinOutpoint: outpoint(first),
+        vtxoExpiresAt: first.expiresAt ?? null,
+        txids: JSON.stringify(txids),
+      };
+      if (first.value >= params.amount) {
+        const won = await transition(
+          row.id,
+          status,
+          "paid",
+          { ...patch, paidAt: first.createdAt },
+          { coinOutpoint: null },
+          { at: now }
+        );
+        if (!won) return await lost();
+        transitions.push({
+          paymentId: row.id,
+          from: status,
+          to: "paid",
+          at: now,
+          txid: first.txid,
+        });
+        status = "paid";
+      } else {
+        const { count } = await db.payment.updateMany({
+          where: { id: row.id, status, coinOutpoint: null },
+          data: patch,
+        });
+        if (count === 0) return await lost();
+        wonFlags.add("underpaid");
+      }
+      coinRef = outpoint(first);
+    }
+  }
+
+  // 2. Follow the payment's coin: its spends, renewals and the disputed coin. Every write is a
+  // compare-and-set on the status and the coin this run saw; a lost one ends the run for this
+  // payment (`lost`), as a stale view must not judge any other coin.
+  let stop: Stop = coinRef && OPEN.includes(status) ? "unfinished" : "settled";
+  for (let step = 0; step < MAX_STEPS && stop === "unfinished"; step++) {
+    const coin = all.find((c) => outpoint(c) === coinRef);
+    if (!coin) break; // not indexed yet
+
+    if (!spent(coin)) {
+      if (coin.expiresAt && coin.expiresAt.getTime() !== row.vtxoExpiresAt?.getTime()) {
+        const { count } = await db.payment.updateMany({
+          where: { id: row.id, status, coinOutpoint: coinRef },
+          data: { vtxoExpiresAt: coin.expiresAt },
+        });
+        if (count === 0) return await lost();
+      }
+      if (coin.isSwept) flags.add("swept");
+      // Never `bounce` for the payment's own coin: it was funded when it became the payment's.
+      if (status !== "disputed" && claimDue) {
+        pending.push({ paymentId: row.id, action: "claim", coin: coinRef! });
+      }
+      if (status === "disputed" && row.arbitrateBy && row.arbitrateBy <= now) {
+        pending.push({ paymentId: row.id, action: "fallback", coin: coinRef! });
+      }
+      if (renewDue(coin)) pending.push({ paymentId: row.id, action: "renew", coin: coinRef! });
+      stop = "settled";
+      break;
+    }
+
+    if (coin.arkTxId) {
+      const fn = await classifyArkadeTx(contract, coin);
+      if (fn === null) break; // the indexer does not return the transaction (yet)
+      const to: PaymentStatus | undefined = fn === "unknown" ? undefined : NEXT[status]?.[fn];
+      if (fn === "unknown" || !to) {
+        console.warn("[sync] unclassified spend", row.id, coin.arkTxId, fn);
+        flags.add("unclassified");
+        break;
+      }
+      txids = appendTxid(txids, coin.arkTxId);
+      const patch: Prisma.PaymentUpdateManyMutationInput = { txids: JSON.stringify(txids) };
+      const nextRef = to === "disputed" ? `${coin.arkTxId}:0` : coinRef;
+      if (to === "disputed") {
+        // `dispute` pays the whole coin to output 0, the disputed contract's coin. A release the
+        // buyer signed spent the old coin: it can never be co-signed now.
+        patch.coinOutpoint = nextRef;
+        patch.buyerReleasePsbt = null;
+      } else {
+        patch.settledAt = now;
+      }
+      if (to === "resolved") patch.verdict = fn;
+      // `bounced` is written with the transition, so the payment.refunded event carries it.
+      const won = await transition(
+        row.id,
+        status,
+        to,
+        patch,
+        { coinOutpoint: coinRef },
+        { at: now, flags: fn === "bounce" ? ["bounced"] : [] }
+      );
+      if (!won) return await lost();
+      transitions.push({
+        paymentId: row.id,
+        from: status,
+        to,
+        at: now,
+        txid: coin.arkTxId,
+        spend: fn,
+      });
+      status = to;
+      coinRef = nextRef;
+      if (!OPEN.includes(status)) stop = "settled";
+      continue;
+    }
+
+    if (coin.settledBy) {
+      const renewal = renewalOf(contract, coin, all);
+      if (renewal.kind === "ambiguous") {
+        // Several coins of the commitment could be this one's: none is judged (no bounce, no
+        // extra coin) until it is resolved by hand.
+        console.warn("[sync] ambiguous renewal", row.id, coinRef);
+        flags.add("ambiguous_renewal");
+        break;
+      }
+      if (renewal.kind === "none") break; // the renewed coin is not indexed yet
+      const next = renewal.coin;
+      const { count } = await db.payment.updateMany({
+        where: { id: row.id, status, coinOutpoint: coinRef },
+        data: {
+          coinOutpoint: outpoint(next),
+          vtxoExpiresAt: next.expiresAt ?? null,
+          lastRenewedAt: now,
+          // The buyer's release spends the old coin: the buyer must sign the renewed one again.
+          buyerReleasePsbt: null,
+        },
+      });
+      if (count === 0) return await lost();
+      coinRef = outpoint(next);
+      continue;
+    }
+
+    break; // spent otherwise (e.g. unrolled): nothing the watcher can classify
+  }
+
+  // 3. Every other unspent coin at the open script, judged only when the walk reached the end of
+  // the payment's chain (a coin after an unfinished walk may be the payment's own renewal).
+  // Funded ones ("extra coins": a second payment, or a full coin after an underpaid one) are
+  // watched like the payment's coin (renew, claim) and shown to the merchant, who may refund them
+  // before T; their spends never move the status. Unfunded ones are refunded by `bounce`.
+  if (stop === "settled") {
+    const extras: ExtraCoin[] = [];
+    const others: PendingSpend[] = [];
+    for (const coin of [...openCoins].sort(byAge)) {
+      const ref = outpoint(coin);
+      if (spent(coin) || ref === coinRef) continue;
+      if (!isFunded(params, coin.value)) {
+        others.push({ paymentId: row.id, action: "bounce", coin: ref });
+        continue;
+      }
+      extras.push({ outpoint: ref, value: coin.value });
+      if (claimDue) others.push({ paymentId: row.id, action: "claim", coin: ref });
+      if (renewDue(coin)) others.push({ paymentId: row.id, action: "renew", coin: ref });
+    }
+    const extraCoins = extras.length > 0 ? JSON.stringify(extras) : null;
+    if (extraCoins !== row.extraCoins) {
+      const { count } = await db.payment.updateMany({
+        where: { id: row.id, status, coinOutpoint: coinRef, extraCoins: row.extraCoins },
+        data: { extraCoins },
+      });
+      if (count === 0) return await lost();
+    }
+    pending.push(...others);
+    if (extras.length > 0) flags.add("extra_coin");
+  } else {
+    // An unfinished walk (an ambiguous renewal, an unclassified or unrolled spend, lag, the step
+    // limit) may stop at the same place every run: the money must still not be left to expire.
+    // Every unspent coin of the payment's scripts is renewed in its window, and claimed after T
+    // when it is funded at the open script and the payment is not disputed. No bounce and no
+    // `extraCoins` write: which coin is the payment's own is not known here (R-P2-29).
+    for (const coin of all.filter((c) => !spent(c)).sort(byAge)) {
+      const ref = outpoint(coin);
+      if (renewDue(coin)) pending.push({ paymentId: row.id, action: "renew", coin: ref });
+      if (
+        claimDue &&
+        status !== "disputed" &&
+        coin.script === contract.openScript &&
+        isFunded(params, coin.value)
+      ) {
+        pending.push({ paymentId: row.id, action: "claim", coin: ref });
+      }
+    }
+  }
+
+  for (const flag of wonFlags) flags.add(flag);
+  await addFlags(row.id, flags);
+  return { transitions, pending };
+}
+
+/** The function that spent `coin`, "unknown", or null when the indexer returned no transaction. */
+async function classifyArkadeTx(
+  contract: WatchedContract,
+  coin: IndexedCoin
+): Promise<SpendFunction | "unknown" | null> {
+  const { txs } = await getIndexer().getVirtualTxs([coin.arkTxId!]);
+  if (txs.length === 0) return null;
+  for (const psbt of txs) {
+    const fn = classifySpend(contract, coin, { kind: "arkade-tx", psbt });
+    if (fn !== "unknown") return fn;
+  }
+  return "unknown";
+}

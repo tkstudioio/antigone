@@ -1,0 +1,70 @@
+{
+  "name": "disputed.fallback",
+  "contract": "disputed",
+  "function": "fallback",
+  "note": "no key, after T2 (the tick) (Task 2.12 e2e, P6-fallback pay_e136350c5288d718bc6d60c463be3271)",
+  "txid": "557987a2b6e77b3ada844fb95c03159f80205ebfec397666a3c456240e2b2c38",
+  "ranOn": "9085d53",
+  "leafMatches": ["9085d53"],
+  "leafFromFinalArtifact": true,
+  "scriptReproducedBy": "9085d53",
+  "params": {
+    "amount": 2000,
+    "fee": 330,
+    "merchantPk": "03666d4d7ab6c10d421b3ecb81294aa2351016ba0f9bec77bbd28e55a5209eef79",
+    "buyerPk": "033a7c3b0cd51afe14182465e60274d02c8cf0fbfa0a5b69e7dc8b0812cbd9e936",
+    "arbiterPk": "0206b43704c514c8534402af86f219924f68ec6bcc39d2ffd6fa5c5b30c87aaded",
+    "merchantScript": "5120ed08fcd222dd541059e8672a41112ac584a540f914c4d79f22a9610f40f2752c",
+    "buyerRefundScript": "51205b5d6ab9959d83e82e94e2ae060d5cdb657c4564cf956d321b4515cc8a0f68a2",
+    "feeScript": "512034e91c7d9abd2a46bac53c35f7c5acdd26f03d4e3d0f81cc254d10ea72cd63b7",
+    "claimAt": 1796857067,
+    "arbitrateBy": 1796857157,
+    "renewalWindow": 86400,
+    "maxRenewFee": 4,
+    "paymentRef": "95e9d5e4d6042319c7ce8c6f1422b7500cf2cc2add09646bb93f3e034f67ebef"
+  },
+  "unknownParams": [],
+  "paramSources": "the payment's frozen contract parameters (Task 2.12 e2e, final contract)",
+  "operator": {
+    "signerPubkey": "03301078808e4f7bc0dadfe29e34b1df8eaf0108ef06b1722274075ebc107a127a",
+    "emulatorPubkey": "03301078808e4f7bc0dadfe29e34b1df8eaf0108ef06b1722274075ebc107a127a",
+    "exitDelay": 2048,
+    "network": "mutinynet"
+  },
+  "coin": {
+    "txid": "06b7a5e715f74df2e9b388b1b9d0b85026b8dc43d3828f1930cf57bfaf84df92",
+    "vout": 0,
+    "value": 2000,
+    "script": "5120ca3065235f4ccf2c41da312997ff41af239b1a2dec98b27084beaa1dff481143",
+    "createdAt": "2026-12-09T22:54:40.000Z",
+    "expiresAt": "2026-12-16T22:04:00.000Z",
+    "commitmentTxIds": ["c3d0b0704e196b3590eeaeaa53bdb07b0dd1b5cc47270b0b1edd10b4373f5db9"],
+    "isPreconfirmed": true,
+    "isSwept": false,
+    "isUnrolled": false,
+    "isSpent": true,
+    "spentBy": "a61035b38f66800f20405a728c072a0d1ec8b2cdbb8fd577843a27cda439219c",
+    "arkTxId": "557987a2b6e77b3ada844fb95c03159f80205ebfec397666a3c456240e2b2c38",
+    "settledBy": ""
+  },
+  "leaf": "20ad5be7612fb9b92a1d6ec56477f125b597a68280134c3771fb1361a8c390b4e2ac",
+  "outputs": [
+    {
+      "script": "51205b5d6ab9959d83e82e94e2ae060d5cdb657c4564cf956d321b4515cc8a0f68a2",
+      "amount": 1670
+    },
+    {
+      "script": "512034e91c7d9abd2a46bac53c35f7c5acdd26f03d4e3d0f81cc254d10ea72cd63b7",
+      "amount": 330
+    },
+    {
+      "script": "6a4c7941524b01740100006e024a01d4519dd5549d0445dd196bdc69cdc900d17c51205b5d6ab9959d83e82e94e2ae060d5cdb657c4564cf956d321b4515cc8a0f68a27b889d00cf7c527994a26951d17c512034e91c7d9abd2a46bac53c35f7c5acdd26f03d4e3d0f81cc254d10ea72cd63b77b889d51cf7ca20100",
+      "amount": 0
+    },
+    {
+      "script": "51024e73",
+      "amount": 0
+    }
+  ],
+  "psbt": "cHNidP8BAP0bAQMAAAABnCE5pM0nOoR31Y+7zbLIHg0qB4xyWkAgD4Bmj7M1EKYAAAAAAP////8EhgYAAAAAAAAiUSBbXWq5lZ2D6C6U4q4GDVzbZXxFZM+VbTIbRRXMig9ookoBAAAAAAAAIlEgNOkcfZq9Kka6xTw198Ws3SbwPU49D4HMJU0Q6nLNY7cAAAAAAAAAAHxqTHlBUksBdAEAAG4CSgHUUZ3VVJ0ERd0Za9xpzckA0XxRIFtdarmVnYPoLpTirgYNXNtlfEVkz5VtMhtFFcyKD2iie4idAM98UnmUomlR0XxRIDTpHH2avSpGusU8NffFrN0m8D1OPQ+BzCVNEOpyzWO3e4idUc98ogEAAAAAAAAAAAAEUQJOcwAAAAAAAQEr0AcAAAAAAAAiUSBjv+9Twq2PWWMv97/W9TQlR448XzdTEMc0XWsaa6Xh6UEUrVvnYS+5uSodbsVkd/EltZemgoATTDdx+xNhqMOQtOLUwA5ZxrSaAjVwlSxjJN0Hk9bauqPjIk5jXtq1u/WkXUAcHVp+jYFp8/h/QvxiWT9564mlkYNQo9uaLGNL7MZ4XNL92J6MJIyRBayjTZAMPSo2u3HiFmuZBWk9U79VlAP+QhXBUJKbdMGgSVS3i0tgNel6XgeKWg8o7JbVR7/ums6AOsAQ+zdj4ChlPS28dM/F1RzZZNxo1lbSHUYYUNF5w6iyryMgrVvnYS+5uSodbsVkd/EltZemgoATTDdx+xNhqMOQtOKswAzeYXJrYWRldHdlYWtgoBoCGE3adeT+VvXuxKL34cRBRMqwOM4hRSGc3ByutEB8JLn/RhTFfa6ALVJgiGI+5BNMbINHifBNS7AX21Xx2s1ylstidvJk4OkLe6J8Q2czfpHxfXY2WJEzKX8wUPCACt5wcmV2YXJrdHjJAwAAAAExXXocRp8hHbGYW8sE0YJUTjzb9GS2kHWufAXjfkIkpgAAAAAA/////wPQBwAAAAAAACJRIMowZSNfTM8sQdoxKZf/Qa8jmxot7JiycIS+qh3/SBFDAAAAAAAAAABVakxSQVJLAU0BAABH1FGd1VOdBOvcGWvckWnNyQLQB3iUVFSVoWkA0XwgyjBlI19MzyxB2jEpl/9BryObGi3smLJwhL6qHf9IEUNRfHuInQDPfKIBAAAAAAAAAAAABFECTnMAAAAACN50YXB0cmVlUAHAKAMIAECydSDfyuxVjH54zz44uJi6ikPPtXJyZrrjLFxbOusyxViqC6wBwCIgrVvnYS+5uSodbsVkd/EltZemgoATTDdx+xNhqMOQtOKsAAAAAAA="
+}

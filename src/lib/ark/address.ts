@@ -18,6 +18,26 @@ export function isArkadeAddress(value: string, network: NetworkName = config.net
   }
 }
 
+/**
+ * True when `address` is an Arkade address of `network` whose operator (server) key is the x-only
+ * part of `signerPubkey` (33-byte compressed hex, as `getOperatorInfo` returns it). Only such an
+ * address can be spent through this operator: a payout or fee address bound to another operator
+ * would not be usable here.
+ */
+export function isOnOperator(
+  address: string,
+  signerPubkey: string,
+  network: NetworkName = config.network
+): boolean {
+  try {
+    if (!isArkadeAddress(address, network)) return false;
+    const server = hex.encode(ArkAddress.decode(address).serverPubKey);
+    return server === signerPubkey.toLowerCase().slice(2) && signerPubkey.length === 66;
+  } catch {
+    return false;
+  }
+}
+
 /** Hex output script (`pkScript`) the SDK derives for an Arkade address. Throws on a bad address. */
 export function addressToScript(address: string): string {
   return hex.encode(ArkAddress.decode(address).pkScript);

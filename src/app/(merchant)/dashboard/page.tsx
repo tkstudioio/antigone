@@ -1,6 +1,16 @@
-import { DashboardWelcome } from "@/components/dashboard-welcome";
+import type { Metadata } from "next";
 
-// Placeholder landing page after login; replaced by the real dashboard in Phase 2.
+import { DashboardWelcome } from "@/components/dashboard-welcome";
+import { PaymentsTable } from "@/components/payments-table";
+
+export const metadata: Metadata = { title: "Payments" };
+
+// Landing page after login: who is signed in (the key unlocked in this browser) and the payments.
 export default function DashboardPage() {
-  return <DashboardWelcome />;
+  return (
+    <>
+      <DashboardWelcome />
+      <PaymentsTable />
+    </>
+  );
 }

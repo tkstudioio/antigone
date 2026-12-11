@@ -1,0 +1,157 @@
+pragma arkade ^0.1.0;
+
+import "./payment_disputed.ark";
+
+// One payment: the buyer funds this address with one coin, the script decides who gets paid.
+// Spend paths and outputs are drawn in README.md.
+//
+// Output layout of every Arkade transaction (measured on mutinynet): the payouts below, then the
+// Arkade Script extension output (OP_RETURN, value 0), then the P2A anchor (value 0), so
+// tx.numOutputs = payouts + 2. Offchain transactions cost 0 sats, so on the paths nobody signs the
+// minimum payouts add up to the input value: nothing is left for whoever submits the transaction.
+contract PaymentOpen(
+  // Sats the buyer pays for the order. A coin short of it by more than the renewal budget
+  // (RENEWALS * maxRenewFee) is bounced; a coin above it is overpaid.
+  int          amount,
+  // Sats the gateway owner earns on settlement, out of the merchant's amount.
+  int          fee,
+  // 32-byte x-only keys. The merchant releases with the buyer, refunds, and co-signs the exit.
+  pubkey       merchantPk,
+  // The buyer releases with the merchant, disputes, and co-signs the exit.
+  pubkey       buyerPk,
+  // The arbiter (gateway owner), named here for PaymentDisputed.
+  pubkey       arbiterPk,
+  // Witness program and version of the merchant's payout address.
+  ScriptPubKey merchantScript,
+  // Witness program and version of the buyer's refund address: refunds, bounces and surplus.
+  ScriptPubKey buyerRefundScript,
+  // Witness program and version of the owner's fee address.
+  ScriptPubKey feeScript,
+  // Unix seconds, T: the buyer disputes before it, claim pays the merchant after it.
+  int          claimAt,
+  // Unix seconds, T2: PaymentDisputed's arbiter deadline.
+  int          arbitrateBy,
+  // Seconds before the coin's batch expiry from which renew is allowed.
+  int          renewalWindow,
+  // Sats a renewal may take out of the coin; RENEWALS of them are tolerated in `funded`.
+  int          maxRenewFee,
+  // sha256(merchantPk || paymentId || reference || nonce): binds the address to this payment.
+  bytes32      paymentRef
+) {
+  const int DUST = 330;
+  // Renewals a funded coin may have paid for: about three before T2 when the buyer pays with an
+  // old coin, plus one spare. The merchant bears them (spec 6.1).
+  const int RENEWALS = 4;
+
+  // Merchant and buyer agree on a funded coin: the settlement outputs of `settle`.
+  function release() {
+    settle();
+  }
+
+  function release(signature merchantSig, signature buyerSig, signature operatorSig) tapscript {
+    require(checkMultisig([merchantPk, buyerPk, tweak(operator, release)], [merchantSig, buyerSig, operatorSig]));
+  }
+
+  // Auto-release of a funded coin after T: the outputs of release, no signature, anyone may submit.
+  @allow(unsigned-spend-path, "anyone may submit after T; the outputs pay the merchant, the fee and the surplus, and add up to the coin")
+  function claim() {
+    require(checkTime(claimAt), "before T");
+    settle();
+  }
+
+  // The merchant gives the whole coin back, no fee. The paymentRef check is always true (sha256
+  // has no known fixed point); it puts paymentRef in the script, and so in the address, which an
+  // unread constructor parameter would not reach.
+  function refund() {
+    require(sha256(paymentRef) != paymentRef, "ref");
+    payBuyerEverything();
+  }
+
+  function refund(signature merchantSig, signature operatorSig) tapscript {
+    require(checkMultisig([merchantPk, tweak(operator, refund)], [merchantSig, operatorSig]));
+  }
+
+  // The buyer freezes a funded payment into PaymentDisputed before T, whole value.
+  function dispute() {
+    require(tx.numInputs == 1, "one input");
+    require(tx.numOutputs == 3, "outputs");
+    require(!checkTime(claimAt), "after T");
+    int value = tx.input.current.value;
+    require(funded(value), "underfunded");
+    require(tx.outputs[0].script == new PaymentDisputed(amount, fee, merchantPk, buyerPk, arbiterPk, merchantScript, buyerRefundScript, feeScript, claimAt, arbitrateBy, renewalWindow, maxRenewFee, paymentRef), "out0 dispute");
+    require(tx.outputs[0].value >= value, "full value");
+  }
+
+  function dispute(signature buyerSig, signature operatorSig) tapscript {
+    require(checkMultisig([buyerPk, tweak(operator, dispute)], [buyerSig, operatorSig]));
+  }
+
+  // Underpayment or split payment: a coin that is not funded goes back to the buyer, no
+  // signature. The exact complement of `funded`: every coin is either bounced or settled.
+  @allow(unsigned-spend-path, "only a coin short of the amount beyond the renewal budget, and all of it goes to the buyer")
+  function bounce() {
+    require(!funded(tx.input.current.value), "funded");
+    payBuyerEverything();
+  }
+
+  // Keep the coin alive in a new batch: a registered intent only, in the last renewalWindow before
+  // expiry, same script, value minus at most maxRenewFee. The intent renews this coin alone: its
+  // proof has the message input and this coin, and the renewed output and the extension output, so
+  // the value missing from the renewed output can only be the operator's intent fee.
+  @allow(unsigned-spend-path, "anyone may renew; the output keeps the script and the value up to the fee cap")
+  function renew() {
+    require(checkTime(this.expiry - renewalWindow), "too early");
+    require(tx.proof.field("type") == "register", "register only");
+    require(tx.proof.field("onchain_output_indexes") == "[]", "offchain only");
+    require(tx.numInputs == 2, "one coin");
+    require(tx.numOutputs == 2, "one renewal");
+    int renewed = this.activeInputIndex - 1;
+    require(tx.outputs[renewed].value + maxRenewFee >= tx.input.current.value, "fee cap");
+    require(this.tunnel(renewed, {script: true, value: false, assets: true}), "same script");
+  }
+
+  // Unilateral exit: merchant and buyer together, after the operator's exit delay.
+  function exit(signature merchantSig, signature buyerSig) tapscript {
+    require(older(operatorExitDelay));
+    require(checkMultisig([merchantPk, buyerPk], [merchantSig, buyerSig]));
+  }
+
+  // A coin pays for the order when it is short of amount by at most RENEWALS * maxRenewFee, what
+  // renewals may have taken out of it. Written as a difference of two sat values, so nothing
+  // overflows; a coin at or above amount gives a difference of 0 or less.
+  private function funded(int value) bool {
+    return amount - value <= RENEWALS * maxRenewFee;
+  }
+
+  // Settlement of a funded coin, the merchant getting at least min(value, amount) - fee:
+  // - a surplus value - amount above dust: [merchant >= amount - fee, fee, buyer >= surplus];
+  // - otherwise (a surplus at or below dust, or a coin short by renewal fees):
+  //   [merchant >= value - fee, fee].
+  // The minimums add up to the coin's value on both layouts.
+  private function settle() {
+    require(tx.numInputs == 1, "one input");
+    int value = tx.input.current.value;
+    require(funded(value), "underfunded");
+    int surplus = value - amount;
+    require(tx.outputs[0].script == merchantScript, "out0 merchant");
+    require(tx.outputs[1].script == feeScript, "out1 fee");
+    require(tx.outputs[1].value >= fee, "fee");
+    if (surplus > DUST) {
+      require(tx.numOutputs == 5, "outputs");
+      require(tx.outputs[0].value >= amount - fee, "merchant");
+      require(tx.outputs[2].script == buyerRefundScript, "out2 buyer");
+      require(tx.outputs[2].value >= surplus, "surplus");
+    } else {
+      require(tx.numOutputs == 4, "outputs");
+      require(tx.outputs[0].value >= value - fee, "merchant");
+    }
+  }
+
+  // The whole coin to the buyer as [buyer].
+  private function payBuyerEverything() {
+    require(tx.numInputs == 1, "one input");
+    require(tx.numOutputs == 3, "outputs");
+    require(tx.outputs[0].script == buyerRefundScript, "out0 buyer");
+    require(tx.outputs[0].value >= tx.input.current.value, "buyer");
+  }
+}

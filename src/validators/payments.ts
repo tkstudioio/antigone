@@ -1,0 +1,74 @@
+import { z } from "zod";
+import { PAYMENT_STATUSES } from "@/lib/payment-status";
+import { arkadeAddressSchema, pubkeySchema } from "@/validators";
+
+/** Largest payment: the `amount`/`fee` columns are 32-bit integers (about 20 BTC). */
+export const MAX_PAYMENT_AMOUNT = 2_000_000_000;
+export const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
+export const MAX_METADATA_KEYS = 20;
+
+function isHttpUrl(value: string): boolean {
+  try {
+    const { protocol } = new URL(value);
+    return protocol === "https:" || protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+const redirectUrlSchema = z.string().max(2048).refine(isHttpUrl, "Must be an absolute http(s) URL");
+
+/** Body of `POST /api/v1/payments`. `amount` is integer satoshi. */
+export const createPaymentSchema = z.object({
+  amount: z.number().int().positive().max(MAX_PAYMENT_AMOUNT),
+  reference: z.string().max(128).optional(),
+  description: z.string().min(1).max(500),
+  metadata: z
+    .record(z.string().max(40), z.string().max(500))
+    .refine((m) => Object.keys(m).length <= MAX_METADATA_KEYS, `At most ${MAX_METADATA_KEYS} keys`)
+    .optional(),
+  successUrl: redirectUrlSchema,
+  cancelUrl: redirectUrlSchema,
+});
+
+export type CreatePaymentInput = z.infer<typeof createPaymentSchema>;
+
+export const idempotencyKeySchema = z.string().min(1).max(MAX_IDEMPOTENCY_KEY_LENGTH);
+
+/**
+ * Body of the buyer's signed `POST /api/pay/[id]/contract` (signer `body-pubkey`): the key the
+ * buyer's browser generated and the refund address the buyer entered.
+ */
+export const registerBuyerSchema = z.object({
+  pubkey: pubkeySchema,
+  buyerRefundAddress: arkadeAddressSchema,
+});
+
+export type RegisterBuyerInput = z.infer<typeof registerBuyerSchema>;
+
+/** A base64 PSBT of a release: about 1,500 characters measured, capped with a 5x margin. */
+const psbtSchema = z
+  .string()
+  .min(1)
+  .max(8_000)
+  .regex(/^[A-Za-z0-9+/]+={0,2}$/, "Must be a base64 PSBT");
+
+/**
+ * Body of the buyer's signed `POST /api/pay/[id]/release` (signer `payment-buyer`): the release's
+ * Arkade transaction and its checkpoints, each signed by the buyer on input 0 (base64 PSBTs).
+ */
+export const buyerReleaseSchema = z.object({
+  psbt: psbtSchema,
+  checkpoints: z.array(psbtSchema).min(1).max(4),
+});
+
+export type BuyerReleaseInput = z.infer<typeof buyerReleaseSchema>;
+
+/** Query of `GET /api/merchant/payments`: page, a status (or all) and a free-text search. */
+export const merchantPaymentsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  status: z.enum(["all", ...PAYMENT_STATUSES]).default("all"),
+  search: z.string().trim().max(128).default(""),
+});
+
+export type MerchantPaymentsQuery = z.infer<typeof merchantPaymentsQuerySchema>;

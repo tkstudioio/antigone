@@ -166,3 +166,32 @@ export function useRotateWebhookSecret() {
     onError: (err) => toast.error(err instanceof Error ? err.message : "Could not rotate"),
   });
 }
+
+/** One row of `GET /api/merchant/webhook-deliveries` (`WebhookDeliveryRow` on the server). */
+export type WebhookDeliveryRow = {
+  id: string;
+  type: string;
+  paymentId: string;
+  status: "pending" | "delivered" | "failed" | "no_endpoint";
+  attempts: number;
+  createdAt: string;
+  nextAttemptAt: string | null;
+  lastAttemptAt: string | null;
+  lastHttpStatus: number | null;
+  lastError: string | null;
+};
+
+type WebhookDeliveriesResponse = { data: WebhookDeliveryRow[]; total: number; pageSize: number };
+
+/** The merchant's webhook events with their delivery state, newest first (one page). */
+export function useWebhookDeliveries({ page }: { page: number }) {
+  return useQuery({
+    queryKey: ["merchant", "webhook-deliveries", { page }],
+    queryFn: async () =>
+      (
+        await backend.get<WebhookDeliveriesResponse>("/merchant/webhook-deliveries", {
+          params: { page },
+        })
+      ).data,
+  });
+}

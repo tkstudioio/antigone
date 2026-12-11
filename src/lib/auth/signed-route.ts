@@ -6,6 +6,7 @@ import type { Session } from "next-auth";
 import type { NextRequest } from "next/server";
 import type { z } from "zod";
 import { db } from "@/db";
+import { clientIp, rateLimit } from "@/lib/auth/rate-limit";
 import { requireAdminRoute, requireSessionRoute } from "@/lib/auth/session";
 import {
   bodySha256Hex,
@@ -24,17 +25,24 @@ import { pubkeySchema } from "@/validators";
  * The single server-side entry point for signed mutations. A route exports
  * `signedRoute({ ... })` instead of a bare handler; there is no other way to verify a signature.
  *
- * Pipeline: auth gating -> read raw body -> hash -> rebuild the v2 envelope -> freshness -> Schnorr
- * verify against the signer pubkey -> persist a `SignedAction` row (the unique nonce is the
- * anti-replay store) -> validate the payload with the Zod schema -> call the handler.
+ * Pipeline: auth gating -> read raw body -> pre-storage rate limit -> freshness -> rebuild the v2
+ * envelope and Schnorr verify against the signer pubkey -> persist a `SignedAction` row (the unique
+ * nonce is the anti-replay store) -> validate the payload with the Zod schema -> call the handler.
  *
  * Signer:
  *  - `session`      the logged-in user's pubkey;
  *  - `admin`        the logged-in admin's pubkey (non-admin sessions get 403 before verification);
  *  - `body-pubkey`  the `pubkey` field inside the JSON body (pre-session routes, i.e. register).
+ *  - `payment-buyer` the buyer key of the payment named by the route's `id` (`Payment.buyerPubkey`):
+ *                   404 for an unknown payment, 409 when no buyer registered yet (JSON mode only).
  */
 
-export type SignedSigner = "session" | "admin" | "body-pubkey";
+export type SignedSigner = "session" | "admin" | "body-pubkey" | "payment-buyer";
+
+/** Signers without a session: anyone may call, so a pre-storage rate limit applies by default. */
+type PublicSigner = "body-pubkey" | "payment-buyer";
+const isPublicSigner = (signer: SignedSigner) =>
+  signer === "body-pubkey" || signer === "payment-buyer";
 
 /** The persisted evidence row of the request being handled. */
 export type VerifiedAction = {
@@ -46,7 +54,21 @@ export type VerifiedAction = {
   bodySha256: string;
 };
 
-type SessionFor<TSigner extends SignedSigner> = TSigner extends "body-pubkey" ? null : Session;
+/**
+ * A per-client-IP request budget checked BEFORE the signature is verified or anything is stored.
+ * Public `body-pubkey` routes need it: anyone can mint a fresh key and sign, so a valid signature
+ * alone does not stop a flood of `SignedAction` rows. `name` selects the bucket.
+ */
+export type SignedRateLimit = { name: string; limit: number; windowMs: number };
+
+/** The bucket every `body-pubkey` route gets unless it names its own. */
+export const DEFAULT_PUBLIC_RATE_LIMIT: SignedRateLimit = {
+  name: "public",
+  limit: 20,
+  windowMs: 60_000,
+};
+
+type SessionFor<TSigner extends SignedSigner> = TSigner extends PublicSigner ? null : Session;
 
 /** Dynamic route segments (always strings), e.g. `{ id: "12" }`. */
 type RouteParams = Record<string, string>;
@@ -62,7 +84,7 @@ export type SignedJsonContext<TSchema extends z.ZodType, TSigner extends SignedS
   action: VerifiedAction;
 };
 
-export type SignedRawContext<TSigner extends Exclude<SignedSigner, "body-pubkey">> = {
+export type SignedRawContext<TSigner extends Exclude<SignedSigner, PublicSigner>> = {
   req: NextRequest;
   params: RouteParams;
   session: SessionFor<TSigner>;
@@ -83,13 +105,18 @@ type JsonOptions<TSchema extends z.ZodType, TSigner extends SignedSigner> = {
   storeBody?: boolean;
   /** Body size cap (default `DEFAULT_JSON_MAX_BYTES`), same checks as raw mode; 413 beyond it. */
   maxBytes?: number;
+  /**
+   * Pre-storage rate limit, 429 beyond it. Defaults to `DEFAULT_PUBLIC_RATE_LIMIT` for
+   * `body-pubkey` routes and to none for session/admin routes (they already need a session).
+   */
+  rateLimit?: SignedRateLimit;
   handler: (ctx: SignedJsonContext<TSchema, TSigner>) => Promise<Response> | Response;
 };
 
 /** Default cap for signed JSON bodies: far above any settings/key body, far below abuse. */
 export const DEFAULT_JSON_MAX_BYTES = 32 * 1024;
 
-type RawOptions<TSigner extends Exclude<SignedSigner, "body-pubkey">> = {
+type RawOptions<TSigner extends Exclude<SignedSigner, PublicSigner>> = {
   body: "raw";
   signer: TSigner;
   /** Hard cap on the body size, checked on `Content-Length` and on the bytes actually read. */
@@ -124,6 +151,9 @@ async function verifySignedRequest(
     storeBody: boolean;
     maxBytes: number;
     maxBytesMessage?: string;
+    rateLimit?: SignedRateLimit;
+    /** The route's dynamic segments (`payment-buyer` reads `id`). */
+    params: RouteParams;
   }
 ): Promise<{ ok: true; value: Verified } | { ok: false; response: Response }> {
   const { signer, mode } = opts;
@@ -178,7 +208,25 @@ async function verifySignedRequest(
     }
   }
 
-  // 5. Resolve the signer pubkey.
+  // 5. Pre-storage rate limit per client IP: cheap, before the Schnorr check and any DB write
+  // (and, for `payment-buyer`, before the payment lookup). Without a proxy IP header (local
+  // development) the bucket falls back to the signer pubkey (body-pubkey) or the payment id.
+  const limit = opts.rateLimit ?? (isPublicSigner(signer) ? DEFAULT_PUBLIC_RATE_LIMIT : null);
+  const overLimit = (fallback: string) => {
+    if (!limit) return false;
+    const ip = clientIp(req);
+    return !rateLimit(
+      `signed:${limit.name}:${ip ? `ip:${ip}` : fallback}`,
+      limit.limit,
+      limit.windowMs
+    );
+  };
+  const tooMany = () => ({
+    ok: false as const,
+    response: fail(429, "Too many requests. Try again shortly."),
+  });
+
+  // 5b. Resolve the signer pubkey.
   let pubkey: string;
   if (signer === "body-pubkey") {
     const candidate = pubkeySchema.safeParse((json as { pubkey?: unknown } | null)?.pubkey);
@@ -186,8 +234,21 @@ async function verifySignedRequest(
       return { ok: false, response: fail(400, "Invalid request body") };
     }
     pubkey = candidate.data;
+    if (overLimit(`pk:${pubkey}`)) return tooMany();
+  } else if (signer === "payment-buyer") {
+    const id = opts.params.id ?? "";
+    if (overLimit(`payment:${id}`)) return tooMany();
+    const payment = id
+      ? await db.payment.findUnique({ where: { id }, select: { buyerPubkey: true } })
+      : null;
+    if (!payment) return { ok: false, response: fail(404, "Payment not found") };
+    if (!payment.buyerPubkey) {
+      return { ok: false, response: fail(409, "No buyer has registered for this payment") };
+    }
+    pubkey = payment.buyerPubkey;
   } else {
     pubkey = session!.user.pubkey;
+    if (overLimit(`pk:${pubkey}`)) return tooMany();
   }
 
   // 6. Freshness: stale requests and requests future-dated beyond a small clock skew are rejected,
@@ -246,7 +307,7 @@ async function verifySignedRequest(
 export function signedRoute<TSchema extends z.ZodType, TSigner extends SignedSigner>(
   options: JsonOptions<TSchema, TSigner>
 ): (req: NextRequest, ctx: RouteContext) => Promise<Response>;
-export function signedRoute<TSigner extends Exclude<SignedSigner, "body-pubkey">>(
+export function signedRoute<TSigner extends Exclude<SignedSigner, PublicSigner>>(
   options: RawOptions<TSigner>
 ): (req: NextRequest, ctx: RouteContext) => Promise<Response>;
 export function signedRoute(
@@ -263,6 +324,7 @@ export function signedRoute(
         storeBody: false,
         maxBytes: options.maxBytes,
         maxBytesMessage: options.maxBytesMessage,
+        params,
       });
       if (!result.ok) return result.response;
       const { session, pubkey, bytes, action } = result.value;
@@ -282,6 +344,8 @@ export function signedRoute(
       mode: "json",
       storeBody: options.storeBody ?? true,
       maxBytes: options.maxBytes ?? DEFAULT_JSON_MAX_BYTES,
+      rateLimit: options.rateLimit,
+      params,
     });
     if (!result.ok) return result.response;
     const { session, pubkey, action, json } = result.value;

@@ -1,0 +1,208 @@
+import "server-only";
+
+import type { Payment, Prisma } from "@prisma/client";
+import { db } from "@/db";
+import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
+import type { ExtraCoin } from "@/lib/backend/mutations-sync";
+import { getSettingsRow } from "@/lib/backend/query-settings";
+import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
+import { appUrl } from "@/lib/config";
+import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
+import { parseFlags, type PaymentFlag } from "@/lib/payment-flags";
+import type { MerchantPaymentsQuery } from "@/validators/payments";
+
+/** What the public API returns for a payment (`POST` and `GET /api/v1/payments`). */
+export type PaymentDto = {
+  id: string;
+  reference: string | null;
+  status: Payment["status"];
+  checkoutUrl: string;
+  amount: number;
+  fee: number;
+  expiresAt: string;
+  contractAddress: string | null;
+  paidAt: string | null;
+  /** Sats of the payment's coin: above `amount` when overpaid, below it when underpaid (flag). */
+  paidAmount: number | null;
+  /** Watcher flags (docs/lifecycle.md), e.g. `underpaid`, `extra_coin`, `swept`. */
+  flags: PaymentFlag[];
+  /** Other funded coins at the payment's address, which the merchant may refund before T. */
+  extraCoins: ExtraCoin[];
+  settledAt: string | null;
+  txids: string[];
+};
+
+const iso = (date: Date | null) => (date ? date.toISOString() : null);
+
+export function toPaymentDto(row: Payment): PaymentDto {
+  return {
+    id: row.id,
+    reference: row.reference,
+    status: row.status,
+    checkoutUrl: `${appUrl()}/pay/${row.id}`,
+    amount: row.amount,
+    fee: row.fee,
+    expiresAt: row.expiresAt.toISOString(),
+    contractAddress: row.contractAddress,
+    paidAt: iso(row.paidAt),
+    paidAmount: row.paidAmount === null ? null : Number(row.paidAmount),
+    flags: parseFlags(row.flags),
+    extraCoins: row.extraCoins ? (JSON.parse(row.extraCoins) as ExtraCoin[]) : [],
+    settledAt: iso(row.settledAt),
+    txids: row.txids ? (JSON.parse(row.txids) as string[]) : [],
+  };
+}
+
+/** A payment of this merchant, or null (unknown id and someone else's payment look the same). */
+export async function getPaymentForMerchant(
+  merchantPubkey: string,
+  id: string
+): Promise<PaymentDto | null> {
+  const row = await db.payment.findFirst({ where: { id, merchantPubkey } });
+  return row ? toPaymentDto(row) : null;
+}
+
+// --- Merchant dashboard (session) -------------------------------------------------------------
+
+export const MERCHANT_PAYMENTS_PAGE_SIZE = 20;
+
+/** One row of the dashboard's payments list. */
+export type MerchantPaymentRow = Pick<
+  PaymentDto,
+  "id" | "reference" | "status" | "amount" | "paidAmount" | "flags" | "paidAt" | "settledAt"
+> & { description: string; createdAt: string; buyerRelease: boolean };
+
+/**
+ * The merchant's payments, newest first, paginated, optionally one status and a case-insensitive
+ * search over id, reference and description (`GET /api/merchant/payments`).
+ */
+export async function listMerchantPayments(
+  merchantPubkey: string,
+  query: MerchantPaymentsQuery,
+  pageSize = MERCHANT_PAYMENTS_PAGE_SIZE
+): Promise<{ data: MerchantPaymentRow[]; total: number; pageSize: number }> {
+  const contains = { contains: query.search, mode: "insensitive" as const };
+  const where: Prisma.PaymentWhereInput = {
+    merchantPubkey,
+    ...(query.status === "all" ? {} : { status: query.status }),
+    ...(query.search
+      ? { OR: [{ id: contains }, { reference: contains }, { description: contains }] }
+      : {}),
+  };
+  const [rows, total] = await Promise.all([
+    db.payment.findMany({
+      where,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      skip: (query.page - 1) * pageSize,
+      take: pageSize,
+    }),
+    db.payment.count({ where }),
+  ]);
+  return {
+    data: rows.map((row) => {
+      const dto = toPaymentDto(row);
+      return {
+        id: dto.id,
+        reference: dto.reference,
+        status: dto.status,
+        amount: dto.amount,
+        paidAmount: dto.paidAmount,
+        flags: dto.flags,
+        paidAt: dto.paidAt,
+        settledAt: dto.settledAt,
+        description: row.description,
+        createdAt: row.createdAt.toISOString(),
+        // Same rule as the detail: a stored release that does not parse is no release.
+        buyerRelease: parseBuyerRelease(row.buyerReleasePsbt) !== null,
+      };
+    }),
+    total,
+    pageSize,
+  };
+}
+
+/**
+ * The buyer's one-round release (`POST /api/pay/<id>/release`): the Arkade transaction and its
+ * checkpoints, each signed by the buyer on input 0, stored as JSON in `buyerReleasePsbt`.
+ */
+export type StoredBuyerRelease = { psbt: string; checkpoints: string[] };
+
+export function parseBuyerRelease(text: string | null): StoredBuyerRelease | null {
+  if (!text) return null;
+  try {
+    const value = JSON.parse(text) as Partial<StoredBuyerRelease>;
+    if (
+      typeof value.psbt === "string" &&
+      Array.isArray(value.checkpoints) &&
+      value.checkpoints.every((cp) => typeof cp === "string")
+    ) {
+      return { psbt: value.psbt, checkpoints: value.checkpoints };
+    }
+  } catch {
+    // fall through
+  }
+  return null;
+}
+
+/**
+ * Everything the merchant's browser needs to verify a payment's contract against its own key and
+ * to refund, co-sign a release or renew (`GET /api/merchant/payments/[id]`). The browser trusts
+ * none of it for funds: it re-derives the contract, checks the payout against the merchant's own
+ * signed settings (`payoutActions`, every signed settings change, newest first) and reads each coin
+ * from the Arkade indexer itself before signing anything.
+ */
+export type MerchantPaymentDetail = PaymentDto & {
+  description: string;
+  nonce: string;
+  feeBps: number;
+  createdAt: string;
+  buyerPubkey: string | null;
+  buyerRefundAddress: string | null;
+  /** The frozen constructor parameters (untrusted until verified), or null before registration. */
+  contractParams: unknown;
+  claimAt: string | null;
+  arbitrateBy: string | null;
+  /** The payment's coin the watcher follows (`txid:vout`), as last seen. */
+  coinOutpoint: string | null;
+  vtxoExpiresAt: string | null;
+  feeAddressAction: SignedActionRecord | null;
+  payoutActions: SignedActionRecord[];
+  buyerRelease: StoredBuyerRelease | null;
+};
+
+const PAYOUT_ACTIONS_LIMIT = 50;
+
+export async function getMerchantPaymentDetail(
+  merchantPubkey: string,
+  id: string
+): Promise<MerchantPaymentDetail | null> {
+  const row = await db.payment.findFirst({
+    where: { id, merchantPubkey },
+    include: { feeAction: { select: SIGNED_ACTION_SELECT } },
+  });
+  if (!row) return null;
+  const payoutActions = await db.signedAction.findMany({
+    where: { pubkey: merchantPubkey, method: "PUT", path: MERCHANT_SETTINGS_PATH },
+    orderBy: { id: "desc" },
+    take: PAYOUT_ACTIONS_LIMIT,
+    select: SIGNED_ACTION_SELECT,
+  });
+  return {
+    ...toPaymentDto(row),
+    description: row.description,
+    nonce: row.nonce,
+    feeBps: row.feeBps,
+    createdAt: row.createdAt.toISOString(),
+    buyerPubkey: row.buyerPubkey,
+    buyerRefundAddress: row.buyerRefundAddress,
+    contractParams: row.contractParams ? (JSON.parse(row.contractParams) as unknown) : null,
+    claimAt: iso(row.claimAt),
+    arbitrateBy: iso(row.arbitrateBy),
+    coinOutpoint: row.coinOutpoint,
+    vtxoExpiresAt: iso(row.vtxoExpiresAt),
+    feeAddressAction:
+      toSignedActionRecord(row.feeAction) ?? (await getSettingsRow()).feeAddressAction,
+    payoutActions: payoutActions.map((a) => toSignedActionRecord(a)!),
+    buyerRelease: parseBuyerRelease(row.buyerReleasePsbt),
+  };
+}

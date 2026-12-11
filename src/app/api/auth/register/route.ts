@@ -1,6 +1,5 @@
 import { db } from "@/db";
 import { registerSchema } from "@/validators";
-import { rateLimit } from "@/lib/auth/rate-limit";
 import { signedRoute } from "@/lib/auth/signed-route";
 
 // Registration is signed with the same v2 envelope as every other mutation; the signer is the
@@ -9,21 +8,11 @@ import { signedRoute } from "@/lib/auth/signed-route";
 export const POST = signedRoute({
   schema: registerSchema,
   signer: "body-pubkey",
-  handler: async ({ req, payload }) => {
+  // Throttles account-creation spam per client IP, before the signed action is stored
+  // (best-effort; in-memory like the rest of the rate limiter).
+  rateLimit: { name: "register", limit: 5, windowMs: 60_000 },
+  handler: async ({ payload }) => {
     const { pubkey, username } = payload;
-
-    // Throttle account-creation spam (best-effort; in-memory like the rest of the rate limiter).
-    // Prefer the client IP, but fall back to the request's pubkey when no proxy sets the header —
-    // otherwise every client would collapse into one shared "unknown" bucket and a handful of
-    // requests would lock out registration platform-wide (self-DoS).
-    const ip =
-      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-      req.headers.get("x-real-ip") ||
-      "";
-    const limitKey = ip ? `register:ip:${ip}` : `register:pk:${pubkey}`;
-    if (!rateLimit(limitKey, 5, 60_000)) {
-      return Response.json({ error: "Too many requests. Try again shortly." }, { status: 429 });
-    }
 
     try {
       const saved = await db.account.upsert({

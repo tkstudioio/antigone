@@ -1,6 +1,6 @@
 import { ArkAddress } from "@arkade-os/sdk";
 import { describe, expect, it } from "vitest";
-import { addressToScript, isArkadeAddress } from "@/lib/ark/address";
+import { addressToScript, isArkadeAddress, isOnOperator } from "@/lib/ark/address";
 
 const server = new Uint8Array(32).fill(2);
 const taproot = new Uint8Array(32).fill(3);
@@ -26,6 +26,23 @@ describe("isArkadeAddress", () => {
     expect(isArkadeAddress("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", "bitcoin")).toBe(false);
     expect(isArkadeAddress("not-an-address")).toBe(false);
     expect(isArkadeAddress("")).toBe(false);
+  });
+});
+
+describe("isOnOperator", () => {
+  // `server` is an x-only key; the operator reports it compressed.
+  const signer = `02${"02".repeat(32)}`;
+
+  it("accepts an address whose server key is the operator's signer key", () => {
+    expect(isOnOperator(testnet, signer)).toBe(true);
+    expect(isOnOperator(testnet, signer.toUpperCase())).toBe(true);
+  });
+
+  it("rejects another operator's address, another network, or a bad signer key", () => {
+    expect(isOnOperator(testnet, `02${"04".repeat(32)}`)).toBe(false);
+    expect(isOnOperator(mainnet, signer)).toBe(false);
+    expect(isOnOperator(testnet, "02" + "02".repeat(31))).toBe(false);
+    expect(isOnOperator("garbage", signer)).toBe(false);
   });
 });
 

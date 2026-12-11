@@ -39,10 +39,17 @@ const UNSIGNED_PATH_PREFIXES = [
   "/api/v1/",
 ];
 
+/**
+ * Public, input-free and rate-limited: `POST /api/pay/<id>/sync` asks the server to read a
+ * payment's coins from the indexer now (the route does its own per-IP limit).
+ */
+const UNSIGNED_PATTERNS = [/^\/api\/pay\/[^/]+\/sync$/];
+
 function isUnsignedAllowed(pathname: string): boolean {
   return (
     UNSIGNED_EXACT_PATHS.has(pathname) ||
-    UNSIGNED_PATH_PREFIXES.some((prefix) => pathname.startsWith(prefix))
+    UNSIGNED_PATH_PREFIXES.some((prefix) => pathname.startsWith(prefix)) ||
+    UNSIGNED_PATTERNS.some((pattern) => pattern.test(pathname))
   );
 }
 

@@ -1,0 +1,184 @@
+# The payment contract (cross-cutting)
+
+Every payment is one Arkade covenant: a coin at a `PaymentOpen` address that the script, not the
+gateway, decides how to spend (`release`, `claim`, `refund`, `dispute`, `bounce`, `renew`, `exit`),
+and a `PaymentDisputed` address a `dispute` moves it to (`arbitrate`, `refund`, `fallback`, `renew`,
+`exit`). The sources, functions, output layouts and transaction pictures are in
+[`contracts/README.md`](../contracts/README.md); what the mutinynet spike measured (dust, exit delay,
+batch lifetime, fees, renewal) is in [contract/spike-findings.md](contract/spike-findings.md).
+
+## Code
+
+| Piece                  | Path                                                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Sources and artifacts  | `contracts/payment.ark`, `contracts/payment_disputed.ark`, `*.artifact.json`, `artifacts.generated.ts`              |
+| Parameters, validation | `src/lib/contract/params.ts` (`PaymentParams`, `validatePaymentParams`, `buildPaymentParams`, `BATCH_LIFETIME_SEC`) |
+| Fee arithmetic         | `src/lib/contract/fee.ts` (`computeFee`, `computeMaxRenewFee`, `RENEWALS`, `CONTRACT_DUST`, `isPayableAmount`)      |
+| Payment reference      | `src/lib/contract/payment-ref.ts` (`computePaymentRef`, `newPaymentId`)                                             |
+| Address derivation     | `src/lib/contract/derive.ts` (`deriveContract`, async; exactly what the SDK client derives; also every leaf)        |
+| Spend classification   | `src/lib/contract/classify.ts` (`classifySpend`, `renewalOf`; see [lifecycle.md](lifecycle.md))                     |
+| Spend builders         | `src/lib/contract/spend.ts` (`buildSpend`, `buildUnsignedTx`, `submitUnsigned`, release helpers; below)             |
+| Browser verification   | `src/lib/contract/verify.ts` (`verifyPaymentContract`, `verifyMerchantPayment`, `MISMATCH_LABELS`)                  |
+| Operator info          | `src/lib/ark/operator.ts` (`getOperatorInfo`, browser and server)                                                   |
+| Address helpers        | `src/lib/ark/address.ts` (`isArkadeAddress`, `isOnOperator`, `addressToScript`)                                     |
+
+None of these import `server-only`: the server builds a contract with them and the buyer's browser
+checks it with the same code.
+
+## Spend builders
+
+`buildSpend(fn, { params, vtxo, at?, disputeScript?, split? })` (pure, synchronous) returns an
+`UnsignedSpend` `{ fn, at, params, vtxo, outputs, merchantShare?, minRenewedValue? }`: the exact
+payouts, in order, that `fn`'s script checks for a coin of value V (`vtxo.value`). The SDK appends
+the extension output and the P2A anchor, so the transaction has payouts + 2 outputs, which each
+function pins. A keyless spend built wrong is refused by the operator; a signed one would be
+signed as built, so the builders throw `SpendRefusedError` wherever the script would refuse.
+`CONTRACT_DUST` (`fee.ts`) is the contracts' own `DUST` constant (330), not the operator's dust;
+an operator whose dust is above it is refused by `validatePaymentParams` (`operatorDust`). They
+also refuse what the operator could not create even if the script allows it (an output below
+dust).
+
+| `fn`        | Coin at          | Payouts                                                                                                 | Refused when                                                                                                                             |
+| ----------- | ---------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `claim`     | open             | surplus V − A > 330: `[merchant A − F, fee F, buyer V − A]`; otherwise `[merchant V − F, fee F]`        | not funded                                                                                                                               |
+| `release`   | open             | same as `claim` (signed by merchant and buyer)                                                          | not funded                                                                                                                               |
+| `refund`    | open or disputed | `[buyer V]` (signed by the merchant)                                                                    | —                                                                                                                                        |
+| `dispute`   | open             | `[disputeScript V]` (signed by the buyer); `disputeScript` is the payment's stored one                  | not funded; no `disputeScript`                                                                                                           |
+| `bounce`    | open             | `[buyer V]`                                                                                             | funded (it can only settle)                                                                                                              |
+| `arbitrate` | disputed         | `[merchant m, buyer V − F − m, fee F]`, a zero leg omitted; `merchantShare` = m (signed by the arbiter) | a share < 0, in (0, 330], or m > A − F unless the buyer gets 0 and V − A ≤ 330; both shares 0 (V = F: `[fee]` would be 3 outputs, not 4) |
+| `fallback`  | disputed         | `[buyer V − F, fee F]`                                                                                  | V − F < 330 (a buyer output below dust)                                                                                                  |
+| `renew`     | open or disputed | `[the coin's script, V]`, `minRenewedValue` = V − `maxRenewFee`                                         | no coin script                                                                                                                           |
+
+A = `amount`, F = `fee`, funded = `amount − V ≤ 4 × maxRenewFee` (`isFundedValue`, the same
+function the watcher uses). Time conditions (`claimAt`, `arbitrateBy`, the renewal window) are
+left to the operator's clock. `renew` is an intent, not an Arkade transaction: with the pinned
+SDK the renewed output is V (the SDK renews only when the operator charges nothing, R-P2-7);
+the contract would accept down to `minRenewedValue`.
+
+**Assembly** (`contractOf`, `spendBuilder`, `buildUnsignedTx(client, spend, artifacts?)`): the
+spend's contract is derived on the `Arkade` client from the payment's parameters and its stored
+artifacts (default: the bundled ones); the coin's script is required and must be that contract's
+script (a coin without one is refused, so nothing is ever signed unchecked), and a `dispute`
+must pay the disputed contract of the same parameters, or assembly throws. `buildUnsignedTx`
+returns the unsigned Arkade transaction and its checkpoints for the signed paths. `offlineClient`
+(`derive.ts`) builds one without contacting the operator (a coin with `sourceTx` needs no indexer).
+
+**Keyless submission** (`submitUnsigned(spend, { client?, artifacts?, signal? })`, R4): only
+`claim`, `bounce`, `fallback` and `renew`, from a client with no identity (`connectSpendClient`,
+`Arkade.connect` against the operator). Arkade transactions go through `.send()`; `renew` registers
+one intent for this coin alone (`arkade.renewProgramContractOutputs`). Returns `{ kind: "submitted",
+txid }` or `{ kind: "duplicate", reason }` when the operator says the coin is already spent, gone,
+registered, or the same transaction was already submitted (`isDuplicateSpendError`; mutinynet
+answers a resubmission with `INVALID_ARK_PSBT … duplicated offchain tx <txid>`). A renewal the
+operator charges for throws `RenewFeeError` (nothing spent); anything else throws. The jobs' use (tick and renewal job) is
+in [lifecycle.md](lifecycle.md#keyless-spends-srclibbackendmutations-spendsts).
+
+**Two-party release** (R-P2-8; `.send()` refuses a leaf with two user keys): `buildUnsignedTx` →
+each party `cosignInput0(arkTxPsbt, identity)` (base64 PSBT in, base64 out) →
+`submitCosigned(arkProvider, signedArkTx, checkpoints)` → each party `cosignInput0` on every
+returned checkpoint → `finalizeCosigned(arkProvider, arkTxid, checkpoints)`.
+
+**One round per party** (R-P2-32, settled live in Task 2.10,
+[spike-findings.md](contract/spike-findings.md#open-items-carried-into-phase-2)): the checkpoints
+`build()` returns are the ones the operator returns (same txids), so each party signs them
+**before** submission. `presignRelease(client, spend, signer)` → `SignedRelease { psbt, checkpoints }`
+(the buyer, once). `cosignRelease(client, spend, buyerRelease, signer, buyerPk)` (the merchant):
+rebuilds the release from `spend` (verified params + the coin as the indexer reports it), throws
+`ReleaseMismatchError` unless the buyer's transaction and every checkpoint have this build's txids
+(exactly the same inputs and outputs) and carry a signature by `buyerPk`; then signs **its own**
+build, copies only the buyer's signatures into it, `submitTx`, adds both parties' signatures to the
+operator's returned checkpoints and `finalizeTx`. Nobody signs a PSBT someone else assembled.
+When the buyer's checkpoints spend another coin than this build's (the coin was renewed after the
+buyer signed), the error is `ReleaseStaleCoinError` (a `ReleaseMismatchError`): "the coin changed
+since the buyer signed (renewed); the buyer must sign again".
+
+**Refund** (`submitRefund(client, spend)`): `.send()` on a client with the merchant's identity
+(`connectSpendClient({ identity })`); the leaf has one user key.
+
+Live on mutinynet (Task 2.10, amount 700): one-round release with the app's `presignRelease` +
+`cosignRelease` `4690fa64…8510`; `submitRefund` `f7ab37c7…01ed`.
+
+Live on mutinynet (Task 2.9, amount 700, fee 330): `claim` `3255542a…45b0` (4 outputs: 370, 330,
+extension, anchor), its resubmission a `duplicate`; `bounce` of 400 `470a8d95…d30b` (3 outputs),
+its resubmission a `duplicate`; `renew` of a fresh coin (more than ~6 days left, 0.2 % charged)
+refused with `RenewFeeError(2)`, nothing spent.
+
+## Parameters
+
+Constructor order (Ruling R-P2-2), all baked into the script, so the address is unique to them:
+
+| Parameter           | Meaning                                                          | Built by the server from                         |
+| ------------------- | ---------------------------------------------------------------- | ------------------------------------------------ |
+| `amount`            | sats the buyer pays                                              | the payment (`POST /api/v1/payments`)            |
+| `fee`               | `max(dust, ceil(amount × feeBps / 10000))`                       | `feeBps` frozen at creation, operator dust       |
+| `merchantPk`        | merchant key (33-byte hex)                                       | the payment's merchant                           |
+| `buyerPk`           | buyer key                                                        | the buyer's registration                         |
+| `arbiterPk`         | the arbiter (gateway owner) key                                  | `ADMIN_PUBKEY`                                   |
+| `merchantScript`    | merchant payout script                                           | the merchant's signed payout action              |
+| `buyerRefundScript` | buyer refund script                                              | the buyer's registration                         |
+| `feeScript`         | gateway fee script                                               | the arbiter-signed fee action frozen at creation |
+| `claimAt`           | unix s: `dispute` before, `claim` after                          | registration time + `DISPUTE_WINDOW_DAYS`        |
+| `arbitrateBy`       | unix s: the arbiter's deadline                                   | `claimAt` + `ARBITRATION_DAYS`                   |
+| `renewalWindow`     | seconds before batch expiry from which `renew` is allowed        | `RENEW_WINDOW_HOURS`                             |
+| `maxRenewFee`       | sats one renewal may take: `ceil(amount × 0.2 %)`                | `computeMaxRenewFee(amount)`                     |
+| `paymentRef`        | `sha256(merchantPk ‖ paymentId ‖ u16be len ‖ reference ‖ nonce)` | the payment's id, reference and 32-byte nonce    |
+
+`validatePaymentParams(params, { dust, batchLifetimeSec })` enforces what the script does not bound
+(formats, `fee ≥ dust`, `amount − 4·maxRenewFee − fee ≥ dust`, `0 < renewalWindow <
+batchLifetimeSec`, `claimAt < arbitrateBy`, `maxRenewFee ≤ computeMaxRenewFee(amount)`, and the
+operator's `dust ≤ 330`, the contracts' `DUST`, rule `operatorDust`). The batch
+lifetime is the constant `BATCH_LIFETIME_SEC` (7 days, measured on mutinynet; the operator does not
+report it). The server runs it in `buildPaymentParams`; the browser runs it again.
+
+## How the buyer's browser verifies a contract
+
+`verifyPaymentContract(input)` (async, never throws) returns `{ ok: true, params, address, derived,
+displayName, feeBps }` or `{ ok: false, mismatches }`. Each check compares the server's value with a
+source the server cannot forge. Any mismatch blocks the QR ([checkout.md](checkout.md)).
+
+| Mismatch            | Check                                                                                                                                                                                      | Independent source                                              |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
+| `params`            | shape (`paymentParamsSchema`); nothing else is checked when it fails                                                                                                                       | —                                                               |
+| (rule names)        | `validatePaymentParams` with the operator's dust and `BATCH_LIFETIME_SEC`                                                                                                                  | the operator's own `GET /v1/info`, read by the browser          |
+| `amount`            | `params.amount` = the amount the checkout shows                                                                                                                                            | what the buyer agreed to pay                                    |
+| `buyerPk`           | = the key this browser generated                                                                                                                                                           | `pay:<id>` in `localStorage`                                    |
+| `buyerRefundScript` | = script of the refund address the buyer entered                                                                                                                                           | `pay:<id>`                                                      |
+| `merchantPk`        | = the merchant this checkout shows (name, identicon)                                                                                                                                       | the page's merchant identity                                    |
+| `merchantScript`    | payout action signed by `params.merchantPk` (`PUT /api/merchant/settings`), body exactly `{ displayName, payoutAddress }`, address on the operator's key, script = `params.merchantScript` | the merchant's Schnorr signature; the operator's `signerPubkey` |
+| `arbiterPk`         | = the arbiter key **pinned in this browser** (`trustedArbiter`)                                                                                                                            | TOFU pin (`src/lib/arbiter-pin.ts`), set before the key is used |
+| `feeScript`         | fee action signed by the **pinned** key (`PUT /api/admin/settings`), address on the operator's key, script = `params.feeScript`                                                            | the arbiter's signature; the pin; the operator's key            |
+| `fee`               | = `computeFee(amount, feeBps, dust)`, `feeBps` from the signed fee body, dust from the operator                                                                                            | arbiter signature; operator info                                |
+| `maxRenewFee`       | = `computeMaxRenewFee(amount)`                                                                                                                                                             | arithmetic                                                      |
+| `renewalWindow`     | = `timing.renewalWindowSec` of `GET /api/public/config`                                                                                                                                    | the gateway's published policy                                  |
+| `claimAt`           | within `CLAIM_AT_TOLERANCE_SEC` (600 s) of `registeredAt + timing.disputeWindowSec`                                                                                                        | this browser's clock at registration (stored in `pay:<id>`)     |
+| `arbitrateBy`       | = `claimAt + timing.arbitrationSec`                                                                                                                                                        | the published policy                                            |
+| `paymentRef`        | recomputed from `(merchantPk, paymentId, reference, nonce)`                                                                                                                                | hashing                                                         |
+| `operator`          | the server's address decodes on the operator's network with the operator's `signerPubkey`                                                                                                  | the operator's own info                                         |
+| `address`           | `deriveContract(params, operator)` (bundled artifacts, browser's operator info) = the server's address                                                                                     | re-derivation in the browser                                    |
+
+Notes:
+
+- The arbiter is pinned **before** `/api/public/config`'s key is used to verify the fee action, and
+  the fee action is verified against the pin, never against the key the server reports. A server
+  that swaps the arbiter key and re-signs a fee address with its own key fails `arbiterPk` and
+  `feeScript`.
+- The derivation uses the artifacts bundled into the app (`artifacts.generated.ts`), not anything
+  the server sends: the server cannot hand the browser another contract version.
+- The timing values are the gateway's own policy, so the browser can only check that the contract
+  matches what is published and what the page shows (the dispute window in the summary, the
+  `claimAt` date in the pay step), and that `claimAt` is anchored on its own registration time.
+- **Trust limit (merchant identity):** the merchant's identity (`merchantPk`) reaches the buyer through the gateway.
+  The browser checks that the payout address is signed by that key and that the page shows that
+  key, but it cannot know by itself that the key is the shop's: a gateway serving a fake merchant
+  with its own signed payout would pass. The merchant detects it (its dashboard and webhooks verify
+  every contract against its own key); pinning the merchant key from the merchant's own site is a
+  possible later step.
+- **The amount is server-sourced too.** `expected.amount` is the amount the view reports
+  (`view.amount`): the browser checks that the contract asks for exactly what the page shows the
+  buyer, not that it is the merchant's price. A server could show and contract a different amount;
+  the buyer sees it before paying, and the merchant detects it (its own payment record and
+  webhooks), but the buyer's browser cannot.
+- **Rollback limit** (same as the merchant dashboard, [merchant.md](merchant.md)): a server can
+  publish an **older** payout or fee action that was validly signed at the time. The funds still go
+  to an address the merchant (or the arbiter) signed, but not necessarily the current one. (The fee
+  action is deliberately the one frozen at the payment's creation, spec 6.)

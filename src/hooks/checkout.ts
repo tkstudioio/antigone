@@ -1,0 +1,360 @@
+"use client";
+
+import { SingleKey, type VirtualCoin } from "@arkade-os/sdk";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useSyncExternalStore } from "react";
+import { useForm } from "react-hook-form";
+import { toast } from "react-toastify";
+import { z } from "zod";
+import { checkArbiter, trustedArbiter, type ArbiterCheck } from "@/lib/arbiter-pin";
+import { isOnOperator } from "@/lib/ark/address";
+import { getOperatorInfo, type OperatorInfo } from "@/lib/ark/operator";
+import { postSigned } from "@/lib/auth/signed-request";
+import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
+import { backend } from "@/lib/backend";
+import type { CheckoutView } from "@/lib/backend/query-checkout";
+import {
+  addCheckoutAttempt,
+  checkoutStorageKey,
+  defaultCheckoutStorage,
+  findCheckoutKey,
+  forgetCheckoutPrivateKey,
+  isStorageWritable,
+  newBuyerKey,
+  parseCheckoutKeys,
+  parseReceiptKey,
+  readCheckoutKeys,
+  type CheckoutKeyRecord,
+} from "@/lib/checkout-key";
+import type { PaymentParams } from "@/lib/contract/params";
+import {
+  buildSpend,
+  connectSpendClient,
+  presignRelease,
+  readContractCoin,
+  receiptCoins,
+} from "@/lib/contract/spend";
+import {
+  verifyPaymentContract,
+  type GatewayTiming,
+  type VerifiedPayment,
+  type VerifyPaymentResult,
+} from "@/lib/contract/verify";
+
+import { arkadeAddressSchema } from "@/validators";
+
+export type { CheckoutView };
+
+type PublicConfig = {
+  arbiterPubkey: string | null;
+  feeAddressAction: SignedActionRecord | null;
+  network: string;
+  timing: GatewayTiming;
+};
+
+const viewKey = (id: string) => ["checkout", id] as const;
+
+/**
+ * The public checkout view; polled while the payment waits for funds. `pastExpiry` is this
+ * browser's clock at fetch time: a `created` checkout past `expiresAt` is shown as expired even
+ * before the tick marks it (the server refuses the registration with 410 anyway).
+ */
+async function fetchView(id: string) {
+  const view = (await backend.get<CheckoutView>(`/pay/${id}`)).data;
+  return { ...view, pastExpiry: Date.parse(view.expiresAt) <= Date.now() };
+}
+
+export function useCheckoutView(id: string) {
+  const queryClient = useQueryClient();
+  return useQuery({
+    queryKey: viewKey(id),
+    queryFn: async () => {
+      // While it waits for funds, ask the server to read the indexer now (rate-limited, errors
+      // ignored) so the buyer sees "paid" without waiting for the tick.
+      const cached = queryClient.getQueryData<CheckoutView>(viewKey(id));
+      if (cached?.status === "awaiting_payment") {
+        await backend.post(`/pay/${id}/sync`).catch(() => null);
+      }
+      return fetchView(id);
+    },
+    refetchInterval: (query) => (query.state.data?.status === "awaiting_payment" ? 10_000 : false),
+  });
+}
+
+/**
+ * The gateway's public config, with the arbiter key checked against this browser's TOFU pin
+ * BEFORE it is used for anything: pinned on first sight, `trusted` is null on a mismatch.
+ */
+export function useGatewayConfig() {
+  return useQuery({
+    queryKey: ["public-config"],
+    queryFn: async (): Promise<{
+      config: PublicConfig;
+      arbiter: ArbiterCheck | null;
+      trusted: string | null;
+    }> => {
+      const config = (await backend.get<PublicConfig>("/public/config")).data;
+      const arbiter = config.arbiterPubkey ? checkArbiter(config.arbiterPubkey) : null;
+      return { config, arbiter, trusted: trustedArbiter(arbiter) };
+    },
+    staleTime: Infinity,
+  });
+}
+
+/** The operator's info, fetched by this browser from the operator itself (never via the gateway). */
+export function useOperatorInfo() {
+  return useQuery({
+    queryKey: ["operator-info"],
+    queryFn: () => getOperatorInfo(),
+    staleTime: 5 * 60_000,
+  });
+}
+
+// `localStorage` has no change event inside the same tab: writers below call `notify()`.
+const listeners = new Set<() => void>();
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  window.addEventListener("storage", listener);
+  return () => {
+    listeners.delete(listener);
+    window.removeEventListener("storage", listener);
+  };
+}
+const notify = () => listeners.forEach((listener) => listener());
+
+function readRaw(id: string): string | null {
+  try {
+    return defaultCheckoutStorage()?.getItem(checkoutStorageKey(id)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+let writable: boolean | undefined;
+const storageWritable = () => (writable ??= isStorageWritable());
+
+/**
+ * This browser's checkout attempts for the payment (`pay:<id>`), re-read after every write and
+ * after a reload. `loaded` is false during server rendering, where there is no storage.
+ */
+export function useCheckoutKeys(id: string): {
+  loaded: boolean;
+  writable: boolean;
+  records: CheckoutKeyRecord[];
+} {
+  const raw = useSyncExternalStore(
+    subscribe,
+    () => readRaw(id),
+    () => undefined
+  );
+  const canWrite = useSyncExternalStore(subscribe, storageWritable, () => true);
+  return useMemo(
+    () =>
+      raw === undefined
+        ? { loaded: false, writable: true, records: [] }
+        : { loaded: true, writable: canWrite, records: parseCheckoutKeys(raw) },
+    [raw, canWrite]
+  );
+}
+
+/** The buyer confirmed the receipt link is saved: drop the private key(s) from this browser. */
+export function confirmReceiptSaved(id: string, pubkey: string) {
+  forgetCheckoutPrivateKey(id, pubkey);
+  notify();
+}
+
+type RegisterResponse = { params: PaymentParams; address: string; nonce: string };
+
+/**
+ * Register a FRESH buyer key per attempt: the attempt (key, refund address, time) is stored under
+ * `pay:<id>` BEFORE anything is sent and never rewritten, then the signed registration is posted.
+ * The contract is read back from the view and verified against the attempt whose key it names.
+ *
+ * When the request fails but the server already holds a contract for one of THIS browser's keys
+ * (an earlier attempt committed and its response was lost, the retry got 409), the registration
+ * is ours: the mutation resolves and the page moves on to verification instead of dead-ending.
+ */
+export function useRegisterBuyer(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: ["checkout", id, "register"],
+    mutationFn: async ({ refundAddress }: { refundAddress: string }) => {
+      const key = newBuyerKey();
+      const record = { ...key, refundAddress, registeredAt: Math.floor(Date.now() / 1000) };
+      if (!addCheckoutAttempt(id, record)) {
+        throw new Error("This browser does not let the checkout save your key");
+      }
+      notify();
+      try {
+        await postSigned<RegisterResponse>(
+          `/pay/${id}/contract`,
+          { pubkey: key.pubkey, buyerRefundAddress: refundAddress },
+          key.privateKey
+        );
+      } catch (error) {
+        const view = await queryClient
+          .fetchQuery({ queryKey: viewKey(id), queryFn: () => fetchView(id), staleTime: 0 })
+          .catch(() => null);
+        if (!findCheckoutKey(readCheckoutKeys(id), view?.contract?.buyerPubkey)) throw error;
+      }
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: viewKey(id) }),
+    onError: (err) =>
+      toast.error(err instanceof Error ? err.message : "Could not start the payment"),
+  });
+}
+
+/**
+ * Verify the registered contract in this browser (spec 7.3 step 4). Runs only when every
+ * independent input is at hand: the view, the pinned arbiter, the operator's own info and this
+ * browser's record. Its result is the only thing that may unlock the QR.
+ */
+export function useContractVerification(params: {
+  view: CheckoutView | undefined;
+  gateway: { config: PublicConfig; trusted: string | null } | undefined;
+  operator: OperatorInfo | undefined;
+  record: CheckoutKeyRecord | null;
+}) {
+  const { view, gateway, operator, record } = params;
+  const contract = view?.contract ?? null;
+  return useQuery<VerifyPaymentResult>({
+    queryKey: [
+      "checkout",
+      view?.id,
+      "verify",
+      contract?.address,
+      JSON.stringify(contract?.params ?? null),
+      record?.pubkey,
+      record?.refundAddress,
+      record?.registeredAt,
+      gateway?.trusted,
+      operator?.signerPubkey,
+      operator?.dust,
+    ],
+    enabled: Boolean(view && contract && gateway && operator && record),
+    queryFn: () =>
+      verifyPaymentContract({
+        params: contract!.params,
+        address: contract!.address,
+        paymentId: view!.id,
+        reference: view!.reference,
+        nonce: view!.nonce,
+        merchantSettingsAction: view!.merchant.payoutAction,
+        feeAddressAction: view!.feeAddressAction,
+        arbiterPin: gateway!.trusted,
+        operator: operator!,
+        gateway: gateway!.config.timing,
+        expected: {
+          amount: view!.amount,
+          merchantPk: view!.merchant.pubkey,
+          buyerPk: record!.pubkey,
+          buyerRefundAddress: record!.refundAddress,
+          registeredAt: record!.registeredAt,
+        },
+      }),
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
+// --- Receipt (`/receipt/<id>#k=<hex>`) ----------------------------------------------------------
+
+const subscribeHash = (listener: () => void) => {
+  window.addEventListener("hashchange", listener);
+  return () => window.removeEventListener("hashchange", listener);
+};
+
+/**
+ * The buyer key in this page's URL fragment, which never reaches a server. `loaded` is false
+ * during server rendering; `key` is null without a (valid) `#k=`: the receipt is then read-only.
+ */
+export function useReceiptKey(): {
+  loaded: boolean;
+  key: { privateKey: string; pubkey: string } | null;
+} {
+  const hash = useSyncExternalStore(
+    subscribeHash,
+    () => window.location.hash,
+    () => undefined
+  );
+  return useMemo(
+    () =>
+      hash === undefined
+        ? { loaded: false, key: null }
+        : { loaded: true, key: parseReceiptKey(hash) },
+    [hash]
+  );
+}
+
+/**
+ * The payment's coins as the Arkade operator's indexer reports them (never the gateway's word), at
+ * the VERIFIED open script (`receiptCoins`): `coin`, the one to act on (the coin the watcher
+ * follows when it is among them, else the only funded one; null when none or several could be
+ * it), and `funded`, every funded coin (more than one: the buyer paid more than once).
+ */
+export function useReceiptCoin(verified: VerifiedPayment | null, coinOutpoint: string | null) {
+  return useQuery({
+    queryKey: ["receipt-coin", verified?.derived.script, coinOutpoint],
+    enabled: Boolean(verified),
+    queryFn: async (): Promise<{ coin: VirtualCoin | null; funded: VirtualCoin[] }> => {
+      const client = await connectSpendClient();
+      if (!client.indexer) throw new Error("No Arkade indexer");
+      const { vtxos } = await client.indexer.getVtxos({
+        scripts: [verified!.derived.script],
+        spendableOnly: true,
+      });
+      return receiptCoins(vtxos, verified!.params, coinOutpoint);
+    },
+    refetchInterval: 60_000,
+  });
+}
+
+/**
+ * The buyer's release, signed once (R-P2-32): built in this browser from the VERIFIED contract and
+ * the coin as the indexer reports it, the Arkade transaction and every checkpoint signed with the
+ * receipt key, then stored for the merchant (`POST /api/pay/<id>/release`, signed by that key).
+ */
+export function useBuyerRelease(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: ["checkout", id, "release"],
+    mutationFn: async ({
+      verified,
+      outpoint,
+      privateKey,
+    }: {
+      verified: VerifiedPayment;
+      outpoint: string;
+      privateKey: string;
+    }) => {
+      const client = await connectSpendClient();
+      const { coin, at } = await readContractCoin(client, verified.derived, outpoint);
+      if (at !== "open") throw new Error("The payment is disputed: it can no longer be released");
+      const spend = buildSpend("release", { params: verified.params, vtxo: coin });
+      const signed = await presignRelease(client, spend, SingleKey.fromHex(privateKey));
+      await postSigned(`/pay/${id}/release`, signed, privateKey);
+    },
+    onSuccess: () => toast.success("Release signed: the merchant can now collect the payment"),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: viewKey(id) }),
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not release"),
+  });
+}
+
+/** Refund address form: an Arkade address of this network AND of the operator this browser uses. */
+export function useRefundAddressForm(operator: OperatorInfo | undefined, initial: string) {
+  const schema = useMemo(
+    () =>
+      z.object({
+        refundAddress: arkadeAddressSchema.refine(
+          (value) => !operator || isOnOperator(value, operator.signerPubkey, operator.network),
+          "This address belongs to another Arkade operator"
+        ),
+      }),
+    [operator]
+  );
+  return useForm<{ refundAddress: string }>({
+    defaultValues: { refundAddress: initial },
+    resolver: zodResolver(schema),
+  });
+}

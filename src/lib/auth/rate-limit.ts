@@ -21,6 +21,20 @@ function sweep(now: number) {
   }
 }
 
+/**
+ * The client IP as the hosting proxy reports it (first `x-forwarded-for` hop, else `x-real-ip`),
+ * or "" when no proxy sets either header (local development). Callers that rate-limit by IP must
+ * fall back to another key on "": a shared "unknown" bucket would let a handful of requests lock
+ * every client out (self-DoS).
+ */
+export function clientIp(request: Request): string {
+  return (
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    request.headers.get("x-real-ip")?.trim() ||
+    ""
+  );
+}
+
 export function rateLimit(key: string, limit: number, windowMs: number) {
   const now = Date.now();
 

@@ -1,0 +1,182 @@
+import { secp256k1 } from "@noble/curves/secp256k1.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
+import { derivePubkey } from "@/lib/utils";
+
+/**
+ * The buyer's checkout key (spec 5: a random secp256k1 key generated at checkout), kept in
+ * `localStorage` under `pay:<paymentId>` as `{ keys: [...] }`, one entry per registration attempt.
+ *
+ * Every attempt uses a FRESH key and its entry records exactly what was sent with that key (refund
+ * address, registration time) before the request leaves the browser, and is never rewritten. When
+ * a response is lost and the buyer retries, the server's contract names the key of the attempt
+ * that won, and `findCheckoutKey` returns that attempt's own values, so verification compares
+ * against what was really registered (a retry cannot leave the contract blocked).
+ *
+ * Once the buyer confirms the receipt link is saved, only the registered attempt is kept, without
+ * its private key: a reload can still verify the contract, and the key lives on only in the
+ * receipt link's fragment (never sent to the server).
+ *
+ * Client-only in practice, written against a `Storage`-like interface for tests. Every storage
+ * access is wrapped: `localStorage` can throw (private mode, disabled storage, quota).
+ */
+
+export type CheckoutStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+export type CheckoutKeyRecord = {
+  /** 33-byte compressed hex. */
+  pubkey: string;
+  /** The refund address sent with this key. */
+  refundAddress: string;
+  /** Unix seconds when this attempt was sent. */
+  registeredAt: number;
+  /** 32-byte hex; absent once the receipt link is saved. */
+  privateKey?: string;
+};
+
+/** Attempts kept per payment (the oldest are dropped). */
+export const MAX_CHECKOUT_ATTEMPTS = 5;
+
+const PRIVATE_KEY = /^[0-9a-f]{64}$/;
+const PUBKEY = /^0[23][0-9a-f]{64}$/;
+const PROBE_KEY = "antigone-pay:storage-probe";
+
+export const checkoutStorageKey = (paymentId: string) => `pay:${paymentId}`;
+
+export function defaultCheckoutStorage(): CheckoutStorage | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** True when the storage really accepts writes (it can exist and still throw). Leaves nothing. */
+export function isStorageWritable(storage: CheckoutStorage | null = defaultCheckoutStorage()) {
+  try {
+    if (!storage) return false;
+    storage.setItem(PROBE_KEY, "1");
+    storage.removeItem(PROBE_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A fresh random buyer key: private key hex and compressed pubkey hex. */
+export function newBuyerKey(): { privateKey: string; pubkey: string } {
+  const privateKey = bytesToHex(secp256k1.utils.randomSecretKey());
+  return { privateKey, pubkey: derivePubkey(privateKey) };
+}
+
+/** One stored attempt; null when malformed or its private key is not its pubkey's. */
+function parseRecord(value: unknown): CheckoutKeyRecord | null {
+  const v = value as Partial<CheckoutKeyRecord> | null;
+  if (
+    !v ||
+    typeof v.pubkey !== "string" ||
+    !PUBKEY.test(v.pubkey) ||
+    typeof v.refundAddress !== "string" ||
+    typeof v.registeredAt !== "number" ||
+    !Number.isSafeInteger(v.registeredAt)
+  ) {
+    return null;
+  }
+  const record: CheckoutKeyRecord = {
+    pubkey: v.pubkey,
+    refundAddress: v.refundAddress,
+    registeredAt: v.registeredAt,
+  };
+  if (v.privateKey !== undefined) {
+    if (typeof v.privateKey !== "string" || !PRIVATE_KEY.test(v.privateKey)) return null;
+    if (derivePubkey(v.privateKey) !== v.pubkey) return null;
+    record.privateKey = v.privateKey;
+  }
+  return record;
+}
+
+/** Parse the stored text: the valid attempts, oldest first. */
+export function parseCheckoutKeys(raw: string | null): CheckoutKeyRecord[] {
+  if (!raw) return [];
+  try {
+    const keys = (JSON.parse(raw) as { keys?: unknown } | null)?.keys;
+    if (!Array.isArray(keys)) return [];
+    return keys.map(parseRecord).filter((r): r is CheckoutKeyRecord => r !== null);
+  } catch {
+    return [];
+  }
+}
+
+export function readCheckoutKeys(
+  paymentId: string,
+  storage: CheckoutStorage | null = defaultCheckoutStorage()
+): CheckoutKeyRecord[] {
+  try {
+    return parseCheckoutKeys(storage?.getItem(checkoutStorageKey(paymentId)) ?? null);
+  } catch {
+    return [];
+  }
+}
+
+function writeKeys(
+  paymentId: string,
+  keys: CheckoutKeyRecord[],
+  storage: CheckoutStorage | null
+): boolean {
+  try {
+    if (!storage) return false;
+    storage.setItem(checkoutStorageKey(paymentId), JSON.stringify({ keys }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Record a new attempt (before it is sent). Returns false when storage is unavailable. */
+export function addCheckoutAttempt(
+  paymentId: string,
+  record: CheckoutKeyRecord,
+  storage: CheckoutStorage | null = defaultCheckoutStorage()
+): boolean {
+  const keys = [...readCheckoutKeys(paymentId, storage), record].slice(-MAX_CHECKOUT_ATTEMPTS);
+  return writeKeys(paymentId, keys, storage);
+}
+
+/** The attempt that used `pubkey`, or null. */
+export function findCheckoutKey(
+  records: CheckoutKeyRecord[],
+  pubkey: string | null | undefined
+): CheckoutKeyRecord | null {
+  return records.find((record) => record.pubkey === pubkey) ?? null;
+}
+
+/**
+ * The receipt link is saved: keep only the registered attempt (`pubkey`), without its private
+ * key; the other attempts were never registered and are dropped with their keys.
+ */
+export function forgetCheckoutPrivateKey(
+  paymentId: string,
+  pubkey: string,
+  storage: CheckoutStorage | null = defaultCheckoutStorage()
+): boolean {
+  const record = findCheckoutKey(readCheckoutKeys(paymentId, storage), pubkey);
+  if (!record) return false;
+  const { refundAddress, registeredAt } = record;
+  return writeKeys(paymentId, [{ pubkey, refundAddress, registeredAt }], storage);
+}
+
+/** `<origin>/receipt/<id>#k=<hex private key>`: the key stays in the fragment, never sent. */
+export function receiptLink(origin: string, paymentId: string, privateKey: string): string {
+  return `${origin.replace(/\/+$/, "")}/receipt/${paymentId}#k=${privateKey}`;
+}
+
+/** The buyer key in a receipt link's fragment (`location.hash`, `#k=<hex>`), or null. */
+export function parseReceiptKey(hash: string): { privateKey: string; pubkey: string } | null {
+  const match = /^#k=([0-9a-fA-F]{64})$/.exec(hash);
+  if (!match) return null;
+  const privateKey = match[1].toLowerCase();
+  try {
+    return { privateKey, pubkey: derivePubkey(privateKey) };
+  } catch {
+    return null;
+  }
+}

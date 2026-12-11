@@ -1,0 +1,66 @@
+{
+  "name": "disputed.refund",
+  "contract": "disputed",
+  "function": "refund",
+  "note": "the merchant signs a disputed coin back to the buyer (Task 2.12 e2e, P5-dispute-refund pay_8c2d26a8c9efa64b8a4ab9c9cb5e06f8)",
+  "txid": "43264c636cc819d5dd42e598b99760f76364e29f7828afb250cd32590462e522",
+  "ranOn": "9085d53",
+  "leafMatches": ["9085d53"],
+  "leafFromFinalArtifact": true,
+  "scriptReproducedBy": "9085d53",
+  "params": {
+    "amount": 2000,
+    "fee": 330,
+    "merchantPk": "03666d4d7ab6c10d421b3ecb81294aa2351016ba0f9bec77bbd28e55a5209eef79",
+    "buyerPk": "0266300b165ed9bd2d66fa4c7571aa10fca8886ed8f417302fb2d3b6d339882174",
+    "arbiterPk": "0206b43704c514c8534402af86f219924f68ec6bcc39d2ffd6fa5c5b30c87aaded",
+    "merchantScript": "5120ed08fcd222dd541059e8672a41112ac584a540f914c4d79f22a9610f40f2752c",
+    "buyerRefundScript": "51205b5d6ab9959d83e82e94e2ae060d5cdb657c4564cf956d321b4515cc8a0f68a2",
+    "feeScript": "512034e91c7d9abd2a46bac53c35f7c5acdd26f03d4e3d0f81cc254d10ea72cd63b7",
+    "claimAt": 1796857066,
+    "arbitrateBy": 1796857156,
+    "renewalWindow": 86400,
+    "maxRenewFee": 4,
+    "paymentRef": "9bd5eea2b400a62c9a7a54a15301f9d59878ac36f93bf820eca49270c5f76a78"
+  },
+  "unknownParams": [],
+  "paramSources": "the payment's frozen contract parameters (Task 2.12 e2e, final contract)",
+  "operator": {
+    "signerPubkey": "03301078808e4f7bc0dadfe29e34b1df8eaf0108ef06b1722274075ebc107a127a",
+    "emulatorPubkey": "03301078808e4f7bc0dadfe29e34b1df8eaf0108ef06b1722274075ebc107a127a",
+    "exitDelay": 2048,
+    "network": "mutinynet"
+  },
+  "coin": {
+    "txid": "0c6b79a8e0ae9bdbd85e7fe624c496e14a75782009694ba7d29c2a56f81e9384",
+    "vout": 0,
+    "value": 2000,
+    "script": "512040ce996a6a8276761435017568da89ff4b895a2d077490417b28cd2225ec1132",
+    "createdAt": "2026-12-09T22:54:34.000Z",
+    "expiresAt": "2026-12-16T22:04:00.000Z",
+    "commitmentTxIds": ["c3d0b0704e196b3590eeaeaa53bdb07b0dd1b5cc47270b0b1edd10b4373f5db9"],
+    "isPreconfirmed": true,
+    "isSwept": false,
+    "isUnrolled": false,
+    "isSpent": true,
+    "spentBy": "0ab60cfdb4127c0aa7c3443dc5577e8b9329f7cd8224ff21d20db15aee7a744a",
+    "arkTxId": "43264c636cc819d5dd42e598b99760f76364e29f7828afb250cd32590462e522",
+    "settledBy": ""
+  },
+  "leaf": "20666d4d7ab6c10d421b3ecb81294aa2351016ba0f9bec77bbd28e55a5209eef79ad200713232e146f29266be0d70f4a0971e6d9f63ea055f15b5776c4e9b3a35ddf3bac",
+  "outputs": [
+    {
+      "script": "51205b5d6ab9959d83e82e94e2ae060d5cdb657c4564cf956d321b4515cc8a0f68a2",
+      "amount": 2000
+    },
+    {
+      "script": "6a4c6541524b01600100005a209bd5eea2b400a62c9a7a54a15301f9d59878ac36f93bf820eca49270c5f76a7876a87c879169d4519dd5539d00d17c51205b5d6ab9959d83e82e94e2ae060d5cdb657c4564cf956d321b4515cc8a0f68a27b889d00cfcdc9a20100",
+      "amount": 0
+    },
+    {
+      "script": "51024e73",
+      "amount": 0
+    }
+  ],
+  "psbt": "cHNidP8BANwDAAAAAUp0eu5asQ3SIf8kgs33KZOLflfFPUTDpwp8ErT9DLYKAAAAAAD/////A9AHAAAAAAAAIlEgW11quZWdg+gulOKuBg1c22V8RWTPlW0yG0UVzIoPaKIAAAAAAAAAAGhqTGVBUksBYAEAAFogm9XuorQApiyaelShUwH51Zh4rDb5O/gg7KSScMX3anh2qHyHkWnUUZ3VU50A0XxRIFtdarmVnYPoLpTirgYNXNtlfEVkz5VtMhtFFcyKD2iie4idAM/NyaIBAAAAAAAAAAAABFECTnMAAAAAAAEBK9AHAAAAAAAAIlEgxsXXpqMSTJYldHS4ejBhCts1Vjgs8owCagGPvKh1juBBFGZtTXq2wQ1CGz7LgSlKojUQFroPm+x3u9KOVaUgnu95aV4Av/Pu7aPyOsYY8UueTwDrS7qBIYGLfEWXveVEsxVAnIF5ihwrUZMKGSxVVbiZZQHbv/LANfpgkbUR7toyhj1RCRqhGVV5ahj8GfLaSFnq2954NzGv8EoOnehA/ZGhhkEUBxMjLhRvKSZr4NcPSglx5tn2PqBV8VtXdsTps6Nd3ztpXgC/8+7to/I6xhjxS55PAOtLuoEhgYt8RZe95USzFUAfh5U66t2Aba27lrwLukrwM3OPSZoxafa3yKaKJftSRp5bYdI1cFBmAkqx6XcEjDYQHMyQQKCvEQ4LtQfCPk0LQhXBUJKbdMGgSVS3i0tgNel6XgeKWg8o7JbVR7/ums6AOsAQ+zdj4ChlPS28dM/F1RzZZNxo1lbSHUYYUNF5w6iyr0UgZm1NerbBDUIbPsuBKUqiNRAWug+b7He70o5VpSCe73mtIAcTIy4Ubykma+DXD0oJcebZ9j6gVfFbV3bE6bOjXd87rMAM3mFya2FkZXR3ZWFrYKbCdJvPJDuNn8JIDF5kWeriQAJFhpEE2++Vrnh+w4igamgS4bK/Zfpu1Zc00UPt1T71PYn6et3GZwWHqrKPu6LNcpbLYnbyZODpC3uifENnM36R8X12NliRMyl/MFDwgArecHJldmFya3R4yQMAAAABue2aYAi7cR5YxcnoRUH/a9yOyAhc1Iu4uNqGU5yBFvUAAAAAAP////8D0AcAAAAAAAAiUSBAzplqaoJ2dhQ1AXVo2on/S4laLQd0kEF7KM0iJewRMgAAAAAAAAAAVWpMUkFSSwFNAQAAR9RRndVTnQTq3Blr3JFpzckC0Ad4lFRUlaFpANF8IEDOmWpqgnZ2FDUBdWjaif9LiVotB3SQQXsozSIl7BEyUXx7iJ0Az3yiAQAAAAAAAAAAAARRAk5zAAAAAAjedGFwdHJlZXIBwCgDCABAsnUg38rsVYx+eM8+OLiYuopDz7Vycma64yxcWzrrMsVYqgusAcBEIGZtTXq2wQ1CGz7LgSlKojUQFroPm+x3u9KOVaUgnu95rSAHEyMuFG8pJmvg1w9KCXHm2fY+oFXxW1d2xOmzo13fO6wAAAAA"
+}

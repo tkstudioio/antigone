@@ -1,0 +1,66 @@
+# Cryptography (cross-cutting)
+
+Every key, signature and hash the gateway relies on, and who checks what. The rule: the server
+never holds a key that moves funds, and no client takes the server's word for anything about funds.
+
+## Keys
+
+| Key                              | Who holds it                                                                                                                    | Used for                                                                                                             |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Merchant key                     | the merchant's browser (derived from a BIP39 mnemonic, encrypted with the passphrase, [auth/keys-vault.md](auth/keys-vault.md)) | login, signed settings/webhook/API keys, `merchantPk` of every contract, `refund` and the merchant half of `release` |
+| Arbiter (admin) key              | the gateway owner's browser; `ADMIN_PUBKEY` names it                                                                            | signed fee settings, `arbiterPk` (`arbitrate`, Phase 4)                                                              |
+| Buyer key                        | fresh per checkout attempt in the buyer's browser (`pay:<id>`), then only in the receipt link's fragment (`#k=`)                | registration, `buyerPk` (`release` half, `dispute`)                                                                  |
+| Operator signer key              | the Arkade operator                                                                                                             | co-signs every spend after running the Arkade Script; its x-only key is in every Arkade address                      |
+| `AT_REST_KEY`                    | the server                                                                                                                      | AES-256-GCM of webhook secrets at rest; moves no funds                                                               |
+| Webhook secret (`whsec_`)        | the server (encrypted) and the merchant                                                                                         | HMAC-SHA256 of webhook bodies                                                                                        |
+| API key (`sk_`)                  | the merchant's server; the gateway keeps its sha256                                                                             | `Authorization: Bearer` on `/api/v1`                                                                                 |
+| `NEXTAUTH_SECRET`, `CRON_SECRET` | the server                                                                                                                      | session JWTs; the schedules' bearer                                                                                  |
+
+All public keys travel as 33-byte compressed secp256k1 hex (`0[23]…`); signatures and contract keys
+use the x-only form (BIP340).
+
+## Signatures
+
+- **Signed requests** (envelope v2, `src/lib/auth/signed-envelope.ts`): Schnorr over
+  `antigone-pay` domain, method, path + query, timestamp, nonce and the body's sha256, checked by
+  `signedRoute` and stored as a `SignedAction` ([auth/flows.md](auth/flows.md)). Signers:
+  `session`, `admin`, `body-pubkey`, `payment-buyer`.
+- **Login**: Schnorr over `antigone-pay:login <nonce> <pubkey>` (no envelope), single-use challenge.
+- **Signed evidence re-verified in browsers** (`verifySignedAction`): the merchant's payout settings
+  (checkout and merchant dashboard), the arbiter's fee settings (against the browser's arbiter pin,
+  TOFU, `src/lib/arbiter-pin.ts`), the merchant's webhook action (dashboard). Values are read from
+  the signed body, never from the columns next to it.
+- **Arkade spends** (BIP340 tapscript signatures): `release` needs merchant + buyer + operator,
+  `refund` merchant + operator, `dispute` buyer + operator, `arbitrate` arbiter + operator; `claim`,
+  `bounce`, `fallback` and `renew` need only the operator, which runs the Arkade Script first
+  ([contract.md](contract.md)). A signer signs only a transaction its own browser built from
+  **verified** parameters and a coin read from the operator's indexer; `release` is one round per
+  party (R-P2-32): the buyer's signatures are copied into the merchant's own build only after the
+  txids match.
+- **Webhooks**: `x-gateway-signature: t=<unix>,v1=<HMAC-SHA256(secret, "t.body")>`;
+  `verifyPaymentEvent` also checks the contract against the merchant's own key, payout scripts and
+  pins (arbiter key, highest fee, gateway timing), recomputes `paymentRef` and re-derives the address ([merchant/webhooks.md](merchant/webhooks.md)).
+
+## Hashes and derivations
+
+| Value             | Definition                                                                                            | Where                             |
+| ----------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------- |
+| `paymentRef`      | `sha256(merchantPk ‖ paymentId ‖ u16be len ‖ reference ‖ nonce)`; binds the contract to one payment   | `src/lib/contract/payment-ref.ts` |
+| Contract address  | Taproot of the compiled `PaymentOpen` leaves with the 13 constructor arguments, on the operator's key | `deriveContract` (`derive.ts`)    |
+| `contractVersion` | `sha256(sha256(artifact) ‖ sha256(disputedArtifact))`                                                 | `contractVersionOf` (webhooks)    |
+| API key hash      | `sha256(secret)` hex, compared in constant time                                                       | `src/lib/api-keys.ts`             |
+| Body hash         | `sha256(raw body bytes)` hex, inside every signed envelope                                            | `bodySha256Hex`                   |
+
+## What each party verifies
+
+| Party    | Verifies                                                                                                                                                          | Code                                        |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| Buyer    | the whole contract before paying (payout signed by the merchant, fee by the pinned arbiter, own key and refund address, timing, `paymentRef`, re-derived address) | `verifyPaymentContract`                     |
+| Buyer    | the same contract on the receipt before signing the release; the coin from the indexer                                                                            | `useContractVerification`, `useReceiptCoin` |
+| Merchant | each payment's contract against the key in its browser and any payout address it signed; every coin from the indexer before refund, co-sign or renew              | `verifyMerchantPayment`, `readContractCoin` |
+| Merchant | each webhook (HMAC, then the contract against its own key, payout scripts, arbiter pin, max fee and timing)                                                       | `verifyPaymentEvent`                        |
+| Operator | the Arkade Script of every spend and the signatures of its leaf                                                                                                   | the operator                                |
+
+Known limits (rollback of older signed actions, server-sourced merchant identity and amount, TOFU
+arbiter pin): [contract.md](contract.md#how-the-buyers-browser-verifies-a-contract),
+[merchant.md](merchant.md).

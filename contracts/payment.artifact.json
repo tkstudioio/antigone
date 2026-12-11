@@ -1,0 +1,584 @@
+{
+  "formatVersion": 1,
+  "contractName": "PaymentOpen",
+  "constructorInputs": [
+    {
+      "name": "amount",
+      "type": "int"
+    },
+    {
+      "name": "fee",
+      "type": "int"
+    },
+    {
+      "name": "merchantPk",
+      "type": "pubkey"
+    },
+    {
+      "name": "buyerPk",
+      "type": "pubkey"
+    },
+    {
+      "name": "arbiterPk",
+      "type": "pubkey"
+    },
+    {
+      "name": "merchantScript",
+      "type": "ScriptPubKey"
+    },
+    {
+      "name": "buyerRefundScript",
+      "type": "ScriptPubKey"
+    },
+    {
+      "name": "feeScript",
+      "type": "ScriptPubKey"
+    },
+    {
+      "name": "claimAt",
+      "type": "int"
+    },
+    {
+      "name": "arbitrateBy",
+      "type": "int"
+    },
+    {
+      "name": "renewalWindow",
+      "type": "int"
+    },
+    {
+      "name": "maxRenewFee",
+      "type": "int"
+    },
+    {
+      "name": "paymentRef",
+      "type": "bytes32"
+    }
+  ],
+  "functions": [
+    {
+      "name": "release",
+      "arkade": {
+        "inputs": [],
+        "asm": [
+          "<fee>",
+          "<amount>",
+          "OP_INSPECTNUMINPUTS",
+          "1",
+          "OP_NUMEQUALVERIFY",
+          "OP_PUSHCURRENTINPUTINDEX",
+          "OP_INSPECTINPUTVALUE",
+          "OP_2DUP",
+          "OP_SUB",
+          "4",
+          "<maxRenewFee>",
+          "OP_MUL",
+          "OP_LESSTHANOREQUAL",
+          "OP_VERIFY",
+          "OP_2DUP",
+          "OP_SWAP",
+          "OP_SUB",
+          "0",
+          "OP_INSPECTOUTPUTSCRIPTPUBKEY",
+          "OP_SWAP",
+          "<merchantScript.version>",
+          "<merchantScript.program>",
+          "OP_ROT",
+          "OP_EQUALVERIFY",
+          "OP_NUMEQUALVERIFY",
+          "1",
+          "OP_INSPECTOUTPUTSCRIPTPUBKEY",
+          "OP_SWAP",
+          "<feeScript.version>",
+          "<feeScript.program>",
+          "OP_ROT",
+          "OP_EQUALVERIFY",
+          "OP_NUMEQUALVERIFY",
+          "1",
+          "OP_INSPECTOUTPUTVALUE",
+          "OP_4",
+          "OP_PICK",
+          "OP_GREATERTHANOREQUAL",
+          "OP_VERIFY",
+          "OP_DUP",
+          "330",
+          "OP_GREATERTHAN",
+          "OP_IF",
+          "OP_INSPECTNUMOUTPUTS",
+          "5",
+          "OP_NUMEQUALVERIFY",
+          "0",
+          "OP_INSPECTOUTPUTVALUE",
+          "OP_3",
+          "OP_PICK",
+          "OP_5",
+          "OP_PICK",
+          "OP_SUB",
+          "OP_GREATERTHANOREQUAL",
+          "OP_VERIFY",
+          "2",
+          "OP_INSPECTOUTPUTSCRIPTPUBKEY",
+          "OP_SWAP",
+          "<buyerRefundScript.version>",
+          "<buyerRefundScript.program>",
+          "OP_ROT",
+          "OP_EQUALVERIFY",
+          "OP_NUMEQUALVERIFY",
+          "2",
+          "OP_INSPECTOUTPUTVALUE",
+          "OP_OVER",
+          "OP_GREATERTHANOREQUAL",
+          "OP_VERIFY",
+          "OP_ELSE",
+          "OP_INSPECTNUMOUTPUTS",
+          "4",
+          "OP_NUMEQUALVERIFY",
+          "0",
+          "OP_INSPECTOUTPUTVALUE",
+          "OP_2",
+          "OP_PICK",
+          "OP_5",
+          "OP_PICK",
+          "OP_SUB",
+          "OP_GREATERTHANOREQUAL",
+          "OP_VERIFY",
+          "OP_ENDIF",
+          "OP_2DROP",
+          "OP_2DROP",
+          "OP_1"
+        ]
+      },
+      "leaves": [
+        {
+          "name": "release",
+          "witness": [
+            {
+              "name": "merchantSig",
+              "type": "signature",
+              "encoding": "schnorr-64"
+            },
+            {
+              "name": "buyerSig",
+              "type": "signature",
+              "encoding": "schnorr-64"
+            },
+            {
+              "name": "operatorSig",
+              "type": "signature",
+              "encoding": "schnorr-64",
+              "injected": true
+            }
+          ],
+          "asm": [
+            "<merchantPk>",
+            "OP_CHECKSIGVERIFY",
+            "<buyerPk>",
+            "OP_CHECKSIGVERIFY",
+            "<OPERATOR_KEY:release>",
+            "OP_CHECKSIG"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "claim",
+      "arkade": {
+        "inputs": [],
+        "asm": [
+          "<fee>",
+          "<amount>",
+          "<claimAt>",
+          "OP_CHECKTIME",
+          "OP_VERIFY",
+          "OP_INSPECTNUMINPUTS",
+          "1",
+          "OP_NUMEQUALVERIFY",
+          "OP_PUSHCURRENTINPUTINDEX",
+          "OP_INSPECTINPUTVALUE",
+          "OP_2DUP",
+          "OP_SUB",
+          "4",
+          "<maxRenewFee>",
+          "OP_MUL",
+          "OP_LESSTHANOREQUAL",
+          "OP_VERIFY",
+          "OP_2DUP",
+          "OP_SWAP",
+          "OP_SUB",
+          "0",
+          "OP_INSPECTOUTPUTSCRIPTPUBKEY",
+          "OP_SWAP",
+          "<merchantScript.version>",
+          "<merchantScript.program>",
+          "OP_ROT",
+          "OP_EQUALVERIFY",
+          "OP_NUMEQUALVERIFY",
+          "1",
+          "OP_INSPECTOUTPUTSCRIPTPUBKEY",
+          "OP_SWAP",
+          "<feeScript.version>",
+          "<feeScript.program>",
+          "OP_ROT",
+          "OP_EQUALVERIFY",
+          "OP_NUMEQUALVERIFY",
+          "1",
+          "OP_INSPECTOUTPUTVALUE",
+          "OP_4",
+          "OP_PICK",
+          "OP_GREATERTHANOREQUAL",
+          "OP_VERIFY",
+          "OP_DUP",
+          "330",
+          "OP_GREATERTHAN",
+          "OP_IF",
+          "OP_INSPECTNUMOUTPUTS",
+          "5",
+          "OP_NUMEQUALVERIFY",
+          "0",
+          "OP_INSPECTOUTPUTVALUE",
+          "OP_3",
+          "OP_PICK",
+          "OP_5",
+          "OP_PICK",
+          "OP_SUB",
+          "OP_GREATERTHANOREQUAL",
+          "OP_VERIFY",
+          "2",
+          "OP_INSPECTOUTPUTSCRIPTPUBKEY",
+          "OP_SWAP",
+          "<buyerRefundScript.version>",
+          "<buyerRefundScript.program>",
+          "OP_ROT",
+          "OP_EQUALVERIFY",
+          "OP_NUMEQUALVERIFY",
+          "2",
+          "OP_INSPECTOUTPUTVALUE",
+          "OP_OVER",
+          "OP_GREATERTHANOREQUAL",
+          "OP_VERIFY",
+          "OP_ELSE",
+          "OP_INSPECTNUMOUTPUTS",
+          "4",
+          "OP_NUMEQUALVERIFY",
+          "0",
+          "OP_INSPECTOUTPUTVALUE",
+          "OP_2",
+          "OP_PICK",
+          "OP_5",
+          "OP_PICK",
+          "OP_SUB",
+          "OP_GREATERTHANOREQUAL",
+          "OP_VERIFY",
+          "OP_ENDIF",
+          "OP_2DROP",
+          "OP_2DROP",
+          "OP_1"
+        ]
+      },
+      "leaves": [
+        {
+          "name": "claim",
+          "witness": [
+            {
+              "name": "operatorSig",
+              "type": "signature",
+              "encoding": "schnorr-64",
+              "injected": true
+            }
+          ],
+          "asm": [
+            "<OPERATOR_KEY:claim>",
+            "OP_CHECKSIG"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "refund",
+      "arkade": {
+        "inputs": [],
+        "asm": [
+          "<paymentRef>",
+          "OP_DUP",
+          "OP_SHA256",
+          "OP_SWAP",
+          "OP_EQUAL",
+          "OP_NOT",
+          "OP_VERIFY",
+          "OP_INSPECTNUMINPUTS",
+          "1",
+          "OP_NUMEQUALVERIFY",
+          "OP_INSPECTNUMOUTPUTS",
+          "3",
+          "OP_NUMEQUALVERIFY",
+          "0",
+          "OP_INSPECTOUTPUTSCRIPTPUBKEY",
+          "OP_SWAP",
+          "<buyerRefundScript.version>",
+          "<buyerRefundScript.program>",
+          "OP_ROT",
+          "OP_EQUALVERIFY",
+          "OP_NUMEQUALVERIFY",
+          "0",
+          "OP_INSPECTOUTPUTVALUE",
+          "OP_PUSHCURRENTINPUTINDEX",
+          "OP_INSPECTINPUTVALUE",
+          "OP_GREATERTHANOREQUAL"
+        ]
+      },
+      "leaves": [
+        {
+          "name": "refund",
+          "witness": [
+            {
+              "name": "merchantSig",
+              "type": "signature",
+              "encoding": "schnorr-64"
+            },
+            {
+              "name": "operatorSig",
+              "type": "signature",
+              "encoding": "schnorr-64",
+              "injected": true
+            }
+          ],
+          "asm": [
+            "<merchantPk>",
+            "OP_CHECKSIGVERIFY",
+            "<OPERATOR_KEY:refund>",
+            "OP_CHECKSIG"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "dispute",
+      "arkade": {
+        "inputs": [],
+        "asm": [
+          "OP_INSPECTNUMINPUTS",
+          "1",
+          "OP_NUMEQUALVERIFY",
+          "OP_INSPECTNUMOUTPUTS",
+          "3",
+          "OP_NUMEQUALVERIFY",
+          "<claimAt>",
+          "OP_CHECKTIME",
+          "OP_NOT",
+          "OP_VERIFY",
+          "OP_PUSHCURRENTINPUTINDEX",
+          "OP_INSPECTINPUTVALUE",
+          "<amount>",
+          "OP_OVER",
+          "OP_SUB",
+          "4",
+          "<maxRenewFee>",
+          "OP_MUL",
+          "OP_LESSTHANOREQUAL",
+          "OP_VERIFY",
+          "0",
+          "OP_INSPECTOUTPUTSCRIPTPUBKEY",
+          "OP_SWAP",
+          "<CONTRACT:PaymentDisputed(<amount>,<fee>,<merchantPk>,<buyerPk>,<arbiterPk>,<merchantScript.program>,<merchantScript.version>,<buyerRefundScript.program>,<buyerRefundScript.version>,<feeScript.program>,<feeScript.version>,<claimAt>,<arbitrateBy>,<renewalWindow>,<maxRenewFee>,<paymentRef>)>",
+          "OP_1",
+          "OP_SWAP",
+          "OP_ROT",
+          "OP_EQUALVERIFY",
+          "OP_NUMEQUALVERIFY",
+          "0",
+          "OP_INSPECTOUTPUTVALUE",
+          "OP_SWAP",
+          "OP_GREATERTHANOREQUAL"
+        ]
+      },
+      "leaves": [
+        {
+          "name": "dispute",
+          "witness": [
+            {
+              "name": "buyerSig",
+              "type": "signature",
+              "encoding": "schnorr-64"
+            },
+            {
+              "name": "operatorSig",
+              "type": "signature",
+              "encoding": "schnorr-64",
+              "injected": true
+            }
+          ],
+          "asm": [
+            "<buyerPk>",
+            "OP_CHECKSIGVERIFY",
+            "<OPERATOR_KEY:dispute>",
+            "OP_CHECKSIG"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "bounce",
+      "arkade": {
+        "inputs": [],
+        "asm": [
+          "OP_PUSHCURRENTINPUTINDEX",
+          "OP_INSPECTINPUTVALUE",
+          "<amount>",
+          "OP_SWAP",
+          "OP_SUB",
+          "4",
+          "<maxRenewFee>",
+          "OP_MUL",
+          "OP_LESSTHANOREQUAL",
+          "OP_NOT",
+          "OP_VERIFY",
+          "OP_INSPECTNUMINPUTS",
+          "1",
+          "OP_NUMEQUALVERIFY",
+          "OP_INSPECTNUMOUTPUTS",
+          "3",
+          "OP_NUMEQUALVERIFY",
+          "0",
+          "OP_INSPECTOUTPUTSCRIPTPUBKEY",
+          "OP_SWAP",
+          "<buyerRefundScript.version>",
+          "<buyerRefundScript.program>",
+          "OP_ROT",
+          "OP_EQUALVERIFY",
+          "OP_NUMEQUALVERIFY",
+          "0",
+          "OP_INSPECTOUTPUTVALUE",
+          "OP_PUSHCURRENTINPUTINDEX",
+          "OP_INSPECTINPUTVALUE",
+          "OP_GREATERTHANOREQUAL"
+        ]
+      },
+      "leaves": [
+        {
+          "name": "bounce",
+          "witness": [
+            {
+              "name": "operatorSig",
+              "type": "signature",
+              "encoding": "schnorr-64",
+              "injected": true
+            }
+          ],
+          "asm": [
+            "<OPERATOR_KEY:bounce>",
+            "OP_CHECKSIG"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "renew",
+      "arkade": {
+        "inputs": [],
+        "asm": [
+          "OP_PUSHEXPIRY",
+          "<renewalWindow>",
+          "OP_SUB",
+          "OP_CHECKTIME",
+          "OP_VERIFY",
+          "0x74797065",
+          "OP_INSPECTINTENTMESSAGE",
+          "OP_VERIFY",
+          "0x7265676973746572",
+          "OP_EQUALVERIFY",
+          "0x6f6e636861696e5f6f75747075745f696e6465786573",
+          "OP_INSPECTINTENTMESSAGE",
+          "OP_VERIFY",
+          "0x5b5d",
+          "OP_EQUALVERIFY",
+          "OP_INSPECTNUMINPUTS",
+          "2",
+          "OP_NUMEQUALVERIFY",
+          "OP_INSPECTNUMOUTPUTS",
+          "2",
+          "OP_NUMEQUALVERIFY",
+          "OP_PUSHCURRENTINPUTINDEX",
+          "1",
+          "OP_SUB",
+          "OP_DUP",
+          "OP_INSPECTOUTPUTVALUE",
+          "<maxRenewFee>",
+          "OP_ADD",
+          "OP_PUSHCURRENTINPUTINDEX",
+          "OP_INSPECTINPUTVALUE",
+          "OP_GREATERTHANOREQUAL",
+          "OP_VERIFY",
+          "5",
+          "0",
+          "OP_TUNNEL"
+        ]
+      },
+      "leaves": [
+        {
+          "name": "renew",
+          "witness": [
+            {
+              "name": "operatorSig",
+              "type": "signature",
+              "encoding": "schnorr-64",
+              "injected": true
+            }
+          ],
+          "asm": [
+            "<OPERATOR_KEY:renew>",
+            "OP_CHECKSIG"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "exit",
+      "leaves": [
+        {
+          "name": "exit",
+          "witness": [
+            {
+              "name": "merchantSig",
+              "type": "signature",
+              "encoding": "schnorr-64"
+            },
+            {
+              "name": "buyerSig",
+              "type": "signature",
+              "encoding": "schnorr-64"
+            }
+          ],
+          "asm": [
+            "<OPERATOR_EXIT_DELAY>",
+            "OP_CHECKSEQUENCEVERIFY",
+            "OP_DROP",
+            "<merchantPk>",
+            "OP_CHECKSIGVERIFY",
+            "<buyerPk>",
+            "OP_CHECKSIG"
+          ]
+        }
+      ]
+    }
+  ],
+  "contracts": {
+    "PaymentDisputed": "sha256:ae74a7811a109dc972fc14751307e48a8788e91b91444875f9ccb1fed933d4f0"
+  },
+  "codeHash": "sha256:2a17051b493c1eac534e1c3c7680720cf0d64ec61bb7ba02dfa7037fd4328b0d",
+  "source": {
+    "entry": "payment.ark",
+    "files": {
+      "payment.ark": "pragma arkade ^0.1.0;\n\nimport \"./payment_disputed.ark\";\n\n// One payment: the buyer funds this address with one coin, the script decides who gets paid.\n// Spend paths and outputs are drawn in README.md.\n//\n// Output layout of every Arkade transaction (measured on mutinynet): the payouts below, then the\n// Arkade Script extension output (OP_RETURN, value 0), then the P2A anchor (value 0), so\n// tx.numOutputs = payouts + 2. Offchain transactions cost 0 sats, so on the paths nobody signs the\n// minimum payouts add up to the input value: nothing is left for whoever submits the transaction.\ncontract PaymentOpen(\n  // Sats the buyer pays for the order. A coin short of it by more than the renewal budget\n  // (RENEWALS * maxRenewFee) is bounced; a coin above it is overpaid.\n  int          amount,\n  // Sats the gateway owner earns on settlement, out of the merchant's amount.\n  int          fee,\n  // 32-byte x-only keys. The merchant releases with the buyer, refunds, and co-signs the exit.\n  pubkey       merchantPk,\n  // The buyer releases with the merchant, disputes, and co-signs the exit.\n  pubkey       buyerPk,\n  // The arbiter (gateway owner), named here for PaymentDisputed.\n  pubkey       arbiterPk,\n  // Witness program and version of the merchant's payout address.\n  ScriptPubKey merchantScript,\n  // Witness program and version of the buyer's refund address: refunds, bounces and surplus.\n  ScriptPubKey buyerRefundScript,\n  // Witness program and version of the owner's fee address.\n  ScriptPubKey feeScript,\n  // Unix seconds, T: the buyer disputes before it, claim pays the merchant after it.\n  int          claimAt,\n  // Unix seconds, T2: PaymentDisputed's arbiter deadline.\n  int          arbitrateBy,\n  // Seconds before the coin's batch expiry from which renew is allowed.\n  int          renewalWindow,\n  // Sats a renewal may take out of the coin; RENEWALS of them are tolerated in `funded`.\n  int          maxRenewFee,\n  // sha256(merchantPk || paymentId || reference || nonce): binds the address to this payment.\n  bytes32      paymentRef\n) {\n  const int DUST = 330;\n  // Renewals a funded coin may have paid for: about three before T2 when the buyer pays with an\n  // old coin, plus one spare. The merchant bears them (spec 6.1).\n  const int RENEWALS = 4;\n\n  // Merchant and buyer agree on a funded coin: the settlement outputs of `settle`.\n  function release() {\n    settle();\n  }\n\n  function release(signature merchantSig, signature buyerSig, signature operatorSig) tapscript {\n    require(checkMultisig([merchantPk, buyerPk, tweak(operator, release)], [merchantSig, buyerSig, operatorSig]));\n  }\n\n  // Auto-release of a funded coin after T: the outputs of release, no signature, anyone may submit.\n  @allow(unsigned-spend-path, \"anyone may submit after T; the outputs pay the merchant, the fee and the surplus, and add up to the coin\")\n  function claim() {\n    require(checkTime(claimAt), \"before T\");\n    settle();\n  }\n\n  // The merchant gives the whole coin back, no fee. The paymentRef check is always true (sha256\n  // has no known fixed point); it puts paymentRef in the script, and so in the address, which an\n  // unread constructor parameter would not reach.\n  function refund() {\n    require(sha256(paymentRef) != paymentRef, \"ref\");\n    payBuyerEverything();\n  }\n\n  function refund(signature merchantSig, signature operatorSig) tapscript {\n    require(checkMultisig([merchantPk, tweak(operator, refund)], [merchantSig, operatorSig]));\n  }\n\n  // The buyer freezes a funded payment into PaymentDisputed before T, whole value.\n  function dispute() {\n    require(tx.numInputs == 1, \"one input\");\n    require(tx.numOutputs == 3, \"outputs\");\n    require(!checkTime(claimAt), \"after T\");\n    int value = tx.input.current.value;\n    require(funded(value), \"underfunded\");\n    require(tx.outputs[0].script == new PaymentDisputed(amount, fee, merchantPk, buyerPk, arbiterPk, merchantScript, buyerRefundScript, feeScript, claimAt, arbitrateBy, renewalWindow, maxRenewFee, paymentRef), \"out0 dispute\");\n    require(tx.outputs[0].value >= value, \"full value\");\n  }\n\n  function dispute(signature buyerSig, signature operatorSig) tapscript {\n    require(checkMultisig([buyerPk, tweak(operator, dispute)], [buyerSig, operatorSig]));\n  }\n\n  // Underpayment or split payment: a coin that is not funded goes back to the buyer, no\n  // signature. The exact complement of `funded`: every coin is either bounced or settled.\n  @allow(unsigned-spend-path, \"only a coin short of the amount beyond the renewal budget, and all of it goes to the buyer\")\n  function bounce() {\n    require(!funded(tx.input.current.value), \"funded\");\n    payBuyerEverything();\n  }\n\n  // Keep the coin alive in a new batch: a registered intent only, in the last renewalWindow before\n  // expiry, same script, value minus at most maxRenewFee. The intent renews this coin alone: its\n  // proof has the message input and this coin, and the renewed output and the extension output, so\n  // the value missing from the renewed output can only be the operator's intent fee.\n  @allow(unsigned-spend-path, \"anyone may renew; the output keeps the script and the value up to the fee cap\")\n  function renew() {\n    require(checkTime(this.expiry - renewalWindow), \"too early\");\n    require(tx.proof.field(\"type\") == \"register\", \"register only\");\n    require(tx.proof.field(\"onchain_output_indexes\") == \"[]\", \"offchain only\");\n    require(tx.numInputs == 2, \"one coin\");\n    require(tx.numOutputs == 2, \"one renewal\");\n    int renewed = this.activeInputIndex - 1;\n    require(tx.outputs[renewed].value + maxRenewFee >= tx.input.current.value, \"fee cap\");\n    require(this.tunnel(renewed, {script: true, value: false, assets: true}), \"same script\");\n  }\n\n  // Unilateral exit: merchant and buyer together, after the operator's exit delay.\n  function exit(signature merchantSig, signature buyerSig) tapscript {\n    require(older(operatorExitDelay));\n    require(checkMultisig([merchantPk, buyerPk], [merchantSig, buyerSig]));\n  }\n\n  // A coin pays for the order when it is short of amount by at most RENEWALS * maxRenewFee, what\n  // renewals may have taken out of it. Written as a difference of two sat values, so nothing\n  // overflows; a coin at or above amount gives a difference of 0 or less.\n  private function funded(int value) bool {\n    return amount - value <= RENEWALS * maxRenewFee;\n  }\n\n  // Settlement of a funded coin, the merchant getting at least min(value, amount) - fee:\n  // - a surplus value - amount above dust: [merchant >= amount - fee, fee, buyer >= surplus];\n  // - otherwise (a surplus at or below dust, or a coin short by renewal fees):\n  //   [merchant >= value - fee, fee].\n  // The minimums add up to the coin's value on both layouts.\n  private function settle() {\n    require(tx.numInputs == 1, \"one input\");\n    int value = tx.input.current.value;\n    require(funded(value), \"underfunded\");\n    int surplus = value - amount;\n    require(tx.outputs[0].script == merchantScript, \"out0 merchant\");\n    require(tx.outputs[1].script == feeScript, \"out1 fee\");\n    require(tx.outputs[1].value >= fee, \"fee\");\n    if (surplus > DUST) {\n      require(tx.numOutputs == 5, \"outputs\");\n      require(tx.outputs[0].value >= amount - fee, \"merchant\");\n      require(tx.outputs[2].script == buyerRefundScript, \"out2 buyer\");\n      require(tx.outputs[2].value >= surplus, \"surplus\");\n    } else {\n      require(tx.numOutputs == 4, \"outputs\");\n      require(tx.outputs[0].value >= value - fee, \"merchant\");\n    }\n  }\n\n  // The whole coin to the buyer as [buyer].\n  private function payBuyerEverything() {\n    require(tx.numInputs == 1, \"one input\");\n    require(tx.numOutputs == 3, \"outputs\");\n    require(tx.outputs[0].script == buyerRefundScript, \"out0 buyer\");\n    require(tx.outputs[0].value >= tx.input.current.value, \"buyer\");\n  }\n}\n",
+      "payment_disputed.ark": "pragma arkade ^0.1.0;\n\n// A payment the buyer froze with PaymentOpen.dispute. It takes the same constructor arguments as\n// PaymentOpen, so every party re-derives its address from the payment's stored parameters; `claim`\n// is gone, so the dispute stops the auto-release. Spend paths and outputs are drawn in README.md.\n//\n// Output layout of every Arkade transaction (measured on mutinynet): the payouts below, then the\n// Arkade Script extension output (OP_RETURN, value 0), then the P2A anchor (value 0), so\n// tx.numOutputs = payouts + 2. Offchain transactions cost 0 sats, so on the paths nobody signs the\n// minimum payouts add up to the input value: nothing is left for whoever submits the transaction.\n@allow(unused-parameter, \"claimAt is PaymentOpen's deadline: kept so both contracts take the same arguments\")\ncontract PaymentDisputed(\n  // Sats the buyer pays for the order. The arbiter can give the merchant at most amount - fee.\n  int          amount,\n  // Sats the gateway owner earns when the payment settles: arbitrate and fallback pay it.\n  int          fee,\n  // 32-byte x-only keys. The merchant refunds and co-signs the unilateral exit.\n  pubkey       merchantPk,\n  // The buyer co-signs the unilateral exit.\n  pubkey       buyerPk,\n  // The arbiter (gateway owner) splits the payment with arbitrate.\n  pubkey       arbiterPk,\n  // Witness program and version of the merchant's payout address.\n  ScriptPubKey merchantScript,\n  // Witness program and version of the buyer's refund address.\n  ScriptPubKey buyerRefundScript,\n  // Witness program and version of the owner's fee address.\n  ScriptPubKey feeScript,\n  // Unix seconds, PaymentOpen's end of the dispute window. Not read here.\n  int          claimAt,\n  // Unix seconds: the arbiter decides before it, fallback refunds the buyer after it.\n  int          arbitrateBy,\n  // Seconds before the coin's batch expiry from which renew is allowed.\n  int          renewalWindow,\n  // Sats a renewal may take out of the coin.\n  int          maxRenewFee,\n  // sha256(merchantPk || paymentId || reference || nonce): binds the address to this payment.\n  bytes32      paymentRef\n) {\n  const int DUST = 330;\n\n  // The arbiter picks the merchant's share before T2; the buyer gets the rest after the fee. A\n  // share is either 0 (its output is omitted) or above dust. Layouts: [merchant, buyer, fee],\n  // [buyer, fee] or [merchant, fee]. The merchant's share is at most amount - fee, the surplus\n  // being the buyer's; when the buyer gets nothing, a surplus at or below dust folds into the\n  // merchant's share, as PaymentOpen's settlement folds it.\n  function arbitrate(int merchantShare) {\n    require(tx.numInputs == 1, \"one input\");\n    require(!checkTime(arbitrateBy), \"after T2\");\n    int value = tx.input.current.value;\n    int buyerShare = value - fee - merchantShare;\n    require(merchantShare >= 0 && buyerShare >= 0, \"negative share\");\n    require(merchantShare <= amount - fee || (buyerShare == 0 && value - amount <= DUST), \"merchant share\");\n    require(merchantShare == 0 || merchantShare > DUST, \"merchant dust\");\n    require(buyerShare == 0 || buyerShare > DUST, \"buyer dust\");\n    if (merchantShare == 0) {\n      require(tx.numOutputs == 4, \"outputs\");\n      require(tx.outputs[0].script == buyerRefundScript, \"out0 buyer\");\n      require(tx.outputs[0].value == buyerShare, \"buyer\");\n      require(tx.outputs[1].script == feeScript, \"out1 fee\");\n      require(tx.outputs[1].value >= fee, \"fee\");\n    } else if (buyerShare == 0) {\n      require(tx.numOutputs == 4, \"outputs\");\n      require(tx.outputs[0].script == merchantScript, \"out0 merchant\");\n      require(tx.outputs[0].value == merchantShare, \"merchant\");\n      require(tx.outputs[1].script == feeScript, \"out1 fee\");\n      require(tx.outputs[1].value >= fee, \"fee\");\n    } else {\n      require(tx.numOutputs == 5, \"outputs\");\n      require(tx.outputs[0].script == merchantScript, \"out0 merchant\");\n      require(tx.outputs[0].value == merchantShare, \"merchant\");\n      require(tx.outputs[1].script == buyerRefundScript, \"out1 buyer\");\n      require(tx.outputs[1].value == buyerShare, \"buyer\");\n      require(tx.outputs[2].script == feeScript, \"out2 fee\");\n      require(tx.outputs[2].value >= fee, \"fee\");\n    }\n  }\n\n  function arbitrate(signature arbiterSig, signature operatorSig) tapscript {\n    require(checkMultisig([arbiterPk, tweak(operator, arbitrate)], [arbiterSig, operatorSig]));\n  }\n\n  // The merchant concedes: the whole coin back to the buyer, no fee. The paymentRef check is\n  // always true (sha256 has no known fixed point); it puts paymentRef in the script, and so in the\n  // address, which an unread constructor parameter would not reach.\n  function refund() {\n    require(sha256(paymentRef) != paymentRef, \"ref\");\n    require(tx.numInputs == 1, \"one input\");\n    require(tx.numOutputs == 3, \"outputs\");\n    require(tx.outputs[0].script == buyerRefundScript, \"out0 buyer\");\n    require(tx.outputs[0].value >= tx.input.current.value, \"buyer\");\n  }\n\n  function refund(signature merchantSig, signature operatorSig) tapscript {\n    require(checkMultisig([merchantPk, tweak(operator, refund)], [merchantSig, operatorSig]));\n  }\n\n  // The arbiter stayed silent past T2: the buyer gets all but the fee.\n  @allow(unsigned-spend-path, \"anyone may submit after T2; the outputs pay the buyer and the fee, and add up to the coin\")\n  function fallback() {\n    require(tx.numInputs == 1, \"one input\");\n    require(tx.numOutputs == 4, \"outputs\");\n    require(checkTime(arbitrateBy), \"before T2\");\n    int value = tx.input.current.value;\n    require(tx.outputs[0].script == buyerRefundScript, \"out0 buyer\");\n    require(tx.outputs[0].value >= value - fee, \"buyer\");\n    require(tx.outputs[1].script == feeScript, \"out1 fee\");\n    require(tx.outputs[1].value >= fee, \"fee\");\n  }\n\n  // Keep the coin alive in a new batch: a registered intent only, in the last renewalWindow before\n  // expiry, same script, value minus at most maxRenewFee. The intent renews this coin alone: its\n  // proof has the message input and this coin, and the renewed output and the extension output, so\n  // the value missing from the renewed output can only be the operator's intent fee.\n  @allow(unsigned-spend-path, \"anyone may renew; the output keeps the script and the value up to the fee cap\")\n  function renew() {\n    require(checkTime(this.expiry - renewalWindow), \"too early\");\n    require(tx.proof.field(\"type\") == \"register\", \"register only\");\n    require(tx.proof.field(\"onchain_output_indexes\") == \"[]\", \"offchain only\");\n    require(tx.numInputs == 2, \"one coin\");\n    require(tx.numOutputs == 2, \"one renewal\");\n    int renewed = this.activeInputIndex - 1;\n    require(tx.outputs[renewed].value + maxRenewFee >= tx.input.current.value, \"fee cap\");\n    require(this.tunnel(renewed, {script: true, value: false, assets: true}), \"same script\");\n  }\n\n  // Unilateral exit: merchant and buyer together, after the operator's exit delay.\n  function exit(signature merchantSig, signature buyerSig) tapscript {\n    require(older(operatorExitDelay));\n    require(checkMultisig([merchantPk, buyerPk], [merchantSig, buyerSig]));\n  }\n}\n"
+    }
+  },
+  "compiler": {
+    "name": "arkadec",
+    "version": "0.1.1",
+    "options": {
+      "optimize": true
+    }
+  },
+  "updatedAt": "2026-12-08T23:25:26.670+00:00",
+  "fingerprint": "sha256:81c2a45b61ee408fc2e4de47dbbe3dc6e70c24bb698b33e46eb6fa5121cf8c1c"
+}

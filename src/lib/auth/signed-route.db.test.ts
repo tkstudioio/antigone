@@ -114,3 +114,136 @@ describe("signedRoute limits (nothing is stored before they pass)", () => {
     expect(await db.signedAction.count({ where: { nonce } })).toBe(0);
   });
 });
+
+describe("signedRoute pre-storage rate limit (public body-pubkey routes)", () => {
+  const limited = () =>
+    signedRoute({
+      schema: z.object({ pubkey: z.string(), note: z.string() }),
+      signer: "body-pubkey",
+      rateLimit: { name: "test-limited", limit: 2, windowMs: 60_000 },
+      handler: () => Response.json({ ok: true }),
+    });
+
+  function fromIp(ip: string, nonce = crypto.randomUUID()) {
+    const { privateKey, pubkey } = testKey();
+    const req = signedRequest({ privateKey, path: PATH, body: { pubkey, note: "x" }, nonce });
+    req.headers.set("x-forwarded-for", `${ip}, 10.0.0.1`);
+    return req;
+  }
+
+  it("answers 429 past the per-IP limit and stores nothing for the refused request", async () => {
+    const handler = limited();
+    expect((await handler(fromIp("203.0.113.7"), ctx)).status).toBe(200);
+    expect((await handler(fromIp("203.0.113.7"), ctx)).status).toBe(200);
+    const nonce = crypto.randomUUID();
+    expect((await handler(fromIp("203.0.113.7", nonce), ctx)).status).toBe(429);
+    expect(await db.signedAction.count({ where: { nonce } })).toBe(0);
+    // Another client IP has its own bucket.
+    expect((await handler(fromIp("203.0.113.8"), ctx)).status).toBe(200);
+  });
+
+  it("applies a default limit to every body-pubkey route", async () => {
+    // `route` (above) sets no rule: the default public bucket still caps one IP.
+    let last = 200;
+    for (let i = 0; i < 40 && last === 200; i++) {
+      last = (await route(fromIp("203.0.113.9"), ctx)).status;
+    }
+    expect(last).toBe(429);
+  });
+});
+
+// The receipt's release: signed by the buyer key the payment's contract names (Payment.buyerPubkey
+// of the route's `id`), never by a key the request brings along.
+describe("signedRoute (payment-buyer)", () => {
+  const merchant = testKey();
+  const buyer = testKey();
+  let withBuyer: string;
+  let withoutBuyer: string;
+  let buyerRoute: ReturnType<typeof signedRoute>;
+
+  async function payment(id: string, buyerPubkey: string | null) {
+    await db.payment.create({
+      data: {
+        id,
+        merchantPubkey: merchant.pubkey,
+        nonce: "00".repeat(32),
+        amount: 1000,
+        fee: 330,
+        feeBps: 100,
+        description: "test",
+        successUrl: "https://example.com/ok",
+        cancelUrl: "https://example.com/cancel",
+        artifact: "{}",
+        disputedArtifact: "{}",
+        expiresAt: new Date(Date.now() + 60_000),
+        buyerPubkey,
+      },
+    });
+  }
+
+  beforeAll(async () => {
+    const action = await db.signedAction.create({
+      data: {
+        pubkey: merchant.pubkey,
+        method: "PUT",
+        path: "/api/merchant/settings",
+        ts: BigInt(Date.now()),
+        nonce: crypto.randomUUID(),
+        bodySha256: "00",
+        signature: "00",
+      },
+    });
+    await db.account.create({ data: { pubkey: merchant.pubkey, username: "m" } });
+    await db.merchant.create({
+      data: {
+        pubkey: merchant.pubkey,
+        displayName: "m",
+        payoutAddress: "tark1x",
+        settingsActionId: action.id,
+      },
+    });
+    withBuyer = "pay_" + crypto.randomUUID().replaceAll("-", "");
+    withoutBuyer = "pay_" + crypto.randomUUID().replaceAll("-", "");
+    await payment(withBuyer, buyer.pubkey);
+    await payment(withoutBuyer, null);
+    buyerRoute = signedRoute({
+      schema: z.object({ note: z.string() }),
+      signer: "payment-buyer",
+      handler: ({ pubkey, params }) => Response.json({ pubkey, id: params.id }),
+    });
+  });
+
+  const call = (key: { privateKey: string }, id: string, nonce = crypto.randomUUID()) =>
+    buyerRoute(
+      signedRequest({
+        privateKey: key.privateKey,
+        path: `/api/pay/${id}/release`,
+        body: { note: "x" },
+        nonce,
+      }),
+      { params: Promise.resolve({ id }) }
+    );
+
+  it("accepts the payment's buyer key", async () => {
+    const res = await call(buyer, withBuyer);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ pubkey: buyer.pubkey, id: withBuyer });
+  });
+
+  it("rejects the merchant's key and stores nothing", async () => {
+    const nonce = crypto.randomUUID();
+    expect((await call(merchant, withBuyer, nonce)).status).toBe(401);
+    expect(await db.signedAction.count({ where: { nonce } })).toBe(0);
+  });
+
+  it("rejects any key for a payment without a buyer, and an unknown payment", async () => {
+    for (const key of [buyer, merchant, testKey()]) {
+      const nonce = crypto.randomUUID();
+      expect((await call(key, withoutBuyer, nonce)).status).toBe(409);
+      expect(await db.signedAction.count({ where: { nonce } })).toBe(0);
+    }
+    const nonce = crypto.randomUUID();
+    expect((await call(buyer, "pay_" + "0".repeat(32), nonce)).status).toBe(404);
+    expect(await db.signedAction.count({ where: { nonce } })).toBe(0);
+  });
+});

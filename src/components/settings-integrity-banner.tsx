@@ -3,7 +3,7 @@ import { LockKeyhole, TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import type { SignedPrefill } from "@/lib/merchant/settings";
 
-type Props<T extends Record<string, string | null>> = {
+type Props<T extends Record<string, string | number | null>> = {
   view: SignedPrefill<T> | null;
   /** Field labels for the "what the server claims" list. */
   labels: Record<keyof T, string>;
@@ -17,7 +17,7 @@ const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
  * payout address or webhook URL is exactly what a compromised server or database would try).
  * Renders nothing for `none` / `ok`.
  */
-export function SettingsIntegrityBanner<T extends Record<string, string | null>>({
+export function SettingsIntegrityBanner<T extends Record<string, string | number | null>>({
   view,
   labels,
 }: Props<T>) {

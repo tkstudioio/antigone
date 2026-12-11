@@ -21,20 +21,33 @@ Every mutation is signed by the client (`postSigned`) and verified by `signedRou
 `signedRoute({ schema, signer, handler })` pipeline and status codes:
 
 1. Auth gating by signer: `session` (no session → 401), `admin` (no session → 401, not admin → 403),
-   `body-pubkey` (the `pubkey` field of the JSON body, for pre-session routes such as register).
+   `body-pubkey` (the `pubkey` field of the JSON body, for pre-session routes such as register),
+   `payment-buyer` (JSON only: the `buyerPubkey` of the payment named by the route's `id`, read
+   after the rate limit; unknown payment → 404, no buyer registered yet → 409; any other key fails
+   the signature check → 401; used by the receipt's `POST /api/pay/[id]/release`).
 2. Missing headers, a nonce that does not match `NONCE_PATTERN` (`^[A-Za-z0-9_-]{8,64}$`; the client
    sends `crypto.randomUUID()`) or a non-integer timestamp → 401.
 3. Body size cap: JSON bodies default to 32 KiB (`DEFAULT_JSON_MAX_BYTES`, overridable per route with
    `maxBytes`), checked on `Content-Length` and on the bytes actually read → 413.
 4. Invalid JSON → 400; for `body-pubkey`, a `pubkey` that is not a compressed lowercase-hex key
    (`pubkeySchema`, `^0[23][0-9a-f]{64}$`) → 400.
-5. Freshness: older than `SIGNED_REQUEST_TTL_MS` (120 s) or more than `SIGNED_REQUEST_CLOCK_SKEW_MS`
+5. Pre-storage rate limit (`rateLimit: { name, limit, windowMs }`) per client IP (`clientIp`: first
+   `x-forwarded-for` hop, else `x-real-ip`; without either header the bucket falls back to the signer
+   pubkey, or the payment id for `payment-buyer`) → 429. Every `body-pubkey` and `payment-buyer`
+   route gets `DEFAULT_PUBLIC_RATE_LIMIT` (20/min, bucket
+   `public`) unless it names its own: anyone can mint a key and sign, so a valid signature alone would
+   not stop a flood of `SignedAction` rows. Session/admin routes have no default. The in-memory
+   buckets do not survive restarts or scale across instances (best effort). The client IP is the
+   **first** `x-forwarded-for` hop: correct on Vercel, which overwrites the header with the real
+   client IP, but spoofable behind a proxy that appends to a client-supplied header (a client could
+   then pick its own bucket); deploy elsewhere only behind a proxy that overwrites it.
+6. Freshness: older than `SIGNED_REQUEST_TTL_MS` (120 s) or more than `SIGNED_REQUEST_CLOCK_SKEW_MS`
    (5 s) in the future → 401.
-6. The server rebuilds the envelope from the request itself and verifies the Schnorr signature
+7. The server rebuilds the envelope from the request itself and verifies the Schnorr signature
    (also covers a tampered body, path or method) → 401 when invalid.
-7. A `SignedAction` row is inserted. Its unique `nonce` is the anti-replay store, written only after a
-   valid signature, kept forever → replay 409. Nothing is written before steps 1–6 pass.
-8. The body is validated with the Zod schema → 422; then the handler runs.
+8. A `SignedAction` row is inserted. Its unique `nonce` is the anti-replay store, written only after a
+   valid signature, kept forever → replay 409. Nothing is written before steps 1–7 pass.
+9. The body is validated with the Zod schema → 422; then the handler runs.
 
 `raw` mode (`body: "raw"`, mandatory `maxBytes`, 413) exists for non-JSON uploads.
 
@@ -46,11 +59,12 @@ to clients through `toSignedActionRecord` and re-verified with `verifySignedActi
 
 `signedRoute` with signer `body-pubkey`; the client signs with the freshly derived key (no session yet).
 
-1. Envelope verified against the body `pubkey` (see above); a replayed old registration → 409, so it
+1. Pre-storage rate limit, bucket `register`, 5/min per IP (falls back to the pubkey) → 429, before
+   anything is stored.
+2. Envelope verified against the body `pubkey` (see above); a replayed old registration → 409, so it
    cannot revert a username.
-2. Body `{ pubkey, username }` validated with `registerSchema` (`pubkeySchema`; `usernameSchema`:
+3. Body `{ pubkey, username }` validated with `registerSchema` (`pubkeySchema`; `usernameSchema`:
    trimmed, 2..32 chars, the same rule the create and restore forms use) → 422.
-3. In-memory rate limit, 5/min per IP (falls back to the pubkey) → 429.
 4. `upsert` of the `Account` by `pubkey`; DB error → 500.
 
 Used both by account creation (generated mnemonic) and restore (provided mnemonic).
@@ -58,10 +72,17 @@ Used both by account creation (generated mnemonic) and restore (provided mnemoni
 ## Challenge — `POST /api/auth/challenge`
 
 1. Body `{ pubkey }` validated with `challengeSchema` (`pubkeySchema`); invalid → 400.
-2. In-memory rate limit, 10/min per pubkey → 429 (does not survive restarts or scale across instances).
+2. In-memory rate limit, 10/min **per client IP** (falls back to the pubkey without a proxy IP
+   header) → 429 (does not survive restarts or scale across instances; same `clientIp` caveat as
+   step 5 of the pipeline above).
 3. Generates a 32-byte hex `nonce`, expiry 30 seconds.
-4. Deletes expired challenges, then `upsert` of the `Challenge` by pubkey.
+4. Deletes expired challenges, then **creates** a new `Challenge` keyed by its nonce.
 5. Returns the saved `Challenge` (`{ pubkey, nonce, expiry }`).
+
+Challenges are keyed by nonce and a pubkey may have several pending ones; the limit is per IP, not
+per pubkey. Merchant pubkeys are public (every checkout shows one), so with an upsert by pubkey or a
+per-pubkey bucket anyone could replace a merchant's pending challenge or exhaust its quota and keep
+the merchant from logging in.
 
 ## Login — NextAuth `[...nextauth]`
 

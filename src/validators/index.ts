@@ -80,6 +80,11 @@ export type MerchantWebhook = z.infer<typeof merchantWebhookSchema>;
 /** Body of the signed `POST /api/merchant/webhook-secret` (rotate): nothing but the signature. */
 export const rotateWebhookSecretSchema = z.object({});
 
+/** Query of `GET /api/merchant/webhook-deliveries`. */
+export const webhookDeliveriesQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+});
+
 export const MAX_ACTIVE_API_KEYS = 10;
 
 /** Body of the signed `POST /api/merchant/api-keys`. The secret is never part of any body. */
@@ -89,3 +94,23 @@ export const createApiKeySchema = z.object({
 
 /** Body of the signed `POST /api/merchant/api-keys/[id]/revoke`: nothing but the signature. */
 export const revokeApiKeySchema = z.object({});
+
+export const MAX_FEE_BPS = 1000;
+
+/** Gateway fee in basis points (1 bps = 0.01%), an integer between 0 and 10% included. */
+export const feeBpsSchema = z
+  .number()
+  .int("The fee must be a whole number of basis points")
+  .min(0, "The fee cannot be negative")
+  .max(MAX_FEE_BPS, `The fee is at most ${MAX_FEE_BPS} basis points (10%)`);
+
+/**
+ * Body of the signed `PUT /api/admin/settings`: the whole gateway fee state, every time. The fee
+ * address in it is what buyers' browsers verify against the arbiter key.
+ */
+export const adminSettingsSchema = z.object({
+  feeBps: feeBpsSchema,
+  feeAddress: arkadeAddressSchema,
+});
+
+export type AdminSettings = z.infer<typeof adminSettingsSchema>;

@@ -1,0 +1,140 @@
+import "server-only";
+
+import { createHash, randomBytes } from "node:crypto";
+import { Prisma } from "@prisma/client";
+import { db } from "@/db";
+import { getOperatorInfo } from "@/lib/ark/operator";
+import { appUrl, config } from "@/lib/config";
+import { readContractArtifacts } from "@/lib/contract/artifacts";
+import { computeFee, isPayableAmount, minimumPayableAmount } from "@/lib/contract/fee";
+import { newPaymentId } from "@/lib/contract/payment-ref";
+import { getFeeConfig } from "@/lib/backend/query-settings";
+import { toPaymentDto, type PaymentDto } from "@/lib/backend/query-payments";
+import type { CreatePaymentInput } from "@/validators/payments";
+
+/** The merchant has not saved settings (no payout address): it cannot take payments yet. */
+export class MerchantNotReadyError extends Error {
+  constructor() {
+    super("Set a payout address in the merchant settings before creating payments");
+    this.name = "MerchantNotReadyError";
+  }
+}
+
+/** The amount cannot pay the fee and still leave the merchant a viable output. */
+export class PaymentAmountTooSmallError extends Error {
+  constructor(
+    readonly amount: number,
+    readonly minimum: number
+  ) {
+    super(`Amount ${amount} sats is too small: the smallest payable amount is ${minimum} sats`);
+    this.name = "PaymentAmountTooSmallError";
+  }
+}
+
+/** The Idempotency-Key was already used with a different request body. */
+export class IdempotencyConflictError extends Error {
+  constructor() {
+    super("This Idempotency-Key was already used with a different request body");
+    this.name = "IdempotencyConflictError";
+  }
+}
+
+/** JSON with object keys sorted at every level: equal requests hash equal in any key order. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+export const requestHash = (input: CreatePaymentInput) =>
+  createHash("sha256").update(canonicalJson(input)).digest("hex");
+
+async function findByKey(merchantPubkey: string, idempotencyKey: string) {
+  return db.payment.findUnique({
+    where: { merchantPubkey_idempotencyKey: { merchantPubkey, idempotencyKey } },
+  });
+}
+
+function replay(row: NonNullable<Awaited<ReturnType<typeof findByKey>>>, hash: string) {
+  if (row.requestHash !== hash) throw new IdempotencyConflictError();
+  return { payment: toPaymentDto(row), created: false };
+}
+
+/**
+ * Create a `created` payment: freeze the fee rate, compute the fee with the operator's dust and
+ * set the checkout expiry. The contract is derived later, when the buyer opens the checkout.
+ *
+ * With an `idempotencyKey` the same key and body return the existing payment (`created: false`);
+ * the same key with another body throws {@link IdempotencyConflictError}. The unique constraint
+ * `(merchantPubkey, idempotencyKey)` decides a race: the loser re-reads the winner's row.
+ */
+export async function createPayment(
+  merchantPubkey: string,
+  input: CreatePaymentInput,
+  idempotencyKey?: string
+): Promise<{ payment: PaymentDto; created: boolean }> {
+  const hash = requestHash(input);
+  appUrl(); // fail fast (503) before storing a payment whose checkout link cannot be built
+
+  if (idempotencyKey) {
+    const existing = await findByKey(merchantPubkey, idempotencyKey);
+    if (existing) return replay(existing, hash);
+  }
+
+  const merchant = await db.merchant.findUnique({
+    where: { pubkey: merchantPubkey },
+    select: { pubkey: true },
+  });
+  if (!merchant) throw new MerchantNotReadyError();
+
+  // The signed fee settings in force are frozen with the payment: rate and fee address.
+  const { feeBps, feeAddressActionId } = await getFeeConfig();
+  const { dust } = await getOperatorInfo();
+  // The contract's own rule (net of the fee and four renewal budgets >= dust), enforced up front
+  // so the buyer is never handed a payment whose parameters cannot be registered.
+  if (!isPayableAmount(input.amount, feeBps, dust)) {
+    throw new PaymentAmountTooSmallError(input.amount, minimumPayableAmount(feeBps, dust));
+  }
+  const fee = computeFee(input.amount, feeBps, dust);
+  const artifacts = readContractArtifacts();
+
+  try {
+    const row = await db.payment.create({
+      data: {
+        id: newPaymentId(),
+        merchantPubkey,
+        reference: input.reference ?? null,
+        nonce: randomBytes(32).toString("hex"),
+        amount: input.amount,
+        fee,
+        feeBps,
+        feeActionId: feeAddressActionId,
+        description: input.description,
+        metadata: input.metadata ? JSON.stringify(input.metadata) : null,
+        successUrl: input.successUrl,
+        cancelUrl: input.cancelUrl,
+        artifact: artifacts.artifact,
+        disputedArtifact: artifacts.disputedArtifact,
+        expiresAt: new Date(Date.now() + config.checkoutTtlMs),
+        idempotencyKey: idempotencyKey ?? null,
+        requestHash: idempotencyKey ? hash : null,
+      },
+    });
+    return { payment: toPaymentDto(row), created: true };
+  } catch (error) {
+    if (
+      idempotencyKey &&
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
+      const winner = await findByKey(merchantPubkey, idempotencyKey);
+      if (winner) return replay(winner, hash);
+    }
+    throw error;
+  }
+}

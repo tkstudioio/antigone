@@ -9,6 +9,7 @@
 
 # next.js
 /.next/
+/.next-e2e/
 /out/
 
 # production
@@ -51,3 +52,6 @@ storybook-static
 
 # local embedded postgres data (pnpm db:start)
 /.pgdata/
+
+# Arkade spike (throwaway)
+/spike/

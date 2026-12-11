@@ -1,0 +1,65 @@
+{
+  "name": "open.renew",
+  "contract": "open",
+  "function": "renew",
+  "note": "one renewal of a 1,000-sat coin (maxRenewFee 5, renewalWindow 30 days): the old coin is settledBy the commitment, the new coin keeps the script; the operator charged 2 sats (0.2 % of a coin with more than 6 days left)",
+  "commitmentTxid": "2f08c45b1bdc62c896f500d024b00e949ea1231734844fc806364d05b00d397b",
+  "ranOn": "9085d53",
+  "params": {
+    "fee": 330,
+    "merchantPk": "03666d4d7ab6c10d421b3ecb81294aa2351016ba0f9bec77bbd28e55a5209eef79",
+    "buyerPk": "02f0bd9e78e457e3f3edb98a5d598369d5249df7175a4f2bfd0a5395c89bfe0a32",
+    "arbiterPk": "0206b43704c514c8534402af86f219924f68ec6bcc39d2ffd6fa5c5b30c87aaded",
+    "merchantScript": "5120ed08fcd222dd541059e8672a41112ac584a540f914c4d79f22a9610f40f2752c",
+    "buyerRefundScript": "51205b5d6ab9959d83e82e94e2ae060d5cdb657c4564cf956d321b4515cc8a0f68a2",
+    "feeScript": "512034e91c7d9abd2a46bac53c35f7c5acdd26f03d4e3d0f81cc254d10ea72cd63b7",
+    "amount": 1000,
+    "renewalWindow": 2592000,
+    "maxRenewFee": 5,
+    "claimAt": 0,
+    "arbitrateBy": 1,
+    "paymentRef": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "unknownParams": ["claimAt", "arbitrateBy", "paymentRef"],
+  "paramSources": "keys from spike/.keys.json, their default Arkade scripts, fee 330; amount 1000, renewalWindow 2592000, maxRenewFee 5 (task22.ts renew scenario)",
+  "operator": {
+    "signerPubkey": "03301078808e4f7bc0dadfe29e34b1df8eaf0108ef06b1722274075ebc107a127a",
+    "emulatorPubkey": "03301078808e4f7bc0dadfe29e34b1df8eaf0108ef06b1722274075ebc107a127a",
+    "exitDelay": 2048,
+    "network": "mutinynet"
+  },
+  "vtxos": [
+    {
+      "txid": "1915c30e9e8378d888260dfdfefd0a6d509d9cc83bb04ed5fb26a2836c54f5c7",
+      "vout": 0,
+      "value": 1000,
+      "script": "5120741cd49ae38e8639be9befbb0ca9a4ae4a4271213e96ba0bb74f4897b69b26a2",
+      "createdAt": "2026-12-08T23:23:50.000Z",
+      "expiresAt": "2026-12-15T22:35:02.000Z",
+      "commitmentTxIds": ["9c922e3aaab5a58691822ba55cb89459cfa49d72f56a12bf815c27ea206b8f8b"],
+      "isPreconfirmed": true,
+      "isSwept": false,
+      "isUnrolled": false,
+      "isSpent": true,
+      "spentBy": "c249a7f073b0d4c40cf400d203300db233a4981142e313dc0ffb15c855a92f93",
+      "arkTxId": "",
+      "settledBy": "2f08c45b1bdc62c896f500d024b00e949ea1231734844fc806364d05b00d397b"
+    },
+    {
+      "txid": "3dbc8130b45f061d6d4505bd54ba2f2c877b10a582b0eccfbec48e485caf5dca",
+      "vout": 0,
+      "value": 998,
+      "script": "5120741cd49ae38e8639be9befbb0ca9a4ae4a4271213e96ba0bb74f4897b69b26a2",
+      "createdAt": "2026-12-08T23:24:10.000Z",
+      "expiresAt": "2026-12-15T23:22:02.000Z",
+      "commitmentTxIds": ["2f08c45b1bdc62c896f500d024b00e949ea1231734844fc806364d05b00d397b"],
+      "isPreconfirmed": false,
+      "isSwept": false,
+      "isUnrolled": false,
+      "isSpent": false,
+      "spentBy": "",
+      "arkTxId": "",
+      "settledBy": ""
+    }
+  ]
+}

@@ -17,11 +17,14 @@ model Account {
   @@map("account")
 }
 
+// Login challenge, keyed by its nonce. A pubkey may have several pending challenges, so nobody can
+// replace a merchant's challenge by asking for another one for the same pubkey.
 model Challenge {
   nonce  String   @id @map("nonce")
-  pubkey String   @unique @map("pubkey")
+  pubkey String   @map("pubkey")
   expiry DateTime @map("expiry") @db.Timestamp(6)
 
+  @@index([pubkey], name: "idx_challenge_pubkey")
   @@map("challenge")
 }
 
@@ -40,6 +43,12 @@ model SignedAction {
 
   merchantSettings Merchant[] @relation("MerchantSettingsAction")
   merchantWebhooks Merchant[] @relation("MerchantWebhookAction")
+  feeSettings      Setting[]  @relation("SettingFeeAction")
+  paymentDisputes  Payment[]  @relation("PaymentDisputeAction")
+  paymentVerdicts  Payment[]  @relation("PaymentVerdictAction")
+  paymentBuyers    Payment[]  @relation("PaymentBuyerAction")
+  paymentFees      Payment[]  @relation("PaymentFeeAction")
+  paymentPayouts   Payment[]  @relation("PaymentPayoutAction")
 
   @@index([pubkey], name: "idx_signed_action_pubkey")
   @@map("signed_action")
@@ -62,6 +71,7 @@ model Merchant {
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
   updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamp(6)
 
+  payments       Payment[]
   account        Account       @relation(fields: [pubkey], references: [pubkey])
   settingsAction SignedAction  @relation("MerchantSettingsAction", fields: [settingsActionId], references: [id])
   webhookAction  SignedAction? @relation("MerchantWebhookAction", fields: [webhookActionId], references: [id])
@@ -85,4 +95,173 @@ model ApiKey {
 
   @@index([merchantPubkey], name: "idx_api_key_merchant")
   @@map("api_key")
+}
+
+// Gateway-wide settings: a single row (id = 1). `feeBps` is the fee in basis points (0..1000);
+// `feeAddressActionId` points at the admin's signed PUT whose body carries the fee address, so
+// buyers' browsers can verify it was signed by the arbiter key (the server cannot swap it).
+model Setting {
+  id                 Int      @id @default(1) @map("id")
+  feeBps             Int      @map("fee_bps")
+  feeAddressActionId Int?     @map("fee_address_action_id")
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamp(6)
+
+  feeAddressAction SignedAction? @relation("SettingFeeAction", fields: [feeAddressActionId], references: [id])
+
+  @@map("setting")
+}
+
+enum PaymentStatus {
+  created
+  awaiting_payment
+  paid
+  released
+  refunded
+  disputed
+  resolved
+  expired
+
+  @@map("payment_status")
+}
+
+// One row per payment. Created by `POST /api/v1/payments` (status `created`, no contract yet); the
+// buyer's checkout fills the contract columns. `amount`, `fee` and `feeBps` are frozen at creation.
+// `metadata`, `contractParams` and `txids` are JSON TEXT (never jsonb): anything hashed or verified
+// keeps its exact bytes. `artifact` / `disputedArtifact` are the compiler's files verbatim and pin
+// the contract version of this payment.
+model Payment {
+  id                 String        @id @map("id")
+  merchantPubkey     String        @map("merchant_pubkey")
+  reference          String?       @map("reference")
+  nonce              String        @map("nonce")
+  amount             Int           @map("amount")
+  fee                Int           @map("fee")
+  feeBps             Int           @map("fee_bps")
+  // The arbiter-signed fee settings in force at creation (fee rate and fee address): frozen with
+  // the fee, served to the checkout, which verifies it against the pinned arbiter key.
+  feeActionId        Int?          @map("fee_action_id")
+  // The merchant's signed payout settings the contract was built from, frozen at registration:
+  // served to the checkout and receipt so a later payout change does not look like tampering.
+  payoutActionId     Int?          @map("payout_action_id")
+  description        String        @map("description")
+  metadata           String?       @map("metadata")
+  successUrl         String        @map("success_url")
+  cancelUrl          String        @map("cancel_url")
+  status             PaymentStatus @default(created) @map("status")
+  buyerPubkey        String?       @map("buyer_pubkey")
+  buyerRefundAddress String?       @map("buyer_refund_address")
+  contractAddress    String?       @map("contract_address")
+  contractParams     String?       @map("contract_params")
+  // Written at registration with the contract (deriveContract), never re-derived by the watcher:
+  // the PaymentDisputed script (hex) and every function's tap leaf of both contracts (JSON).
+  disputeScript      String?       @map("dispute_script")
+  contractLeaves     String?       @map("contract_leaves")
+  artifact           String        @map("artifact")
+  disputedArtifact   String        @map("disputed_artifact")
+  claimAt            DateTime?     @map("claim_at") @db.Timestamp(6)
+  arbitrateBy        DateTime?     @map("arbitrate_by") @db.Timestamp(6)
+  expiresAt          DateTime      @map("expires_at") @db.Timestamp(6)
+  paidAt             DateTime?     @map("paid_at") @db.Timestamp(6)
+  // Sats of the first funded coin (above `amount` when overpaid; below it when underpaid).
+  paidAmount         BigInt?       @map("paid_amount")
+  // The payment's contract coin the watcher follows ("txid:vout"): the first funded coin, then
+  // its renewals and the disputed coin.
+  coinOutpoint       String?       @map("coin_outpoint")
+  // Other unspent funded coins at the open script (JSON [{ outpoint, value }]); null when none.
+  extraCoins         String?       @map("extra_coins")
+  settledAt          DateTime?     @map("settled_at") @db.Timestamp(6)
+  txids              String?       @map("txids")
+  verdict            String?       @map("verdict")
+  vtxoExpiresAt      DateTime?     @map("vtxo_expires_at") @db.Timestamp(6)
+  lastRenewedAt      DateTime?     @map("last_renewed_at") @db.Timestamp(6)
+  buyerReleasePsbt   String?       @map("buyer_release_psbt")
+  disputeReason      String?       @map("dispute_reason")
+  // The buyer's signed `POST /api/pay/<id>/contract` (its key and refund address).
+  buyerActionId      Int?          @map("buyer_action_id")
+  disputeActionId    Int?          @map("dispute_action_id")
+  verdictActionId    Int?          @map("verdict_action_id")
+  // Watcher flags, a comma-separated sorted set (docs/lifecycle.md): swept, underpaid, bounced,
+  // extra_coin, unclassified, no_watch_data, ambiguous_renewal, renew_fee,
+  // renew_overdue, unspendable. Null when none.
+  flags              String?       @map("flag")
+  idempotencyKey     String?       @map("idempotency_key")
+  requestHash        String?       @map("request_hash")
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamp(6)
+
+  merchant      Merchant       @relation(fields: [merchantPubkey], references: [pubkey])
+  disputeAction SignedAction?  @relation("PaymentDisputeAction", fields: [disputeActionId], references: [id])
+  verdictAction SignedAction?  @relation("PaymentVerdictAction", fields: [verdictActionId], references: [id])
+  buyerAction   SignedAction?  @relation("PaymentBuyerAction", fields: [buyerActionId], references: [id])
+  feeAction     SignedAction?  @relation("PaymentFeeAction", fields: [feeActionId], references: [id])
+  payoutAction  SignedAction?  @relation("PaymentPayoutAction", fields: [payoutActionId], references: [id])
+  webhookEvents WebhookEvent[]
+
+  @@unique([merchantPubkey, idempotencyKey])
+  @@index([merchantPubkey, createdAt], name: "idx_payment_merchant")
+  @@index([status], name: "idx_payment_status")
+  @@map("payment")
+}
+
+enum WebhookEventStatus {
+  // Due at `nextAttemptAt` (the first attempt at creation, then each retry).
+  pending
+  delivered
+  // Every attempt failed (1 + 5 retries).
+  failed
+  // The merchant had no webhook URL: stored, never sent.
+  no_endpoint
+
+  @@map("webhook_event_status")
+}
+
+enum WebhookDeliveryStatus {
+  delivered
+  // Failed, another attempt is scheduled (`nextAttemptAt`).
+  retrying
+  // Failed, and it was the last attempt.
+  failed
+
+  @@map("webhook_delivery_status")
+}
+
+// The webhook outbox (docs/merchant/webhooks.md): one row per status change of a payment, written
+// in the same database transaction as the winning compare-and-set (`transition`), so a status
+// change can never lose its event nor get two. `payload` is the exact JSON body sent on every
+// attempt (same `id`). `nextAttemptAt` is also the delivery claim: a run takes an attempt by
+// moving it forward (compare-and-set), so overlapping runs never send the same attempt twice.
+model WebhookEvent {
+  id            String             @id @map("id")
+  paymentId     String             @map("payment_id")
+  type          String             @map("type")
+  payload       String             @map("payload")
+  status        WebhookEventStatus @default(pending) @map("status")
+  attempts      Int                @default(0) @map("attempts")
+  nextAttemptAt DateTime?          @map("next_attempt_at") @db.Timestamp(6)
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamp(6)
+
+  payment    Payment           @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  deliveries WebhookDelivery[]
+
+  @@index([paymentId, createdAt], name: "idx_webhook_event_payment")
+  @@index([status, nextAttemptAt], name: "idx_webhook_event_due")
+  @@map("webhook_event")
+}
+
+// One row per delivery attempt (unique per event and attempt number): the HTTP status or the
+// error, never the response body.
+model WebhookDelivery {
+  id            Int                   @id @default(autoincrement()) @map("id")
+  eventId       String                @map("event_id")
+  attempt       Int                   @map("attempt")
+  status        WebhookDeliveryStatus @map("status")
+  httpStatus    Int?                  @map("http_status")
+  error         String?               @map("error")
+  nextAttemptAt DateTime?             @map("next_attempt_at") @db.Timestamp(6)
+  createdAt     DateTime              @default(now()) @map("created_at") @db.Timestamp(6)
+
+  event WebhookEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, attempt], map: "uq_webhook_delivery_attempt")
+  @@map("webhook_delivery")
 }

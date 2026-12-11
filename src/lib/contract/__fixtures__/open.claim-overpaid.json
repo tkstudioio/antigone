@@ -1,0 +1,74 @@
+{
+  "name": "open.claim-overpaid",
+  "contract": "open",
+  "function": "claim",
+  "note": "no key; a 1,500-sat coin for 1,000, 5 outputs [merchant 670, fee 330, buyer 500, extension, anchor]",
+  "txid": "f014fe20cdcf7584547b9d5e808b465f04b97f4117c9e7937305592a5bbdbec5",
+  "ranOn": "a2da79e",
+  "leafMatches": ["a2da79e"],
+  "leafFromFinalArtifact": false,
+  "scriptReproducedBy": null,
+  "params": {
+    "fee": 330,
+    "merchantPk": "03666d4d7ab6c10d421b3ecb81294aa2351016ba0f9bec77bbd28e55a5209eef79",
+    "buyerPk": "02f0bd9e78e457e3f3edb98a5d598369d5249df7175a4f2bfd0a5395c89bfe0a32",
+    "arbiterPk": "0206b43704c514c8534402af86f219924f68ec6bcc39d2ffd6fa5c5b30c87aaded",
+    "merchantScript": "5120ed08fcd222dd541059e8672a41112ac584a540f914c4d79f22a9610f40f2752c",
+    "buyerRefundScript": "51205b5d6ab9959d83e82e94e2ae060d5cdb657c4564cf956d321b4515cc8a0f68a2",
+    "feeScript": "512034e91c7d9abd2a46bac53c35f7c5acdd26f03d4e3d0f81cc254d10ea72cd63b7",
+    "amount": 1000,
+    "renewalWindow": 86400,
+    "maxRenewFee": 2,
+    "claimAt": 1796771102,
+    "arbitrateBy": 1796771103,
+    "paymentRef": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "unknownParams": ["arbitrateBy", "paymentRef"],
+  "paramSources": "keys from spike/.keys.json, their default Arkade scripts, fee 330; amount 1000, renewalWindow 86400, maxRenewFee 2 (task22.ts at a2da79e); claimAt from the claim script",
+  "operator": {
+    "signerPubkey": "03301078808e4f7bc0dadfe29e34b1df8eaf0108ef06b1722274075ebc107a127a",
+    "emulatorPubkey": "03301078808e4f7bc0dadfe29e34b1df8eaf0108ef06b1722274075ebc107a127a",
+    "exitDelay": 2048,
+    "network": "mutinynet"
+  },
+  "coin": {
+    "txid": "1e96625feaed3994eca1f5dbd37aa63ab919ba4640e32450164a9467115b0069",
+    "vout": 0,
+    "value": 1500,
+    "script": "512085b445119e08f19352cde8f4d939d8efc8f0ff17c7061ad7d2abe7882a305789",
+    "createdAt": "2026-12-08T23:06:04.000Z",
+    "expiresAt": "2026-12-15T22:35:02.000Z",
+    "commitmentTxIds": ["9c922e3aaab5a58691822ba55cb89459cfa49d72f56a12bf815c27ea206b8f8b"],
+    "isPreconfirmed": true,
+    "isSwept": false,
+    "isUnrolled": false,
+    "isSpent": true,
+    "spentBy": "64f6b397c7b0e3ed8923b96127d33efbf6c39a8d632470b33dd80f7e73d8f81b",
+    "arkTxId": "f014fe20cdcf7584547b9d5e808b465f04b97f4117c9e7937305592a5bbdbec5",
+    "settledBy": ""
+  },
+  "leaf": "20360f013d119c28a49c23de4b312a3fc711a787e0541a81cfc995ef0a723f082eac",
+  "outputs": [
+    {
+      "script": "5120ed08fcd222dd541059e8672a41112ac584a540f914c4d79f22a9610f40f2752c",
+      "amount": 670
+    },
+    {
+      "script": "512034e91c7d9abd2a46bac53c35f7c5acdd26f03d4e3d0f81cc254d10ea72cd63b7",
+      "amount": 330
+    },
+    {
+      "script": "51205b5d6ab9959d83e82e94e2ae060d5cdb657c4564cf956d321b4515cc8a0f68a2",
+      "amount": 500
+    },
+    {
+      "script": "6a4ccb41524b01c501010000bf024a0102e803041e8d186bdc69d4519dcdc96e7ca2696e7c9400d17c5120ed08fcd222dd541059e8672a41112ac584a540f914c4d79f22a9610f40f2752c7b889d51d17c512034e91c7d9abd2a46bac53c35f7c5acdd26f03d4e3d0f81cc254d10ea72cd63b77b889d51cf5479a26976024a01a063d5559d00cf5379557994a26952d17c51205b5d6ab9959d83e82e94e2ae060d5cdb657c4564cf956d321b4515cc8a0f68a27b889d52cf78a26967d5549d00cf5279557994a269686d6d510100",
+      "amount": 0
+    },
+    {
+      "script": "51024e73",
+      "amount": 0
+    }
+  ],
+  "psbt": "cHNidP8BAP2YAQMAAAABG/jYc34P2D2zcCRjjZrD9vs+0ydhuSOJ7eOwx5ez9mQAAAAAAP////8FngIAAAAAAAAiUSDtCPzSIt1UEFnoZypBESrFhKVA+RTE158iqWEPQPJ1LEoBAAAAAAAAIlEgNOkcfZq9Kka6xTw198Ws3SbwPU49D4HMJU0Q6nLNY7f0AQAAAAAAACJRIFtdarmVnYPoLpTirgYNXNtlfEVkz5VtMhtFFcyKD2iiAAAAAAAAAADOakzLQVJLAcUBAQAAvwJKAQLoAwQejRhr3GnUUZ3NyW58omlufJQA0XxRIO0I/NIi3VQQWehnKkERKsWEpUD5FMTXnyKpYQ9A8nUse4idUdF8USA06Rx9mr0qRrrFPDX3xazdJvA9Tj0PgcwlTRDqcs1jt3uInVHPVHmiaXYCSgGgY9VVnQDPU3lVeZSiaVLRfFEgW11quZWdg+gulOKuBg1c22V8RWTPlW0yG0UVzIoPaKJ7iJ1Sz3iiaWfVVJ0Az1J5VXmUomlobW1RAQAAAAAAAAAAAARRAk5zAAAAAAABASvcBQAAAAAAACJRIFczrhCZ0fiVxqA+L9PGDtueRn9iYvKRamnTI7p5kJB5QRQ2DwE9EZwopJwj3ksxKj/HEaeH4FQagc/Jle8Kcj8ILgeHq+JdonGTuXk94Hpvtsk3TvBa/nGYM9XoLeCbuKIyQF0OxJeNfvCz/DrZ73bOEjkyuw6IOK6OXWHbU1kdVDnh0lYvRCXitTd7Quc9+VYtaTmlRC1uLz7/QJRM7fWPeORCFcBQkpt0waBJVLeLS2A16XpeB4paDyjsltVHv+6azoA6wBD7N2PgKGU9Lbx0z8XVHNlk3GjWVtIdRhhQ0XnDqLKvIyA2DwE9EZwopJwj3ksxKj/HEaeH4FQagc/Jle8Kcj8ILqzADN5hcmthZGV0d2Vha6Dm9b/hJ+3+JiSZN687I9TqDHStSr9Zsy0q6gMrw8QaHCNfklZe5C043jsTvACWc6Ts2yZg9UktTu5J7EVTiwy1LdBm7xtu19EXeZ2slX7o6rSDmyh0H//8RPzqCowVxr5ImDAqIJ4i2roW56H8KJ8lBWwwpVoEy52H51R+yIbFZDqauhJ0ILyqzATNgh7wOOeB0MsBVp+HlKhqFesws+hwCt5wcmV2YXJrdHiWAwAAAAFkEsZZMdt17c9jIErBuUUXAJNaLbJ+2EwXQDt4PFmbLQAAAAAA/////wPcBQAAAAAAACJRIIW0RRGeCPGTUs3o9Nk52O/I8P8XxwYa19Kr54gqMFeJjDwAAAAAAAAiUSAT+Tkrb94A5u6DKIMadeAr0LigTon1uVO8SUQn3QZeAAAAAAAAAAAABFECTnMAAAAACN50YXB0cmVlUAHAKAMIAECydSDfyuxVjH54zz44uJi6ikPPtXJyZrrjLFxbOusyxViqC6wBwCIgNg8BPRGcKKScI95LMSo/xxGnh+BUGoHPyZXvCnI/CC6sAAAAAAAA"
+}
