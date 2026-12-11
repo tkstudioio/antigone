@@ -308,13 +308,43 @@ describe("listMerchantPayments", () => {
     expect(await ids({ search: coffee.id.slice(4, 14) })).toEqual([coffee.id]);
     expect(await ids({ search: "green", status: "paid" })).toEqual([]);
   });
+
+  it("flags a signed release only when it parses, as the detail does", async () => {
+    const owner = await merchant();
+    const { payment } = await mutations.createPayment(owner, INPUT);
+    const flag = async () => (await queries.listMerchantPayments(owner, all)).data[0].buyerRelease;
+    await db.payment.update({ where: { id: payment.id }, data: { buyerReleasePsbt: "{" } });
+    expect(await flag()).toBe(false);
+    const release = JSON.stringify({ psbt: "cHNidP8=", checkpoints: ["cHNidP8="] });
+    await db.payment.update({ where: { id: payment.id }, data: { buyerReleasePsbt: release } });
+    expect(await flag()).toBe(true);
+  });
 });
 
 describe("getMerchantPaymentDetail", () => {
-  it("returns the evidence to its merchant only, with every signed settings change", async () => {
+  it("returns the evidence to its merchant only: every settings PUT by its key, newest first", async () => {
     const owner = await merchant();
     const other = await merchant();
     const { payment } = await mutations.createPayment(owner, INPUT);
+    const signed = (pubkey: string, path: string) =>
+      db.signedAction.create({
+        data: {
+          pubkey,
+          method: "PUT",
+          path,
+          ts: BigInt(Date.now()),
+          nonce: crypto.randomUUID(),
+          bodySha256: "00",
+          body: "{}",
+          signature: "00",
+        },
+      });
+    // Two later payout changes by the owner; the owner's webhook PUT and another merchant's
+    // settings PUT are not payout evidence.
+    const second = await signed(owner, "/api/merchant/settings");
+    await signed(owner, "/api/merchant/webhook");
+    await signed(other, "/api/merchant/settings");
+    const third = await signed(owner, "/api/merchant/settings");
     const detail = await queries.getMerchantPaymentDetail(owner, payment.id);
     expect(detail).toMatchObject({
       id: payment.id,
@@ -323,7 +353,11 @@ describe("getMerchantPaymentDetail", () => {
       buyerRelease: null,
       feeAddressAction: { id: feeAction.id },
     });
-    expect(detail!.payoutActions.map((a) => a.pubkey)).toEqual([owner]);
+    const ids = detail!.payoutActions.map((a) => a.id);
+    expect(ids.slice(0, 2)).toEqual([third.id, second.id]);
+    expect(ids).toHaveLength(3); // + the settings action the merchant was created with
+    expect(detail!.payoutActions.every((a) => a.pubkey === owner)).toBe(true);
+    expect(detail!.payoutActions.every((a) => a.path === "/api/merchant/settings")).toBe(true);
     expect(await queries.getMerchantPaymentDetail(other, payment.id)).toBeNull();
   });
 

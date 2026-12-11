@@ -36,6 +36,8 @@ import { formatPrice } from "@/lib/utils";
 const STATUS_FILTERS = ["all", ...PAYMENT_STATUSES] as const;
 
 const formatDate = (value: string) => new Date(value).toLocaleString("en-US");
+/** The API's page range (`merchantPaymentsQuerySchema`): a hand-edited `?page` is clamped to it. */
+const MAX_PAGE = 10_000;
 
 function Rows() {
   return (
@@ -75,7 +77,8 @@ function PaymentsContent() {
     setQuery({ search: debouncedInput, page: 1 });
   }, [debouncedInput]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const payments = useMerchantPayments(query);
+  const page = Math.min(MAX_PAGE, Math.max(1, query.page));
+  const payments = useMerchantPayments({ ...query, page });
 
   return (
     <div className="flex flex-col gap-4">
@@ -119,6 +122,22 @@ function PaymentsContent() {
         .with({ isSuccess: true }, ({ data }) => {
           const { data: rows, total, pageSize } = data;
           const totalPages = Math.ceil(total / pageSize);
+
+          if (rows.length === 0 && total > 0) {
+            return (
+              <Alert action="muted">
+                <AlertTitle>No payments on page {page}</AlertTitle>
+                <AlertDescription>
+                  <p>
+                    There {totalPages === 1 ? "is 1 page" : `are ${totalPages} pages`} of payments.
+                  </p>
+                  <Button variant="outline" size="sm" onClick={() => setQuery({ page: 1 })}>
+                    Go to page 1
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            );
+          }
 
           if (rows.length === 0) {
             return (
@@ -194,19 +213,19 @@ function PaymentsContent() {
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={query.page <= 1}
-                    onClick={() => setQuery({ page: query.page - 1 })}
+                    disabled={page <= 1}
+                    onClick={() => setQuery({ page: page - 1 })}
                   >
                     Previous
                   </Button>
                   <span className="text-sm text-muted-foreground">
-                    {query.page} / {totalPages}
+                    {page} / {totalPages}
                   </span>
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={query.page >= totalPages}
-                    onClick={() => setQuery({ page: query.page + 1 })}
+                    disabled={page >= totalPages}
+                    onClick={() => setQuery({ page: page + 1 })}
                   >
                     Next
                   </Button>

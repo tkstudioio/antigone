@@ -112,7 +112,8 @@ export async function listMerchantPayments(
         settledAt: dto.settledAt,
         description: row.description,
         createdAt: row.createdAt.toISOString(),
-        buyerRelease: row.buyerReleasePsbt !== null,
+        // Same rule as the detail: a stored release that does not parse is no release.
+        buyerRelease: parseBuyerRelease(row.buyerReleasePsbt) !== null,
       };
     }),
     total,

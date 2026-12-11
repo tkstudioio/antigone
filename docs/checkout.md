@@ -218,7 +218,7 @@ buyer then sees the `foreign` stage and pays nothing; the merchant can issue a n
 `feeBps`, `description`, `reference`, `nonce`, `expiresAt`, `successUrl`, `cancelUrl`, `network`,
 `merchant { pubkey, displayName, payoutAction }`, `feeAddressAction` (the action frozen with the
 payment), `paidAmount` (the payment's coin as the watcher saw it, or null), `coinOutpoint` (the coin
-the watcher follows), `buyerRelease` (true once the buyer stored a signed release), and `contract { params,
+the watcher follows), `buyerRelease` (true once the buyer stored a signed release that parses, `parseBuyerRelease`), and `contract { params,
 address, buyerPubkey, buyerRefundAddress, claimAt, arbitrateBy }` once registered (else null).
 
 Never returned: the webhook URL or secret, `metadata`, the idempotency key, the artifacts.

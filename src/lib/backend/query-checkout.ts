@@ -3,6 +3,7 @@ import "server-only";
 import { db } from "@/db";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { isPaymentId } from "@/lib/contract/payment-ref";
+import { parseBuyerRelease } from "@/lib/backend/query-payments";
 import { getSettingsRow } from "@/lib/backend/query-settings";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
 import { config } from "@/lib/config";
@@ -129,7 +130,7 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
     feeAddressAction,
     paidAmount: row.paidAmount === null ? null : Number(row.paidAmount),
     coinOutpoint: row.coinOutpoint,
-    buyerRelease: row.buyerReleasePsbt !== null,
+    buyerRelease: parseBuyerRelease(row.buyerReleasePsbt) !== null,
     contract: registered
       ? {
           params: JSON.parse(row.contractParams!) as unknown,

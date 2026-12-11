@@ -122,9 +122,11 @@ action, and the watcher runs every 5 minutes).
 **List** (`PaymentsTable`, fe-patterns): one `useQueryStates` for `page`, `status` (`all` or one
 status) and `search` (debounced 350 ms, matches id, reference and description, case-insensitive);
 20 per page, newest first. Each row: description, reference and id (link to the detail), status,
-"Release signed" when the buyer stored a release, every flag, amount, received (`paidAmount`),
-created. `GET /api/merchant/payments` (`merchantPaymentsQuerySchema`) answers
-`{ data, total, pageSize }`; 422 for a bad query.
+"Release signed" when the buyer stored a release that parses (`parseBuyerRelease`, the detail's
+rule), every flag, amount, received (`paidAmount`), created. A hand-edited `?page` is clamped to
+1..10,000 before the request; a page past the last one shows "No payments on page N" with **Go to
+page 1** (not the empty-list hint). `GET /api/merchant/payments` (`merchantPaymentsQuerySchema`)
+answers `{ data, total, pageSize }`; 422 for a bad query.
 
 **Detail** (`GET /api/merchant/payments/[id]`, 404 for another merchant's): the API's `PaymentDto`
 plus what verification needs: `description`, `nonce`, `feeBps`, `buyerPubkey`,
