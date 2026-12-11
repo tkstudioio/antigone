@@ -55,8 +55,8 @@ export function WebhookDeliveriesTable() {
         <CardTitle>Deliveries</CardTitle>
         <CardDescription>
           Every payment event, with its delivery attempts. Events are sent by a job that runs every
-          5 minutes; a failed event is tried up to 6 times, waiting at least 1 minute, 5 minutes, 30
-          minutes, 2 hours and 12 hours between attempts (each attempt goes out at the next run
+          15 minutes; a failed event is tried up to 6 times, waiting at least 1 minute, 5 minutes,
+          30 minutes, 2 hours and 12 hours between attempts (each attempt goes out at the next run
           after its wait).
         </CardDescription>
       </CardHeader>

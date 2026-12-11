@@ -164,7 +164,7 @@ function PaymentView({
             <CardTitle>Coins</CardTitle>
             <CardDescription>
               As the gateway last saw them. Each action reads the coin from the Arkade operator
-              first and fails if it is already spent. Renewal runs on its own every 5 minutes;
+              first and fails if it is already spent. Renewal runs on its own every 15 minutes;
               &ldquo;Renew now&rdquo; does the same without any key.
             </CardDescription>
           </CardHeader>

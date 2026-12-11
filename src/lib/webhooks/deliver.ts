@@ -10,9 +10,9 @@ import { SIGNATURE_HEADER, signWebhook } from "./sign";
 
 const MINUTE = 60_000;
 /**
- * The minimum wait after each failed attempt. Attempts run from the tick (every 5 minutes), so
+ * The minimum wait after each failed attempt. Attempts run from the tick (every 15 minutes), so
  * each one goes out at the first tick after its due time: attempt 1 at the tick that wrote the
- * event (or the next one), the 1-minute retry in practice about 5 minutes later.
+ * event (or the next one), the 1-minute retry in practice about 15 minutes later.
  */
 export const RETRY_DELAYS_MS = [MINUTE, 5 * MINUTE, 30 * MINUTE, 120 * MINUTE, 720 * MINUTE];
 /** 1 + 5 retries. */

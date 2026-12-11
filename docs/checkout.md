@@ -124,7 +124,7 @@ a server. The page loads the same public view, config and operator info as the c
   coin: the watcher drops the stored release, and the card offers "Release now" again.
   The buyer never returns: no second round.
 - **Renew now** when the coin is within `renewalWindow` of its batch expiry (otherwise "renewal opens
-  …"): the keyless `useRenewCoin` (the renewal job does the same every 5 minutes).
+  …"): the keyless `useRenewCoin` (the renewal job does the same every 15 minutes).
 
 **`POST /api/pay/[id]/release`** (`src/app/api/pay/[id]/release/route.ts`): `signedRoute`, signer
 `payment-buyer` (the payment's `buyerPubkey`, [auth/flows.md](auth/flows.md)), body

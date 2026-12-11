@@ -52,7 +52,7 @@ export function useMerchantPayment(id: string) {
     queryKey: detailKey(id),
     queryFn: async () =>
       (await backend.get<MerchantPaymentDetail>(`/merchant/payments/${id}`)).data,
-    // Statuses move with the watcher (every 5 minutes, or a sync after an action here).
+    // Statuses move with the watcher (every 15 minutes, or a sync after an action here).
     refetchInterval: 30_000,
   });
 }

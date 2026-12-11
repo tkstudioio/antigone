@@ -7,7 +7,7 @@ import { runTick } from "@/lib/tick";
 // (docs/lifecycle.md). Renewals have their own route (/api/internal/renew).
 export const maxDuration = 60;
 
-// GET /api/internal/tick — the periodic tick (vercel.json `schedules`, every 5 minutes). Public
+// GET /api/internal/tick — the periodic tick (vercel.json `schedules`, every 15 minutes). Public
 // URL, so it requires `Authorization: Bearer ${CRON_SECRET}`. Answers with counts only.
 export async function GET(request: Request) {
   if (!isCronAuthorized(request)) return apiError(401, "Unauthorized");

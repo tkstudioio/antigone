@@ -7,7 +7,7 @@ import { runRenewals } from "@/lib/renew";
 // the SDK finishes whatever the deadline (docs/lifecycle.md, R-P2-31).
 export const maxDuration = 300;
 
-// GET /api/internal/renew — the periodic renewal job (vercel.json `schedules`, every 5 minutes).
+// GET /api/internal/renew — the periodic renewal job (vercel.json `schedules`, every 15 minutes).
 // Public URL, so it requires `Authorization: Bearer ${CRON_SECRET}`. Answers with counts only.
 export async function GET(request: Request) {
   if (!isCronAuthorized(request)) return apiError(401, "Unauthorized");

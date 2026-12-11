@@ -245,12 +245,12 @@ What a spend did is recorded by the next sync, which sees it on the indexer and 
 (`claim` → `released`, `fallback` → `resolved`, a renewal → the new coin; a `bounce` of another
 coin changes nothing).
 
-**Schedule.** `vercel.json` `schedules.payment-tick`: every 5 minutes, path target
+**Schedule.** `vercel.json` `schedules.payment-tick`: every 15 minutes, path target
 `/api/internal/tick`, `requestMethod: "GET"` (Vercel Schedules; a path target rather than a private
 function target so the route stays callable by hand and in tests). The route requires
 `Authorization: Bearer ${CRON_SECRET}` (`isCronAuthorized` in `src/lib/cron-auth.ts`;
 `cronSecret()` in `src/lib/config.ts`: unset or shorter than 16 characters refuses every call),
-compared in constant time, and answers with counts only. Every 5 minutes needs a Pro plan (Hobby:
+compared in constant time, and answers with counts only. Every 5 minutes needs a Pro plan with a smaller `jitter` (Hobby:
 at most every 15 minutes, 15-minute jitter). `maxDuration` 60 s.
 
 ## The renewal job
@@ -272,7 +272,7 @@ for the tick's budget, so renewals have their own route and schedule (R-P2-31):
 3. Report `{ watched, transitions, pending, renewals }`; the route answers
    `{ watched, transitions, renewals: { <outcome>: n } }`.
 
-Two overlapping runs (a slow run past the next 5-minute mark) may register the same coin twice:
+Two overlapping runs (a slow run past the next 15-minute mark) may register the same coin twice:
 the second is refused by the operator (a `duplicate` or a `failed`), never spent twice.
 
 **`renew_overdue`.** Every sync (tick, renewal job, public `/sync`) flags `renew_overdue` on a
@@ -281,7 +281,7 @@ batch expiry: a successful renewal replaces the coin with a fresh one, so such a
 half of its default 24 h window. It is an alert for the dashboards (nothing escalates further
 yet); the coin is swept if nobody renews it.
 
-**Schedule.** `vercel.json` `schedules.payment-renew`: every 5 minutes, path target
+**Schedule.** `vercel.json` `schedules.payment-renew`: every 15 minutes, path target
 `/api/internal/renew`, `requestMethod: "GET"`, the same `CRON_SECRET` check as the tick.
 `maxDuration` 300 s (Pro).
 

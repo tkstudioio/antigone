@@ -90,14 +90,14 @@ Signing (`signWebhook(secret, body, t)` in `src/lib/webhooks/sign.ts`) and check
   failed attempt). Any 2xx is success; the response body is never read nor stored.
 - A failed attempt (non-2xx, 3xx, timeout, network error) is retried after at least **1 m, 5 m,
   30 m, 2 h, 12 h**; after the 6th failed attempt the event is `failed` and not sent again.
-  Attempts go out from the tick (every 5 minutes), each at the first run after its due time: the
-  1-minute retry in practice arrives about 5 minutes after the first attempt.
+  Attempts go out from the tick (every 15 minutes), each at the first run after its due time: the
+  1-minute retry in practice arrives about 15 minutes after the first attempt.
 - The URL must be `https:`. `http:` is accepted for `localhost` / `127.0.0.1` in development only:
   in production such a URL fails every attempt. An `https:` URL whose host is private or
   link-local (e.g. `10.x`, `192.168.x`, `169.254.x`) is accepted today: the gateway only learns the
   status code, never the body (a blind oracle); resolving and refusing such hosts is a later phase.
-- Events are sent by the gateway's periodic tick (every 5 minutes), so an event may arrive up to a
-  few minutes after the change.
+- Events are sent by the gateway's periodic tick (every 15 minutes), so an event may arrive up to a
+  quarter of an hour after the change.
 - Without a webhook URL the events are still recorded (shown as **No endpoint**) and never sent,
   not even after you set a URL later. If you remove the URL, pending events become **No endpoint**.
 

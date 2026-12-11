@@ -117,7 +117,7 @@ retries, the verification helper and its code sample: [merchant/webhooks.md](mer
 The server never signs and is never trusted about funds: the merchant's **browser** verifies each
 payment's contract and builds, signs and submits every spend straight to the Arkade operator. The
 server learns the outcome from the next sync (the page calls `POST /api/pay/<id>/sync` after each
-action, and the watcher runs every 5 minutes).
+action, and the watcher runs every 15 minutes).
 
 **List** (`PaymentsTable`, fe-patterns): one `useQueryStates` for `page`, `status` (`all` or one
 status) and `search` (debounced 350 ms, matches id, reference and description, case-insensitive);

@@ -31,7 +31,7 @@ gateway's own terms.
 | `arbitrateBy` (T2)       | The arbiter's deadline; `fallback` after.                                                                                                                      |
 | `paymentRef`             | Hash binding a contract to one payment (merchant, id, reference, nonce).                                                                                       |
 | Watcher                  | `syncPayment`: reads the payment's coins from the indexer and moves its status ([lifecycle.md](lifecycle.md)).                                                 |
-| Tick                     | `GET /api/internal/tick`, every 5 minutes: sync, expiry, webhooks, keyless spends. The renewal job (`/api/internal/renew`) renews.                             |
+| Tick                     | `GET /api/internal/tick`, every 15 minutes: sync, expiry, webhooks, keyless spends. The renewal job (`/api/internal/renew`) renews.                            |
 | Flag                     | A watcher alert on a payment (`underpaid`, `extra_coin`, `renew_overdue`, …, [lifecycle.md](lifecycle.md#flags)).                                              |
 | Signed action            | A stored signed request (`SignedAction`): the evidence clients re-verify ([crypto.md](crypto.md)).                                                             |
 | Arbiter pin              | The arbiter key a browser trusts on first sight (TOFU) and checks every fee settings action against.                                                           |

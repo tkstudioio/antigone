@@ -7,7 +7,7 @@ import { useRenewCoin } from "@/hooks/payments";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 
 /**
- * Renew one coin now, with no key (the renewal job does the same every 5 minutes). It waits for the
+ * Renew one coin now, with no key (the renewal job does the same every 15 minutes). It waits for the
  * operator's next batch, so it can take about a minute. Disabled without a verified contract; the
  * hook refuses before the coin's renewal window and when the operator charges a fee.
  */
