@@ -1,0 +1,243 @@
+import { z } from "zod";
+import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
+import type { CheckoutView } from "@/lib/backend/query-checkout";
+import type { PaymentDto } from "@/lib/backend/query-payments";
+import type { PaymentParams } from "@/lib/contract/params";
+import { PAYMENT_FLAGS } from "@/lib/payment-flags";
+import { PAYMENT_STATUSES } from "@/lib/payment-status";
+import { PAYMENT_EVENT_TYPES, type PaymentEvent } from "@/lib/webhooks/sign";
+
+// Response and webhook schemas of the integrator-facing API, for the generated OpenAPI document
+// (`pnpm docs:openapi`, src/lib/openapi/document.ts). Request bodies come straight from
+// `src/validators`. The routes return TypeScript types, not these schemas, so each schema below is
+// pinned to its type by a compile-time equality check (`Same`): changing a DTO without changing its
+// schema breaks `tsc`, so the published reference cannot drift from the code.
+
+type Same<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+/** Compiles only when `T` is `true`. */
+function assertSame<T extends true>(): T | undefined {
+  return undefined;
+}
+
+const sats = z.number().int().min(0);
+const hex64 = z.string().regex(/^[0-9a-f]{64}$/);
+const pubkey = z
+  .string()
+  .regex(/^0[23][0-9a-f]{64}$/)
+  .meta({ description: "33-byte compressed secp256k1 public key, hex." });
+const script = z
+  .string()
+  .regex(/^5120[0-9a-f]{64}$/i)
+  .meta({ description: "34-byte Taproot pkScript, hex (`5120…`)." });
+const isoDate = z.iso.datetime();
+
+export const paymentStatusSchema = z.enum(PAYMENT_STATUSES).meta({
+  id: "PaymentStatus",
+  description:
+    "Lifecycle status. Terminal: `released`, `refunded`, `resolved`. See the Payment lifecycle guide.",
+});
+
+export const paymentFlagSchema = z.enum(PAYMENT_FLAGS).meta({
+  id: "PaymentFlag",
+  description: "A watcher alert on the payment. Flags are never removed once set.",
+});
+
+export const errorSchema = z
+  .object({
+    error: z.string().meta({ description: "Human-readable reason." }),
+    issues: z
+      .array(z.object({ path: z.string(), message: z.string() }))
+      .optional()
+      .meta({ description: "Field errors (422 `Invalid payment request` only)." }),
+    minimum: z
+      .number()
+      .int()
+      .optional()
+      .meta({ description: "Smallest payable amount in sats (422 amount too small only)." }),
+  })
+  .meta({ id: "Error" });
+
+export const extraCoinSchema = z
+  .object({
+    outpoint: z.string().meta({ description: "`txid:vout` of the coin." }),
+    value: sats.meta({ description: "Value of the coin, sats." }),
+  })
+  .meta({ id: "ExtraCoin" });
+
+export const paymentSchema = z
+  .object({
+    id: z.string().meta({ description: "`pay_` + 32 hex characters." }),
+    reference: z
+      .string()
+      .nullable()
+      .meta({ description: "Your own reference (e.g. the order id), as sent at creation." }),
+    status: paymentStatusSchema,
+    checkoutUrl: z
+      .string()
+      .meta({ description: "Hosted checkout page to send the buyer to: `${APP_URL}/pay/<id>`." }),
+    amount: sats.meta({ description: "Amount the buyer pays, integer sats." }),
+    fee: sats.meta({
+      description: "Gateway fee, sats, taken out of `amount` when the payment settles.",
+    }),
+    expiresAt: isoDate.meta({
+      description:
+        "End of the checkout (creation + `CHECKOUT_TTL_MINUTES`). Not a contract deadline: a late payment still counts.",
+    }),
+    contractAddress: z.string().nullable().meta({
+      description:
+        "Arkade address of the payment contract. Null until the buyer opens the checkout.",
+    }),
+    paidAt: isoDate.nullable().meta({ description: "When the paying coin was created." }),
+    paidAmount: sats.nullable().meta({
+      description:
+        "Value of the payment's coin, sats: above `amount` when overpaid, below it when underpaid (flag `underpaid`).",
+    }),
+    flags: z.array(paymentFlagSchema),
+    extraCoins: z.array(extraCoinSchema).meta({
+      description: "Other funded coins at the same address (e.g. the buyer paid twice).",
+    }),
+    settledAt: isoDate
+      .nullable()
+      .meta({ description: "When the gateway saw the payment reach a terminal status." }),
+    txids: z.array(hex64).meta({
+      description: "The funding coin's txid, then each Arkade transaction that spent the coin.",
+    }),
+  })
+  .meta({ id: "Payment" });
+assertSame<Same<z.infer<typeof paymentSchema>, PaymentDto>>();
+
+export const paymentParamsSchema = z
+  .object({
+    amount: sats,
+    fee: sats,
+    merchantPk: pubkey,
+    buyerPk: pubkey,
+    arbiterPk: pubkey,
+    merchantScript: script,
+    buyerRefundScript: script,
+    feeScript: script,
+    claimAt: z.number().int().meta({ description: "Unix seconds: end of the dispute window (T)." }),
+    arbitrateBy: z
+      .number()
+      .int()
+      .meta({ description: "Unix seconds: the arbiter's deadline (T2)." }),
+    renewalWindow: z
+      .number()
+      .int()
+      .meta({ description: "Seconds before batch expiry from which `renew` is allowed." }),
+    maxRenewFee: sats,
+    paymentRef: hex64,
+  })
+  .meta({
+    id: "PaymentParams",
+    description: "The 13 constructor parameters of the payment covenant, frozen at registration.",
+  });
+assertSame<Same<z.infer<typeof paymentParamsSchema>, PaymentParams>>();
+
+export const paymentEventTypeSchema = z.enum(PAYMENT_EVENT_TYPES).meta({ id: "PaymentEventType" });
+
+export const paymentEventSchema = z
+  .object({
+    id: z.string().meta({
+      description: "`evt_` + 32 hex. The same on every retry: deduplicate on it.",
+    }),
+    type: paymentEventTypeSchema,
+    createdAt: isoDate.meta({ description: "When the status changed." }),
+    data: z.object({
+      paymentId: z.string(),
+      reference: z.string().nullable(),
+      nonce: hex64.meta({ description: "32-byte hex, an input of `paymentRef`." }),
+      status: z
+        .string()
+        .meta({ description: "Status after the change: `type` without `payment.`." }),
+      amount: sats,
+      fee: sats,
+      paidAmount: sats.nullable(),
+      flags: z.array(z.string()),
+      contractVersion: hex64,
+      contractAddress: z.string().nullable(),
+      params: paymentParamsSchema.nullable(),
+      txids: z.array(z.string()),
+    }),
+  })
+  .meta({ id: "PaymentEvent" });
+assertSame<Same<z.infer<typeof paymentEventSchema>, PaymentEvent>>();
+
+export const signedActionSchema = z
+  .object({
+    id: z.number().int(),
+    pubkey,
+    method: z.string(),
+    path: z.string(),
+    ts: z.number().int(),
+    nonce: z.string(),
+    bodySha256: hex64,
+    body: z.string().nullable(),
+    signature: z.string(),
+  })
+  .meta({
+    id: "SignedAction",
+    description:
+      "A stored signed request: browsers re-verify the Schnorr signature over it instead of trusting the server.",
+  });
+assertSame<Same<z.infer<typeof signedActionSchema>, SignedActionRecord>>();
+
+export const checkoutViewSchema = z
+  .object({
+    id: z.string(),
+    status: z.string(),
+    amount: sats,
+    fee: sats,
+    feeBps: z.number().int(),
+    description: z.string(),
+    reference: z.string().nullable(),
+    nonce: hex64,
+    expiresAt: z.string(),
+    successUrl: z.string(),
+    cancelUrl: z.string(),
+    network: z.string(),
+    merchant: z.object({
+      pubkey: z.string(),
+      displayName: z.string(),
+      payoutAction: signedActionSchema.nullable(),
+    }),
+    feeAddressAction: signedActionSchema.nullable(),
+    paidAmount: sats.nullable(),
+    coinOutpoint: z.string().nullable(),
+    buyerRelease: z.boolean().meta({
+      description: "True once the buyer stored a signed release for the merchant to co-sign.",
+    }),
+    disputeOpened: z.boolean(),
+    contract: z
+      .object({
+        params: z.unknown(),
+        address: z.string(),
+        buyerPubkey: z.string(),
+        buyerRefundAddress: z.string(),
+        claimAt: z.string().nullable(),
+        arbitrateBy: z.string().nullable(),
+      })
+      .nullable(),
+  })
+  .meta({ id: "CheckoutView" });
+assertSame<Same<z.infer<typeof checkoutViewSchema>, CheckoutView>>();
+
+export const syncResultSchema = z
+  .object({ id: z.string(), status: paymentStatusSchema })
+  .meta({ id: "SyncResult" });
+
+export const publicConfigSchema = z
+  .object({
+    arbiterPubkey: pubkey.nullable().meta({
+      description: "The arbiter (gateway owner) key every contract carries; pin it once.",
+    }),
+    feeAddressAction: signedActionSchema.nullable(),
+    network: z.string(),
+    timing: z.object({
+      disputeWindowSec: z.number().int(),
+      arbitrationSec: z.number().int(),
+      renewalWindowSec: z.number().int(),
+    }),
+  })
+  .meta({ id: "PublicConfig" });

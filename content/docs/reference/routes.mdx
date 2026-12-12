@@ -1,0 +1,19 @@
+---
+title: All routes
+description: Every HTTP route of the gateway, who calls it and how it is authenticated.
+---
+
+Integrations only call the **Your server** and **Public** routes. The rest exists for the gateway's
+own pages and jobs; it is listed so you know what is there. This table is generated from the
+gateway's route inventory, which a test checks against the route files.
+
+Notes on internal authentication:
+
+- **session**: the dashboard's login cookie (NextAuth).
+- **signed**: a Schnorr signature by a browser key over the method, path, timestamp, nonce and body
+  hash (headers `x-request-signature`, `x-request-timestamp`, `x-request-nonce`); mutating `/api/*`
+  requests without them are refused with 401 before the route runs, except `/api/v1/*`, the login
+  endpoints and `/api/pay/{id}/sync`.
+- **Bearer CRON_SECRET**: the scheduled jobs ([Testing](/docs/testing#run-the-scheduled-jobs-locally)).
+
+<RouteInventory />

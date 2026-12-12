@@ -1,0 +1,143 @@
+---
+title: API overview
+description: Base URL, authentication, conventions, and each endpoint an integration uses, in detail.
+---
+
+The interactive reference (every field, schema and status, with request samples) is generated from
+the gateway's code into [`/openapi.json`](/openapi.json) (OpenAPI 3.1) and rendered under
+**API** in the sidebar. Import the JSON into Postman, Insomnia or a client generator. This page
+adds what a schema cannot say: where each call sits in the payment flow.
+
+| Operation                              | Page                                                                                      |
+| -------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `POST /api/v1/payments`                | [Create a payment](/docs/api/payments/createPayment)                                      |
+| `GET /api/v1/payments/{id}`            | [Get a payment](/docs/api/payments/getPayment)                                            |
+| `GET /api/pay/{id}`                    | [Public checkout view](/docs/api/public/getCheckoutView)                                  |
+| `POST /api/pay/{id}/sync` (also `GET`) | [Sync a payment now](/docs/api/public/syncPayment)                                        |
+| `GET /api/public/config`               | [Gateway configuration](/docs/api/public/getPublicConfig)                                 |
+| Webhooks (`payment.paid`, …)           | [payment.paid](/docs/api/webhooks/webhook-payment-paid) and the others under **Webhooks** |
+
+Every other route of the gateway (dashboard, admin, login, jobs) is internal: see
+[All routes](/docs/reference/routes).
+
+## Conventions
+
+- **Base URL**: your gateway instance, e.g. `http://localhost:3000`. All paths below are relative to it.
+- **Authentication** (`/api/v1/*` only): `Authorization: Bearer sk_…`, exactly that form. Keys are
+  created on the dashboard's API keys page; they act for the merchant who created them.
+- **JSON** in and out. **Amounts are integer satoshi.** Times are ISO-8601 UTC strings.
+- **Errors**: `{ "error": "…" }`, sometimes with `issues` or `minimum`
+  ([Errors](/docs/errors)). Branch on the HTTP status, not on the text.
+- **Server to server**: there is no CORS; never call `/api/v1` from a browser (it would expose
+  your API key).
+- **No rate limit** on `/api/v1`. The public sync endpoint allows 30 calls per minute per IP.
+- **IDs**: payments `pay_` + 32 hex characters; events `evt_` + 32 hex characters.
+
+## Create a payment
+
+`POST /api/v1/payments` · API key · optional `Idempotency-Key`
+
+Creates the payment in status `created` and returns its `checkoutUrl`. **No contract exists yet**:
+the contract needs the buyer's key and refund address, which the buyer's browser registers on the
+checkout. So `contractAddress` is `null` until then.
+
+| Field         | Type                 | Rules                                                                                    |
+| ------------- | -------------------- | ---------------------------------------------------------------------------------------- |
+| `amount`      | integer              | Required. Sats, 1..2,000,000,000, and at least the payable minimum (422 with `minimum`). |
+| `description` | string               | Required. 1..500 characters. Shown to the buyer.                                         |
+| `successUrl`  | string               | Required. Absolute `http(s)` URL, ≤ 2,048 characters.                                    |
+| `cancelUrl`   | string               | Required. Absolute `http(s)` URL, ≤ 2,048 characters.                                    |
+| `reference`   | string               | Optional. ≤ 128 characters. Your order id; returned in the API and webhooks.             |
+| `metadata`    | object string→string | Optional. ≤ 20 keys, key ≤ 40, value ≤ 500 characters. Stored; never returned.           |
+
+Unknown fields are ignored. `null` is not accepted for an optional field: omit it.
+
+What the gateway does at creation: freezes the fee rate and the admin's signed fee settings (a
+later fee change does not affect this payment), computes `fee = max(dust, ceil(amount × feeBps /
+10000))`, sets `expiresAt = now + CHECKOUT_TTL_MINUTES`, draws a random 32-byte nonce and pins the
+contract version. No webhook is sent.
+
+**Idempotency.** With `Idempotency-Key` (1..255 characters, scoped to your merchant account), the
+same key **and** the same body (fields compared after validation, key order irrelevant) return the
+existing payment with **200** and its **current** state. The same key with a different body is
+**422**. Concurrent requests with one key create a single payment. Without the header, every call
+creates a payment.
+
+| Status | When                                                                                                        |
+| ------ | ----------------------------------------------------------------------------------------------------------- |
+| 201    | Created.                                                                                                    |
+| 200    | Idempotent replay.                                                                                          |
+| 400    | Body is not valid JSON.                                                                                     |
+| 401    | Missing, malformed, unknown or revoked API key (`WWW-Authenticate: Bearer`).                                |
+| 403    | Merchant suspended, or no signed payout address yet.                                                        |
+| 422    | Field errors (`issues`), bad `Idempotency-Key`, key reused with another body, amount too small (`minimum`). |
+| 503    | Gateway not configured (no valid admin fee settings, no `ADMIN_PUBKEY`, or production without `APP_URL`).   |
+| 500    | Unexpected (e.g. the Arkade operator unreachable): retry with the same key.                                 |
+
+## Get a payment
+
+`GET /api/v1/payments/{id}` · API key
+
+The payment as the watcher last saw it: the same object `POST` returns. Unknown ids and other
+merchants' payments are **404**. Use it as the source of truth when a webhook arrives, and as a
+polling fallback (every 30–60 seconds is plenty; the state changes at most once per sync).
+
+| Field             | Meaning                                                                                                      |
+| ----------------- | ------------------------------------------------------------------------------------------------------------ |
+| `id`              | `pay_…`                                                                                                      |
+| `reference`       | Your reference, or `null`.                                                                                   |
+| `status`          | See [Payment lifecycle](/docs/payment-lifecycle).                                                            |
+| `checkoutUrl`     | `${APP_URL}/pay/<id>`: send the buyer here.                                                                  |
+| `amount`, `fee`   | Sats. You receive `amount − fee` when it is released.                                                        |
+| `expiresAt`       | End of the checkout. Not a contract deadline.                                                                |
+| `contractAddress` | The contract's Arkade address; `null` until the buyer registers.                                             |
+| `paidAt`          | When the paying coin was created.                                                                            |
+| `paidAmount`      | The coin's value: above `amount` if overpaid, below it if underpaid (`underpaid` flag; status stays unpaid). |
+| `flags`           | Watcher alerts ([list](/docs/payment-lifecycle#flags)).                                                      |
+| `extraCoins`      | Other funded coins at the address: `{ outpoint, value }`.                                                    |
+| `settledAt`       | When the gateway saw a terminal status.                                                                      |
+| `txids`           | The funding txid, then each Arkade transaction that spent the coin.                                          |
+
+Not returned: `description`, `metadata`, `successUrl`, `cancelUrl`, `claimAt`, `arbitrateBy`, the
+buyer's key and refund address. `claimAt` (when the automatic claim becomes possible) is in the
+contract parameters of the webhooks (`data.params.claimAt`, unix seconds) and in
+`GET /api/pay/{id}` (`contract.claimAt`).
+
+## Public reads
+
+These need no authentication: anyone with the payment id can call them. The hosted checkout uses
+them; your shop may too.
+
+- **`GET /api/pay/{id}`**: the checkout view. Useful fields for a shop: `status`, `buyerRelease`
+  (`true` once the buyer signed a release for you to co-sign: there is no webhook for it),
+  `disputeOpened`, `contract.claimAt` and `contract.arbitrateBy`. It never contains the webhook URL,
+  metadata or idempotency key.
+- **`POST /api/pay/{id}/sync`** (or `GET`): asks the gateway to read the payment's coins from the
+  indexer **now** (the tick's logic for one payment) and answers `{ id, status }`. It may change the
+  status and record the webhook event (delivered at the next tick). It never submits a spend: it
+  does not claim or renew. 30 calls per minute per IP, 429 beyond.
+- **`GET /api/public/config`**: `arbiterPubkey`, the signed fee settings, `network`, and `timing`
+  (`disputeWindowSec`, `arbitrationSec`, `renewalWindowSec`). Record the arbiter key and timing
+  once if you use `verifyPaymentEvent`.
+
+## Hosted pages
+
+| Page                    | Who       | What it does                                                                                                               |
+| ----------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `/pay/{id}`             | the buyer | Refund address → contract verified in the browser → receipt link saved → QR code. Polls every 10 s while awaiting payment. |
+| `/receipt/{id}#k=<key>` | the buyer | Follows the payment; **Release now**, **Open a dispute** (before `claimAt`), **Renew now**, the dispute chat.              |
+| `successUrl`            | your shop | Linked as **Return to the merchant** (with `?payment_id=pay_…`) once the payment is received. No automatic redirect.       |
+| `cancelUrl`             | your shop | Linked as **Cancel and return to the merchant** while the payment is `created` or `awaiting_payment`. Nothing is recorded. |
+
+## Regenerating this reference
+
+The OpenAPI document is built from the Zod schemas the routes validate with, and the response
+schemas are pinned to the route types at compile time, so it cannot silently drift. In the gateway
+repository:
+
+```bash
+pnpm docs:openapi          # rewrite public/openapi.json
+pnpm docs:openapi --check  # fail if it is stale, or if a route file is missing from the inventory
+```
+
+`pnpm test` runs the same checks.

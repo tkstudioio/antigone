@@ -1,0 +1,142 @@
+---
+title: Merchant setup
+description: Create your account, open your wallet, sign your payout address, set a webhook and create an API key.
+---
+
+Everything here happens in the gateway's web app (for a local gateway, `http://localhost:3000`).
+Labels below are the exact texts of the UI.
+
+<Callout title="Your key never leaves the browser">
+  There is no password and no email. Your account is a key derived **in your browser** from a
+  12-word seed phrase plus a passphrase. The server only learns your public key and username. Lose
+  both the words and the passphrase and the account, and the funds in its wallet, are gone: nobody
+  can reset them.
+</Callout>
+
+<Steps>
+<Step>
+
+### Create an account
+
+Open **`/create`** (or **Create an account** on `/login`). The wizard has four steps:
+
+1. **Username** ("Create your key"): 2 to 32 characters, shown in your dashboard. Click
+   **Continue**: a 12-word seed phrase is generated in the browser.
+2. **Back up** ("Save your seed phrase"): write the 12 words down on paper, in order. Then
+   **Verify my backup** or **Skip verification**. The words are not shown again once the
+   passphrase is set.
+3. **Verify** (optional): type the three highlighted words, then **Check words**.
+4. **Passphrase** ("Set your passphrase"): at least 8 characters, entered twice. It works as a
+   13th word and unlocks the key on this device; it cannot be reset. Click **Create account**.
+
+The account is registered (`POST /api/auth/register`, signed by the new key) and saved on this
+device, encrypted with the passphrase.
+
+</Step>
+<Step>
+
+### Sign in and unlock
+
+`/login` lists the accounts saved on this device. Click yours, enter the passphrase, **Sign in**.
+The passphrase is checked locally; the login itself is a signed challenge.
+
+After a page reload the key is no longer in memory: an **Unlock &lt;username&gt;** dialog asks for
+the passphrase again. On another device, use **Restore from seed phrase** (`/restore`): the 12
+words, the same passphrase and your username rebuild the same key.
+
+</Step>
+<Step>
+
+### Open your wallet
+
+**Wallet** (`/wallet`) is a basic Arkade wallet for the same key. Its **Arkade address** is your
+payout address: payouts and refunds land here and you can spend them right away.
+
+- **Available balance**: spendable off-chain now.
+- **Onboarding (on-chain, not yet usable)**: on-chain coins sent to your boarding address, moved
+  into Arkade automatically at the next batch.
+- **Receive** shows the Arkade address (`tark1…`, "off-chain · instant") or the on-chain boarding
+  address (`tb1…`) with a QR code.
+- **Send** pays an Arkade address, an on-chain address (a collaborative exit, settled in the next
+  batch) or a BIP21 URI.
+
+Keep the app open from time to time: the wallet renews coins that are close to their batch expiry
+only while it runs with your key unlocked (see [When is the money mine?](/docs/funds#coins-in-your-wallet-batch-expiry-and-renewal)).
+
+</Step>
+<Step>
+
+### Sign your payout address
+
+**Settings** (`/settings`), card **Business settings**:
+
+- **Display name**: shown to buyers on the checkout (pre-filled with your username).
+- **Payout address**: pre-filled with your wallet's Arkade address. Change it only to pay out
+  somewhere else; it must be an Arkade address on the same operator.
+
+Click **Sign and save**. The values are saved as a request **signed by your key**: buyers' browsers
+check that signature before they pay, so a tampered server cannot swap your payout address. Until
+this step is done, creating a payment answers 403.
+
+If the page shows **Stored values do not match what you signed** or **Signature invalid**, the
+server's copy differs from what you signed: re-check the values and sign again.
+
+</Step>
+<Step>
+
+### Set your webhook
+
+**Webhooks** (`/webhooks`), card **Webhook**:
+
+1. **Endpoint URL**: an `https://` URL of your shop (for example
+   `https://shop.example/api/antigone/webhook`). `http://` is accepted only for `localhost` and
+   `127.0.0.1`, and only a gateway running outside production will deliver to it. Leave it empty
+   to turn webhooks off. Click **Sign and save**.
+2. A **Signing secret** (`whsec_…`) appears after the first save. Use the eye button to reveal it
+   and the copy button to copy it into your shop's environment (`ANTIGONE_WEBHOOK_SECRET`).
+3. **Rotate secret** replaces it immediately (no confirmation): update your shop at the same time,
+   or deliveries signed with the new secret will fail your check.
+
+The **Deliveries** table lists every event and each attempt: **Pending**, **Delivered**, **Failed**,
+**No endpoint**, with the last HTTP status or error. Events recorded while no URL was set stay
+**No endpoint** forever, even after you add a URL.
+
+</Step>
+<Step>
+
+### Create an API key
+
+**API keys** (`/api-keys`): **Create key**, give it a **Name** (for example "Production server"),
+**Sign and create**. The secret `sk_…` is shown **once** ("You won't see it again"): copy it into
+your server's environment (`ANTIGONE_API_KEY`). The gateway stores only its hash. You can keep up
+to 10 active keys; **Revoke** stops a key immediately and cannot be undone.
+
+</Step>
+</Steps>
+
+## Values your shop will need
+
+| Value                    | Where to find it                                                    | Used for                             |
+| ------------------------ | ------------------------------------------------------------------- | ------------------------------------ |
+| Gateway URL              | The gateway's address, e.g. `http://localhost:3000`                 | Every API call                       |
+| API key `sk_…`           | API keys page (shown once)                                          | `Authorization: Bearer` on `/api/v1` |
+| Webhook secret `whsec_…` | Webhooks page, **Signing secret**                                   | Checking `x-gateway-signature`       |
+| Your public key          | Dashboard, the key card (33-byte hex `02…`/`03…`)                   | Full event verification (optional)   |
+| Your payout address      | Settings (`tark1…`)                                                 | Full event verification (optional)   |
+| Arbiter key and timing   | `GET /api/public/config` (`arbiterPubkey`, `timing`), recorded once | Full event verification (optional)   |
+
+## Your payments
+
+The **Dashboard** lists your payments (search by id, reference or description; filter by status).
+A payment's page (`/payments/<id>`) verifies its contract in your browser ("Verified"), then
+offers, depending on its state:
+
+- **The buyer released this payment** → **Co-sign and release**: receive the money now instead of
+  after the dispute window;
+- **Refund**: the whole coin back to the buyer (also how you concede a dispute);
+- **Renew now**: renew the contract coin in its last 24 hours before batch expiry (the gateway's
+  renewal job does it too);
+- the **dispute chat** with the buyer and the arbiter, end-to-end encrypted.
+
+Every action is built and signed in your browser and sent straight to the Arkade operator, and
+refused unless the contract verified.

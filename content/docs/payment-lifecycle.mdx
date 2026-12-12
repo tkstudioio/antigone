@@ -1,0 +1,171 @@
+---
+title: Payment lifecycle
+description: Every status, every path from created to a terminal state, and what moves each step.
+---
+
+## Statuses
+
+| Status             | Meaning                                                                                       | Webhook            | Terminal |
+| ------------------ | --------------------------------------------------------------------------------------------- | ------------------ | -------- |
+| `created`          | Created with the API. No contract yet: the buyer has not opened the checkout.                 | none               | no       |
+| `awaiting_payment` | The buyer registered a key and refund address; the contract address exists; nothing paid yet. | none               | no       |
+| `paid`             | A coin carrying the whole `amount` sits at the contract address.                              | `payment.paid`     | no       |
+| `disputed`         | The buyer moved the coin into the dispute contract before `claimAt`.                          | `payment.disputed` | no       |
+| `released`         | The coin was paid out: `amount − fee` to you, the fee to the gateway.                         | `payment.released` | yes      |
+| `refunded`         | The coin went back to the buyer.                                                              | `payment.refunded` | yes      |
+| `resolved`         | A dispute ended (arbiter split, or keyless fallback to the buyer).                            | `payment.resolved` | yes      |
+| `expired`          | The checkout TTL passed without a payment. Not final: a late payment moves it to `paid`.      | `payment.expired`  | no       |
+
+The gateway never signs anything to move a status. A **watcher** reads the coins at the payment's
+contract addresses from the Arkade indexer and records what it sees: the 15-minute **tick**, the
+renewal job, and `POST /api/pay/{id}/sync` (called every 10 seconds by an open checkout page) all
+run it. Status changes are compare-and-set and write their webhook event in the same database
+transaction.
+
+```mermaid
+stateDiagram-v2
+  [*] --> created: POST /api/v1/payments
+  created --> awaiting_payment: buyer registers on the checkout
+  created --> expired: tick, past expiresAt
+  awaiting_payment --> paid: full coin seen
+  awaiting_payment --> expired: tick, past expiresAt
+  expired --> paid: late payment
+  awaiting_payment --> released: underpaid coin claimed after claimAt
+  awaiting_payment --> refunded: underpaid coin refunded or bounced
+  expired --> released: underpaid coin claimed
+  expired --> refunded: underpaid coin refunded or bounced
+  paid --> released: release (buyer + you) or claim (after claimAt)
+  paid --> refunded: refund (you)
+  paid --> disputed: dispute (buyer, before claimAt)
+  disputed --> resolved: arbitrate (before arbitrateBy) or fallback (after)
+  disputed --> refunded: refund (you concede)
+  released --> [*]
+  refunded --> [*]
+  resolved --> [*]
+```
+
+## The spends
+
+Each move of the coin is one function of the contract. Who must sign is fixed by the script; the
+Arkade operator co-signs every spend after checking it.
+
+| Spend       | Who signs         | When                             | Outputs                                                                                                  | Submitted by                                                  |
+| ----------- | ----------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `release`   | buyer **and** you | any time while `paid`            | you: `amount − fee`; gateway: `fee`; buyer: an overpayment above 330 sats (a smaller one stays with you) | buyer signs on the receipt page, you co-sign in the dashboard |
+| `claim`     | nobody            | after `claimAt`                  | same as `release`                                                                                        | the gateway's tick                                            |
+| `refund`    | you               | any time (open or disputed coin) | buyer: the whole coin, no fee                                                                            | you, from the payment page                                    |
+| `dispute`   | buyer             | before `claimAt`                 | the whole coin into the dispute contract                                                                 | buyer, from the receipt page                                  |
+| `arbitrate` | arbiter           | before `arbitrateBy`             | you: the arbiter's share; buyer: the rest minus the fee; gateway: `fee`                                  | the arbiter, from the admin area                              |
+| `fallback`  | nobody            | after `arbitrateBy`              | buyer: `value − fee`; gateway: `fee`                                                                     | the gateway's tick                                            |
+| `bounce`    | nobody            | any time                         | buyer: the whole coin (only for a coin too small to be a payment)                                        | the gateway's tick                                            |
+| `renew`     | nobody            | last 24 h before batch expiry    | the same contract, a fresh batch expiry                                                                  | the renewal job, or **Renew now**                             |
+
+## Path 1: release (the happy path)
+
+The buyer pays and is satisfied. Either the buyer releases early and you co-sign, or nobody does
+anything and the tick claims after `claimAt`. Both pay exactly the same outputs.
+
+```mermaid
+sequenceDiagram
+  participant B as Buyer
+  participant G as Gateway
+  participant M as You
+  participant O as Operator
+  B->>O: pays the contract address
+  G->>O: watcher sees the full coin
+  G->>M: payment.paid
+  alt Buyer releases early
+    B->>G: Release now (receipt page): pre-signed release stored
+    Note over M: no webhook for this step: the dashboard shows "Release signed"
+    M->>O: Co-sign and release (your browser)
+  else Nobody acts
+    Note over G: claimAt passes (7 days)
+    G->>O: tick submits claim (keyless)
+  end
+  G->>M: payment.released (amount − fee is in your wallet)
+```
+
+## Path 2: refund
+
+You refund from the payment page (**Refund**, "Sign and refund"). The whole coin goes back to the
+buyer's refund address, without a fee. Works while the payment is `awaiting_payment` with an
+underpaid coin, `expired` with a coin, `paid`, or `disputed`.
+
+```mermaid
+sequenceDiagram
+  participant M as You
+  participant O as Operator
+  participant G as Gateway
+  M->>O: refund (signed in your browser)
+  G->>O: watcher sees the spend
+  G->>M: payment.refunded
+```
+
+## Path 3: dispute
+
+Before `claimAt`, the buyer can click **Open a dispute** on the receipt page: the whole coin moves
+into the dispute contract (this cannot be undone) and the buyer sends a reason. All three parties
+can then talk in an end-to-end encrypted chat. Exactly one of three things ends it:
+
+```mermaid
+flowchart TD
+  D["disputed<br/>(payment.disputed)"]
+  D -->|"arbiter signs a split before arbitrateBy"| A["resolved (arbitrate)<br/>you: the arbiter's share<br/>buyer: value − fee − your share<br/>gateway: fee"]
+  D -->|"you refund the disputed coin"| R["refunded<br/>buyer: the whole coin, no fee"]
+  D -->|"nobody acts; tick after arbitrateBy"| F["resolved (fallback)<br/>buyer: value − fee<br/>gateway: fee"]
+```
+
+What to do as a merchant: stop fulfilment on `payment.disputed`, answer in the chat on the payment
+page, and either refund (if the buyer is right) or wait for the arbiter. If the arbiter does
+nothing before `arbitrateBy`, the buyer gets the money back minus the fee: you receive nothing.
+
+## Path 4: expiry and late payments
+
+The checkout offers a QR code for `CHECKOUT_TTL_MINUTES` (30 by default). After `expiresAt` the
+tick moves `created` and `awaiting_payment` payments to `expired` and sends `payment.expired`.
+The contract does not know about the TTL, so a buyer who pays after it still pays the contract:
+the watcher keeps reading an expired payment's address until its `arbitrateBy`, and a full coin
+moves it to `paid` (a second `payment.*` event follows). Treat `payment.expired` as "probably
+abandoned", not as "will never be paid".
+
+## Underpaid, overpaid, extra coins, bounces
+
+The contract accepts a coin as **funded** when it is short of `amount` by at most 4 ×
+`maxRenewFee` (0.2 % of the amount, rounded up, per renewal: at most about 0.8 %). The watcher
+judges each coin at the contract address:
+
+- **Full coin** (`value ≥ amount`): `paid`. An **overpayment** above 330 sats is returned to the
+  buyer when the payment settles.
+- **Underpaid coin** (funded but short): the status stays `awaiting_payment` / `expired` with the
+  flag `underpaid` and `paidAmount` below `amount`. The checkout tells the buyer not to pay again.
+  You may **refund** it; otherwise after `claimAt` it is claimed for you like a full payment (you
+  receive less). It never becomes `paid`.
+- **Too small** (not funded): the tick **bounces** it back to the buyer, keyless.
+- **Extra coins**: a second funded coin at the same address (the buyer paid twice) is listed in
+  `extraCoins` with the flag `extra_coin`. You may refund it before `claimAt`; otherwise it is
+  claimed for you with the payment. Its spends never change the payment's status.
+
+## Flags
+
+`flags` are alerts the watcher adds; they are never removed.
+
+| Flag                | Meaning                                                                                  |
+| ------------------- | ---------------------------------------------------------------------------------------- |
+| `underpaid`         | The payment's coin is funded for the contract but short of `amount`.                     |
+| `extra_coin`        | Other funded coins sit at the payment's address (`extraCoins`).                          |
+| `bounced`           | The payment's own coin was bounced back to the buyer.                                    |
+| `swept`             | The operator swept the coin's batch: recovering it needs a person (batch swap).          |
+| `unclassified`      | A spend of the coin did not match a function that moves its status.                      |
+| `no_watch_data`     | The payment has no stored watch data and cannot be followed.                             |
+| `ambiguous_renewal` | The coin was renewed together with another and the watcher cannot tell them apart.       |
+| `renew_fee`         | The operator charged for a renewal; the coin was **not** renewed.                        |
+| `renew_overdue`     | A coin is less than 12 h from its batch expiry and not renewed: it is about to be swept. |
+| `unspendable`       | A keyless spend of one of its coins is refused by the contract rules: ask a person.      |
+
+`swept`, `renew_fee`, `renew_overdue` and `unspendable` need attention: see
+[When is the money mine?](/docs/funds#what-can-go-wrong).
+
+## Partial refund
+
+A merchant partial refund co-signed by the buyer is in development: see
+[Partial refund](/docs/partial-refund).

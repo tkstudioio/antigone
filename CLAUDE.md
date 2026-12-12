@@ -64,6 +64,18 @@ is built, and reference it here with `@docs/<file>.md`. Built so far: @docs/auth
 @docs/wallet.md, @docs/contract.md, @docs/lifecycle.md, @docs/data.md, @docs/crypto.md, @docs/glossary.md. L3 merchant-facing: `docs/merchant/webhooks.md` (webhook events,
 signature, retries, `verifyPaymentEvent`); `docs/crypto/chat.md` (E2E dispute chat); `docs/contract/dispute.md` (the dispute path end to end).
 
+**Integration docs (external developers)** are a separate, public section of the app at **`/docs`**
+(Fumadocs): MDX guides in `content/docs/` (sidebar order in `meta.json` files; ```mermaid blocks
+render), the route `src/app/(docs)/docs/`, the loader `src/lib/docs/source.ts`, MDX components in
+`src/components/docs/`. The API reference pages under `/docs/api` are generated from
+`public/openapi.json` (OpenAPI 3.1, also served at `/openapi.json`), which `pnpm docs:openapi`
+builds from the request validators (`src/validators`) and the DTO-pinned response schemas
+(`src/lib/openapi/schemas.ts`, compile-time equal to the route types). `src/lib/openapi/routes.ts`
+is the inventory of every `src/app/api` route; `pnpm docs:openapi --check` and `pnpm test` fail when
+a route file, a method or the spec drifts. When you change an integrator-facing route, a DTO, a
+webhook, the payment lifecycle or the merchant UI, update `content/docs/` and run
+`pnpm docs:openapi` in the same change.
+
 **Always update the documentation.** Whenever you change a flow — pages, API endpoints, backend
 functions, hooks, the payment lifecycle, or anything else the docs describe — update the relevant file
 **at the right level** in the same change. Code and docs must never drift.
@@ -81,6 +93,7 @@ pnpm db:generate      # prisma generate
 pnpm contract:compile # compile contracts/*.ark into the committed artifacts (see contracts/README.md)
 pnpm e2e:happy        # mutinynet end-to-end: own Postgres :5436 + next dev :3200, needs funded test keys (E2E_KEYS)
 pnpm e2e:dispute      # mutinynet dispute path (arbitrate + fallback): Postgres :5438 + next dev :3202, needs funded test keys
+pnpm docs:openapi     # regenerate public/openapi.json (the /docs API reference); --check verifies it and the route inventory
 pnpm lint             # ESLint (flat config, eslint.config.mjs)
 pnpm format           # prettier --write . (also runs on staged files via lint-staged/husky)
 ```

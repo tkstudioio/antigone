@@ -56,7 +56,7 @@ Session shape: `{ pubkey, username, isAdmin }` (`session.user`).
   a merchant to `/dashboard`. Login pushes `/dashboard`, so the proxy lands each role on its own area.
 - `/admin` (and sub-paths): session with `isAdmin`.
 - Unauthenticated or non-admin → redirect to `/login`.
-- Everything else is public: `/`, `/login`, `/create`, `/restore`, `/pay/*`, `/receipt/*`.
+- Everything else is public: `/`, `/login`, `/create`, `/restore`, `/pay/*`, `/receipt/*`, `/docs/*`.
 - `/api/*` is not session-gated here: each route does its own auth. The proxy only requires the three
   signature headers on every mutating `/api/*` request, fail-closed, except the login endpoints and
   the public API `/api/v1/*` (Bearer API-key auth in each route, Phase 2).

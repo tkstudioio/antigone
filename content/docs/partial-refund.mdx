@@ -1,0 +1,18 @@
+---
+title: Partial refund (in development)
+description: A merchant partial refund co-signed by the buyer. Not available yet.
+---
+
+<Callout type="warn" title="In development">
+  This feature is being built on a separate branch and is **not available** in the current gateway.
+  This page is a placeholder: it will describe the flow, the API and the webhooks once the feature
+  is merged.
+</Callout>
+
+Today the only refund is **whole-coin**: **Refund** on the payment page sends the entire coin back
+to the buyer's refund address, without a fee ([Payment lifecycle](/docs/payment-lifecycle#path-2-refund)).
+
+The planned partial refund lets you return part of a paid amount, with the buyer co-signing the
+spend, so that the rest still pays out to you.
+
+{/* TODO: fill in after the partial-refund branch is merged: who signs, outputs, statuses, webhooks. */}

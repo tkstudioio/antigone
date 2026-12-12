@@ -1,0 +1,447 @@
+---
+title: Next.js shop integration
+description: Create the payment on your server, redirect to the checkout, receive webhooks, fulfil, and treat payment.released as funds collected.
+---
+
+This guide adds "Pay with Bitcoin" to a Next.js (App Router) shop. The code is complete apart from
+your own order storage: it uses Prisma with two small tables, adapt it to your database.
+
+```mermaid
+sequenceDiagram
+  participant B as Buyer
+  participant S as Shop
+  participant G as Antigone Pay
+  B->>S: "Pay with Bitcoin" (server action)
+  S->>G: POST /api/v1/payments (Idempotency-Key = order attempt)
+  S-->>B: redirect(checkoutUrl)
+  B->>G: pays on the hosted checkout
+  G->>S: POST /api/antigone/webhook (payment.paid)
+  S->>G: GET /api/v1/payments/{id} (current state)
+  S->>S: order → paid, fulfil
+  G-->>B: "Return to the merchant" → successUrl?payment_id=…
+  G->>S: payment.released → order settled (money collected)
+```
+
+## 1. Environment
+
+```bash title=".env.local"
+# Your Antigone Pay instance (no trailing slash)
+ANTIGONE_URL=http://localhost:3000
+# API keys page: shown once
+ANTIGONE_API_KEY=sk_...
+# Webhooks page: Signing secret
+ANTIGONE_WEBHOOK_SECRET=whsec_...
+# Public URL of your shop, for successUrl / cancelUrl
+SHOP_URL=http://localhost:4000
+```
+
+Keep all four server-side only (no `NEXT_PUBLIC_` prefix). On the Webhooks page set the endpoint
+URL to `${SHOP_URL}/api/antigone/webhook`. A gateway running outside production also delivers to
+`http://localhost`; in production the URL must be `https://`.
+
+## 2. Storage
+
+```prisma title="prisma/schema.prisma (excerpt)"
+model Order {
+  id          String   @id
+  amountSats  Int
+  /// pending_payment | paid | disputed | settled | refunded | resolved | expired | needs_review
+  status      String   @default("pending_payment")
+  /// The Antigone Pay payment of the current checkout attempt.
+  paymentId   String?  @unique
+  attempt     Int      @default(0)
+  updatedAt   DateTime @updatedAt
+}
+
+/// Webhook event ids already handled: the gateway delivers at least once.
+model ProcessedWebhookEvent {
+  id         String   @id
+  receivedAt DateTime @default(now())
+}
+```
+
+Prices must be **integer satoshi**. Convert from your catalogue price when the order is created and
+store the result (`amountSats`); never send floats.
+
+## 3. The API client
+
+```ts title="lib/antigone/client.ts"
+import "server-only";
+
+export type PaymentStatus =
+  | "created"
+  | "awaiting_payment"
+  | "paid"
+  | "released"
+  | "refunded"
+  | "disputed"
+  | "resolved"
+  | "expired";
+
+export type Payment = {
+  id: string;
+  reference: string | null;
+  status: PaymentStatus;
+  checkoutUrl: string;
+  amount: number;
+  fee: number;
+  expiresAt: string;
+  contractAddress: string | null;
+  paidAt: string | null;
+  paidAmount: number | null;
+  flags: string[];
+  extraCoins: { outpoint: string; value: number }[];
+  settledAt: string | null;
+  txids: string[];
+};
+
+type ErrorBody = {
+  error?: string;
+  issues?: { path: string; message: string }[];
+  minimum?: number;
+};
+
+export class AntigoneError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: ErrorBody
+  ) {
+    super(`Antigone Pay ${status}: ${body.error ?? "unexpected response"}`);
+  }
+}
+
+function env(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is not set`);
+  return value;
+}
+
+async function call<T>(path: string, init: RequestInit & { idempotencyKey?: string } = {}) {
+  const { idempotencyKey, ...rest } = init;
+  const response = await fetch(`${env("ANTIGONE_URL")}${path}`, {
+    ...rest,
+    cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
+    headers: {
+      authorization: `Bearer ${env("ANTIGONE_API_KEY")}`,
+      "content-type": "application/json",
+      ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}),
+    },
+  });
+  const body = (await response.json().catch(() => ({}))) as T & ErrorBody;
+  if (!response.ok) throw new AntigoneError(response.status, body);
+  return body as T;
+}
+
+export type CreatePaymentInput = {
+  amount: number; // integer sats
+  reference?: string; // ≤ 128, returned in webhooks
+  description: string; // 1..500, shown to the buyer
+  metadata?: Record<string, string>; // ≤ 20 keys, never returned
+  successUrl: string;
+  cancelUrl: string;
+};
+
+/**
+ * Creates a payment. Retries network errors and 5xx with the SAME Idempotency-Key, so a retry
+ * can never create a second payment (the gateway answers 200 with the existing one).
+ */
+export async function createPayment(input: CreatePaymentInput, idempotencyKey: string) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await call<Payment>("/api/v1/payments", {
+        method: "POST",
+        body: JSON.stringify(input),
+        idempotencyKey,
+      });
+    } catch (error) {
+      const retryable = !(error instanceof AntigoneError) || error.status >= 500;
+      if (!retryable || attempt === 3) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 500 * attempt));
+    }
+  }
+}
+
+export function getPayment(id: string) {
+  return call<Payment>(`/api/v1/payments/${encodeURIComponent(id)}`);
+}
+```
+
+## 4. Start the checkout (server action)
+
+```ts title="app/checkout/actions.ts"
+"use server";
+
+import { redirect } from "next/navigation";
+import { createPayment, getPayment } from "@/lib/antigone/client";
+import { prisma } from "@/lib/db";
+
+export async function payWithBitcoin(orderId: string) {
+  const order = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
+  if (!["pending_payment", "expired"].includes(order.status)) {
+    throw new Error("This order cannot be paid");
+  }
+
+  // Reuse the current checkout while it is still open.
+  if (order.paymentId) {
+    const current = await getPayment(order.paymentId);
+    const open = current.status === "created" || current.status === "awaiting_payment";
+    if (open && new Date(current.expiresAt) > new Date()) redirect(current.checkoutUrl);
+  }
+
+  // One Idempotency-Key per checkout attempt: a double click or a retried request returns the
+  // same payment, while a new attempt after an expired checkout gets a new one.
+  const attempt = order.attempt + 1;
+  const shop = process.env.SHOP_URL!;
+  const payment = await createPayment(
+    {
+      amount: order.amountSats,
+      reference: order.id,
+      description: `Order ${order.id}`,
+      successUrl: `${shop}/orders/${order.id}/thanks`,
+      cancelUrl: `${shop}/orders/${order.id}`,
+    },
+    `${order.id}:${attempt}`
+  );
+  await prisma.order.update({
+    where: { id: order.id },
+    data: { paymentId: payment.id, attempt, status: "pending_payment" },
+  });
+
+  redirect(payment.checkoutUrl); // never inside try/catch: redirect() throws by design
+}
+```
+
+```tsx title="app/orders/[id]/pay-button.tsx"
+import { payWithBitcoin } from "@/app/checkout/actions";
+
+export function PayWithBitcoinButton({ orderId }: { orderId: string }) {
+  return (
+    <form action={payWithBitcoin.bind(null, orderId)}>
+      <button type="submit">Pay with Bitcoin</button>
+    </form>
+  );
+}
+```
+
+Errors to handle around `createPayment` (an `AntigoneError`):
+
+| Status | Meaning for the shop                                                                          |
+| ------ | --------------------------------------------------------------------------------------------- |
+| 401    | Wrong or revoked API key: configuration error.                                                |
+| 403    | Your merchant account is suspended, or you have not signed a payout address yet.              |
+| 422    | Invalid fields (`body.issues`), or amount too small (`body.minimum` is the smallest payable). |
+| 503    | The gateway is not configured to take payments (admin fee settings). Try later.               |
+| 5xx    | Transient (e.g. the Arkade operator is unreachable): retried above with the same key.         |
+
+<Callout type="warn" title="Late payments of an old attempt">
+  A checkout that expired can still be paid: the contract does not know about the TTL. If you create
+  a new attempt for the same order, the buyer could in theory pay both. The code below marks such an
+  order `needs_review`: refund the extra payment from the dashboard.
+</Callout>
+
+## 5. Keep the order in sync
+
+One function maps the gateway's state onto your order. Webhooks, the success page and the polling
+job all call it, and it always reads the **current** payment from the API, so events arriving out of
+order or twice do no harm.
+
+```ts title="lib/antigone/sync-order.ts"
+import "server-only";
+
+import { getPayment, type Payment, type PaymentStatus } from "@/lib/antigone/client";
+import { prisma } from "@/lib/db";
+
+const ORDER_STATUS: Record<PaymentStatus, string> = {
+  created: "pending_payment",
+  awaiting_payment: "pending_payment",
+  expired: "expired",
+  paid: "paid", // the coin is in the contract: fulfil
+  disputed: "disputed", // the buyer disputed: hold fulfilment
+  released: "settled", // amount − fee is in your wallet: money collected
+  refunded: "refunded",
+  resolved: "resolved", // dispute ended: see the payment page for the split
+};
+
+export async function syncOrderFromPayment(paymentId: string) {
+  const payment: Payment = await getPayment(paymentId);
+  const order = payment.reference
+    ? await prisma.order.findUnique({ where: { id: payment.reference } })
+    : null;
+  if (!order) return null; // not one of ours (or created outside this shop)
+
+  // A payment of a superseded attempt that still got paid: two payments for one order.
+  if (order.paymentId !== payment.id) {
+    if (["paid", "released"].includes(payment.status)) {
+      await prisma.order.update({ where: { id: order.id }, data: { status: "needs_review" } });
+    }
+    return order;
+  }
+
+  let status = ORDER_STATUS[payment.status];
+  // Funded but short of the amount: never "paid". Refund it or let it be claimed (you get less).
+  if (payment.flags.includes("underpaid") && status === "pending_payment") status = "needs_review";
+  if (status === order.status) return order;
+
+  const updated = await prisma.order.update({ where: { id: order.id }, data: { status } });
+  if (status === "paid") await startFulfilment(order.id); // your own code: idempotent!
+  return updated;
+}
+
+async function startFulfilment(orderId: string) {
+  // Send the confirmation e-mail, reserve stock, create the shipment...
+  console.log(`fulfil order ${orderId}`);
+}
+
+/** Polling fallback: run every few minutes for orders still waiting on the gateway. */
+export async function reconcileOpenOrders() {
+  const open = await prisma.order.findMany({
+    where: { status: { in: ["pending_payment", "paid", "disputed"] }, paymentId: { not: null } },
+    take: 100,
+  });
+  for (const order of open) {
+    await syncOrderFromPayment(order.paymentId!).catch((error) => console.error(order.id, error));
+  }
+}
+```
+
+`paid` means the coin is locked in the contract and can only go to you, back to the buyer by your
+refund, or through a dispute. Shipping on `paid` is the normal choice; shipping only on `released`
+(after the dispute window) is the conservative one.
+
+## 6. Receive webhooks
+
+```ts title="app/api/antigone/webhook/route.ts"
+import { Prisma } from "@prisma/client";
+import { verifyGatewaySignature } from "@/lib/antigone/verify-signature";
+import { syncOrderFromPayment } from "@/lib/antigone/sync-order";
+import { prisma } from "@/lib/db";
+
+type PaymentEvent = { id: string; type: string; data: { paymentId: string } };
+
+export async function POST(request: Request) {
+  // 1. The raw body: the signature covers these exact bytes. Never parse and re-serialize first.
+  const rawBody = await request.text();
+  try {
+    verifyGatewaySignature(
+      rawBody,
+      request.headers.get("x-gateway-signature"),
+      process.env.ANTIGONE_WEBHOOK_SECRET!
+    );
+  } catch {
+    return new Response("invalid signature", { status: 400 });
+  }
+  const event = JSON.parse(rawBody) as PaymentEvent;
+
+  // 2. Deduplicate on the event id (at-least-once delivery).
+  try {
+    await prisma.processedWebhookEvent.create({ data: { id: event.id } });
+  } catch (error) {
+    const duplicate =
+      error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
+    if (duplicate) return new Response(null, { status: 200 });
+    throw error;
+  }
+
+  // 3. Act on the CURRENT state of the payment, not on the event alone.
+  try {
+    await syncOrderFromPayment(event.data.paymentId);
+  } catch (error) {
+    // Forget the id so the gateway's retry runs this again.
+    await prisma.processedWebhookEvent.delete({ where: { id: event.id } }).catch(() => {});
+    console.error("webhook", event.id, error);
+    return new Response("retry later", { status: 500 });
+  }
+  return new Response(null, { status: 200 });
+}
+```
+
+`verifyGatewaySignature` is the 25-line helper from
+[Webhooks: verify the signature](/docs/webhooks#verify-the-signature) (`node:crypto` only). The
+route runs on the Node.js runtime (the default for route handlers).
+
+### Optional: check the coin on the Arkade indexer
+
+The gateway signs webhooks and serves the API, so both come from the same party. To ship without
+trusting it, read the coin yourself from the Arkade operator's indexer before fulfilment
+(`pnpm add @arkade-os/sdk@0.5.20 @scure/base`):
+
+```ts title="lib/antigone/indexer.ts"
+import "server-only";
+
+import { ArkAddress, RestIndexerProvider } from "@arkade-os/sdk";
+import { hex } from "@scure/base";
+
+const indexer = new RestIndexerProvider("https://mutinynet.arkade.sh");
+
+/** True when an unspent, unswept coin of at least `amount` sats sits at the contract address. */
+export async function isFundedOnIndexer(contractAddress: string, amount: number) {
+  const script = hex.encode(ArkAddress.decode(contractAddress).pkScript);
+  const { vtxos } = await indexer.getVtxos({ scripts: [script], spendableOnly: true });
+  return vtxos.some((coin) => !coin.isSwept && coin.value >= amount);
+}
+```
+
+Call it in `syncOrderFromPayment` before `startFulfilment` when the status is `paid`. For the full
+check (that the contract pays **your** payout address under the arbiter key you pinned), use
+`verifyPaymentEvent`: see [Webhooks](/docs/webhooks#verifypaymentevent).
+
+## 7. The success and cancel pages
+
+The checkout never redirects on its own. Once it sees the payment it shows **Payment received**
+with a **Return to the merchant** button to `successUrl?payment_id=pay_…`; while unpaid it shows
+**Cancel and return to the merchant** linking to `cancelUrl` (nothing is appended, and the gateway
+records nothing). Do not trust `payment_id` in the URL: read the order's own payment.
+
+```tsx title="app/orders/[id]/thanks/page.tsx"
+import { Suspense } from "react";
+import { syncOrderFromPayment } from "@/lib/antigone/sync-order";
+import { prisma } from "@/lib/db";
+
+export default function ThanksPage({ params }: { params: Promise<{ id: string }> }) {
+  return (
+    <Suspense fallback={<p>Checking your payment…</p>}>
+      <OrderPaymentStatus params={params} />
+    </Suspense>
+  );
+}
+
+async function OrderPaymentStatus({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const order = await prisma.order.findUnique({ where: { id } });
+  if (!order?.paymentId) return <p>Order not found.</p>;
+  const synced = (await syncOrderFromPayment(order.paymentId)) ?? order;
+  if (synced.status === "paid" || synced.status === "settled") {
+    return <p>Thank you! Your payment was received. We are preparing your order.</p>;
+  }
+  return <p>We have not seen your payment yet. This page updates when you reload it.</p>;
+}
+```
+
+A buyer who closes the checkout tab before the page notices the payment never sees the button: the
+webhook (or the polling job) still updates the order.
+
+## 8. Refunds and disputes in your order lifecycle
+
+- **Refunds are not an API call.** A refund is signed with your merchant key, which only exists in
+  your browser: open the payment in the dashboard and click **Refund**. Your shop learns about it
+  from `payment.refunded` (order → `refunded`). The refund returns the whole coin, without a fee.
+- **Disputes**: on `payment.disputed` stop or hold fulfilment and answer in the dispute chat on the
+  payment page. The outcome arrives as `payment.refunded` (you conceded) or `payment.resolved`
+  (arbiter split, or fallback to the buyer after the deadline). The event does not say how the coin
+  was split: check the payment page (its transactions) before you close the order.
+- **Funds collected**: `payment.released`. Until then a `paid` order can still be disputed (before
+  `claimAt`) or refunded. If the buyer clicks **Release now** on their receipt, co-sign it in the
+  dashboard to be paid early; otherwise the gateway claims it for you after `claimAt` (see
+  [When is the money mine?](/docs/funds)).
+
+## 9. Checklist
+
+- [ ] Prices converted to integer sats; `amount` above the minimum (handle 422 `minimum`).
+- [ ] `Idempotency-Key` per checkout attempt; retries reuse it.
+- [ ] Webhook route verifies the HMAC on the raw body, with a timestamp tolerance, in constant time.
+- [ ] Webhook events deduplicated by `id`; handler answers 2xx in under 10 seconds.
+- [ ] Order state taken from `GET /api/v1/payments/{id}`, not from event order.
+- [ ] Polling job (`reconcileOpenOrders`) as a fallback for missed webhooks.
+- [ ] `payment.released` treated as money collected; disputes and refunds handled.
+- [ ] The gateway's scheduled jobs run (otherwise no webhooks and no automatic claim).

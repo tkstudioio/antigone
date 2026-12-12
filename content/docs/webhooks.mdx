@@ -1,0 +1,191 @@
+---
+title: Webhooks
+description: Events, payload, signature, retries, and how to verify an event without trusting the gateway.
+---
+
+The gateway POSTs an event to your **Endpoint URL** (Webhooks page) every time one of your payments
+changes status. Each event is written in the same database transaction as the status change, so a
+change never happens without its event.
+
+## Events
+
+| Type               | Sent when                                                                                      | Typical shop action                                            |
+| ------------------ | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `payment.paid`     | A coin with the whole amount is at the contract address (also for a late payment after expiry) | Mark the order paid, start fulfilment                          |
+| `payment.disputed` | The buyer opened a dispute before `claimAt`                                                    | Hold or stop fulfilment, answer in the chat                    |
+| `payment.released` | The coin was paid out by `release` or `claim`: `amount − fee` is in your wallet                | Mark the order **settled** (funds collected)                   |
+| `payment.refunded` | The coin went back to the buyer (your refund, a bounce, or a refunded dispute)                 | Cancel or close the order                                      |
+| `payment.resolved` | A dispute ended (arbiter split, or fallback to the buyer)                                      | Close the order according to the outcome                       |
+| `payment.expired`  | The checkout expired unpaid                                                                    | Release reserved stock; a late `payment.paid` may still follow |
+
+There is no event for `awaiting_payment` (the buyer opened the checkout) and none when the buyer
+stores a release ([see why it matters](/docs/funds#after-the-buyer-releases-what-you-must-do)).
+
+## The request
+
+```http
+POST /your/webhook/path HTTP/1.1
+content-type: application/json
+user-agent: AntigonePay-Webhooks/1
+x-gateway-signature: t=1765535400,v1=5f2b…(64 hex)
+
+{"id":"evt_…","type":"payment.paid","createdAt":"…","data":{…}}
+```
+
+```json
+{
+  "id": "evt_9d0c4f3a1b2e4c5d6e7f8a9b0c1d2e3f",
+  "type": "payment.paid",
+  "createdAt": "2026-12-12T10:12:44.000Z",
+  "data": {
+    "paymentId": "pay_6f1c…",
+    "reference": "order-1042",
+    "nonce": "64 hex",
+    "status": "paid",
+    "amount": 25000,
+    "fee": 330,
+    "paidAmount": 25000,
+    "flags": [],
+    "contractVersion": "64 hex",
+    "contractAddress": "tark1…",
+    "params": {
+      "amount": 25000,
+      "fee": 330,
+      "merchantPk": "02…",
+      "buyerPk": "03…",
+      "arbiterPk": "02…",
+      "merchantScript": "5120…",
+      "buyerRefundScript": "5120…",
+      "feeScript": "5120…",
+      "claimAt": 1766140364,
+      "arbitrateBy": 1766399564,
+      "renewalWindow": 86400,
+      "maxRenewFee": 50,
+      "paymentRef": "64 hex"
+    },
+    "txids": ["64 hex"]
+  }
+}
+```
+
+- `id` (`evt_` + 32 hex) is the same on every retry: **deduplicate on it**.
+- `data.status` is the status after the change (the type without `payment.`).
+- `params` and `contractAddress` are `null` only for `payment.expired` of a checkout the buyer
+  never opened.
+- `metadata` and `description` are never in the payload: look the order up by `reference` (or by
+  `paymentId` you stored at creation).
+
+The schema of every event is in the [API reference](/docs/reference) (Webhooks section).
+
+## Delivery and retries
+
+- Events are sent by the gateway's **tick**, every 15 minutes. An event created by a sync shortly
+  after a tick waits for the next one.
+- Any **2xx** answer is success. Anything else fails the attempt, including **3xx** (redirects are
+  never followed) and a timeout of **10 seconds**.
+- Retries after at least **1 min, 5 min, 30 min, 2 h and 12 h**, each at the first tick after the
+  wait: **6 attempts** in total, then the event is **Failed** and never sent again.
+- At-least-once: a crash during an attempt can deliver the same event twice (same `id`).
+- **No ordering** across events: `payment.released` can arrive before a retried `payment.paid`.
+  Use `data.status` and your own state machine, not arrival order.
+- Events recorded while you had no URL are **No endpoint** and are never sent later.
+
+Answer fast (under 10 s) with a 2xx and do slow work afterwards.
+
+## Verify the signature
+
+`x-gateway-signature: t=<unix seconds>,v1=<hex>` where `v1 = HMAC-SHA256(secret, "<t>.<raw body>")`
+in lowercase hex. The secret is the full `whsec_…` string used as UTF-8 (prefix included, not
+decoded). Always verify on the **raw body bytes** before parsing JSON, compare in constant time,
+and refuse old timestamps (the gateway's own helper allows 300 seconds).
+
+```ts title="lib/antigone/verify-signature.ts"
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+/** Throws unless `header` is a valid `x-gateway-signature` for `rawBody`. */
+export function verifyGatewaySignature(
+  rawBody: string,
+  header: string | null,
+  secret: string,
+  toleranceSec = 300
+): void {
+  if (!header) throw new Error("Missing signature");
+  let t: number | undefined;
+  const signatures: Buffer[] = [];
+  for (const part of header.split(",")) {
+    const [key, value = ""] = part.trim().split("=", 2);
+    if (key === "t" && /^\d{1,12}$/.test(value)) t = Number(value);
+    if (key === "v1" && /^[0-9a-f]{64}$/.test(value)) signatures.push(Buffer.from(value, "hex"));
+  }
+  if (t === undefined || signatures.length === 0) throw new Error("Malformed signature header");
+  const expected = createHmac("sha256", secret).update(`${t}.${rawBody}`).digest();
+  if (!signatures.some((signature) => timingSafeEqual(signature, expected))) {
+    throw new Error("Invalid signature");
+  }
+  if (Math.abs(Math.floor(Date.now() / 1000) - t) > toleranceSec) {
+    throw new Error("Signature timestamp outside the tolerance");
+  }
+}
+```
+
+This is the same algorithm as the gateway's `verifyWebhookSignature`
+(`src/lib/webhooks/sign.ts`).
+
+## Do not trust the event blindly
+
+The gateway holds the webhook secret, so a valid HMAC proves only that **the gateway** sent the
+event. The whole point of Antigone Pay is that you do not have to trust the gateway with funds. Pick
+a level:
+
+1. **HMAC + your own records** (minimum): check the signature, then check that `reference`,
+   `amount` and `paymentId` match an order you created. Good enough to start.
+2. **HMAC + the Arkade indexer**: before shipping, read the coin at `data.contractAddress` from
+   the operator's indexer yourself (unspent, value at least `amount`). The indexer, not the
+   gateway, is the evidence that the money is there.
+3. **Full contract verification with `verifyPaymentEvent`**: also checks that the contract pays
+   **your** payout script, under the arbiter key you pinned, with a fee you accept and the
+   published timing, and re-derives the contract address with the Arkade SDK. A compromised gateway
+   cannot forge this.
+
+### `verifyPaymentEvent`
+
+```ts
+verifyPaymentEvent(body: string, header: string, secret: string, toleranceSec = 300, options: {
+  merchantPk: string;               // your public key, 33-byte hex (dashboard key card)
+  payoutScripts: readonly string[]; // pkScripts (5120…) of the payout addresses you accept
+  arbiterPk: string;                // arbiterPubkey of GET /api/public/config, recorded once
+  maxFeeBps: number;                // highest fee you accept, basis points
+  timing: { arbitrationSec: number; renewalWindowSec: number }; // from GET /api/public/config
+  operator?: OperatorInfo;          // default: fetched from the Arkade operator
+  now?: Date;
+}): Promise<PaymentEvent>           // throws an Error on any mismatch
+```
+
+It runs the HMAC check, the shape check, then: `params.merchantPk` is yours, `params.merchantScript`
+is one of your payout scripts, amounts match, `params.arbiterPk` is your pinned arbiter, the
+contract's own rules hold with the operator's dust, the fee is at most `maxFeeBps`, the renewal cap
+and timing match, `paymentRef` (binding the contract to this payment id, reference and nonce) is
+recomputed, the contract version is the one the code derives with, and
+`deriveContract(params)` gives `contractAddress`. Only `payment.expired` without a contract skips
+the contract checks.
+
+<Callout type="warn" title="Not published as a package">
+  `verifyPaymentEvent` lives in the gateway repository (`src/lib/webhooks/sign.ts`). There is **no
+  npm package** yet. To use it in your shop, copy these files, keeping their relative layout, and
+  replace the `@/` imports with relative paths:
+
+- `src/lib/webhooks/sign.ts`
+- `src/lib/ark/operator.ts`
+- `src/lib/contract/artifacts.ts`, `derive.ts`, `fee.ts`, `params.ts`, `payment-ref.ts`
+- `contracts/artifacts.generated.ts` (the compiled contract: it must match the gateway's
+  contract version)
+
+Install the same versions the gateway uses: `@arkade-os/sdk` **0.5.20** (exact: another SDK
+version may derive other addresses), `@noble/hashes` and `@scure/base` 2.x. Set
+`NEXT_PUBLIC_ARK_OPERATOR_URL=https://mutinynet.arkade.sh` or pass `options.operator`. Re-copy
+after a gateway contract upgrade.
+
+</Callout>
+
+A complete route handler using levels 1–2 (and showing where level 3 plugs in) is in the
+[Next.js guide](/docs/nextjs-guide#6-receive-webhooks).

@@ -1,0 +1,22 @@
+{
+  "title": "Antigone Pay",
+  "pages": [
+    "index",
+    "---Get started---",
+    "concepts",
+    "merchant-setup",
+    "quickstart",
+    "---Payments---",
+    "payment-lifecycle",
+    "funds",
+    "partial-refund",
+    "---Integrate---",
+    "nextjs-guide",
+    "webhooks",
+    "errors",
+    "testing",
+    "---Reference---",
+    "...reference",
+    "api"
+  ]
+}

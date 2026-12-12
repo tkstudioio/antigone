@@ -1,0 +1,94 @@
+---
+title: Errors and troubleshooting
+description: Error format, every status code of the integrator API, and fixes for common problems.
+---
+
+## Error format
+
+Every error of the JSON API is an object with a human-readable `error`:
+
+```json
+{
+  "error": "Invalid payment request",
+  "issues": [{ "path": "amount", "message": "Too small: expected number to be >0" }]
+}
+```
+
+Some errors add a field: `issues` (field errors of `POST /api/v1/payments`) and `minimum` (the
+smallest payable amount, in sats). Treat the `error` text as informative, not as a stable code:
+branch on the HTTP status.
+
+## `POST /api/v1/payments`
+
+Checked in this order: API key, `Idempotency-Key` header, JSON, fields, then the gateway state.
+
+| Status | `error`                                                                         | Cause and fix                                                                                                                      |
+| ------ | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| 401    | `Missing, invalid or revoked API key`                                           | Header must be exactly `Authorization: Bearer sk_…`. Create a new key if it was revoked.                                           |
+| 403    | `This merchant account is suspended`                                            | The admin suspended your account. Existing payments are unaffected.                                                                |
+| 422    | `Idempotency-Key must be 1 to 255 characters`                                   | Empty or too long header.                                                                                                          |
+| 400    | `The request body must be valid JSON`                                           | Empty or malformed body.                                                                                                           |
+| 422    | `Invalid payment request` + `issues`                                            | A field failed validation (see the [field rules](/docs/reference#create-a-payment)). `null` is not "absent": omit optional fields. |
+| 403    | `Set a payout address in the merchant settings before creating payments`        | Sign your payout address in Settings.                                                                                              |
+| 422    | `Amount N sats is too small: the smallest payable amount is M sats` + `minimum` | Raise the amount. The rule is not monotonic: a few amounts slightly above `minimum` can still fail.                                |
+| 422    | `This Idempotency-Key was already used with a different request body`           | Reuse a key only for the exact same request; use a new key per checkout attempt.                                                   |
+| 503    | `Gateway not configured: …`                                                     | The admin has not signed the fee settings, `ADMIN_PUBKEY` is unset, or (production) `APP_URL` is unset.                            |
+| 500    | (no JSON body)                                                                  | Unexpected, e.g. the Arkade operator is unreachable. Retry with the same `Idempotency-Key`.                                        |
+
+## `GET /api/v1/payments/{id}`
+
+| Status | Cause                                                           |
+| ------ | --------------------------------------------------------------- |
+| 401    | Missing, malformed, unknown or revoked API key.                 |
+| 403    | Suspended merchant.                                             |
+| 404    | `Payment not found`: unknown id, or another merchant's payment. |
+
+## Public endpoints
+
+| Endpoint                        | Status    | Cause                                                    |
+| ------------------------------- | --------- | -------------------------------------------------------- |
+| `GET /api/pay/{id}`             | 404       | Unknown or malformed id (`pay_` + 32 hex).               |
+| `GET`/`POST /api/pay/{id}/sync` | 404 / 429 | Unknown id / more than 30 calls per minute from your IP. |
+
+## Troubleshooting
+
+**Creating a payment answers 403 "Set a payout address".** Open Settings, check the payout address
+and click **Sign and save**. The API key alone is not enough.
+
+**The checkout says "This checkout has expired".** `expiresAt` passed (30 minutes by default).
+Create a new payment (a new `Idempotency-Key`: the old key returns the expired payment).
+
+**The checkout says "Payment blocked: the contract failed verification".** The buyer's browser
+found a contract that does not match the signed evidence: do not pay. A common legitimate cause:
+merchant settings saved before the payout/webhook split; sign your settings again.
+
+**The checkout says "This checkout was started in another browser".** The buyer's key lives in the
+browser that first opened the checkout. Only that browser (or the receipt link) can continue; create
+a new payment for a fresh checkout.
+
+**The refund address is refused.** It must be an Arkade address (`tark1…`) on the same operator as
+the gateway, not an on-chain address.
+
+**No webhooks arrive.**
+
+1. Webhooks page: is the endpoint URL set, and does the **Deliveries** table show attempts? Events
+   recorded while no URL was set stay **No endpoint**.
+2. Is the gateway's tick running? Locally there is no scheduler: call `/api/internal/tick` by hand
+   ([Testing](/docs/testing#run-the-scheduled-jobs-locally)).
+3. `Webhook URL not allowed (use https)`: a production gateway only delivers to `https://`.
+4. `Redirect not followed`: your URL answers 3xx (for example a trailing-slash redirect). Use the
+   final URL.
+5. `HTTP 400` from your endpoint: your signature check fails. Verify the **raw** body, use the
+   current secret (after **Rotate secret** the old one stops working), and check your server clock
+   (300 s tolerance).
+
+**A payment stays `paid` for days.** Normal: the money moves at `claimAt` (7 days after the buyer
+registered) unless the buyer releases and you co-sign. If `claimAt` has passed, the tick is not
+running.
+
+**The payment page says "Unlock your key to verify" or "Identity mismatch".** Unlock the account
+whose key signed in (the session's), or sign out and sign in with the right one. Nothing can be
+signed until the contract verifies against the key in your browser.
+
+**Flags `renew_fee`, `renew_overdue`, `swept`, `unspendable`.** See
+[What can go wrong](/docs/funds#what-can-go-wrong).

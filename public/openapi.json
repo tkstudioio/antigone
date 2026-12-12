@@ -1,0 +1,1512 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Antigone Pay API",
+    "version": "1.0.0",
+    "description": "Self-custodial Bitcoin payments on Arkade. Create a payment from your server, send the buyer to the hosted checkout, and follow the payment with webhooks. Amounts are integer satoshi. Generated from the code by `pnpm docs:openapi`."
+  },
+  "servers": [
+    {
+      "url": "{gateway}",
+      "description": "Your Antigone Pay instance",
+      "variables": {
+        "gateway": {
+          "default": "http://localhost:3000"
+        }
+      }
+    }
+  ],
+  "tags": [
+    {
+      "name": "Payments",
+      "description": "Server-to-server, authenticated with an API key."
+    },
+    {
+      "name": "Public",
+      "description": "Public reads, no authentication."
+    },
+    {
+      "name": "Webhooks",
+      "description": "Events the gateway POSTs to your webhook URL."
+    }
+  ],
+  "paths": {
+    "/api/v1/payments": {
+      "post": {
+        "operationId": "createPayment",
+        "summary": "Create a payment",
+        "description": "Creates a payment in status `created` and returns its `checkoutUrl`. No contract exists yet: the buyer's browser registers its key on the checkout, then the contract address appears. Freezes the fee rate and the arbiter-signed fee settings. Send an `Idempotency-Key` (your order id) so a retried request never creates a second payment.",
+        "tags": [
+          "Payments"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "1..255 characters, scoped to your merchant account. The same key with the same body returns the existing payment (200, current state); with another body, 422.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "amount": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 2000000000,
+                    "description": "Amount the buyer pays, integer satoshi (1..2,000,000,000)."
+                  },
+                  "reference": {
+                    "type": "string",
+                    "maxLength": 128,
+                    "description": "Your own reference, e.g. the order id (max 128). Returned in the API and webhooks."
+                  },
+                  "description": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500,
+                    "description": "Shown to the buyer on the checkout (1..500 characters)."
+                  },
+                  "metadata": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "maxLength": 500
+                    },
+                    "description": "Up to 20 string pairs (key ≤ 40, value ≤ 500). Stored, never returned by the API or webhooks.",
+                    "maxProperties": 20
+                  },
+                  "successUrl": {
+                    "type": "string",
+                    "maxLength": 2048,
+                    "description": "Absolute http(s) URL. The checkout shows a \"Return to the merchant\" link to it, with `payment_id` appended, once the payment is received."
+                  },
+                  "cancelUrl": {
+                    "type": "string",
+                    "maxLength": 2048,
+                    "description": "Absolute http(s) URL. The checkout shows a \"Cancel and return to the merchant\" link to it while unpaid."
+                  }
+                },
+                "required": [
+                  "amount",
+                  "description",
+                  "successUrl",
+                  "cancelUrl"
+                ],
+                "examples": [
+                  {
+                    "amount": 25000,
+                    "reference": "order-1042",
+                    "description": "2 x Espresso beans 250 g",
+                    "metadata": {
+                      "customerId": "c_381"
+                    },
+                    "successUrl": "https://shop.example/orders/1042/thanks",
+                    "cancelUrl": "https://shop.example/cart"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Idempotent replay: the existing payment, as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Payment created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not valid JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed, unknown or revoked API key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The merchant is suspended, or has no settings (no payout address) yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields (`issues`); bad `Idempotency-Key`; the key reused with another body; amount too small (`minimum`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected error (e.g. the Arkade operator is unreachable). Retry with the same `Idempotency-Key`."
+          },
+          "503": {
+            "description": "Gateway not configured: no valid arbiter-signed fee settings, no `ADMIN_PUBKEY`, or (production) no `APP_URL`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/payments/{id}": {
+      "get": {
+        "operationId": "getPayment",
+        "summary": "Get a payment",
+        "description": "One of your payments, as the watcher last saw it. Use it as a fallback to webhooks (poll every 30–60 s while you wait).",
+        "tags": [
+          "Payments"
+        ],
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Payment id, `pay_` + 32 hex characters.",
+            "schema": {
+              "type": "string",
+              "pattern": "^pay_[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The payment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, malformed, unknown or revoked API key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The merchant is suspended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id, or another merchant's payment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pay/{id}": {
+      "get": {
+        "operationId": "getCheckoutView",
+        "summary": "Public checkout view",
+        "description": "What the hosted checkout shows and verifies. Public: anyone with the payment link can read it. Never contains the webhook URL, metadata or idempotency key.",
+        "tags": [
+          "Public"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Payment id, `pay_` + 32 hex characters.",
+            "schema": {
+              "type": "string",
+              "pattern": "^pay_[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The checkout view.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or malformed id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pay/{id}/sync": {
+      "post": {
+        "operationId": "syncPayment",
+        "summary": "Sync a payment now",
+        "description": "Reads this payment's coins from the Arkade indexer now (the same logic as the 15-minute tick) and answers its status. Writes status changes and their webhook events; never submits a spend. Also available as GET. Rate limit: 30 calls per minute per client IP.",
+        "tags": [
+          "Public"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Payment id, `pay_` + 32 hex characters.",
+            "schema": {
+              "type": "string",
+              "pattern": "^pay_[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The status after the sync.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or malformed id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "syncPaymentGet",
+        "summary": "Sync a payment now (GET)",
+        "description": "Same as the POST.",
+        "tags": [
+          "Public"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Payment id, `pay_` + 32 hex characters.",
+            "schema": {
+              "type": "string",
+              "pattern": "^pay_[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The status after the sync.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or malformed id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public/config": {
+      "get": {
+        "operationId": "getPublicConfig",
+        "summary": "Gateway configuration",
+        "description": "The arbiter key (pin it once: `verifyPaymentEvent` needs it), the arbiter-signed fee settings, the network and the contract timing in seconds.",
+        "tags": [
+          "Public"
+        ],
+        "responses": {
+          "200": {
+            "description": "The public configuration.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicConfig"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {
+    "payment.paid": {
+      "post": {
+        "summary": "payment.paid",
+        "description": "The first funded coin at the contract address carries the whole amount (`awaiting_payment` or `expired` → `paid`). Ship only after verifying the event.\n\nSent by the tick (every 15 minutes) to your webhook URL; retried after 1 m, 5 m, 30 m, 2 h and 12 h (6 attempts, at the first tick after each wait) until a 2xx. Redirects are not followed; the timeout is 10 s. Verify `x-gateway-signature` on the raw body, then deduplicate on `id`.",
+        "operationId": "webhook-payment-paid",
+        "tags": [
+          "Webhooks"
+        ],
+        "parameters": [
+          {
+            "name": "x-gateway-signature",
+            "in": "header",
+            "required": true,
+            "description": "`t=<unix seconds>,v1=<hex HMAC-SHA256(secret, `${t}.${rawBody}`)>`. The secret (`whsec_…`) is used as a UTF-8 string, prefix included.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user-agent",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "const": "AntigonePay-Webhooks/1"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PaymentEvent"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "const": "payment.paid"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Delivered. Any other answer (3xx included) is a failed attempt."
+          }
+        }
+      }
+    },
+    "payment.disputed": {
+      "post": {
+        "summary": "payment.disputed",
+        "description": "The buyer moved the coin into the dispute contract before `claimAt` (`paid` → `disputed`). Hold shipping, answer in the dispute chat.\n\nSent by the tick (every 15 minutes) to your webhook URL; retried after 1 m, 5 m, 30 m, 2 h and 12 h (6 attempts, at the first tick after each wait) until a 2xx. Redirects are not followed; the timeout is 10 s. Verify `x-gateway-signature` on the raw body, then deduplicate on `id`.",
+        "operationId": "webhook-payment-disputed",
+        "tags": [
+          "Webhooks"
+        ],
+        "parameters": [
+          {
+            "name": "x-gateway-signature",
+            "in": "header",
+            "required": true,
+            "description": "`t=<unix seconds>,v1=<hex HMAC-SHA256(secret, `${t}.${rawBody}`)>`. The secret (`whsec_…`) is used as a UTF-8 string, prefix included.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user-agent",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "const": "AntigonePay-Webhooks/1"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PaymentEvent"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "const": "payment.disputed"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Delivered. Any other answer (3xx included) is a failed attempt."
+          }
+        }
+      }
+    },
+    "payment.released": {
+      "post": {
+        "summary": "payment.released",
+        "description": "The coin was spent by `release` (buyer + merchant) or `claim` (keyless, after `claimAt`): amount − fee is at your payout address.\n\nSent by the tick (every 15 minutes) to your webhook URL; retried after 1 m, 5 m, 30 m, 2 h and 12 h (6 attempts, at the first tick after each wait) until a 2xx. Redirects are not followed; the timeout is 10 s. Verify `x-gateway-signature` on the raw body, then deduplicate on `id`.",
+        "operationId": "webhook-payment-released",
+        "tags": [
+          "Webhooks"
+        ],
+        "parameters": [
+          {
+            "name": "x-gateway-signature",
+            "in": "header",
+            "required": true,
+            "description": "`t=<unix seconds>,v1=<hex HMAC-SHA256(secret, `${t}.${rawBody}`)>`. The secret (`whsec_…`) is used as a UTF-8 string, prefix included.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user-agent",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "const": "AntigonePay-Webhooks/1"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PaymentEvent"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "const": "payment.released"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Delivered. Any other answer (3xx included) is a failed attempt."
+          }
+        }
+      }
+    },
+    "payment.refunded": {
+      "post": {
+        "summary": "payment.refunded",
+        "description": "The coin went back to the buyer: your `refund`, a `bounce`, or a refund of the disputed coin.\n\nSent by the tick (every 15 minutes) to your webhook URL; retried after 1 m, 5 m, 30 m, 2 h and 12 h (6 attempts, at the first tick after each wait) until a 2xx. Redirects are not followed; the timeout is 10 s. Verify `x-gateway-signature` on the raw body, then deduplicate on `id`.",
+        "operationId": "webhook-payment-refunded",
+        "tags": [
+          "Webhooks"
+        ],
+        "parameters": [
+          {
+            "name": "x-gateway-signature",
+            "in": "header",
+            "required": true,
+            "description": "`t=<unix seconds>,v1=<hex HMAC-SHA256(secret, `${t}.${rawBody}`)>`. The secret (`whsec_…`) is used as a UTF-8 string, prefix included.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user-agent",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "const": "AntigonePay-Webhooks/1"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PaymentEvent"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "const": "payment.refunded"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Delivered. Any other answer (3xx included) is a failed attempt."
+          }
+        }
+      }
+    },
+    "payment.resolved": {
+      "post": {
+        "summary": "payment.resolved",
+        "description": "A dispute ended: the arbiter's `arbitrate` split, or the keyless `fallback` after `arbitrateBy`.\n\nSent by the tick (every 15 minutes) to your webhook URL; retried after 1 m, 5 m, 30 m, 2 h and 12 h (6 attempts, at the first tick after each wait) until a 2xx. Redirects are not followed; the timeout is 10 s. Verify `x-gateway-signature` on the raw body, then deduplicate on `id`.",
+        "operationId": "webhook-payment-resolved",
+        "tags": [
+          "Webhooks"
+        ],
+        "parameters": [
+          {
+            "name": "x-gateway-signature",
+            "in": "header",
+            "required": true,
+            "description": "`t=<unix seconds>,v1=<hex HMAC-SHA256(secret, `${t}.${rawBody}`)>`. The secret (`whsec_…`) is used as a UTF-8 string, prefix included.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user-agent",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "const": "AntigonePay-Webhooks/1"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PaymentEvent"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "const": "payment.resolved"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Delivered. Any other answer (3xx included) is a failed attempt."
+          }
+        }
+      }
+    },
+    "payment.expired": {
+      "post": {
+        "summary": "payment.expired",
+        "description": "The checkout expired unpaid (`created`/`awaiting_payment` past `expiresAt`). A late payment can still move it to `paid`.\n\nSent by the tick (every 15 minutes) to your webhook URL; retried after 1 m, 5 m, 30 m, 2 h and 12 h (6 attempts, at the first tick after each wait) until a 2xx. Redirects are not followed; the timeout is 10 s. Verify `x-gateway-signature` on the raw body, then deduplicate on `id`.",
+        "operationId": "webhook-payment-expired",
+        "tags": [
+          "Webhooks"
+        ],
+        "parameters": [
+          {
+            "name": "x-gateway-signature",
+            "in": "header",
+            "required": true,
+            "description": "`t=<unix seconds>,v1=<hex HMAC-SHA256(secret, `${t}.${rawBody}`)>`. The secret (`whsec_…`) is used as a UTF-8 string, prefix included.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user-agent",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "const": "AntigonePay-Webhooks/1"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PaymentEvent"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "const": "payment.expired"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Delivered. Any other answer (3xx included) is a failed attempt."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "apiKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "sk_…",
+        "description": "An API key created on the dashboard's API keys page: `Authorization: Bearer sk_…`."
+      }
+    },
+    "schemas": {
+      "Payment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`pay_` + 32 hex characters."
+          },
+          "reference": {
+            "description": "Your own reference (e.g. the order id), as sent at creation.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/PaymentStatus"
+          },
+          "checkoutUrl": {
+            "type": "string",
+            "description": "Hosted checkout page to send the buyer to: `${APP_URL}/pay/<id>`."
+          },
+          "amount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Amount the buyer pays, integer sats."
+          },
+          "fee": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Gateway fee, sats, taken out of `amount` when the payment settles."
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "End of the checkout (creation + `CHECKOUT_TTL_MINUTES`). Not a contract deadline: a late payment still counts."
+          },
+          "contractAddress": {
+            "description": "Arkade address of the payment contract. Null until the buyer opens the checkout.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "paidAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the paying coin was created."
+          },
+          "paidAmount": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Value of the payment's coin, sats: above `amount` when overpaid, below it when underpaid (flag `underpaid`)."
+          },
+          "flags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaymentFlag"
+            }
+          },
+          "extraCoins": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExtraCoin"
+            },
+            "description": "Other funded coins at the same address (e.g. the buyer paid twice)."
+          },
+          "settledAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the gateway saw the payment reach a terminal status."
+          },
+          "txids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "description": "The funding coin's txid, then each Arkade transaction that spent the coin."
+          }
+        },
+        "required": [
+          "id",
+          "reference",
+          "status",
+          "checkoutUrl",
+          "amount",
+          "fee",
+          "expiresAt",
+          "contractAddress",
+          "paidAt",
+          "paidAmount",
+          "flags",
+          "extraCoins",
+          "settledAt",
+          "txids"
+        ],
+        "additionalProperties": false
+      },
+      "PaymentStatus": {
+        "type": "string",
+        "enum": [
+          "created",
+          "awaiting_payment",
+          "paid",
+          "released",
+          "refunded",
+          "disputed",
+          "resolved",
+          "expired"
+        ],
+        "description": "Lifecycle status. Terminal: `released`, `refunded`, `resolved`. See the Payment lifecycle guide."
+      },
+      "PaymentFlag": {
+        "type": "string",
+        "enum": [
+          "swept",
+          "underpaid",
+          "bounced",
+          "extra_coin",
+          "unclassified",
+          "no_watch_data",
+          "ambiguous_renewal",
+          "renew_fee",
+          "renew_overdue",
+          "unspendable"
+        ],
+        "description": "A watcher alert on the payment. Flags are never removed once set."
+      },
+      "ExtraCoin": {
+        "type": "object",
+        "properties": {
+          "outpoint": {
+            "type": "string",
+            "description": "`txid:vout` of the coin."
+          },
+          "value": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Value of the coin, sats."
+          }
+        },
+        "required": [
+          "outpoint",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Human-readable reason."
+          },
+          "issues": {
+            "description": "Field errors (422 `Invalid payment request` only).",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "minimum": {
+            "description": "Smallest payable amount in sats (422 amount too small only).",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "additionalProperties": false
+      },
+      "PaymentEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`evt_` + 32 hex. The same on every retry: deduplicate on it."
+          },
+          "type": {
+            "$ref": "#/components/schemas/PaymentEventType"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the status changed."
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "paymentId": {
+                "type": "string"
+              },
+              "reference": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "nonce": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "description": "32-byte hex, an input of `paymentRef`."
+              },
+              "status": {
+                "type": "string",
+                "description": "Status after the change: `type` without `payment.`."
+              },
+              "amount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "fee": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "paidAmount": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "flags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "contractVersion": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "contractAddress": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "params": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PaymentParams"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "txids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "paymentId",
+              "reference",
+              "nonce",
+              "status",
+              "amount",
+              "fee",
+              "paidAmount",
+              "flags",
+              "contractVersion",
+              "contractAddress",
+              "params",
+              "txids"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "createdAt",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "PaymentEventType": {
+        "type": "string",
+        "enum": [
+          "payment.paid",
+          "payment.disputed",
+          "payment.released",
+          "payment.refunded",
+          "payment.resolved",
+          "payment.expired"
+        ]
+      },
+      "PaymentParams": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fee": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "merchantPk": {
+            "type": "string",
+            "pattern": "^0[23][0-9a-f]{64}$",
+            "description": "33-byte compressed secp256k1 public key, hex."
+          },
+          "buyerPk": {
+            "type": "string",
+            "pattern": "^0[23][0-9a-f]{64}$",
+            "description": "33-byte compressed secp256k1 public key, hex."
+          },
+          "arbiterPk": {
+            "type": "string",
+            "pattern": "^0[23][0-9a-f]{64}$",
+            "description": "33-byte compressed secp256k1 public key, hex."
+          },
+          "merchantScript": {
+            "type": "string",
+            "pattern": "^5120[0-9a-f]{64}$",
+            "description": "34-byte Taproot pkScript, hex (`5120…`)."
+          },
+          "buyerRefundScript": {
+            "type": "string",
+            "pattern": "^5120[0-9a-f]{64}$",
+            "description": "34-byte Taproot pkScript, hex (`5120…`)."
+          },
+          "feeScript": {
+            "type": "string",
+            "pattern": "^5120[0-9a-f]{64}$",
+            "description": "34-byte Taproot pkScript, hex (`5120…`)."
+          },
+          "claimAt": {
+            "type": "integer",
+            "description": "Unix seconds: end of the dispute window (T)."
+          },
+          "arbitrateBy": {
+            "type": "integer",
+            "description": "Unix seconds: the arbiter's deadline (T2)."
+          },
+          "renewalWindow": {
+            "type": "integer",
+            "description": "Seconds before batch expiry from which `renew` is allowed."
+          },
+          "maxRenewFee": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "paymentRef": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "amount",
+          "fee",
+          "merchantPk",
+          "buyerPk",
+          "arbiterPk",
+          "merchantScript",
+          "buyerRefundScript",
+          "feeScript",
+          "claimAt",
+          "arbitrateBy",
+          "renewalWindow",
+          "maxRenewFee",
+          "paymentRef"
+        ],
+        "additionalProperties": false,
+        "description": "The 13 constructor parameters of the payment covenant, frozen at registration."
+      },
+      "SignedAction": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "pubkey": {
+            "type": "string",
+            "pattern": "^0[23][0-9a-f]{64}$",
+            "description": "33-byte compressed secp256k1 public key, hex."
+          },
+          "method": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "ts": {
+            "type": "integer"
+          },
+          "nonce": {
+            "type": "string"
+          },
+          "bodySha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signature": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "pubkey",
+          "method",
+          "path",
+          "ts",
+          "nonce",
+          "bodySha256",
+          "body",
+          "signature"
+        ],
+        "additionalProperties": false,
+        "description": "A stored signed request: browsers re-verify the Schnorr signature over it instead of trusting the server."
+      },
+      "CheckoutView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fee": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "feeBps": {
+            "type": "integer"
+          },
+          "description": {
+            "type": "string"
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nonce": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "successUrl": {
+            "type": "string"
+          },
+          "cancelUrl": {
+            "type": "string"
+          },
+          "network": {
+            "type": "string"
+          },
+          "merchant": {
+            "type": "object",
+            "properties": {
+              "pubkey": {
+                "type": "string"
+              },
+              "displayName": {
+                "type": "string"
+              },
+              "payoutAction": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SignedAction"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "pubkey",
+              "displayName",
+              "payoutAction"
+            ],
+            "additionalProperties": false
+          },
+          "feeAddressAction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SignedAction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "paidAmount": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "coinOutpoint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "buyerRelease": {
+            "type": "boolean",
+            "description": "True once the buyer stored a signed release for the merchant to co-sign."
+          },
+          "disputeOpened": {
+            "type": "boolean"
+          },
+          "contract": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "params": {},
+                  "address": {
+                    "type": "string"
+                  },
+                  "buyerPubkey": {
+                    "type": "string"
+                  },
+                  "buyerRefundAddress": {
+                    "type": "string"
+                  },
+                  "claimAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "arbitrateBy": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "params",
+                  "address",
+                  "buyerPubkey",
+                  "buyerRefundAddress",
+                  "claimAt",
+                  "arbitrateBy"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "amount",
+          "fee",
+          "feeBps",
+          "description",
+          "reference",
+          "nonce",
+          "expiresAt",
+          "successUrl",
+          "cancelUrl",
+          "network",
+          "merchant",
+          "feeAddressAction",
+          "paidAmount",
+          "coinOutpoint",
+          "buyerRelease",
+          "disputeOpened",
+          "contract"
+        ],
+        "additionalProperties": false
+      },
+      "SyncResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PaymentStatus"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "PublicConfig": {
+        "type": "object",
+        "properties": {
+          "arbiterPubkey": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^0[23][0-9a-f]{64}$",
+                "description": "33-byte compressed secp256k1 public key, hex."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The arbiter (gateway owner) key every contract carries; pin it once."
+          },
+          "feeAddressAction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SignedAction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "network": {
+            "type": "string"
+          },
+          "timing": {
+            "type": "object",
+            "properties": {
+              "disputeWindowSec": {
+                "type": "integer"
+              },
+              "arbitrationSec": {
+                "type": "integer"
+              },
+              "renewalWindowSec": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "disputeWindowSec",
+              "arbitrationSec",
+              "renewalWindowSec"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "arbiterPubkey",
+          "feeAddressAction",
+          "network",
+          "timing"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}

@@ -19,7 +19,8 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "db:migrate:dev": "prisma migrate dev",
-    "db:seed:dispute": "tsx src/db/seed-dispute.ts"
+    "db:seed:dispute": "tsx src/db/seed-dispute.ts",
+    "docs:openapi": "tsx scripts/generate-openapi.ts"
   },
   "lint-staged": {
     "*.{ts,tsx,js,jsx}": [
@@ -46,8 +47,13 @@
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "dotenv": "^18.0.10",
+    "fumadocs-core": "16.20.4",
+    "fumadocs-mdx": "16.1.1",
+    "fumadocs-openapi": "12.6.14",
+    "fumadocs-ui": "16.20.4",
     "jdenticon": "^3.3.0",
     "lucide-react": "^1.87.0",
+    "mermaid": "12.4.1",
     "next": "16.5.0",
     "next-auth": "^4.24.15",
     "next-themes": "^0.4.6",
@@ -69,6 +75,7 @@
   "devDependencies": {
     "@arkade-os/compiler": "0.1.1",
     "@tailwindcss/turbopack": "4.3.3",
+    "@types/mdx": "^2.0.14",
     "@types/node": "^20",
     "@types/pg": "^8.23.1",
     "@types/react": "^19",

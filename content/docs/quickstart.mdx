@@ -1,0 +1,88 @@
+---
+title: Quickstart
+description: Create a payment with curl, pay it on mutinynet, and read it back.
+---
+
+Prerequisites: a running gateway (see [Testing on mutinynet](/docs/testing) to run one locally),
+and a merchant account with a signed payout address and an API key
+([Merchant setup](/docs/merchant-setup)).
+
+```bash
+export GATEWAY=http://localhost:3000
+export ANTIGONE_API_KEY=sk_...   # from the API keys page
+```
+
+## 1. Create a payment
+
+```bash
+curl -s -X POST "$GATEWAY/api/v1/payments" \
+  -H "Authorization: Bearer $ANTIGONE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: order-1042" \
+  -d '{
+    "amount": 25000,
+    "reference": "order-1042",
+    "description": "2 x Espresso beans 250 g",
+    "successUrl": "http://localhost:4000/orders/1042/thanks",
+    "cancelUrl": "http://localhost:4000/cart"
+  }'
+```
+
+```json
+{
+  "id": "pay_6f1c…",
+  "reference": "order-1042",
+  "status": "created",
+  "checkoutUrl": "http://localhost:3000/pay/pay_6f1c…",
+  "amount": 25000,
+  "fee": 330,
+  "expiresAt": "2026-12-12T10:30:00.000Z",
+  "contractAddress": null,
+  "paidAt": null,
+  "paidAmount": null,
+  "flags": [],
+  "extraCoins": [],
+  "settledAt": null,
+  "txids": []
+}
+```
+
+The answer is `201`. Sending the same request again with the same `Idempotency-Key` returns the
+same payment with `200`, never a second one.
+
+## 2. Pay it as the buyer
+
+Open `checkoutUrl` in a browser (a private window is closest to a real buyer):
+
+1. **Where should a refund go?** Enter an Arkade address (`tark1…`) on the same operator. A buyer
+   signed in to the gateway gets their own wallet address pre-filled.
+2. The browser generates a key, registers it, and **verifies the contract** (payout address signed
+   by you, fee signed by the arbiter, amounts, timing, re-derived address).
+3. **Save the receipt link** (`/receipt/<id>#k=…`): copy or download it, tick "I saved the receipt
+   link somewhere safe", continue. It is the buyer's only way to release or dispute.
+4. Pay the QR code (an Arkade address, or `bitcoin:?ark=…&amount=…`) from any Arkade wallet on
+   mutinynet, for example the **Send** dialog of a second account's `/wallet`.
+
+While the page is open it asks the gateway to sync every 10 seconds, so within seconds it shows
+**Payment received** and a **Return to the merchant** link to
+`successUrl?payment_id=pay_6f1c…`.
+
+## 3. Read it back
+
+```bash
+curl -s "$GATEWAY/api/v1/payments/pay_6f1c…" -H "Authorization: Bearer $ANTIGONE_API_KEY"
+```
+
+`status` is now `paid`, `contractAddress` is set, `paidAmount` is the coin's value and `txids[0]`
+is the funding transaction. Your webhook receives `payment.paid` at the next tick.
+
+## 4. Get the money
+
+- If the buyer clicks **Release now** on the receipt page, your payment page shows **The buyer
+  released this payment**: click **Co-sign and release** and `amount − fee` lands in your wallet
+  at once.
+- Otherwise the gateway's tick submits a keyless `claim` after `claimAt` (7 days by default) and
+  the same amount lands in your wallet.
+
+Either way the status becomes `released` and you receive `payment.released`. Locally there is no
+scheduler: see [Run the scheduled jobs](/docs/testing#run-the-scheduled-jobs-locally).
