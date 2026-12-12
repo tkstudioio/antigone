@@ -24,10 +24,21 @@ export { CONTRACT_DUST };
 
 /** The functions a spend can go through (`exit` is a unilateral exit, not built here). */
 export type FunctionName =
-  "release" | "claim" | "refund" | "dispute" | "bounce" | "arbitrate" | "fallback" | "renew";
+  | "release"
+  | "claim"
+  | "refund"
+  | "partialRefund"
+  | "dispute"
+  | "bounce"
+  | "arbitrate"
+  | "fallback"
+  | "renew";
 
 /** Which of the payment's two contracts holds the coin. */
 export type ContractName = "open" | "disputed";
+
+/** The functions two parties sign (`.send()` cannot: the SDK refuses a leaf with two user keys). */
+export const TWO_PARTY: readonly FunctionName[] = ["release", "partialRefund"];
 
 /** The functions no person signs: the gateway's tick (or anyone) submits them. */
 export const KEYLESS: readonly FunctionName[] = ["claim", "bounce", "fallback", "renew"];
@@ -50,6 +61,10 @@ export type SpendCoin = {
 /** One payout: output script (hex) and sats. */
 export type Payout = { script: string; amount: number };
 
+/** True when both lists pay the same scripts the same amounts, in order. */
+export const sameOutputs = (a: Payout[], b: Payout[]) =>
+  a.length === b.length && a.every((o, i) => o.script === b[i].script && o.amount === b[i].amount);
+
 export type UnsignedSpend = {
   fn: FunctionName;
   /** The contract the coin is at. */
@@ -58,7 +73,7 @@ export type UnsignedSpend = {
   vtxo: SpendCoin;
   /** The payouts in order, without the SDK's extension output and anchor. */
   outputs: Payout[];
-  /** `arbitrate` only: the witness argument the arbiter chose. */
+  /** `arbitrate` and `partialRefund` only: the witness argument (the merchant's share). */
   merchantShare?: number;
   /**
    * `renew` only: the least the renewed output may carry (V − maxRenewFee). The stock SDK
@@ -74,7 +89,7 @@ export type SpendContext = {
   at?: ContractName;
   /** `dispute` only: the payment's `PaymentDisputed` script (hex), as stored at registration. */
   disputeScript?: string;
-  /** `arbitrate` only. */
+  /** `arbitrate` and `partialRefund` only. */
   split?: { merchantShare: number };
 };
 
@@ -169,7 +184,10 @@ export function buildSpend(fn: FunctionName, ctx: SpendContext): UnsignedSpend {
       if (!ctx.disputeScript) throw refuse("needs the payment's disputeScript");
       if (!isFundedValue(params, V)) throw refuse("the coin is not funded");
       return spend([{ script: ctx.disputeScript, amount: V }]);
-    case "arbitrate": {
+    case "arbitrate":
+    case "partialRefund": {
+      // One layout for both (splitPayout in the two .ark files): the arbiter's verdict, or the
+      // split the merchant and the buyer both sign.
       if (!ctx.split) throw refuse("needs the split (merchantShare)");
       const m = ctx.split.merchantShare;
       const b = V - fee - m;
@@ -277,8 +295,8 @@ export function spendBuilder(
     (args?: { arkadeScript?: bigint[] }) => ArkadeTransactionBuilder
   >;
   const call =
-    spend.fn === "arbitrate"
-      ? functions.arbitrate({ arkadeScript: [BigInt(spend.merchantShare ?? 0)] })
+    spend.fn === "arbitrate" || spend.fn === "partialRefund"
+      ? functions[spend.fn]({ arkadeScript: [BigInt(spend.merchantShare ?? 0)] })
       : functions[spend.fn]();
   let builder = call.from(spend.vtxo as VirtualCoin);
   for (const out of spend.outputs) builder = builder.to(hex.decode(out.script), BigInt(out.amount));
@@ -297,9 +315,9 @@ export async function buildUnsignedTx(
   return spendBuilder(client, spend, artifacts).build();
 }
 
-// --- Two-party release (R-P2-8) ---------------------------------------------------------------
-// `.send()` refuses a leaf with two user keys, so `release` goes: build → each party signs input 0
-// of the Arkade transaction → submitTx → each party signs input 0 of every returned checkpoint →
+// --- Two-party spends: release and partialRefund (R-P2-8, R-P2-32) ---------------------------
+// `.send()` refuses a leaf with two user keys, so these go: build → each party signs input 0 of the
+// Arkade transaction → submitTx → each party signs input 0 of every returned checkpoint →
 // finalizeTx. PSBTs travel as base64 between the parties.
 
 /** `signer` signs input 0 of a base64 PSBT (the Arkade transaction or one checkpoint). */
@@ -335,38 +353,45 @@ export async function finalizeCosigned(
   await provider.finalizeTx(arkTxid, checkpoints);
 }
 
-// --- One-round release (R-P2-32, settled live on mutinynet in Task 2.10) ----------------------
-// A party may sign the checkpoints `build()` returns BEFORE submission: they are the very
-// transactions the operator returns (same txids), so the signatures carry over. The buyer signs
-// once and stores `SignedRelease`; the merchant rebuilds the same release from the verified
-// parameters and the coin, signs ITS OWN build, copies only the buyer's signatures into it,
-// submits and finalizes alone. Nobody ever signs a PSBT someone else assembled.
+// One round per party (R-P2-32, settled live on mutinynet in Task 2.10). A party may sign the
+// checkpoints `build()` returns BEFORE submission: they are the very transactions the operator
+// returns (same txids), so the signatures carry over. The first party signs once and stores a
+// `SignedRelease` (the buyer, for a `release`; the merchant, for a `partialRefund`); the second
+// rebuilds the same spend from the verified parameters and the coin, signs ITS OWN build, copies
+// only the first party's signatures into it, submits and finalizes alone. Nobody ever signs a PSBT
+// someone else assembled.
 
-/** The buyer's half of a release: the Arkade transaction and every checkpoint, input 0 signed. */
+/** The first party's half of a two-party spend: the Arkade transaction and every checkpoint, input 0 signed. */
 export type SignedRelease = { psbt: string; checkpoints: string[] };
+/** The merchant's half of a partial refund (same shape: the merchant signs first). */
+export type SignedPartialRefund = SignedRelease;
 
-/** The buyer's release does not match the release this browser builds: never co-signed. */
+/** The first party's half does not match the spend this browser builds: never co-signed. */
 export class ReleaseMismatchError extends Error {
-  constructor(reason: string) {
-    super(`release: ${reason}`);
+  constructor(reason: string, fn: FunctionName = "release") {
+    super(`${fn}: ${reason}`);
     this.name = "ReleaseMismatchError";
   }
 }
 
+/** Who signs first for each two-party function. */
+const FIRST_SIGNER: Record<string, string> = { release: "buyer", partialRefund: "merchant" };
+
 /**
- * The buyer signed a release of another coin than the payment's current one (a renewal, or the
- * watcher moved on): nothing is signed; the buyer must sign the release again.
+ * The first party signed a spend of another coin than the payment's current one (a renewal, or
+ * the watcher moved on): nothing is signed; that party must sign again.
  */
 export class ReleaseStaleCoinError extends ReleaseMismatchError {
-  constructor() {
-    super("the coin changed since the buyer signed (renewed); the buyer must sign again");
+  constructor(fn: FunctionName = "release") {
+    const who = FIRST_SIGNER[fn] ?? "other party";
+    super(`the coin changed since the ${who} signed (renewed); the ${who} must sign again`, fn);
     this.name = "ReleaseStaleCoinError";
   }
 }
 
 const b64 = (tx: Transaction) => base64.encode(tx.toPSBT());
 const fromB64 = (psbt: string) => Transaction.fromPSBT(base64.decode(psbt));
-/** The coins a release's checkpoints spend ("txid:vout", sorted): the coins it releases. */
+/** The coins a spend's checkpoints spend ("txid:vout", sorted): the coins it moves. */
 const coinsOf = (checkpoints: Transaction[]) =>
   checkpoints
     .map((cp) => {
@@ -376,19 +401,45 @@ const coinsOf = (checkpoints: Transaction[]) =>
     .sort()
     .join(",");
 
-/** `signer` signs input 0 of the release and of each of its checkpoints, before submission. */
+function assertTwoParty(spend: UnsignedSpend, allowed: FunctionName): void {
+  if (spend.fn !== allowed) throw new SpendRefusedError(spend.fn, `not a ${allowed}`);
+}
+
+/** `signer` signs input 0 of the two-party spend and of each of its checkpoints, before submission. */
+async function presignTwoParty(
+  client: Arkade,
+  spend: UnsignedSpend,
+  signer: Pick<Identity, "sign">,
+  artifacts?: SpendArtifacts
+): Promise<SignedRelease> {
+  if (!TWO_PARTY.includes(spend.fn)) throw new SpendRefusedError(spend.fn, "not a two-party spend");
+  const { arkTx, checkpoints } = await buildUnsignedTx(client, spend, artifacts);
+  return {
+    psbt: await cosignInput0(b64(arkTx), signer),
+    checkpoints: await Promise.all(checkpoints.map((cp) => cosignInput0(b64(cp), signer))),
+  };
+}
+
+/** The buyer's presignature of a release (once). */
 export async function presignRelease(
   client: Arkade,
   spend: UnsignedSpend,
   signer: Pick<Identity, "sign">,
   artifacts?: SpendArtifacts
 ): Promise<SignedRelease> {
-  if (spend.fn !== "release") throw new SpendRefusedError(spend.fn, "not a release");
-  const { arkTx, checkpoints } = await buildUnsignedTx(client, spend, artifacts);
-  return {
-    psbt: await cosignInput0(b64(arkTx), signer),
-    checkpoints: await Promise.all(checkpoints.map((cp) => cosignInput0(b64(cp), signer))),
-  };
+  assertTwoParty(spend, "release");
+  return presignTwoParty(client, spend, signer, artifacts);
+}
+
+/** The merchant's presignature of a partial refund: the merchant decides the split and signs first. */
+export async function presignPartialRefund(
+  client: Arkade,
+  spend: UnsignedSpend,
+  signer: Pick<Identity, "sign">,
+  artifacts?: SpendArtifacts
+): Promise<SignedPartialRefund> {
+  assertTwoParty(spend, "partialRefund");
+  return presignTwoParty(client, spend, signer, artifacts);
 }
 
 type TapScriptSig = NonNullable<ReturnType<Transaction["getInput"]>["tapScriptSig"]>[number];
@@ -404,57 +455,59 @@ function mergeSigs(into: Transaction, from: Transaction, keep: (sig: TapScriptSi
 }
 
 /**
- * The merchant's half of a release (one round): rebuild the release from `spend` (built with
- * `buildSpend("release")` from VERIFIED parameters and the coin as the indexer reports it), require
- * the buyer's transaction and checkpoints to be exactly that build (same txids: same inputs and
- * outputs) and to carry a signature by `buyerPk`, then sign this browser's own build, add only the
- * buyer's signatures, submit, and finalize with the operator's checkpoints plus both parties'
- * signatures. Throws `ReleaseMismatchError` (nothing signed or sent) on any difference.
+ * The second party's half of a two-party spend (one round): rebuild the spend from `spend` (built
+ * with `buildSpend` from VERIFIED parameters and the coin as the indexer reports it), require the
+ * first party's transaction and checkpoints to be exactly that build (same txids: same inputs and
+ * outputs) and to carry a signature by `firstPk`, then sign this browser's own build, add only the
+ * first party's signatures, submit, and finalize with the operator's checkpoints plus both
+ * parties' signatures. Throws `ReleaseMismatchError` (nothing signed or sent) on any difference.
  */
-export async function cosignRelease(
+async function cosignTwoParty(
   client: Arkade,
   spend: UnsignedSpend,
-  buyer: SignedRelease,
+  first: SignedRelease,
   signer: Pick<Identity, "sign">,
-  buyerPk: string,
+  firstPk: string,
   options: { provider?: SubmitTx & FinalizeTx; artifacts?: SpendArtifacts } = {}
 ): Promise<{ arkTxid: string }> {
-  if (spend.fn !== "release") throw new SpendRefusedError(spend.fn, "not a release");
+  if (!TWO_PARTY.includes(spend.fn)) throw new SpendRefusedError(spend.fn, "not a two-party spend");
+  const fn = spend.fn;
+  const who = FIRST_SIGNER[fn];
   const { arkTx, checkpoints } = await buildUnsignedTx(client, spend, options.artifacts);
-  const buyerKey = hex.encode(hex.decode(buyerPk).slice(1)).toLowerCase();
-  const byBuyer = ([key]: TapScriptSig) => hex.encode(key.pubKey).toLowerCase() === buyerKey;
+  const firstKey = hex.encode(hex.decode(firstPk).slice(1)).toLowerCase();
+  const byFirst = ([key]: TapScriptSig) => hex.encode(key.pubKey).toLowerCase() === firstKey;
 
   let theirs: Transaction;
   let theirCheckpoints: Transaction[];
   try {
-    theirs = fromB64(buyer.psbt);
-    theirCheckpoints = buyer.checkpoints.map(fromB64);
+    theirs = fromB64(first.psbt);
+    theirCheckpoints = first.checkpoints.map(fromB64);
   } catch {
-    throw new ReleaseMismatchError("the buyer's release is not a valid PSBT");
+    throw new ReleaseMismatchError(`the ${who}'s half is not a valid PSBT`, fn);
   }
   if (theirs.id !== arkTx.id) {
-    if (coinsOf(theirCheckpoints) !== coinsOf(checkpoints)) throw new ReleaseStaleCoinError();
-    throw new ReleaseMismatchError("the buyer signed another transaction than this release");
+    if (coinsOf(theirCheckpoints) !== coinsOf(checkpoints)) throw new ReleaseStaleCoinError(fn);
+    throw new ReleaseMismatchError(`the ${who} signed another transaction than this one`, fn);
   }
   if (
     theirCheckpoints.length !== checkpoints.length ||
     theirCheckpoints.some((cp, i) => cp.id !== checkpoints[i].id)
   ) {
-    throw new ReleaseMismatchError("the buyer's checkpoints are not this release's");
+    throw new ReleaseMismatchError(`the ${who}'s checkpoints are not this transaction's`, fn);
   }
   for (const tx of [theirs, ...theirCheckpoints]) {
-    if (!(tx.getInput(0).tapScriptSig ?? []).some(byBuyer)) {
-      throw new ReleaseMismatchError("the buyer's signature is missing");
+    if (!(tx.getInput(0).tapScriptSig ?? []).some(byFirst)) {
+      throw new ReleaseMismatchError(`the ${who}'s signature is missing`, fn);
     }
   }
 
-  // This browser's own build, signed by the merchant, plus the buyer's signatures only.
+  // This browser's own build, signed by the second party, plus the first party's signatures only.
   const ours = fromB64(await cosignInput0(b64(arkTx), signer));
-  mergeSigs(ours, theirs, byBuyer);
+  mergeSigs(ours, theirs, byFirst);
   const ourCheckpoints: Transaction[] = [];
   for (const [i, cp] of checkpoints.entries()) {
     const signed = fromB64(await cosignInput0(b64(cp), signer));
-    mergeSigs(signed, theirCheckpoints[i], byBuyer);
+    mergeSigs(signed, theirCheckpoints[i], byFirst);
     ourCheckpoints.push(signed);
   }
 
@@ -464,12 +517,46 @@ export async function cosignRelease(
   const finals = submitted.checkpoints.map((psbt) => {
     const tx = fromB64(psbt);
     const own = ourCheckpoints.find((cp) => cp.id === tx.id);
-    if (!own) throw new ReleaseMismatchError("the operator returned an unknown checkpoint");
+    if (!own) throw new ReleaseMismatchError("the operator returned an unknown checkpoint", fn);
     mergeSigs(tx, own, () => true);
     return b64(tx);
   });
   await finalizeCosigned(provider, submitted.arkTxid, finals);
   return { arkTxid: submitted.arkTxid };
+}
+
+type CosignOptions = { provider?: SubmitTx & FinalizeTx; artifacts?: SpendArtifacts };
+
+/**
+ * The merchant's half of a release (one round): the buyer signed first. See `cosignTwoParty`.
+ */
+export async function cosignRelease(
+  client: Arkade,
+  spend: UnsignedSpend,
+  buyer: SignedRelease,
+  signer: Pick<Identity, "sign">,
+  buyerPk: string,
+  options: CosignOptions = {}
+): Promise<{ arkTxid: string }> {
+  assertTwoParty(spend, "release");
+  return cosignTwoParty(client, spend, buyer, signer, buyerPk, options);
+}
+
+/**
+ * The buyer's half of a partial refund (one round): the merchant chose the split and signed first;
+ * the buyer rebuilds that split from its own verified view, requires the merchant's PSBTs to be
+ * exactly its build, signs its own, submits and finalizes. See `cosignTwoParty`.
+ */
+export async function cosignPartialRefund(
+  client: Arkade,
+  spend: UnsignedSpend,
+  merchant: SignedPartialRefund,
+  signer: Pick<Identity, "sign">,
+  merchantPk: string,
+  options: CosignOptions = {}
+): Promise<{ arkTxid: string }> {
+  assertTwoParty(spend, "partialRefund");
+  return cosignTwoParty(client, spend, merchant, signer, merchantPk, options);
 }
 
 // --- Keyless submission (R4) ------------------------------------------------------------------

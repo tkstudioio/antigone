@@ -6,7 +6,8 @@
   "txid": "a622646e499d52dc044f09f22fbee5d6a4cfd361f6efa477e7c5579ea0131d84",
   "ranOn": "9085d53",
   "leafMatches": ["9085d53"],
-  "leafFromFinalArtifact": true,
+  "leafFromFinalArtifact": false,
+  "supersededBy": "partialRefund",
   "scriptReproducedBy": null,
   "params": {
     "fee": 330,

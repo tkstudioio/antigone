@@ -65,6 +65,20 @@ export const buyerReleaseSchema = z.object({
 export type BuyerReleaseInput = z.infer<typeof buyerReleaseSchema>;
 
 /**
+ * Body of the merchant's signed `POST /api/merchant/payments/[id]/refund-offer` (signer
+ * `session`): the merchant's share of the coin, and the partial refund's Arkade transaction and
+ * checkpoints signed by the merchant on input 0 (base64 PSBTs). The buyer's browser rebuilds the
+ * transaction from `merchantShare` and refuses PSBTs that are not exactly that build.
+ */
+export const refundOfferSchema = z.object({
+  merchantShare: z.number().int().min(0).max(2_000_000_000),
+  psbt: psbtSchema,
+  checkpoints: z.array(psbtSchema).min(1).max(4),
+});
+
+export type RefundOfferInput = z.infer<typeof refundOfferSchema>;
+
+/**
  * Body of the buyer's signed `POST /api/pay/[id]/dispute` (signer `payment-buyer`): why the buyer
  * disputes, and the txid of the `dispute` Arkade transaction the buyer's browser already submitted.
  */

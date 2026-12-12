@@ -1,16 +1,21 @@
 import { readFileSync, readdirSync } from "node:fs";
+import { base64 } from "@scure/base";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
+  buyerAmountOf,
   classifySpend,
   renewalOf,
+  supportsPartialRefund,
   type ContractLeaves,
   type SpendFunction,
   type WatchedCoin,
   type WatchedContract,
 } from "./classify";
-import { deriveContract, type DeriveOperator } from "./derive";
+import { deriveContract, offlineClient, type DeriveOperator } from "./derive";
+import { OPERATOR, PAYMENT_PARAMS } from "./fixtures";
 import type { PaymentParams } from "./params";
+import { buildSpend, buildUnsignedTx } from "./spend";
 
 // Real spends of the payment contract on mutinynet (Task 2.2 runs), regenerated in Task 2.7: see
 // docs/contract/spike-findings.md "Fixtures". No network here: everything is in the JSON files.
@@ -20,6 +25,12 @@ type TxFixture = {
   function: SpendFunction;
   ranOn: string;
   leafFromFinalArtifact: boolean;
+  /**
+   * Set when the spend ran on the artifact before `partialRefund` was added: that change moved
+   * the disputed contract's code hash (so the `dispute` leaf, which embeds it) and the
+   * `arbitrate` leaf's code. The recorded leaf is still what the old contract revealed.
+   */
+  supersededBy?: string;
   params: PaymentParams;
   unknownParams: string[];
   operator: DeriveOperator;
@@ -100,7 +111,9 @@ describe("fixtures", () => {
   it.each(txFixtures.filter((f) => !f.leafFromFinalArtifact).map((f) => [f.name, f]))(
     "%s: the final artifact does not reproduce its leaf (older commit or unknown paymentRef)",
     (_name, f) => {
-      expect(f.ranOn !== "9085d53" || f.unknownParams.includes("paymentRef")).toBe(true);
+      expect(
+        f.ranOn !== "9085d53" || f.unknownParams.includes("paymentRef") || f.supersededBy
+      ).toBeTruthy();
       expect(derived.get(f.name)!.leaves[f.contract][f.function]).not.toBe(f.leaf);
     }
   );
@@ -322,5 +335,96 @@ describe("renewalOf: coins renewed in the same commitment", () => {
       kind: "renewed",
       coin: next,
     });
+  });
+});
+
+// No real `partialRefund` spend has run on mutinynet yet (pnpm e2e:happy / e2e:dispute add one and
+// write the fixture with --write-fixtures), so these classify transactions assembled by the SDK:
+// the same builder the apps use, which reveals the leaf in the input the way the operator's
+// transaction does.
+describe("classifySpend: partialRefund", () => {
+  const P = PAYMENT_PARAMS;
+  const TXID = "11".repeat(32);
+
+  async function observed(where: "open" | "disputed", merchantShare: number) {
+    const derived = await deriveContract(P, OPERATOR);
+    const noIndexer = {
+      getVtxos: async () => {
+        throw new Error("offline");
+      },
+      getVirtualTxs: async () => {
+        throw new Error("offline");
+      },
+    };
+    const client = await offlineClient(OPERATOR, { indexer: noIndexer as never });
+    const script = where === "open" ? derived.script : derived.disputeScript;
+    const spend = buildSpend("partialRefund", {
+      params: P,
+      vtxo: {
+        txid: TXID,
+        vout: 1,
+        value: P.amount,
+        script,
+        sourceTx: new Uint8Array([2, 0, 0, 0]),
+      },
+      at: where,
+      split: { merchantShare },
+    });
+    const { arkTx, checkpoints } = await buildUnsignedTx(client, spend);
+    const contract: WatchedContract = {
+      params: P,
+      openScript: derived.script,
+      disputeScript: derived.disputeScript,
+      leaves: derived.leaves,
+    };
+    const coin: WatchedCoin = {
+      txid: TXID,
+      vout: 1,
+      value: P.amount,
+      script,
+      spentBy: checkpoints[0].id,
+      arkTxId: arkTx.id,
+    };
+    return { contract, coin, psbt: base64.encode(arkTx.toPSBT()), derived };
+  }
+
+  for (const where of ["open", "disputed"] as const) {
+    it(`tells a ${where} coin's partialRefund from the other functions by its leaf`, async () => {
+      for (const share of [60_000, 0, P.amount - P.fee]) {
+        const { contract, coin, psbt } = await observed(where, share);
+        expect(classifySpend(contract, coin, { kind: "arkade-tx", psbt })).toBe("partialRefund");
+      }
+    });
+  }
+
+  it("reads what the buyer received: its leg, or zero when the split gives it nothing", async () => {
+    const { contract, psbt } = await observed("open", 60_000);
+    expect(buyerAmountOf(contract, psbt)).toBe(P.amount - P.fee - 60_000);
+    const none = await observed("open", P.amount - P.fee);
+    expect(buyerAmountOf(none.contract, none.psbt)).toBe(0);
+    expect(buyerAmountOf(contract, "not a psbt")).toBeNull();
+  });
+
+  it("is unknown when the outputs do not have the partialRefund layout", async () => {
+    const { contract, coin, psbt } = await observed("open", 60_000);
+    // The same leaf under another payment's payees (e.g. a forged contract): layout fails.
+    const other = { ...contract, params: { ...P, merchantScript: "5120" + "77".repeat(32) } };
+    expect(classifySpend(other, coin, { kind: "arkade-tx", psbt })).toBe("unknown");
+  });
+});
+
+describe("supportsPartialRefund", () => {
+  it("is true only for stored leaves that have it in both contracts", async () => {
+    const derived = await deriveContract(PAYMENT_PARAMS, OPERATOR);
+    expect(supportsPartialRefund(JSON.stringify(derived.leaves))).toBe(true);
+    const old = {
+      open: Object.fromEntries(
+        Object.entries(derived.leaves.open).filter(([k]) => k !== "partialRefund")
+      ),
+      disputed: derived.leaves.disputed,
+    };
+    expect(supportsPartialRefund(JSON.stringify(old))).toBe(false);
+    expect(supportsPartialRefund(null)).toBe(false);
+    expect(supportsPartialRefund("not json")).toBe(false);
   });
 });

@@ -12,22 +12,38 @@ outputs the script fixes ([Keyless spends](#keyless-spends-srclibbackendmutation
 
 `ALLOWED` in `src/lib/payment-status.ts` (pure); every other pair is refused, staying put included.
 
-| From                          | To                 | What moves it                                                                                                          |
-| ----------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `created`                     | `awaiting_payment` | the buyer registers (`registerBuyer`, [checkout.md](checkout.md#server-register-the-buyer))                            |
-| `created`                     | `expired`          | the tick, past `expiresAt` (no buyer registered)                                                                       |
-| `awaiting_payment`            | `paid`             | the first funded coin carries the whole `amount` (below)                                                               |
-| `awaiting_payment`            | `expired`          | the tick, past `expiresAt`, not paid                                                                                   |
-| `expired`                     | `paid`             | a late payment (the contract ignores the checkout TTL; Review Focus 3)                                                 |
-| `awaiting_payment`, `expired` | `refunded`         | the merchant `refund`s an **underpaid** coin (below), or it is bounced (flag `bounced`)                                |
-| `awaiting_payment`, `expired` | `released`         | an underpaid coin spent by `claim` after `claimAt` (or by `release`)                                                   |
-| `paid`                        | `released`         | the coin spent by `release` (buyer + merchant) or `claim` (keyless, after `claimAt`)                                   |
-| `paid`                        | `refunded`         | the coin spent by `refund` (merchant), or by `bounce` (flag `bounced`, below)                                          |
-| `paid`                        | `disputed`         | the coin spent by `dispute` (buyer): the payment now follows the disputed coin (output 0)                              |
-| `disputed`                    | `resolved`         | the disputed coin spent by `arbitrate` (arbiter) or `fallback` (keyless, after `arbitrateBy`)                          |
-| `disputed`                    | `refunded`         | the merchant concedes: the disputed coin spent by `refund` (whole coin to the buyer, no fee, no arbiter, no `verdict`) |
+| From                          | To                 | What moves it                                                                                                                |
+| ----------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `created`                     | `awaiting_payment` | the buyer registers (`registerBuyer`, [checkout.md](checkout.md#server-register-the-buyer))                                  |
+| `created`                     | `expired`          | the tick, past `expiresAt` (no buyer registered)                                                                             |
+| `awaiting_payment`            | `paid`             | the first funded coin carries the whole `amount` (below)                                                                     |
+| `awaiting_payment`            | `expired`          | the tick, past `expiresAt`, not paid                                                                                         |
+| `expired`                     | `paid`             | a late payment (the contract ignores the checkout TTL; Review Focus 3)                                                       |
+| `awaiting_payment`, `expired` | `refunded`         | the merchant `refund`s an **underpaid** coin (below), or it is bounced (flag `bounced`)                                      |
+| `awaiting_payment`, `expired` | `released`         | an underpaid coin spent by `claim` after `claimAt` (or by `release`)                                                         |
+| `paid`                        | `released`         | the coin spent by `release` (buyer + merchant) or `claim` (keyless, after `claimAt`)                                         |
+| `paid`                        | `refunded`         | the coin spent by `refund` (merchant), `partialRefund` (merchant and buyer, below), or `bounce` (flag `bounced`)             |
+| `paid`                        | `disputed`         | the coin spent by `dispute` (buyer): the payment now follows the disputed coin (output 0)                                    |
+| `disputed`                    | `resolved`         | the disputed coin spent by `arbitrate` (arbiter) or `fallback` (keyless, after `arbitrateBy`)                                |
+| `disputed`                    | `refunded`         | the merchant concedes (`refund`: whole coin to the buyer, no fee) or both settle (`partialRefund`); no arbiter, no `verdict` |
 
 `released`, `refunded` and `resolved` are terminal.
+
+**Partial refunds are `refunded`, with the amount recorded.** No new status: the payment is refunded to
+the buyer by agreement, the rest going to the merchant and the gateway fee. `Payment.refundedAmount`
+(`refunded_amount`, BigInt, null otherwise; `refundedAmount` in the merchant API and the checkout view)
+is what the buyer received: the whole coin for `refund` / `bounce` (the coin's value as the indexer
+reported it), the buyer's leg for `partialRefund` (`buyerAmountOf`, the sum of the outputs paying the
+buyer's refund script in the Arkade transaction). It is written in the same compare-and-set as the
+status, so the `payment.refunded` event (`data.refundAmount`, [merchant/webhooks.md](merchant/webhooks.md))
+always carries it; a refund below `paidAmount` is partial. It is the right model because the money
+trail, the terminal state and the webhook are those of a refund; a separate status would add a state
+machine branch for no behavioural difference. The watcher classifies `partialRefund` by its tap leaf (the
+layouts are arbitrate's, so the leaf, not the outputs, tells them apart) on the open contract, the
+disputed one, and (hand-signed) an underpaid unpaid payment. The merchant's stored offer
+(`merchantRefundOffer`) is dropped, like the buyer's release, when the coin is renewed, disputed or the
+payment settles. A partial refund where the buyer's leg is 0 (allowed by the script, not offered by the UI)
+records `refundedAmount` 0.
 
 **Compare-and-set.** `transition(paymentId, from, to, patch, guard?, { at?, flags? })`
 (`src/lib/backend/mutations-sync.ts`) is `updateMany where { id, status: from }` with the patch; it
@@ -105,7 +121,8 @@ reports `isSpent`, `spentBy`, `arkTxId`, `settledBy` or `isUnrolled` (`isCoinSpe
 - **spent by an Arkade transaction** (`arkTxId`): fetch it (`getVirtualTxs`) and classify it with
   `classifySpend`, then transition (`settledAt = now` on a terminal status; `verdict` = `arbitrate`
   or `fallback` on `resolved`; `txids` gets the transaction). `dispute` moves `coinOutpoint` to the
-  disputed coin (`<txid>:0`), drops the buyer's stored release (`buyerReleasePsbt`) and the loop
+  disputed coin (`<txid>:0`), drops the buyer's stored release (`buyerReleasePsbt`) and the merchant's
+  stored refund offer (`merchantRefundOffer`) and the loop
   continues there. A spend that does not classify, or whose
   function does not move the current status (e.g. a `dispute` of an underpaid coin), sets flag
   `unclassified` and leaves the status; a transaction the indexer does not return yet is retried
@@ -113,7 +130,8 @@ reports `isSpent`, `spentBy`, `arkTxId`, `settledBy` or `isUnrolled` (`isCoinSpe
 - **settled by a batch** (`settledBy`, a renewal): the new coin with the same script in that
   commitment, at most `maxRenewFee` smaller, becomes `coinOutpoint` (`vtxoExpiresAt`,
   `lastRenewedAt` updated; the status stays). The buyer's stored release spent the old coin, so
-  `buyerReleasePsbt` is cleared with it: the receipt offers "Release now" again. When an extra coin was renewed in the same
+  `buyerReleasePsbt` and `merchantRefundOffer` are cleared with it: the receipt offers "Release now"
+  again, and the merchant must offer the partial refund again. When an extra coin was renewed in the same
   commitment, each old coin is paired with its own renewal (`renewalOf`: a candidate is kept only
   if the other renewed coins can still be paired; equal values are interchangeable). Only batch
   outputs of the commitment count (not preconfirmed coins, which list their ancestors'
@@ -145,14 +163,15 @@ exposed as an array in the merchant API. The merchant dashboard shows each one w
 
 `contract` is what the payment stored (`params`, `openScript`, `disputeScript`, `leaves`); `coin`
 the indexer's view of the spent coin; `spend` either `{ kind: "arkade-tx", psbt }` or
-`{ kind: "batch", successors }`. Returns `release | claim | refund | dispute | bounce | renew |
-arbitrate | fallback`, or `unknown`.
+`{ kind: "batch", successors }`. Returns `release | claim | refund | partialRefund | dispute | bounce |
+renew | arbitrate | fallback`, or `unknown`.
 
 - **Arkade transaction.** `release` and `claim` have identical outputs (so do `refund` and
   `bounce`): the **tap leaf** tells them apart. The transaction's input that spends the coin's
   checkpoint (`coin.spentBy`) reveals the leaf, which is the contract leaf itself; it must equal one
   of the payment's stored leaves of the coin's contract (open: `release`, `claim`, `refund`,
-  `dispute`, `bounce`; disputed: `arbitrate`, `refund`, `fallback`). The outputs must then have
+  `partialRefund`, `dispute`, `bounce`; disputed: `arbitrate`, `partialRefund`, `refund`, `fallback`;
+  `arbitrate` and `partialRefund` share their layouts, so only the leaf tells them apart). The outputs must then have
   that function's layout (payout scripts in order, then the `OP_RETURN` extension and the P2A
   anchor, [contracts/README.md](../contracts/README.md)); the transaction id must be the coin's
   `arkTxId`.
@@ -299,18 +318,19 @@ transition it wins writes its webhook event like the tick's; the next tick deliv
 throwaway embedded Postgres (:5436) and `next dev -p 3200` it starts and stops itself, with
 `DISPUTE_WINDOW_DAYS` / `ARBITRATION_DAYS` shortened to 240 s / 90 s. Over HTTP, as the users do:
 the admin signs the fee settings, the merchant registers, logs in (challenge–response), signs its
-payout address and webhook (a local receiver on :3201) and creates an API key; six 2,000-sat
+payout address and webhook (a local receiver on :3201) and creates an API key; seven 2,000-sat
 payments are created, registered by fresh buyer keys and verified with `verifyPaymentContract`,
 then funded from a test wallet (`E2E_KEYS`, default `spike/.keys.json`). The tick does the rest:
 
-| Payment | Leg                                                                                   | Asserted                                                                                      |
-| ------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| P1      | buyer `POST /release` (one round), merchant `verifyMerchantPayment` + `cosignRelease` | `paid` → `released`; `payment.paid` and `payment.released` webhooks pass `verifyPaymentEvent` |
-| P2      | nothing: after T the tick submits `claim`                                             | `released`, `payment.released` verified                                                       |
-| P3      | a 400-sat coin (not funded)                                                           | the tick bounces it                                                                           |
-| P4      | merchant `submitRefund`                                                               | `refunded`                                                                                    |
-| P5      | buyer `dispute`, merchant refunds the disputed coin                                   | `disputed` → `refunded`                                                                       |
-| P6      | buyer `dispute`, nobody arbitrates: after T2 the tick submits `fallback`              | `disputed` → `resolved`                                                                       |
+| Payment | Leg                                                                                   | Asserted                                                                                                 |
+| ------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| P1      | buyer `POST /release` (one round), merchant `verifyMerchantPayment` + `cosignRelease` | `paid` → `released`; `payment.paid` and `payment.released` webhooks pass `verifyPaymentEvent`            |
+| P2      | nothing: after T the tick submits `claim`                                             | `released`, `payment.released` verified                                                                  |
+| P3      | a 400-sat coin (not funded)                                                           | the tick bounces it                                                                                      |
+| P4      | merchant `submitRefund`                                                               | `refunded`                                                                                               |
+| P5      | buyer `dispute`, merchant refunds the disputed coin                                   | `disputed` → `refunded`                                                                                  |
+| P6      | buyer `dispute`, nobody arbitrates: after T2 the tick submits `fallback`              | `disputed` → `resolved`                                                                                  |
+| P7      | merchant offers a partial refund (signs first), buyer rebuilds it and co-signs        | `paid` → `refunded`, `refundedAmount` = the buyer's leg; `payment.refunded` verifies with `refundAmount` |
 
 The app builds into its own `.next-e2e/` (`NEXT_DIST_DIR`, gitignored), so a developer's `next dev`
 on `.next` can keep running, and inherits only the shell variables it needs to run (`PATH`, home and
@@ -320,7 +340,7 @@ temp directories, `SystemRoot`, `NODE*`, pnpm/corepack), never the developer's s
 rewrites), close the webhook receiver, stop Postgres.
 
 `--write-fixtures` writes the spends to `src/lib/contract/__fixtures__/` (final contract, every
-parameter known), which `classifySpend`'s tests then classify. It spends about 10,400 sats
+parameter known), which `classifySpend`'s tests then classify. It spends about 12,400 sats
 (outputs land at the test keys' default addresses).
 
 ### Dispute path (`pnpm e2e:dispute`)
@@ -329,10 +349,11 @@ parameter known), which `classifySpend`'s tests then classify. It spends about 1
 windows 300 s / 150 s; about 4,000 sats) covers the dispute outcomes. Details:
 [contract/dispute.md](contract/dispute.md#end-to-end-check).
 
-| Payment | Leg                                                                                   | Asserted                                                                                                  |
-| ------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| D1      | buyer `dispute` + reason, three chat messages, arbiter verifies and `arbitrate` 70/30 | `paid` → `disputed` → `resolved`; outputs `[merchant, buyer, fee]`; `payment.disputed`/`.resolved` verify |
-| D2      | buyer `dispute`, nobody arbitrates: after T2 the tick submits `fallback`              | `resolved`; outputs `[buyer V − F, fee F]`                                                                |
+| Payment | Leg                                                                                    | Asserted                                                                                                  |
+| ------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| D1      | buyer `dispute` + reason, three chat messages, arbiter verifies and `arbitrate` 70/30  | `paid` → `disputed` → `resolved`; outputs `[merchant, buyer, fee]`; `payment.disputed`/`.resolved` verify |
+| D2      | buyer `dispute`, nobody arbitrates: after T2 the tick submits `fallback`               | `resolved`; outputs `[buyer V − F, fee F]`                                                                |
+| D3      | buyer `dispute`, merchant offers a partial refund of the disputed coin, buyer co-signs | `disputed` → `refunded`, `refundedAmount`; outputs `[merchant, buyer, fee]`; `payment.refunded` verified  |
 
 ## Known limits
 
@@ -358,9 +379,9 @@ windows 300 s / 150 s; about 4,000 sats) covers the dispute outcomes. Details:
 
 `Payment` columns the watcher writes: `status`, `paidAt`, `paidAmount` (BigInt, the payment's
 coin's value; a number in the API), `coinOutpoint`, `extraCoins` (JSON), `vtxoExpiresAt`,
-`lastRenewedAt`, `settledAt`, `verdict` (`arbitrate` | `fallback`), `txids` (JSON
+`lastRenewedAt`, `settledAt`, `verdict` (`arbitrate` | `fallback`), `refundedAmount` (BigInt, on `refunded`), `txids` (JSON
 array: the funding coin's txid, then each Arkade transaction that spent the payment's coin),
-`flags` (column `flag`, above). It reads `contractAddress`, `contractParams`, `disputeScript`,
+`flags` (column `flag`, above). It clears `buyerReleasePsbt` and `merchantRefundOffer` when the coin moves. It reads `contractAddress`, `contractParams`, `disputeScript`,
 `contractLeaves`, `claimAt`, `arbitrateBy`. Each transition with an event type also writes a
 `WebhookEvent` row (the outbox, [merchant/webhooks.md](merchant/webhooks.md#entities-and-mechanics)).
 

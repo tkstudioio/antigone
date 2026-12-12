@@ -182,7 +182,7 @@ describe("POST /api/pay/[id]/contract (registerBuyer)", () => {
     expect(row.disputeScript).toBe(derived.disputeScript);
     expect(JSON.parse(row.contractLeaves!)).toEqual(derived.leaves);
     expect(Object.keys(derived.leaves.open).sort()).toEqual(
-      ["bounce", "claim", "dispute", "exit", "refund", "release", "renew"].sort()
+      ["bounce", "claim", "dispute", "exit", "partialRefund", "refund", "release", "renew"].sort()
     );
 
     const result = await browserVerify(id, buyer.pubkey, refundAddress, before);

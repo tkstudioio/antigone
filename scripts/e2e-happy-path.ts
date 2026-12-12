@@ -16,6 +16,9 @@
 //   P4 refund    the merchant refunds (its key): refunded
 //   P5 dispute   the buyer disputes, the merchant refunds the disputed coin: disputed → refunded
 //   P6 fallback  the buyer disputes, nobody arbitrates, the tick falls back after T2: resolved
+//   P7 partial   the merchant offers a partial refund (signs first, POST .../refund-offer), the
+//                buyer rebuilds it from its own verified view and co-signs: refunded with the
+//                buyer's leg recorded, payment.refunded carries refundAmount
 //
 // The dispute window is shortened through DISPUTE_WINDOW_DAYS (and ARBITRATION_DAYS) in the app's
 // environment so the claim and fallback legs run in minutes; P1 is released well before it ends.
@@ -24,7 +27,7 @@
 //
 // Needs the mutinynet test keys as JSON `{ funder, merchant, buyer, arbiter, owner }` (hex private
 // keys; the funder holds the sats): E2E_KEYS (default spike/.keys.json, gitignored). Spends about
-// 10,400 sats; the merchant's, fee and buyer outputs land at those keys' default Arkade addresses.
+// 12,400 sats; the merchant's, fee and buyer outputs land at those keys' default Arkade addresses.
 import { spawn, execSync, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
@@ -70,7 +73,9 @@ import type { PaymentParams } from "@/lib/contract/params";
 import {
   buildSpend,
   connectSpendClient,
+  cosignPartialRefund,
   cosignRelease,
+  presignPartialRefund,
   presignRelease,
   readContractCoin,
   spendBuilder,
@@ -90,6 +95,8 @@ const APP_PORT = 3200;
 const HOOK_PORT = 3201;
 const APP = `http://localhost:${APP_PORT}`;
 const AMOUNT = 2_000;
+// P7: the buyer gets 700 back; the merchant keeps 970 after the 330-sat gateway fee (dust floor).
+const PARTIAL_BUYER_AMOUNT = 700;
 const DISPUTE_SEC = 240;
 const ARBITRATION_SEC = 90;
 const FEE_BPS = 100;
@@ -414,6 +421,7 @@ const status = async (p: Payment) =>
     status: string;
     txids: string[];
     paidAmount: number | null;
+    refundedAmount: number | null;
   };
 const view = async (p: Payment) => ok(await http("GET", `/api/pay/${p.id}`), "view");
 
@@ -509,6 +517,41 @@ async function newPayment(label: string): Promise<Payment> {
   return { label, id: created.id, buyer, verified: result };
 }
 
+/**
+ * The merchant's dashboard view of a payment and its verification in the merchant's own code
+ * (`verifyMerchantPayment`, against the merchant key and every signed payout action).
+ */
+async function merchantView(p: Payment) {
+  const detail = ok(
+    await http("GET", `/api/merchant/payments/${p.id}`, { jar: merchantJar }),
+    "merchant detail"
+  );
+  const mine = await verifyMerchantPayment({
+    params: detail.contractParams,
+    address: detail.contractAddress,
+    paymentId: p.id,
+    reference: detail.reference,
+    nonce: detail.nonce,
+    payoutActions: detail.payoutActions,
+    feeAddressAction: detail.feeAddressAction,
+    arbiterPin: arbiter.pubkey,
+    operator,
+    gateway: timing,
+    expected: {
+      amount: detail.amount,
+      merchantPk: merchant.pubkey,
+      buyerPk: detail.buyerPubkey,
+      buyerRefundAddress: detail.buyerRefundAddress,
+      claimAt: Math.floor(Date.parse(detail.claimAt) / 1000),
+    },
+  });
+  assert(
+    mine.ok,
+    `${p.label}: merchant verification ${JSON.stringify(!mine.ok && mine.mismatches)}`
+  );
+  return { detail, mine };
+}
+
 /** The coin the watcher follows, read from the operator's indexer at the verified contract. */
 async function coinOf(p: Payment) {
   const client = await connectSpendClient();
@@ -590,10 +633,11 @@ async function main() {
     "P4-refund",
     "P5-dispute-refund",
     "P6-fallback",
+    "P7-partial-refund",
   ]) {
     payments.push(await newPayment(label));
   }
-  const [release, claim, bounce, refund, disputeRefund, fallback] = payments;
+  const [release, claim, bounce, refund, disputeRefund, fallback, partial] = payments;
   for (const p of payments) {
     const value = p === bounce ? 400 : AMOUNT;
     log(
@@ -622,31 +666,8 @@ async function main() {
       }),
       "store release"
     );
-    const detail = ok(
-      await http("GET", `/api/merchant/payments/${release.id}`, { jar: merchantJar }),
-      "merchant detail"
-    );
+    const { detail, mine } = await merchantView(release);
     assert(detail.buyerRelease, "P1: the merchant sees the buyer's release");
-    const mine = await verifyMerchantPayment({
-      params: detail.contractParams,
-      address: detail.contractAddress,
-      paymentId: release.id,
-      reference: detail.reference,
-      nonce: detail.nonce,
-      payoutActions: detail.payoutActions,
-      feeAddressAction: detail.feeAddressAction,
-      arbiterPin: arbiter.pubkey,
-      operator,
-      gateway: timing,
-      expected: {
-        amount: detail.amount,
-        merchantPk: merchant.pubkey,
-        buyerPk: detail.buyerPubkey,
-        buyerRefundAddress: detail.buyerRefundAddress,
-        claimAt: Math.floor(Date.parse(detail.claimAt) / 1000),
-      },
-    });
-    assert(mine.ok, `P1: merchant verification ${JSON.stringify(!mine.ok && mine.mismatches)}`);
     const fresh = await readContractCoin(client, mine.derived, detail.coinOutpoint);
     const { arkTxid } = await cosignRelease(
       client,
@@ -666,6 +687,86 @@ async function main() {
     ]);
     await untilStatus(release, "released");
     await webhook(release, "payment.released");
+  }
+
+  // P7: a partial refund the merchant and the buyer agreed on. The merchant verifies the contract,
+  // chooses the split and signs first (stored through its signed endpoint); the buyer's browser
+  // rebuilds the same transaction from its own verified view, requires the merchant's PSBTs to be
+  // exactly that build, signs its own and submits.
+  {
+    const { detail, mine } = await merchantView(partial);
+    assert(detail.partialRefundSupported, "P7: the payment's contract has the partialRefund leaf");
+    const { client, coin, at } = await coinOf(partial);
+    assert(at === "open", "P7 coin at the open contract");
+    const params = mine.params;
+    const merchantShare = coin.value - params.fee - PARTIAL_BUYER_AMOUNT;
+    const mineSpend = buildSpend("partialRefund", {
+      params,
+      vtxo: coin,
+      at,
+      split: { merchantShare },
+    });
+    const half = await presignPartialRefund(
+      client,
+      mineSpend,
+      SingleKey.fromHex(merchant.privateKey)
+    );
+    ok(
+      await http("POST", `/api/merchant/payments/${partial.id}/refund-offer`, {
+        jar: merchantJar,
+        json: { merchantShare, ...half },
+        sign: merchant.privateKey,
+      }),
+      "store refund offer"
+    );
+    // The buyer's side: the public view says there is an offer; fetch it, rebuild, co-sign.
+    const seen = await view(partial);
+    assert(seen.refundOffer?.merchantShare === merchantShare, "P7: the receipt sees the offer");
+    const offer = ok(await http("GET", `/api/pay/${partial.id}/refund-offer`), "get refund offer");
+    const buyerClient = await connectSpendClient();
+    const fresh = await readContractCoin(buyerClient, partial.verified.derived, seen.coinOutpoint);
+    const buyerSpend = buildSpend("partialRefund", {
+      params: partial.verified.params,
+      vtxo: fresh.coin,
+      at: fresh.at,
+      split: { merchantShare: offer.merchantShare },
+    });
+    assert(
+      buyerSpend.outputs.find((o) => o.script === params.buyerRefundScript)?.amount ===
+        PARTIAL_BUYER_AMOUNT,
+      "P7: the buyer's own build refunds the agreed amount"
+    );
+    const { arkTxid } = await cosignPartialRefund(
+      buyerClient,
+      buyerSpend,
+      { psbt: offer.psbt, checkpoints: offer.checkpoints },
+      SingleKey.fromHex(partial.buyer.privateKey),
+      partial.verified.params.merchantPk
+    );
+    log("P7: partial refund finalized", arkTxid);
+    spends.push([
+      "open.partial-refund",
+      partial,
+      "open",
+      "partialRefund",
+      arkTxid,
+      "merchant (chose the split) and buyer signed one round each; [merchant, buyer, fee]",
+    ]);
+    const done = await untilStatus(partial, "refunded");
+    assert(
+      done.refundedAmount === PARTIAL_BUYER_AMOUNT,
+      `P7: refundedAmount ${done.refundedAmount} is the buyer's leg`
+    );
+    const event = await webhook(partial, "payment.refunded");
+    assert(
+      event.data.refundAmount === PARTIAL_BUYER_AMOUNT,
+      "P7: payment.refunded carries refundAmount"
+    );
+    const after = ok(
+      await http("GET", `/api/merchant/payments/${partial.id}`, { jar: merchantJar }),
+      "merchant detail"
+    );
+    assert(after.refundOffer === null, "P7: the settled payment keeps no offer");
   }
 
   // P4: the merchant refunds with its key.

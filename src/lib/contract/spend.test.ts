@@ -5,6 +5,8 @@ import { deriveContract, offlineClient, type DerivedContract } from "./derive";
 import { OPERATOR, PAYMENT_PARAMS } from "./fixtures";
 import {
   CONTRACT_DUST,
+  KEYLESS,
+  TWO_PARTY,
   ReleaseMismatchError,
   ReleaseStaleCoinError,
   RenewFeeError,
@@ -13,6 +15,9 @@ import {
   cosignInput0,
   cosignRelease,
   presignRelease,
+  presignPartialRefund,
+  cosignPartialRefund,
+  sameOutputs,
   finalizeCosigned,
   isCoinSpent,
   isDuplicateSpendError,
@@ -197,6 +202,56 @@ describe("buildSpend: arbitrate", () => {
 
   it("refuses a coin worth only the fee: both legs 0 would give [fee], not 4 outputs", () => {
     expect(() => arbitrate(F, 0)).toThrow(/no share/);
+  });
+});
+
+describe("buildSpend: partialRefund", () => {
+  const partial = (value: number, merchantShare: number, at: "open" | "disputed" = "open") =>
+    buildSpend("partialRefund", { params: P, vtxo: coin(value), at, split: { merchantShare } });
+
+  it("splits [merchant, buyer, fee] on the open contract and on the disputed one", () => {
+    for (const at of ["open", "disputed"] as const) {
+      const spend = partial(A, 60_000, at);
+      expect(spend.fn).toBe("partialRefund");
+      expect(spend.at).toBe(at);
+      expect(spend.merchantShare).toBe(60_000);
+      expect(spend.outputs).toEqual([merchant(60_000), buyer(A - F - 60_000), fee(F)]);
+    }
+  });
+
+  it("omits a zero leg: [buyer, fee] and [merchant, fee]", () => {
+    expect(partial(A, 0).outputs).toEqual([buyer(A - F), fee(F)]);
+    expect(partial(A, A - F).outputs).toEqual([merchant(A - F), fee(F)]);
+  });
+
+  it("returns an overpayment's surplus to the buyer, never to the merchant above amount − fee", () => {
+    const V = A + 1000;
+    expect(partial(V, A - F).outputs).toEqual([merchant(A - F), buyer(1000), fee(F)]);
+    expect(() => partial(V, V - F)).toThrow(/merchant share/);
+    // A surplus at or below dust folds into a merchant who gets everything.
+    expect(partial(A + 100, A + 100 - F).outputs).toEqual([merchant(A + 100 - F), fee(F)]);
+  });
+
+  it("refuses what the script refuses: dust legs, negative or fractional shares, only the fee", () => {
+    expect(() => partial(A, CONTRACT_DUST)).toThrow(/dust/);
+    expect(() => partial(A, A - F - CONTRACT_DUST)).toThrow(/dust/);
+    expect(() => partial(A, -1)).toThrow(/share/);
+    expect(() => partial(A, A - F + 1)).toThrow(/share/);
+    expect(() => partial(A, 1.5)).toThrow(/share/);
+    expect(() => partial(F, 0)).toThrow(/no share/);
+    expect(() => buildSpend("partialRefund", { params: P, vtxo: coin(A) })).toThrow(/split/);
+  });
+
+  it("is a two-party spend: not keyless, and not a kind of arbitrate", () => {
+    expect(KEYLESS).not.toContain("partialRefund");
+    expect(TWO_PARTY).toContain("partialRefund");
+  });
+
+  it("sameOutputs compares scripts and amounts in order", () => {
+    const a = partial(A, 60_000).outputs;
+    expect(sameOutputs(a, partial(A, 60_000).outputs)).toBe(true);
+    expect(sameOutputs(a, partial(A, 61_000).outputs)).toBe(false);
+    expect(sameOutputs(a, a.slice(0, 2))).toBe(false);
   });
 });
 
@@ -390,6 +445,10 @@ describe("buildUnsignedTx (SDK assembly)", () => {
     { fn: "fallback", value: A, disputed: true },
     { fn: "arbitrate", value: A, extra: { split: { merchantShare: 60_000 } }, disputed: true },
     { fn: "arbitrate", value: A, extra: { split: { merchantShare: 0 } }, disputed: true },
+    { fn: "partialRefund", value: A, extra: { split: { merchantShare: 60_000 } } },
+    { fn: "partialRefund", value: A, extra: { split: { merchantShare: A - F } } },
+    { fn: "partialRefund", value: A, extra: { split: { merchantShare: 60_000 } }, disputed: true },
+    { fn: "partialRefund", value: A, extra: { split: { merchantShare: 0 } }, disputed: true },
   ];
 
   for (const { fn, value, extra, disputed } of cases) {
@@ -614,6 +673,155 @@ describe("buildUnsignedTx (SDK assembly)", () => {
       ).rejects.toThrow(/buyer's signature/);
       expect(op.calls.submit).toBeUndefined();
     });
+  });
+});
+
+// The merchant decides the split and signs first; the buyer rebuilds it, checks the merchant's PSBTs
+// are exactly its own build, signs its own and submits (the mirror of the one-round release).
+describe("one-round partial refund", () => {
+  let client: Arkade;
+  let derived: DerivedContract;
+  const merchantKey = SingleKey.fromHex("01".repeat(32)); // PAYMENT_PARAMS.merchantPk
+  const buyerKey = SingleKey.fromHex("02".repeat(32)); // PAYMENT_PARAMS.buyerPk
+  const xOnly = (key: string) => key.slice(2);
+  const noIndexer = {
+    getVtxos: async () => {
+      throw new Error("offline");
+    },
+    getVirtualTxs: async () => {
+      throw new Error("offline");
+    },
+  };
+
+  beforeAll(async () => {
+    derived = await deriveContract(P, OPERATOR);
+    client = await offlineClient(OPERATOR, { indexer: noIndexer as never });
+  });
+
+  const at = (value: number, script: string, txid = TXID): SpendCoin => ({
+    txid,
+    vout: 1,
+    value,
+    script,
+    sourceTx: new Uint8Array([2, 0, 0, 0]),
+  });
+  const partialOf = (vtxo: SpendCoin, merchantShare: number, where: "open" | "disputed" = "open") =>
+    buildSpend("partialRefund", { params: P, vtxo, at: where, split: { merchantShare } });
+  const sigKeys = (psbt: string) =>
+    (Transaction.fromPSBT(base64.decode(psbt)).getInput(0).tapScriptSig ?? []).map(([k]) =>
+      hex.encode(k.pubKey)
+    );
+  function operator(unsignedCheckpoints: string[]) {
+    const calls: { submit?: { tx: string; cps: string[] }; finalize?: string[] } = {};
+    return {
+      calls,
+      async submitTx(tx: string, cps: string[]) {
+        calls.submit = { tx, cps };
+        return {
+          arkTxid: "cd".repeat(32),
+          finalArkTx: tx,
+          signedCheckpointTxs: unsignedCheckpoints,
+        };
+      },
+      async finalizeTx(_txid: string, cps: string[]) {
+        calls.finalize = cps;
+      },
+    };
+  }
+
+  for (const where of ["open", "disputed"] as const) {
+    const script = () => (where === "open" ? derived.script : derived.disputeScript);
+
+    it(`presignPartialRefund (${where}): the merchant signs input 0 of the transaction and every checkpoint`, async () => {
+      const spend = partialOf(at(A, script()), 60_000, where);
+      const signed = await presignPartialRefund(client, spend, merchantKey);
+      expect(sigKeys(signed.psbt)).toEqual([xOnly(P.merchantPk)]);
+      expect(signed.checkpoints.length).toBeGreaterThan(0);
+      for (const cp of signed.checkpoints) expect(sigKeys(cp)).toEqual([xOnly(P.merchantPk)]);
+    });
+
+    it(`cosignPartialRefund (${where}): the buyer submits both signatures and finalizes with both`, async () => {
+      const spend = partialOf(at(A, script()), 60_000, where);
+      const merchantHalf = await presignPartialRefund(client, spend, merchantKey);
+      const { checkpoints } = await buildUnsignedTx(client, spend);
+      const op = operator(checkpoints.map((cp) => base64.encode(cp.toPSBT())));
+      const result = await cosignPartialRefund(
+        client,
+        spend,
+        merchantHalf,
+        buyerKey,
+        P.merchantPk,
+        { provider: op }
+      );
+      expect(result.arkTxid).toBe("cd".repeat(32));
+      const both = [xOnly(P.merchantPk), xOnly(P.buyerPk)].sort();
+      expect(sigKeys(op.calls.submit!.tx).sort()).toEqual(both);
+      for (const cp of op.calls.submit!.cps) expect(sigKeys(cp).sort()).toEqual(both);
+      for (const cp of op.calls.finalize!) expect(sigKeys(cp).sort()).toEqual(both);
+    });
+  }
+
+  it("the buyer refuses a merchant transaction with another split than the one it builds", async () => {
+    // The merchant (or a server) signed a split that keeps more for the merchant.
+    const theirs = partialOf(at(A, derived.script), 90_000);
+    const merchantHalf = await presignPartialRefund(client, theirs, merchantKey);
+    const ours = partialOf(at(A, derived.script), 60_000);
+    const op = operator([]);
+    const attempt = cosignPartialRefund(client, ours, merchantHalf, buyerKey, P.merchantPk, {
+      provider: op,
+    });
+    await expect(attempt).rejects.toBeInstanceOf(ReleaseMismatchError);
+    await expect(attempt).rejects.not.toBeInstanceOf(ReleaseStaleCoinError);
+    await expect(attempt).rejects.toThrow(/merchant signed another transaction/);
+    expect(op.calls.submit).toBeUndefined();
+  });
+
+  it("says the merchant must sign again when the coin changed (a renewal)", async () => {
+    const old = at(A, derived.script, "ee".repeat(32));
+    const merchantHalf = await presignPartialRefund(client, partialOf(old, 60_000), merchantKey);
+    const op = operator([]);
+    const attempt = cosignPartialRefund(
+      client,
+      partialOf(at(A, derived.script), 60_000),
+      merchantHalf,
+      buyerKey,
+      P.merchantPk,
+      { provider: op }
+    );
+    await expect(attempt).rejects.toBeInstanceOf(ReleaseStaleCoinError);
+    await expect(attempt).rejects.toThrow(/coin changed since the merchant signed/);
+    expect(op.calls.submit).toBeUndefined();
+  });
+
+  it("refuses a half the merchant did not sign (unsigned, or signed by the buyer's own key)", async () => {
+    const spend = partialOf(at(A, derived.script), 60_000);
+    const { arkTx, checkpoints } = await buildUnsignedTx(client, spend);
+    const unsigned = {
+      psbt: base64.encode(arkTx.toPSBT()),
+      checkpoints: checkpoints.map((cp) => base64.encode(cp.toPSBT())),
+    };
+    const op = operator([]);
+    await expect(
+      cosignPartialRefund(client, spend, unsigned, buyerKey, P.merchantPk, { provider: op })
+    ).rejects.toThrow(/merchant's signature/);
+    const byBuyer = await presignPartialRefund(client, spend, buyerKey);
+    await expect(
+      cosignPartialRefund(client, spend, byBuyer, buyerKey, P.merchantPk, { provider: op })
+    ).rejects.toThrow(/merchant's signature/);
+    expect(op.calls.submit).toBeUndefined();
+  });
+
+  it("each helper refuses the other function's spend", async () => {
+    const release = buildSpend("release", { params: P, vtxo: at(A, derived.script) });
+    const partial = partialOf(at(A, derived.script), 60_000);
+    await expect(presignPartialRefund(client, release, merchantKey)).rejects.toThrow(
+      /not a partialRefund/
+    );
+    await expect(presignRelease(client, partial, buyerKey)).rejects.toThrow(/not a release/);
+    const half = await presignPartialRefund(client, partial, merchantKey);
+    await expect(
+      cosignRelease(client, partial, half, merchantKey, P.buyerPk, { provider: operator([]) })
+    ).rejects.toThrow(/not a release/);
   });
 });
 

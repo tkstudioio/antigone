@@ -114,6 +114,7 @@ describe("POST /api/v1/payments", () => {
         "paidAmount",
         "paidAt",
         "reference",
+        "refundedAmount",
         "settledAt",
         "status",
         "txids",

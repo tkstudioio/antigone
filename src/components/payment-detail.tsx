@@ -3,11 +3,12 @@
 import { use } from "react";
 import Link from "next/link";
 import { isAxiosError } from "axios";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Scale } from "lucide-react";
 import { match } from "ts-pattern";
 
 import { DisputeChatThread } from "@/components/dispute-chat-thread";
 import { CosignReleaseCard } from "@/components/cosign-release-card";
+import { PartialRefundDialog } from "@/components/partial-refund-dialog";
 import { PaymentFlags, PaymentStatusBadge } from "@/components/payment-status-badge";
 import { PaymentVerificationBadge } from "@/components/payment-verification-badge";
 import { RefundDialog } from "@/components/refund-dialog";
@@ -116,6 +117,40 @@ function PaymentView({
       <PaymentVerificationBadge verification={verification} />
       <PaymentFlags flags={payment.flags} />
 
+      {payment.refundOffer && (payment.status === "paid" || payment.status === "disputed") && (
+        <Alert action="muted">
+          <Scale />
+          <AlertTitle>Partial refund offered</AlertTitle>
+          <AlertDescription>
+            You signed an offer to refund the buyer{" "}
+            {verified
+              ? formatPrice(
+                  (payment.paidAmount ?? verified.params.amount) -
+                    verified.params.fee -
+                    payment.refundOffer.merchantShare
+                )
+              : "part of this payment"}
+            , keeping {formatPrice(payment.refundOffer.merchantShare)} for yourself. It takes effect
+            when the buyer accepts it from their receipt; if the coin is renewed or released first,
+            it lapses. You can replace it with a new offer.
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {payment.status === "refunded" && payment.refundedAmount !== null && (
+        <Alert action="muted">
+          <Scale />
+          <AlertTitle>Refunded</AlertTitle>
+          <AlertDescription>
+            The buyer received {formatPrice(payment.refundedAmount)} back
+            {payment.paidAmount !== null && payment.refundedAmount < payment.paidAmount
+              ? " (a partial refund: the rest went to you and the gateway fee)"
+              : ""}
+            .
+          </AlertDescription>
+        </Alert>
+      )}
+
       {payment.buyerRelease && payment.status === "paid" && coin && (
         <CosignReleaseCard
           paymentId={payment.id}
@@ -197,6 +232,10 @@ function PaymentView({
                 detail={`Batch expiry ${formatDate(payment.vtxoExpiresAt)}`}
                 payment={payment}
                 verified={verified}
+                partialRefund={
+                  payment.partialRefundSupported &&
+                  (payment.status === "paid" || payment.status === "disputed")
+                }
               />
             )}
             {payment.extraCoins.map((extra) => (
@@ -244,6 +283,7 @@ function CoinRow({
   detail,
   payment,
   verified,
+  partialRefund = false,
 }: {
   title: string;
   outpoint: string;
@@ -251,6 +291,8 @@ function CoinRow({
   detail: string;
   payment: MerchantPaymentDetail;
   verified: VerifiedPayment | null;
+  /** Offer the "Partial refund" action (the payment's own coin, paid or disputed). */
+  partialRefund?: boolean;
 }) {
   return (
     <div className="flex flex-col gap-2 rounded-md border p-3 sm:flex-row sm:items-center sm:justify-between">
@@ -262,7 +304,16 @@ function CoinRow({
         <p className="font-mono text-xs break-all text-muted-foreground">{outpoint}</p>
         <p className="text-xs text-muted-foreground">{detail}</p>
       </div>
-      <div className="flex shrink-0 gap-2">
+      <div className="flex shrink-0 flex-wrap gap-2">
+        {partialRefund && (
+          <PartialRefundDialog
+            paymentId={payment.id}
+            verified={verified}
+            outpoint={outpoint}
+            lastSeenValue={value}
+            disputed={payment.status === "disputed"}
+          />
+        )}
         <RenewNowButton paymentId={payment.id} verified={verified} outpoint={outpoint} />
         <RefundDialog
           paymentId={payment.id}

@@ -1,26 +1,27 @@
 # The payment contract (cross-cutting)
 
 Every payment is one Arkade covenant: a coin at a `PaymentOpen` address that the script, not the
-gateway, decides how to spend (`release`, `claim`, `refund`, `dispute`, `bounce`, `renew`, `exit`),
-and a `PaymentDisputed` address a `dispute` moves it to (`arbitrate`, `refund`, `fallback`, `renew`,
-`exit`). The sources, functions, output layouts and transaction pictures are in
+gateway, decides how to spend (`release`, `claim`, `refund`, `partialRefund`, `dispute`, `bounce`, `renew`, `exit`),
+and a `PaymentDisputed` address a `dispute` moves it to (`arbitrate`, `partialRefund`, `refund`,
+`fallback`, `renew`, `exit`). `partialRefund` (both contracts) refunds part of the coin by agreement:
+it needs the merchant's and the buyer's signatures. The sources, functions, output layouts and transaction pictures are in
 [`contracts/README.md`](../contracts/README.md); what the mutinynet spike measured (dust, exit delay,
 batch lifetime, fees, renewal) is in [contract/spike-findings.md](contract/spike-findings.md).
 
 ## Code
 
-| Piece                  | Path                                                                                                                |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Sources and artifacts  | `contracts/payment.ark`, `contracts/payment_disputed.ark`, `*.artifact.json`, `artifacts.generated.ts`              |
-| Parameters, validation | `src/lib/contract/params.ts` (`PaymentParams`, `validatePaymentParams`, `buildPaymentParams`, `BATCH_LIFETIME_SEC`) |
-| Fee arithmetic         | `src/lib/contract/fee.ts` (`computeFee`, `computeMaxRenewFee`, `RENEWALS`, `CONTRACT_DUST`, `isPayableAmount`)      |
-| Payment reference      | `src/lib/contract/payment-ref.ts` (`computePaymentRef`, `newPaymentId`)                                             |
-| Address derivation     | `src/lib/contract/derive.ts` (`deriveContract`, async; exactly what the SDK client derives; also every leaf)        |
-| Spend classification   | `src/lib/contract/classify.ts` (`classifySpend`, `renewalOf`; see [lifecycle.md](lifecycle.md))                     |
-| Spend builders         | `src/lib/contract/spend.ts` (`buildSpend`, `buildUnsignedTx`, `submitUnsigned`, release helpers; below)             |
-| Browser verification   | `src/lib/contract/verify.ts` (`verifyPaymentContract`, `verifyMerchantPayment`, `MISMATCH_LABELS`)                  |
-| Operator info          | `src/lib/ark/operator.ts` (`getOperatorInfo`, browser and server)                                                   |
-| Address helpers        | `src/lib/ark/address.ts` (`isArkadeAddress`, `isOnOperator`, `addressToScript`)                                     |
+| Piece                  | Path                                                                                                                                      |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Sources and artifacts  | `contracts/payment.ark`, `contracts/payment_disputed.ark`, `*.artifact.json`, `artifacts.generated.ts`                                    |
+| Parameters, validation | `src/lib/contract/params.ts` (`PaymentParams`, `validatePaymentParams`, `buildPaymentParams`, `BATCH_LIFETIME_SEC`)                       |
+| Fee arithmetic         | `src/lib/contract/fee.ts` (`computeFee`, `computeMaxRenewFee`, `RENEWALS`, `CONTRACT_DUST`, `isPayableAmount`)                            |
+| Payment reference      | `src/lib/contract/payment-ref.ts` (`computePaymentRef`, `newPaymentId`)                                                                   |
+| Address derivation     | `src/lib/contract/derive.ts` (`deriveContract`, async; exactly what the SDK client derives; also every leaf)                              |
+| Spend classification   | `src/lib/contract/classify.ts` (`classifySpend`, `renewalOf`, `buyerAmountOf`, `supportsPartialRefund`; see [lifecycle.md](lifecycle.md)) |
+| Spend builders         | `src/lib/contract/spend.ts` (`buildSpend`, `buildUnsignedTx`, `submitUnsigned`, release helpers; below)                                   |
+| Browser verification   | `src/lib/contract/verify.ts` (`verifyPaymentContract`, `verifyMerchantPayment`, `MISMATCH_LABELS`)                                        |
+| Operator info          | `src/lib/ark/operator.ts` (`getOperatorInfo`, browser and server)                                                                         |
+| Address helpers        | `src/lib/ark/address.ts` (`isArkadeAddress`, `isOnOperator`, `addressToScript`)                                                           |
 
 None of these import `server-only`: the server builds a contract with them and the buyer's browser
 checks it with the same code.
@@ -38,16 +39,17 @@ an operator whose dust is above it is refused by `validatePaymentParams` (`opera
 also refuse what the operator could not create even if the script allows it (an output below
 dust).
 
-| `fn`        | Coin at          | Payouts                                                                                                 | Refused when                                                                                                                             |
-| ----------- | ---------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `claim`     | open             | surplus V − A > 330: `[merchant A − F, fee F, buyer V − A]`; otherwise `[merchant V − F, fee F]`        | not funded                                                                                                                               |
-| `release`   | open             | same as `claim` (signed by merchant and buyer)                                                          | not funded                                                                                                                               |
-| `refund`    | open or disputed | `[buyer V]` (signed by the merchant)                                                                    | —                                                                                                                                        |
-| `dispute`   | open             | `[disputeScript V]` (signed by the buyer); `disputeScript` is the payment's stored one                  | not funded; no `disputeScript`                                                                                                           |
-| `bounce`    | open             | `[buyer V]`                                                                                             | funded (it can only settle)                                                                                                              |
-| `arbitrate` | disputed         | `[merchant m, buyer V − F − m, fee F]`, a zero leg omitted; `merchantShare` = m (signed by the arbiter) | a share < 0, in (0, 330], or m > A − F unless the buyer gets 0 and V − A ≤ 330; both shares 0 (V = F: `[fee]` would be 3 outputs, not 4) |
-| `fallback`  | disputed         | `[buyer V − F, fee F]`                                                                                  | V − F < 330 (a buyer output below dust)                                                                                                  |
-| `renew`     | open or disputed | `[the coin's script, V]`, `minRenewedValue` = V − `maxRenewFee`                                         | no coin script                                                                                                                           |
+| `fn`            | Coin at          | Payouts                                                                                                                    | Refused when                                                                                                                             |
+| --------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `claim`         | open             | surplus V − A > 330: `[merchant A − F, fee F, buyer V − A]`; otherwise `[merchant V − F, fee F]`                           | not funded                                                                                                                               |
+| `release`       | open             | same as `claim` (signed by merchant and buyer)                                                                             | not funded                                                                                                                               |
+| `refund`        | open or disputed | `[buyer V]` (signed by the merchant)                                                                                       | —                                                                                                                                        |
+| `dispute`       | open             | `[disputeScript V]` (signed by the buyer); `disputeScript` is the payment's stored one                                     | not funded; no `disputeScript`                                                                                                           |
+| `bounce`        | open             | `[buyer V]`                                                                                                                | funded (it can only settle)                                                                                                              |
+| `arbitrate`     | disputed         | `[merchant m, buyer V − F − m, fee F]`, a zero leg omitted; `merchantShare` = m (signed by the arbiter)                    | a share < 0, in (0, 330], or m > A − F unless the buyer gets 0 and V − A ≤ 330; both shares 0 (V = F: `[fee]` would be 3 outputs, not 4) |
+| `partialRefund` | open or disputed | `[merchant m, buyer V − F − m, fee F]`, a zero leg omitted; `merchantShare` = m (signed by the merchant **and the buyer**) | the same as `arbitrate`                                                                                                                  |
+| `fallback`      | disputed         | `[buyer V − F, fee F]`                                                                                                     | V − F < 330 (a buyer output below dust)                                                                                                  |
+| `renew`         | open or disputed | `[the coin's script, V]`, `minRenewedValue` = V − `maxRenewFee`                                                            | no coin script                                                                                                                           |
 
 A = `amount`, F = `fee`, funded = `amount − V ≤ 4 × maxRenewFee` (`isFundedValue`, the same
 function the watcher uses). Time conditions (`claimAt`, `arbitrateBy`, the renewal window) are
@@ -91,6 +93,28 @@ operator's returned checkpoints and `finalizeTx`. Nobody signs a PSBT someone el
 When the buyer's checkpoints spend another coin than this build's (the coin was renewed after the
 buyer signed), the error is `ReleaseStaleCoinError` (a `ReleaseMismatchError`): "the coin changed
 since the buyer signed (renewed); the buyer must sign again".
+
+**Partial refund** (R-P2-32 again, with the roles swapped): the merchant decides the split and signs
+**first**; the buyer completes it. A merchant-only split leaf would let a merchant "refund" 331 sats and
+take the rest before `claimAt`, silently ending the buyer's right to dispute, so the buyer's signature on
+the leaf is what "agreed with the customer" means on-chain. The release machinery is generalized, not
+copied: `presignRelease` / `presignPartialRefund` are thin guards over one `presignTwoParty`, and
+`cosignRelease` (the merchant; the buyer signed first) / `cosignPartialRefund` (the buyer; the merchant
+signed first) over one `cosignTwoParty`. It rebuilds the spend from verified parameters and the coin the
+indexer reports, requires the first party's transaction and every checkpoint to have this build's txids
+and a signature by the first party's key, signs its **own** build, copies in only the first party's
+signatures, submits and finalizes; nobody signs a PSBT someone else assembled. A mismatch throws
+`ReleaseMismatchError` (`ReleaseStaleCoinError` when the coin changed: "the merchant must sign again").
+The split is `computeVerdictSplit` (`src/lib/verdict.ts`), shared with the arbiter's verdict (the
+merchant UI additionally requires a buyer refund above 0: a zero buyer leg would be a release), and
+`sameOutputs` compares the reviewed payouts with the fresh build so a signature is refused when the coin
+moved since the review. A signed half stays valid on the operator until the coin moves; it cannot be
+withdrawn, only replaced by a new offer (a renewal, a dispute or a settlement makes it stale).
+**Contract version:** `partialRefund` is a new leaf in both contracts, so artifacts (and every address)
+changed; a payment created before keeps its stored artifacts and leaves, and
+`supportsPartialRefund(contractLeaves)` (`classify.ts`) is false for it, so no offer is accepted
+(`409`) and the merchant UI hides the action. (The browsers verify with the bundled artifacts, so such
+a payment also fails the "address" check there: pre-existing behaviour of any contract change.)
 
 **Refund** (`submitRefund(client, spend)`): `.send()` on a client with the merchant's identity
 (`connectSpendClient({ identity })`); the leaf has one user key.

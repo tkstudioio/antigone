@@ -107,19 +107,19 @@ describe("deriveContract", () => {
     // Computed once through Arkade.connect + client.contract with hand-built arguments.
     expect(await deriveContract(PAYMENT_PARAMS, OPERATOR)).toMatchObject({
       address:
-        "tark1qpttx29npj9ltqu7yszcw3u8jsytmvmzg8wfctnuvx065y4jjgykwkzayvsxcr6cpvp53cnsut7zrwvhqdsxf63s6tlzwjuxnactdm6jxrfu45",
-      script: "5120585d23206c0f580b0348e270e2fc21b997036064ea30d2fe274b869f70b6ef52",
+        "tark1qpttx29npj9ltqu7yszcw3u8jsytmvmzg8wfctnuvx065y4jjgyk09gmsfldnf0n0pugw74z52jwpu8sxyr35adwdyye6zu4ka9uradprz8tfz",
+      script: "5120951b827ed9a5f37878877aa2a2a4e0f0f031071a75ae69099d0b95b74bc1f5a1",
       disputeAddress:
-        "tark1qpttx29npj9ltqu7yszcw3u8jsytmvmzg8wfctnuvx065y4jjgykw0qgp9algnjnhzszhquuws404g9su4767rre42njjmcys5574wchhf30sq",
-      disputeScript: "51203c08097bf44e53b8a02b839c742afaa0b0e57daf0c79aaa7296f048529eabb17",
+        "tark1qpttx29npj9ltqu7yszcw3u8jsytmvmzg8wfctnuvx065y4jjgykwr8htd8j5ck3yc8pplvfdqc7g2nu597ed7ylt5px5cxzny9ytzpu82ywrn",
+      disputeScript: "51200cf75b4f2a62d1260e10fd896831e42a7ca17d96f89f5d026a60c2990a45883c",
     });
     expect(await deriveContract(PAYMENT_PARAMS, REAL_OPERATOR)).toMatchObject({
       address:
-        "tark1qqcpq7yq3e8hhsx6ml3fud93m7827qggaurtzu3zwsr4a0qs0gf8520qrxgtzffu47jn37k0a82d9pxwt8v0pm6l6dsrehvcngrq7lqvc8zw35",
-      script: "512029e01990b1253cafa538facfe9d4d284ce59d8f0ef5fd3603cdd989a060f7c0c",
+        "tark1qqcpq7yq3e8hhsx6ml3fud93m7827qggaurtzu3zwsr4a0qs0gf85gy0q87je3v62xywssv2lt255zqn842eyh5ejvwufhq7w2ypazrd43ax9n",
+      script: "5120208f01fd2cc59a5188e8418afad54a08133d55925e99931dc4dc1e72881e886d",
       disputeAddress:
-        "tark1qqcpq7yq3e8hhsx6ml3fud93m7827qggaurtzu3zwsr4a0qs0gf855adst0thy3y29se2tezcvdg9dcgep0u4ltjg8nq547mhudghqtf57268w",
-      disputeScript: "512053ad82debb92245161952f22c31a82b708c85fcafd7241e60a57dbbf1a8b8169",
+        "tark1qqcpq7yq3e8hhsx6ml3fud93m7827qggaurtzu3zwsr4a0qs0gf849ryy3z3n4vurs5v5w8eq2ks8dz3a4093h4mdelsfct4dke5hnm580l0lk",
+      disputeScript: "51209464244519d59c1c28ca38f902ad03b451ed5e58debb6e7f04e1756db34bcf74",
     });
   });
 

@@ -131,64 +131,71 @@ enum PaymentStatus {
 // keeps its exact bytes. `artifact` / `disputedArtifact` are the compiler's files verbatim and pin
 // the contract version of this payment.
 model Payment {
-  id                 String        @id @map("id")
-  merchantPubkey     String        @map("merchant_pubkey")
-  reference          String?       @map("reference")
-  nonce              String        @map("nonce")
-  amount             Int           @map("amount")
-  fee                Int           @map("fee")
-  feeBps             Int           @map("fee_bps")
+  id                  String        @id @map("id")
+  merchantPubkey      String        @map("merchant_pubkey")
+  reference           String?       @map("reference")
+  nonce               String        @map("nonce")
+  amount              Int           @map("amount")
+  fee                 Int           @map("fee")
+  feeBps              Int           @map("fee_bps")
   // The arbiter-signed fee settings in force at creation (fee rate and fee address): frozen with
   // the fee, served to the checkout, which verifies it against the pinned arbiter key.
-  feeActionId        Int?          @map("fee_action_id")
+  feeActionId         Int?          @map("fee_action_id")
   // The merchant's signed payout settings the contract was built from, frozen at registration:
   // served to the checkout and receipt so a later payout change does not look like tampering.
-  payoutActionId     Int?          @map("payout_action_id")
-  description        String        @map("description")
-  metadata           String?       @map("metadata")
-  successUrl         String        @map("success_url")
-  cancelUrl          String        @map("cancel_url")
-  status             PaymentStatus @default(created) @map("status")
-  buyerPubkey        String?       @map("buyer_pubkey")
-  buyerRefundAddress String?       @map("buyer_refund_address")
-  contractAddress    String?       @map("contract_address")
-  contractParams     String?       @map("contract_params")
+  payoutActionId      Int?          @map("payout_action_id")
+  description         String        @map("description")
+  metadata            String?       @map("metadata")
+  successUrl          String        @map("success_url")
+  cancelUrl           String        @map("cancel_url")
+  status              PaymentStatus @default(created) @map("status")
+  buyerPubkey         String?       @map("buyer_pubkey")
+  buyerRefundAddress  String?       @map("buyer_refund_address")
+  contractAddress     String?       @map("contract_address")
+  contractParams      String?       @map("contract_params")
   // Written at registration with the contract (deriveContract), never re-derived by the watcher:
   // the PaymentDisputed script (hex) and every function's tap leaf of both contracts (JSON).
-  disputeScript      String?       @map("dispute_script")
-  contractLeaves     String?       @map("contract_leaves")
-  artifact           String        @map("artifact")
-  disputedArtifact   String        @map("disputed_artifact")
-  claimAt            DateTime?     @map("claim_at") @db.Timestamp(6)
-  arbitrateBy        DateTime?     @map("arbitrate_by") @db.Timestamp(6)
-  expiresAt          DateTime      @map("expires_at") @db.Timestamp(6)
-  paidAt             DateTime?     @map("paid_at") @db.Timestamp(6)
+  disputeScript       String?       @map("dispute_script")
+  contractLeaves      String?       @map("contract_leaves")
+  artifact            String        @map("artifact")
+  disputedArtifact    String        @map("disputed_artifact")
+  claimAt             DateTime?     @map("claim_at") @db.Timestamp(6)
+  arbitrateBy         DateTime?     @map("arbitrate_by") @db.Timestamp(6)
+  expiresAt           DateTime      @map("expires_at") @db.Timestamp(6)
+  paidAt              DateTime?     @map("paid_at") @db.Timestamp(6)
   // Sats of the first funded coin (above `amount` when overpaid; below it when underpaid).
-  paidAmount         BigInt?       @map("paid_amount")
+  paidAmount          BigInt?       @map("paid_amount")
   // The payment's contract coin the watcher follows ("txid:vout"): the first funded coin, then
   // its renewals and the disputed coin.
-  coinOutpoint       String?       @map("coin_outpoint")
+  coinOutpoint        String?       @map("coin_outpoint")
   // Other unspent funded coins at the open script (JSON [{ outpoint, value }]); null when none.
-  extraCoins         String?       @map("extra_coins")
-  settledAt          DateTime?     @map("settled_at") @db.Timestamp(6)
-  txids              String?       @map("txids")
-  verdict            String?       @map("verdict")
-  vtxoExpiresAt      DateTime?     @map("vtxo_expires_at") @db.Timestamp(6)
-  lastRenewedAt      DateTime?     @map("last_renewed_at") @db.Timestamp(6)
-  buyerReleasePsbt   String?       @map("buyer_release_psbt")
-  disputeReason      String?       @map("dispute_reason")
+  extraCoins          String?       @map("extra_coins")
+  settledAt           DateTime?     @map("settled_at") @db.Timestamp(6)
+  txids               String?       @map("txids")
+  verdict             String?       @map("verdict")
+  vtxoExpiresAt       DateTime?     @map("vtxo_expires_at") @db.Timestamp(6)
+  lastRenewedAt       DateTime?     @map("last_renewed_at") @db.Timestamp(6)
+  buyerReleasePsbt    String?       @map("buyer_release_psbt")
+  // The merchant's one-round half of a partial refund (JSON { merchantShare, psbt, checkpoints }):
+  // the Arkade transaction and checkpoints signed by the merchant, for the buyer to co-sign.
+  // Dropped when the coin moves, like buyerReleasePsbt.
+  merchantRefundOffer String?       @map("merchant_refund_offer")
+  // Sats the buyer received when the payment became `refunded` (the whole coin for a refund or
+  // bounce, the buyer's leg for a partial refund); null otherwise.
+  refundedAmount      BigInt?       @map("refunded_amount")
+  disputeReason       String?       @map("dispute_reason")
   // The buyer's signed `POST /api/pay/<id>/contract` (its key and refund address).
-  buyerActionId      Int?          @map("buyer_action_id")
-  disputeActionId    Int?          @map("dispute_action_id")
-  verdictActionId    Int?          @map("verdict_action_id")
+  buyerActionId       Int?          @map("buyer_action_id")
+  disputeActionId     Int?          @map("dispute_action_id")
+  verdictActionId     Int?          @map("verdict_action_id")
   // Watcher flags, a comma-separated sorted set (docs/lifecycle.md): swept, underpaid, bounced,
   // extra_coin, unclassified, no_watch_data, ambiguous_renewal, renew_fee,
   // renew_overdue, unspendable. Null when none.
-  flags              String?       @map("flag")
-  idempotencyKey     String?       @map("idempotency_key")
-  requestHash        String?       @map("request_hash")
-  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamp(6)
-  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamp(6)
+  flags               String?       @map("flag")
+  idempotencyKey      String?       @map("idempotency_key")
+  requestHash         String?       @map("request_hash")
+  createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt           DateTime      @updatedAt @map("updated_at") @db.Timestamp(6)
 
   merchant      Merchant       @relation(fields: [merchantPubkey], references: [pubkey])
   disputeAction SignedAction?  @relation("PaymentDisputeAction", fields: [disputeActionId], references: [id])

@@ -54,6 +54,12 @@ export type PaymentEvent = {
     fee: number;
     /** Sats of the payment's coin, or null before one was seen. */
     paidAmount: number | null;
+    /**
+     * Sats the buyer got back when the payment is `refunded`: the whole coin for a full refund,
+     * the buyer's leg for a partial one (merchant and buyer both signed). Null for every other
+     * status, and absent in events sent before partial refunds existed.
+     */
+    refundAmount?: number | null;
     flags: string[];
     /** The contract version the payment pinned ({@link contractVersionOf}), 64 hex. */
     contractVersion: string;
@@ -198,6 +204,7 @@ function assertShape(event: unknown): asserts event is PaymentEvent {
   if (typeof data.nonce !== "string" || !HEX32.test(data.nonce)) fail("nonce");
   if (!isSats(data.amount) || !isSats(data.fee)) fail("amount");
   if (data.paidAmount !== null && !isSats(data.paidAmount)) fail("paidAmount");
+  if (data.refundAmount != null && !isSats(data.refundAmount)) fail("refundAmount");
   if (!isStringArray(data.flags)) fail("flags");
   if (!isStringArray(data.txids, HEX32)) fail("txids");
   if (typeof data.contractVersion !== "string" || !HEX32.test(data.contractVersion)) {

@@ -67,10 +67,10 @@ describe("payment contract artifacts", () => {
     expect(openArtifact.contractName).toBe("PaymentOpen");
     expect(disputedArtifact.contractName).toBe("PaymentDisputed");
     expect(Object.keys(open.functions).sort()).toEqual(
-      ["release", "claim", "refund", "dispute", "bounce", "renew", "exit"].sort()
+      ["release", "claim", "refund", "partialRefund", "dispute", "bounce", "renew", "exit"].sort()
     );
     expect(Object.keys(disputed.functions).sort()).toEqual(
-      ["arbitrate", "refund", "fallback", "renew", "exit"].sort()
+      ["arbitrate", "partialRefund", "refund", "fallback", "renew", "exit"].sort()
     );
     for (const artifact of [openArtifact, disputedArtifact]) {
       expect(artifact.constructorInputs.map((input: { name: string }) => input.name)).toEqual(

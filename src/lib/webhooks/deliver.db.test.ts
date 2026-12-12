@@ -159,6 +159,7 @@ describe("transition: the durable outbox", () => {
         amount: PAYMENT_PARAMS.amount,
         fee: PAYMENT_PARAMS.fee,
         paidAmount: 100_500,
+        refundAmount: null,
         flags: [],
         contractVersion: sign.CURRENT_CONTRACT_VERSION,
         contractAddress: address,
