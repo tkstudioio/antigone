@@ -425,7 +425,9 @@ webhook (or the polling job) still updates the order.
 
 - **Refunds are not an API call.** A refund is signed with your merchant key, which only exists in
   your browser: open the payment in the dashboard and click **Refund**. Your shop learns about it
-  from `payment.refunded` (order → `refunded`). The refund returns the whole coin, without a fee.
+  from `payment.refunded` (order → `refunded`). A full refund returns the whole coin, without a
+  fee; a [partial refund](/docs/partial-refund) (agreed with the buyer, who co-signs) returns part
+  of it. Read `data.refundAmount` to know how much went back.
 - **Disputes**: on `payment.disputed` stop or hold fulfilment and answer in the dispute chat on the
   payment page. The outcome arrives as `payment.refunded` (you conceded) or `payment.resolved`
   (arbiter split, or fallback to the buyer after the deadline). The event does not say how the coin

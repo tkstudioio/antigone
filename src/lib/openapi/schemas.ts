@@ -93,6 +93,10 @@ export const paymentSchema = z
       description:
         "Value of the payment's coin, sats: above `amount` when overpaid, below it when underpaid (flag `underpaid`).",
     }),
+    refundedAmount: sats.nullable().meta({
+      description:
+        "Sats the buyer got back once the payment is `refunded`: the whole coin for a full refund, the buyer's leg for a partial refund. Null otherwise.",
+    }),
     flags: z.array(paymentFlagSchema),
     extraCoins: z.array(extraCoinSchema).meta({
       description: "Other funded coins at the same address (e.g. the buyer paid twice).",
@@ -159,6 +163,10 @@ export const paymentEventSchema = z
       contractAddress: z.string().nullable(),
       params: paymentParamsSchema.nullable(),
       txids: z.array(z.string()),
+      refundAmount: sats.nullable().optional().meta({
+        description:
+          "On `payment.refunded`: sats the buyer got back (whole coin, or the buyer's leg of a partial refund). Null or absent on other events.",
+      }),
     }),
   })
   .meta({ id: "PaymentEvent" });
@@ -209,6 +217,11 @@ export const checkoutViewSchema = z
       description: "True once the buyer stored a signed release for the merchant to co-sign.",
     }),
     disputeOpened: z.boolean(),
+    refundOffer: z.object({ merchantShare: sats }).nullable().meta({
+      description:
+        "The partial refund the merchant offered and signed (its share), waiting for the buyer to co-sign; null when none.",
+    }),
+    refundedAmount: sats.nullable(),
     contract: z
       .object({
         params: z.unknown(),

@@ -867,6 +867,18 @@
             ],
             "description": "Value of the payment's coin, sats: above `amount` when overpaid, below it when underpaid (flag `underpaid`)."
           },
+          "refundedAmount": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sats the buyer got back once the payment is `refunded`: the whole coin for a full refund, the buyer's leg for a partial refund. Null otherwise."
+          },
           "flags": {
             "type": "array",
             "items": {
@@ -912,6 +924,7 @@
           "contractAddress",
           "paidAt",
           "paidAmount",
+          "refundedAmount",
           "flags",
           "extraCoins",
           "settledAt",
@@ -1091,6 +1104,18 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "refundAmount": {
+                "description": "On `payment.refunded`: sats the buyer got back (whole coin, or the buyer's leg of a partial refund). Null or absent on other events.",
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -1366,6 +1391,38 @@
           "disputeOpened": {
             "type": "boolean"
           },
+          "refundOffer": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "merchantShare": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "merchantShare"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The partial refund the merchant offered and signed (its share), waiting for the buyer to co-sign; null when none."
+          },
+          "refundedAmount": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "contract": {
             "anyOf": [
               {
@@ -1429,6 +1486,8 @@
           "coinOutpoint",
           "buyerRelease",
           "disputeOpened",
+          "refundOffer",
+          "refundedAmount",
           "contract"
         ],
         "additionalProperties": false

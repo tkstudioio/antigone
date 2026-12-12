@@ -1,18 +1,74 @@
 ---
-title: Partial refund (in development)
-description: A merchant partial refund co-signed by the buyer. Not available yet.
+title: Partial refund
+description: Refund part of a payment by agreement with the buyer. You pick the amount, the buyer co-signs.
 ---
 
-<Callout type="warn" title="In development">
-  This feature is being built on a separate branch and is **not available** in the current gateway.
-  This page is a placeholder: it will describe the flow, the API and the webhooks once the feature
-  is merged.
-</Callout>
+A partial refund returns part of a paid (or disputed) payment to the buyer and pays you the rest,
+after the gateway fee. It is for the case where you and the buyer agree on a price reduction, a
+partial return or an amicable end to a dispute.
 
-Today the only refund is **whole-coin**: **Refund** on the payment page sends the entire coin back
-to the buyer's refund address, without a fee ([Payment lifecycle](/docs/payment-lifecycle#path-2-refund)).
+**Both of you sign.** You choose the amount and sign first; the buyer reviews and co-signs on their
+receipt page. Neither of you can impose a split: a refund the merchant could sign alone would let a
+merchant take the coin before the buyer could dispute it.
 
-The planned partial refund lets you return part of a paid amount, with the buyer co-signing the
-spend, so that the rest still pays out to you.
+## Outputs
 
-{/* TODO: fill in after the partial-refund branch is merged: who signs, outputs, statuses, webhooks. */}
+For a coin of value `V`, with gateway fee `F` and your share `m` (what you keep):
+
+| Output | Goes to                    | Value       |
+| ------ | -------------------------- | ----------- |
+| You    | your payout address        | `m`         |
+| Buyer  | the buyer's refund address | `V − F − m` |
+| Fee    | the gateway's fee address  | `F`         |
+
+Rules, enforced by the contract itself: each share is either 0 (its output is left out) or above 330
+sats (dust), and your share is at most `amount − fee` (what a normal release would pay you). The
+dashboard requires the buyer to get something back; a split that gives the buyer nothing is a
+release.
+
+## Step by step
+
+1. **Agree with the buyer** on the amount (by e-mail, support chat, or the dispute chat of a
+   disputed payment).
+2. **You**: open the payment in the dashboard (`/payments/<id>`). The contract must show
+   **Verified**. Click **Partial refund**, enter the amount to return to the buyer, check the
+   preview (to you, back to the buyer, fee), **Review**, then **Sign and offer**. Your browser
+   builds and signs the transaction from the verified contract; the gateway only stores your
+   signatures.
+3. **The buyer**: opens their receipt link (`/receipt/<id>#k=…`). The page shows "The merchant
+   offered a partial refund" with the exact outputs. **Accept partial refund**, then **Sign and
+   accept**: the buyer's browser rebuilds the transaction itself, checks it is exactly the one you
+   signed, co-signs and submits it to the Arkade operator.
+4. The gateway sees the spend at the next sync: the payment becomes **`refunded`** and you receive
+   `payment.refunded` with `data.refundAmount` = the buyer's leg.
+
+```mermaid
+sequenceDiagram
+  participant M as You (dashboard)
+  participant G as Gateway
+  participant B as Buyer (receipt page)
+  participant O as Arkade operator
+  M->>M: build split from the verified contract, sign
+  M->>G: POST /api/merchant/payments/{id}/refund-offer (signed)
+  B->>G: GET /api/pay/{id}/refund-offer
+  B->>B: rebuild, compare with your signed build, co-sign
+  B->>O: submit and finalize
+  G->>O: sync: sees the partialRefund spend
+  G-->>M: payment.refunded (refundAmount)
+```
+
+## Good to know
+
+- **Works on `paid` and `disputed` payments.** On a disputed payment it settles the dispute without
+  the arbiter.
+- **An offer cannot be withdrawn**, only replaced by a new one: your signature stays valid until the
+  coin moves. Offer only what you agreed to.
+- **A renewal invalidates the offer.** If the coin is renewed (or disputed) before the buyer accepts,
+  the offer is dropped and the buyer sees "The merchant must sign again".
+- **Until the buyer accepts, nothing changes**: the payment keeps its status, the dispute window
+  keeps running, and after `claimAt` the coin is still claimed for you in full.
+- **Older payments**: payments whose contract was created before partial refunds existed do not
+  offer the action.
+- There is no server-side API for it: like the full refund, it is signed with your key in your
+  browser. Your shop learns the outcome from `payment.refunded` (`refundAmount`) or from
+  `refundedAmount` on `GET /api/v1/payments/{id}`.

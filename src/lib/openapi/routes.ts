@@ -109,6 +109,13 @@ export const ROUTES: readonly RouteEntry[] = [
     auth: "signed: payment-buyer",
     summary: "Store the buyer's dispute reason (after the on-chain dispute)",
   },
+  {
+    path: "/api/pay/{id}/refund-offer",
+    method: "GET",
+    audience: "hosted-checkout",
+    auth: "none",
+    summary: "The merchant's signed partial refund offer, for the buyer to verify and co-sign",
+  },
   // Merchant dashboard
   {
     path: "/api/merchant/settings",
@@ -186,6 +193,13 @@ export const ROUTES: readonly RouteEntry[] = [
     audience: "merchant-dashboard",
     auth: "session",
     summary: "Payment detail plus the evidence the merchant's browser verifies",
+  },
+  {
+    path: "/api/merchant/payments/{id}/refund-offer",
+    method: "POST",
+    audience: "merchant-dashboard",
+    auth: "signed: session (merchant)",
+    summary: "Store the merchant's pre-signed partial refund offer",
   },
   // Admin
   {

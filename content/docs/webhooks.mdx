@@ -14,7 +14,7 @@ change never happens without its event.
 | `payment.paid`     | A coin with the whole amount is at the contract address (also for a late payment after expiry) | Mark the order paid, start fulfilment                          |
 | `payment.disputed` | The buyer opened a dispute before `claimAt`                                                    | Hold or stop fulfilment, answer in the chat                    |
 | `payment.released` | The coin was paid out by `release` or `claim`: `amount − fee` is in your wallet                | Mark the order **settled** (funds collected)                   |
-| `payment.refunded` | The coin went back to the buyer (your refund, a bounce, or a refunded dispute)                 | Cancel or close the order                                      |
+| `payment.refunded` | The coin went back to the buyer, in full or in part (`data.refundAmount`)                      | Cancel or close the order                                      |
 | `payment.resolved` | A dispute ended (arbiter split, or fallback to the buyer)                                      | Close the order according to the outcome                       |
 | `payment.expired`  | The checkout expired unpaid                                                                    | Release reserved stock; a late `payment.paid` may still follow |
 

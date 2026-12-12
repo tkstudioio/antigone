@@ -35,10 +35,10 @@ stateDiagram-v2
   expired --> released: underpaid coin claimed
   expired --> refunded: underpaid coin refunded or bounced
   paid --> released: release (buyer + you) or claim (after claimAt)
-  paid --> refunded: refund (you)
+  paid --> refunded: refund (you) or partial refund (you + buyer)
   paid --> disputed: dispute (buyer, before claimAt)
   disputed --> resolved: arbitrate (before arbitrateBy) or fallback (after)
-  disputed --> refunded: refund (you concede)
+  disputed --> refunded: refund (you concede) or partial refund (you + buyer)
   released --> [*]
   refunded --> [*]
   resolved --> [*]
@@ -167,5 +167,5 @@ judges each coin at the contract address:
 
 ## Partial refund
 
-A merchant partial refund co-signed by the buyer is in development: see
-[Partial refund](/docs/partial-refund).
+You pick how much to return, the buyer co-signs on the receipt page; the payment ends `refunded`
+with `refundedAmount` = the buyer's leg. See [Partial refund](/docs/partial-refund).
