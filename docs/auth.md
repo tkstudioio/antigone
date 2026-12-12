@@ -50,6 +50,10 @@ Session shape: `{ pubkey, username, isAdmin }` (`session.user`).
 ## Page gate (`src/proxy.ts`)
 
 - `/dashboard`, `/settings`, `/api-keys`, `/webhooks`, `/payments` (and sub-paths): any session.
+- `/wallet` is gated the same way (it is in the matcher).
+- An admin session is not a merchant: the merchant paths above redirect it to `/admin/disputes`
+  (the admin wallet is `/admin/wallet`), and the `(auth)` layout sends a signed-in admin there and
+  a merchant to `/dashboard`. Login pushes `/dashboard`, so the proxy lands each role on its own area.
 - `/admin` (and sub-paths): session with `isAdmin`.
 - Unauthenticated or non-admin → redirect to `/login`.
 - Everything else is public: `/`, `/login`, `/create`, `/restore`, `/pay/*`, `/receipt/*`.

@@ -32,7 +32,7 @@ const principles = [
 async function RedirectIfSignedIn() {
   await connection();
   const session = await getServerSession(authOptions);
-  if (session) redirect("/dashboard");
+  if (session) redirect(session.user.isAdmin ? "/admin/disputes" : "/dashboard");
   return null;
 }
 

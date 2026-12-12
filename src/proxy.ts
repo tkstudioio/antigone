@@ -86,6 +86,10 @@ export async function proxy(request: NextRequest) {
   if (!token || (needsAdmin && token.isAdmin !== true)) {
     return NextResponse.redirect(new URL("/login", request.url));
   }
+  // The admin is not a merchant: merchant pages send them to the admin area.
+  if (!needsAdmin && token.isAdmin === true) {
+    return NextResponse.redirect(new URL("/admin/disputes", request.url));
+  }
   return NextResponse.next();
 }
 
@@ -93,6 +97,7 @@ export const config = {
   matcher: [
     "/api/:path*",
     "/dashboard/:path*",
+    "/wallet/:path*",
     "/settings/:path*",
     "/api-keys/:path*",
     "/webhooks/:path*",
