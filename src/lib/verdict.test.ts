@@ -8,10 +8,13 @@ const F = P.fee;
 const base = { value: A, amount: A, fee: F, dust: CONTRACT_DUST };
 
 // What the script pays: [merchant, buyer, fee] amounts with zero legs omitted.
-const payouts = (value: number, merchantShare: number) =>
-  buildSpend("arbitrate", {
+// `arbitrate` (the arbiter) and `partialRefund` (merchant and buyer) share one layout and one set
+// of share rules: the split helper must agree with both builders.
+const payouts = (value: number, merchantShare: number, fn: "arbitrate" | "partialRefund") =>
+  buildSpend(fn, {
     params: P,
     vtxo: { txid: "00".repeat(32), vout: 0, value },
+    at: fn === "arbitrate" ? "disputed" : "open",
     split: { merchantShare },
   }).outputs.map((o) => o.amount);
 
@@ -60,31 +63,35 @@ describe("computeVerdictSplit", () => {
     expect(computeVerdictSplit({ ...base, value: big, buyerAmount: 1000 }).merchant).toBe(A - F);
   });
 
-  it("agrees with buildSpend('arbitrate') on every split it returns", () => {
-    for (const [value, buyerAmount] of [
-      [A, A - F],
-      [A, 0],
-      [A, 12_345],
-      [A, Math.floor((A - F) / 2) + 1],
-      [A + 100, 0],
-      [A + 1000, 1000],
-    ]) {
-      const s = computeVerdictSplit({ ...base, value, buyerAmount });
-      expect(payouts(value, s.merchant)).toEqual([s.merchant, s.buyer, s.fee].filter((n) => n > 0));
-    }
-  });
-
-  it("whatever buildSpend refuses, it refuses", () => {
-    for (const buyerAmount of [1, CONTRACT_DUST, A - F - 1, A - F - CONTRACT_DUST]) {
-      let refused = false;
-      try {
-        payouts(A, A - F - buyerAmount);
-      } catch {
-        refused = true;
+  for (const fn of ["arbitrate", "partialRefund"] as const) {
+    it(`agrees with buildSpend('${fn}') on every split it returns`, () => {
+      for (const [value, buyerAmount] of [
+        [A, A - F],
+        [A, 0],
+        [A, 12_345],
+        [A, Math.floor((A - F) / 2) + 1],
+        [A + 100, 0],
+        [A + 1000, 1000],
+      ]) {
+        const s = computeVerdictSplit({ ...base, value, buyerAmount });
+        expect(payouts(value, s.merchant, fn)).toEqual(
+          [s.merchant, s.buyer, s.fee].filter((n) => n > 0)
+        );
       }
-      const ours = () => computeVerdictSplit({ ...base, buyerAmount });
-      if (refused) expect(ours).toThrow();
-      else expect(ours).not.toThrow();
-    }
-  });
+    });
+
+    it(`whatever buildSpend('${fn}') refuses, it refuses`, () => {
+      for (const buyerAmount of [1, CONTRACT_DUST, A - F - 1, A - F - CONTRACT_DUST]) {
+        let refused = false;
+        try {
+          payouts(A, A - F - buyerAmount, fn);
+        } catch {
+          refused = true;
+        }
+        const ours = () => computeVerdictSplit({ ...base, buyerAmount });
+        if (refused) expect(ours).toThrow();
+        else expect(ours).not.toThrow();
+      }
+    });
+  }
 });

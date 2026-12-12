@@ -1,30 +1,33 @@
 # The dispute path (cross-cutting, L3)
 
 A buyer who is unhappy before `claimAt` (T) moves the coin from `PaymentOpen` to `PaymentDisputed`.
-From there exactly one of three things settles it. The gateway signs nothing: every spend is built
+From there exactly one of four things settles it. The gateway signs nothing: every spend is built
 and signed in the browser of the party that owns the leaf, from **verified** parameters and a coin
 read from the operator's indexer ([contract.md](../contract.md#spend-builders)).
 
 ## Who signs what, and when
 
-| Step | Who                    | What                                                                                                                                                  | Where                                                                                                  |
-| ---- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| 1    | buyer (receipt key)    | `dispute` before T: the whole coin to the disputed contract (`submitDispute`), then the reason `POST /api/pay/<id>/dispute` signed by the buyer       | `ReceiptDisputeDialog`, `useOpenDispute` ([checkout.md](../checkout.md#receipt-page))                  |
-| 2    | watcher                | sees the `dispute` transaction: `paid` → `disputed`, `payment.disputed` webhook, `coinOutpoint` follows output 0                                      | [lifecycle.md](../lifecycle.md)                                                                        |
-| 3    | all three parties      | end-to-end encrypted chat, open while a dispute exists and the payment is `paid` or `disputed`                                                        | [crypto/chat.md](../crypto/chat.md)                                                                    |
-| 4a   | arbiter before T2      | `arbitrate`: `[merchant m, buyer V − F − m, fee F]` (`submitArbitrate`), then `POST /api/admin/disputes/<id>/verdict` records `{ buyerAmount, txid }` | `AdminVerdictForm`, `useSubmitVerdict` ([admin.md](../admin.md))                                       |
-| 4b   | the merchant, any time | `refund` of the disputed coin: the whole coin to the buyer (a concession)                                                                             | merchant payment detail ([merchant.md](../merchant.md))                                                |
-| 4c   | nobody, after T2       | `fallback` (keyless, the tick): `[buyer V − F, fee F]`                                                                                                | `submitPendingSpends` ([lifecycle.md](../lifecycle.md#keyless-spends-srclibbackendmutations-spendsts)) |
+| Step | Who                    | What                                                                                                                                                                        | Where                                                                                                                       |
+| ---- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| 1    | buyer (receipt key)    | `dispute` before T: the whole coin to the disputed contract (`submitDispute`), then the reason `POST /api/pay/<id>/dispute` signed by the buyer                             | `ReceiptDisputeDialog`, `useOpenDispute` ([checkout.md](../checkout.md#receipt-page))                                       |
+| 2    | watcher                | sees the `dispute` transaction: `paid` → `disputed`, `payment.disputed` webhook, `coinOutpoint` follows output 0                                                            | [lifecycle.md](../lifecycle.md)                                                                                             |
+| 3    | all three parties      | end-to-end encrypted chat, open while a dispute exists and the payment is `paid` or `disputed`                                                                              | [crypto/chat.md](../crypto/chat.md)                                                                                         |
+| 4a   | arbiter before T2      | `arbitrate`: `[merchant m, buyer V − F − m, fee F]` (`submitArbitrate`), then `POST /api/admin/disputes/<id>/verdict` records `{ buyerAmount, txid }`                       | `AdminVerdictForm`, `useSubmitVerdict` ([admin.md](../admin.md))                                                            |
+| 4b   | the merchant, any time | `refund` of the disputed coin: the whole coin to the buyer (a concession)                                                                                                   | merchant payment detail ([merchant.md](../merchant.md))                                                                     |
+| 4d   | merchant and buyer     | `partialRefund` of the disputed coin: `[merchant m, buyer V − F − m, fee F]`, the merchant picks m and signs first, the buyer co-signs and submits; no arbiter, no deadline | merchant payment detail, receipt ([merchant.md](../merchant.md#partial-refund), [checkout.md](../checkout.md#receipt-page)) |
+| 4c   | nobody, after T2       | `fallback` (keyless, the tick): `[buyer V − F, fee F]`                                                                                                                      | `submitPendingSpends` ([lifecycle.md](../lifecycle.md#keyless-spends-srclibbackendmutations-spendsts))                      |
 
-## The three outcomes
+## The four outcomes
 
-| Outcome             | Spend       | Final status                     | Buyer gets          | Merchant gets | Fee |
-| ------------------- | ----------- | -------------------------------- | ------------------- | ------------- | --- |
-| Arbitrated          | `arbitrate` | `resolved` (verdict `arbitrate`) | the arbiter's share | V − F − buyer | F   |
-| Arbiter silent      | `fallback`  | `resolved` (verdict `fallback`)  | V − F               | 0             | F   |
-| Merchant concession | `refund`    | `refunded`                       | V                   | 0             | 0   |
+| Outcome              | Spend           | Final status                                | Buyer gets                | Merchant gets | Fee |
+| -------------------- | --------------- | ------------------------------------------- | ------------------------- | ------------- | --- |
+| Arbitrated           | `arbitrate`     | `resolved` (verdict `arbitrate`)            | the arbiter's share       | V − F − buyer | F   |
+| Arbiter silent       | `fallback`      | `resolved` (verdict `fallback`)             | V − F                     | 0             | F   |
+| Merchant concession  | `refund`        | `refunded`                                  | V                         | 0             | 0   |
+| Settled by agreement | `partialRefund` | `refunded` (`refundedAmount` = buyer's leg) | what the merchant offered | V − F − buyer | F   |
 
-`computeVerdictSplit` (`src/lib/verdict.ts`) refuses exactly what `buildSpend("arbitrate")` refuses
+`computeVerdictSplit` (`src/lib/verdict.ts`) refuses exactly what `buildSpend("arbitrate")` and
+`buildSpend("partialRefund")` refuse (the two share one layout and one set of rules)
 (legs at or below dust, merchant above amount − fee, a coin that is only the fee).
 
 ## Timing
@@ -53,7 +56,7 @@ records are evidence only: the status moves when the watcher sees the transactio
 
 `pnpm e2e:dispute` (`scripts/e2e-dispute.ts`) runs both settling paths on mutinynet over HTTP and
 with the app's own libraries. **Needs funded test keys** (`E2E_KEYS`, default `spike/.keys.json`:
-`{ funder, merchant, buyer, arbiter, owner }`), about 4,000 sats plus fees; ports: Postgres 5438,
+`{ funder, merchant, buyer, arbiter, owner }`), about 6,000 sats plus fees; ports: Postgres 5438,
 app 3202, webhook receiver 3203; build dir `.next-e2e-dispute`; `DISPUTE_WINDOW_DAYS` /
 `ARBITRATION_DAYS` = 300 s / 150 s. Setup is the happy path's (admin fee settings, merchant account,
 payout, webhook, API key).
@@ -66,6 +69,11 @@ payout, webhook, API key).
   are `[merchant, buyer, fee]` as built; `payment.resolved` verified with `verifyPaymentEvent`.
 - **D2 (fallback)**: same dispute, nobody arbitrates; after T2 the tick submits `fallback`;
   `resolved`, payouts `[buyer V − F, fee F]` on the indexer.
+- **D3 (amicable)**: same dispute; the merchant verifies the contract with its own code, reads the
+  disputed coin, offers a 700-sat partial refund (signs first, `POST .../refund-offer`), the buyer
+  rebuilds it from its own verified view and co-signs; `refunded`, `refundedAmount` 700, payouts
+  `[merchant, buyer, fee]` on the indexer, `payment.refunded` with `refundAmount` verified. (`pnpm
+e2e:happy` has the same agreement on a paid coin, P7.)
 
 The spend's function (arbitrate vs fallback) is told apart by its output layout (three payouts vs
 two); the script does not read the watcher's `verdict` column (the API does not expose it).

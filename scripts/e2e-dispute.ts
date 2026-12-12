@@ -11,10 +11,13 @@
 //                 Also: a second dispute reason is refused (409), a non-party chat message (403).
 //   D2 fallback   the buyer disputes, nobody arbitrates: after T2 the tick submits `fallback`:
 //                 resolved, outputs [buyer V - F, fee F] on the indexer.
+//   D3 amicable   the buyer disputes, then the merchant offers a partial refund of the DISPUTED coin
+//                 (signs first, POST .../refund-offer) and the buyer co-signs it, no arbiter:
+//                 refunded with the buyer's leg recorded, outputs [merchant, buyer, fee].
 //
 // The windows are shortened through DISPUTE_WINDOW_DAYS / ARBITRATION_DAYS. Needs the mutinynet
 // test keys as JSON `{ funder, merchant, buyer, arbiter, owner }` (E2E_KEYS, default
-// spike/.keys.json, gitignored). Spends about 4,000 sats plus fees.
+// spike/.keys.json, gitignored). Spends about 6,000 sats plus fees.
 import { spawn, execSync, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
@@ -60,12 +63,15 @@ import {
   CONTRACT_DUST,
   buildSpend,
   connectSpendClient,
+  cosignPartialRefund,
+  presignPartialRefund,
   readContractCoin,
   submitArbitrate,
   submitDispute,
 } from "@/lib/contract/spend";
 import {
   verifyDisputeForArbiter,
+  verifyMerchantPayment,
   verifyPaymentContract,
   type VerifiedPayment,
 } from "@/lib/contract/verify";
@@ -78,6 +84,8 @@ const APP_PORT = 3202;
 const HOOK_PORT = 3203;
 const APP = `http://localhost:${APP_PORT}`;
 const AMOUNT = 2_000;
+// D3: the buyer gets 700 back; the merchant keeps 970 after the 330-sat gateway fee (dust floor).
+const PARTIAL_BUYER_AMOUNT = 700;
 // The buyer must dispute before T and the arbiter decide before T2: generous for a slow operator.
 const DISPUTE_SEC = 300;
 const ARBITRATION_SEC = 150;
@@ -389,6 +397,7 @@ const status = async (p: Payment) =>
     status: string;
     txids: string[];
     paidAmount: number | null;
+    refundedAmount: number | null;
   };
 const view = async (p: { id: string }) => ok(await http("GET", `/api/pay/${p.id}`), "view");
 
@@ -511,6 +520,39 @@ async function openDispute(p: Payment, reason: string) {
   );
   log(`${p.label}: dispute submitted ${outcome.txid}`);
   return outcome.txid;
+}
+
+/** The merchant's dashboard view of a payment, verified with the merchant's own code. */
+async function merchantVerify(p: Payment, jar: Jar) {
+  const detail = ok(
+    await http("GET", `/api/merchant/payments/${p.id}`, { jar }),
+    "merchant detail"
+  );
+  assert(detail.partialRefundSupported, `${p.label}: the contract has the partialRefund leaf`);
+  const mine = await verifyMerchantPayment({
+    params: detail.contractParams,
+    address: detail.contractAddress,
+    paymentId: p.id,
+    reference: detail.reference,
+    nonce: detail.nonce,
+    payoutActions: detail.payoutActions,
+    feeAddressAction: detail.feeAddressAction,
+    arbiterPin: arbiter.pubkey,
+    operator,
+    gateway: timing,
+    expected: {
+      amount: detail.amount,
+      merchantPk: merchant.pubkey,
+      buyerPk: detail.buyerPubkey,
+      buyerRefundAddress: detail.buyerRefundAddress,
+      claimAt: Math.floor(Date.parse(detail.claimAt) / 1000),
+    },
+  });
+  assert(
+    mine.ok,
+    `${p.label}: merchant verification ${JSON.stringify(!mine.ok && mine.mismatches)}`
+  );
+  return mine;
 }
 
 /** The first outputs of an Arkade transaction as the operator's indexer holds it. */
@@ -658,7 +700,8 @@ async function main() {
 
   const d1 = await newPayment("D1-arbitrate");
   const d2 = await newPayment("D2-fallback");
-  for (const p of [d1, d2]) {
+  const d3 = await newPayment("D3-amicable");
+  for (const p of [d1, d2, d3]) {
     log(
       `${p.label}: funding ${AMOUNT} sats`,
       await funder.send({ address: p.verified.address, amount: AMOUNT })
@@ -666,10 +709,15 @@ async function main() {
   }
   await untilStatus(d1, "paid");
   await untilStatus(d2, "paid");
+  await untilStatus(d3, "paid");
 
   // D2: the buyer disputes and nobody arbitrates (its leg ends after T2, below).
   await openDispute(d2, "e2e: nobody will decide this one");
   await untilStatus(d2, "disputed");
+
+  // D3: the buyer disputes; the parties settle it themselves (its leg runs right after D1's).
+  await openDispute(d3, "e2e: the order was incomplete");
+  await untilStatus(d3, "disputed");
 
   // D1: the buyer disputes; a second reason is refused.
   const disputeTxid = await openDispute(d1, "e2e: the order never arrived");
@@ -769,6 +817,78 @@ async function main() {
   await webhook(d1, "payment.resolved");
   log("D1: resolved by arbitrate, outputs [merchant, buyer, fee] confirmed on the indexer");
 
+  // D3: the merchant verifies the contract in its own code, offers a partial refund of the disputed
+  // coin and signs first; the buyer rebuilds it from its own verified view and co-signs. No arbiter.
+  {
+    const mine = await merchantVerify(d3, merchantJar);
+    const merchantClient = await connectSpendClient();
+    const seen = await view(d3);
+    const { coin: disputedCoin, at: where } = await readContractCoin(
+      merchantClient,
+      mine.derived,
+      seen.coinOutpoint
+    );
+    assert(where === "disputed", "D3: the coin is at the disputed contract");
+    const merchantShare = disputedCoin.value - mine.params.fee - PARTIAL_BUYER_AMOUNT;
+    const half = await presignPartialRefund(
+      merchantClient,
+      buildSpend("partialRefund", {
+        params: mine.params,
+        vtxo: disputedCoin,
+        at: where,
+        split: { merchantShare },
+      }),
+      SingleKey.fromHex(merchant.privateKey)
+    );
+    ok(
+      await http("POST", `/api/merchant/payments/${d3.id}/refund-offer`, {
+        jar: merchantJar,
+        json: { merchantShare, ...half },
+        sign: merchant.privateKey,
+      }),
+      "store refund offer"
+    );
+    const offerSeen = await view(d3);
+    assert(
+      offerSeen.refundOffer?.merchantShare === merchantShare,
+      "D3: the receipt sees the offer"
+    );
+    const offer = ok(await http("GET", `/api/pay/${d3.id}/refund-offer`), "get refund offer");
+    const buyerClient = await connectSpendClient();
+    const fresh = await readContractCoin(buyerClient, d3.verified.derived, offerSeen.coinOutpoint);
+    const { arkTxid } = await cosignPartialRefund(
+      buyerClient,
+      buildSpend("partialRefund", {
+        params: d3.verified.params,
+        vtxo: fresh.coin,
+        at: fresh.at,
+        split: { merchantShare: offer.merchantShare },
+      }),
+      { psbt: offer.psbt, checkpoints: offer.checkpoints },
+      SingleKey.fromHex(d3.buyer.privateKey),
+      d3.verified.params.merchantPk
+    );
+    log("D3: partial refund of the disputed coin finalized", arkTxid);
+    const settled = await untilStatus(d3, "refunded");
+    assert(settled.txids.includes(arkTxid), "D3: the watcher recorded the partial refund txid");
+    assert(
+      settled.refundedAmount === PARTIAL_BUYER_AMOUNT,
+      `D3: refundedAmount ${settled.refundedAmount} is the buyer's leg`
+    );
+    const p3 = d3.verified.params;
+    assertPayouts("D3", await onChainOutputs(arkTxid), [
+      { script: p3.merchantScript, amount: merchantShare },
+      { script: p3.buyerRefundScript, amount: PARTIAL_BUYER_AMOUNT },
+      { script: p3.feeScript, amount: p3.fee },
+    ]);
+    const event = await webhook(d3, "payment.refunded");
+    assert(
+      event.data.refundAmount === PARTIAL_BUYER_AMOUNT,
+      "D3: payment.refunded has refundAmount"
+    );
+    log("D3: refunded by agreement, outputs [merchant, buyer, fee] confirmed on the indexer");
+  }
+
   // D2: after T2 nobody arbitrated: the tick falls back.
   const arbitrateBy = d2.verified.params.arbitrateBy;
   if (nowSec() < arbitrateBy + 5) {
@@ -784,7 +904,7 @@ async function main() {
   ]);
   log(`D2: resolved by fallback ${fallbackTxid}, outputs [buyer V - F, fee F] confirmed`);
 
-  log(`all legs green: D1 ${verdict.txid}, D2 ${fallbackTxid}`);
+  log(`all legs green: D1 ${verdict.txid}, D2 ${fallbackTxid}, D3 refunded by agreement`);
 }
 
 void (async () => {

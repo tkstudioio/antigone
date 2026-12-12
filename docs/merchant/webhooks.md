@@ -35,6 +35,7 @@ or claimed sends `payment.refunded` / `payment.released` without a `payment.paid
     "amount": 100000,
     "fee": 1000,
     "paidAmount": 100000,
+    "refundAmount": null,
     "flags": [],
     "contractVersion": "…64 hex…",
     "contractAddress": "tark1…",
@@ -61,7 +62,10 @@ or claimed sends `payment.refunded` / `payment.released` without a `payment.paid
 - `id` is the same on every retry of the event: deduplicate on it (delivery is at least once).
 - `data.status` is the status after the change (always the type without `payment.`); `amount`,
   `fee`, `paidAmount` are integer sats
-  (`paidAmount`: the value of the payment's coin, null before one was seen); `flags` as in the
+  (`paidAmount`: the value of the payment's coin, null before one was seen); `refundAmount` (integer sats,
+  only set on `payment.refunded`: what the buyer received back, the whole coin for a full refund and the buyer's
+  leg for a partial one, which the merchant and the buyer both signed; a value below `paidAmount` is partial;
+  null on every other event, and absent in events from before partial refunds: treat absent as null); `flags` as in the
   payments API ([../lifecycle.md](../lifecycle.md#flags)); `txids`: the funding coin's txid, then each
   Arkade transaction that spent the payment's coin.
 - `params` are the contract's frozen constructor parameters and `contractAddress` its Arkade address.

@@ -95,22 +95,23 @@ retries, the verification helper and its code sample: [merchant/webhooks.md](mer
 
 ## Resource to endpoint to backend
 
-| Resource      | Hook (`src/hooks/merchant.ts`)                        | Endpoint                                                | Backend                                          |
-| ------------- | ----------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------ |
-| Read settings | `useMerchantSettings` (`useMerchantSettingsQuery`)    | `GET /api/merchant/settings` (session)                  | `getMerchantSettings` (`query-merchant.ts`)      |
-| Save settings | `useSaveMerchantSettings` (`requestSigned("PUT", …)`) | `PUT /api/merchant/settings` (signed)                   | `saveMerchantSettings` (`mutations-merchant.ts`) |
-| Save webhook  | `useSaveMerchantWebhook` (`requestSigned("PUT", …)`)  | `PUT /api/merchant/webhook` (signed)                    | `saveMerchantWebhook` (`mutations-merchant.ts`)  |
-| Reveal secret | `useRevealWebhookSecret`                              | `GET /api/merchant/webhook-secret`                      | `getWebhookSecret` (`query-merchant.ts`)         |
-| Rotate secret | `useRotateWebhookSecret` (`postSigned`)               | `POST /api/merchant/webhook-secret`                     | `rotateWebhookSecret` (`mutations-merchant.ts`)  |
-| Deliveries    | `useWebhookDeliveries({ page })`                      | `GET /api/merchant/webhook-deliveries?page=N` (session) | `listWebhookDeliveries` (`query-webhooks.ts`)    |
-| Payments      | `useMerchantPayments` (`src/hooks/payments.ts`)       | `GET /api/merchant/payments?page&status&search`         | `listMerchantPayments` (`query-payments.ts`)     |
-| One payment   | `useMerchantPayment`, `useMerchantVerification`       | `GET /api/merchant/payments/[id]` (session)             | `getMerchantPaymentDetail` (`query-payments.ts`) |
-| Refund        | `useRefundCoin` (merchant key, in the browser)        | the operator (`submitTx`/`finalizeTx`), then `/sync`    | `submitRefund` (`src/lib/contract/spend.ts`)     |
-| Co-sign       | `useCosignRelease` (merchant key, in the browser)     | the operator, then `/sync`                              | `cosignRelease` (`spend.ts`)                     |
-| Renew now     | `useRenewCoin` (no key, in the browser)               | the operator (intent), then `/sync`                     | `submitUnsigned` (`spend.ts`)                    |
-| List keys     | `useApiKeysQuery` (`src/hooks/api-keys.ts`)           | `GET /api/merchant/api-keys` (session)                  | `listApiKeys` (`query-api-keys.ts`)              |
-| Create key    | `useCreateApiKey` (`postSigned`)                      | `POST /api/merchant/api-keys` (signed)                  | `createApiKey` (`mutations-api-keys.ts`)         |
-| Revoke key    | `useRevokeApiKey` (`postSigned`)                      | `POST /api/merchant/api-keys/[id]/revoke` (signed)      | `revokeApiKey` (`mutations-api-keys.ts`)         |
+| Resource             | Hook (`src/hooks/merchant.ts`)                         | Endpoint                                                            | Backend                                                                               |
+| -------------------- | ------------------------------------------------------ | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Read settings        | `useMerchantSettings` (`useMerchantSettingsQuery`)     | `GET /api/merchant/settings` (session)                              | `getMerchantSettings` (`query-merchant.ts`)                                           |
+| Save settings        | `useSaveMerchantSettings` (`requestSigned("PUT", …)`)  | `PUT /api/merchant/settings` (signed)                               | `saveMerchantSettings` (`mutations-merchant.ts`)                                      |
+| Save webhook         | `useSaveMerchantWebhook` (`requestSigned("PUT", …)`)   | `PUT /api/merchant/webhook` (signed)                                | `saveMerchantWebhook` (`mutations-merchant.ts`)                                       |
+| Reveal secret        | `useRevealWebhookSecret`                               | `GET /api/merchant/webhook-secret`                                  | `getWebhookSecret` (`query-merchant.ts`)                                              |
+| Rotate secret        | `useRotateWebhookSecret` (`postSigned`)                | `POST /api/merchant/webhook-secret`                                 | `rotateWebhookSecret` (`mutations-merchant.ts`)                                       |
+| Deliveries           | `useWebhookDeliveries({ page })`                       | `GET /api/merchant/webhook-deliveries?page=N` (session)             | `listWebhookDeliveries` (`query-webhooks.ts`)                                         |
+| Payments             | `useMerchantPayments` (`src/hooks/payments.ts`)        | `GET /api/merchant/payments?page&status&search`                     | `listMerchantPayments` (`query-payments.ts`)                                          |
+| One payment          | `useMerchantPayment`, `useMerchantVerification`        | `GET /api/merchant/payments/[id]` (session)                         | `getMerchantPaymentDetail` (`query-payments.ts`)                                      |
+| Refund               | `useRefundCoin` (merchant key, in the browser)         | the operator (`submitTx`/`finalizeTx`), then `/sync`                | `submitRefund` (`src/lib/contract/spend.ts`)                                          |
+| Co-sign              | `useCosignRelease` (merchant key, in the browser)      | the operator, then `/sync`                                          | `cosignRelease` (`spend.ts`)                                                          |
+| Renew now            | `useRenewCoin` (no key, in the browser)                | the operator (intent), then `/sync`                                 | `submitUnsigned` (`spend.ts`)                                                         |
+| Offer partial refund | `useOfferPartialRefund` (merchant key, in the browser) | `POST /api/merchant/payments/[id]/refund-offer` (signed, `session`) | `storeRefundOffer` (`mutations-refund-offer.ts`), `presignPartialRefund` (`spend.ts`) |
+| List keys            | `useApiKeysQuery` (`src/hooks/api-keys.ts`)            | `GET /api/merchant/api-keys` (session)                              | `listApiKeys` (`query-api-keys.ts`)                                                   |
+| Create key           | `useCreateApiKey` (`postSigned`)                       | `POST /api/merchant/api-keys` (signed)                              | `createApiKey` (`mutations-api-keys.ts`)                                              |
+| Revoke key           | `useRevokeApiKey` (`postSigned`)                       | `POST /api/merchant/api-keys/[id]/revoke` (signed)                  | `revokeApiKey` (`mutations-api-keys.ts`)                                              |
 
 ## Payments dashboard
 
@@ -171,6 +172,44 @@ The browser never signs a PSBT the server (or the buyer) assembled: it signs its
 the E2E chat with the buyer and the arbiter, read and written with the key unlocked in this browser
 (`useMerchantKey`), the buyer key coming from the verified params ([crypto/chat.md](crypto/chat.md)).
 The payment detail also answers `disputeOpened`.
+
+## Partial refund
+
+When the merchant and the customer agree out of band that part of the payment goes back, the merchant
+chooses how much; the rest goes to the merchant, and the gateway fee is paid as usual. **The merchant
+cannot do this alone**: the `partialRefund` leaf needs the buyer's signature too (a merchant-only split
+would let a merchant "refund" 331 sats and take the rest before `claimAt`, killing the buyer's right to
+dispute). So it is one round with the roles of the release swapped
+([contract.md](contract.md#spend-builders)): the merchant signs first, the buyer accepts from the receipt
+([checkout.md](checkout.md#receipt-page)).
+
+**Offer** (`PartialRefundDialog`, the "Partial refund" button on the payment's own coin, `useOfferPartialRefund`).
+Shown only while the status is `paid` or `disputed` and `partialRefundSupported` (the payment's stored leaves
+have the function, `supportsPartialRefund`); **disabled unless the contract is verified**, like Refund. The
+form (react-hook-form + zod, `usePartialRefundForm`) takes the sats the buyer gets back and previews the merchant,
+buyer and fee legs live (`partialRefundSplit` = `computeVerdictSplit` with the buyer amount above 0; the contract's
+dust and `amount − fee` rules show as field errors). "Review" opens an `AlertDialog` listing the exact outputs; "Sign and
+offer" re-reads the coin from the operator (`readContractCoin`, open or disputed), rebuilds the spend from the
+VERIFIED parameters, **refuses if its outputs differ from the reviewed ones** (`sameOutputs`), signs input 0 of the
+Arkade transaction and every checkpoint with the unlocked merchant key (`presignPartialRefund`) and posts
+`{ merchantShare, psbt, checkpoints }`. On a disputed coin the same offer settles the dispute without the arbiter
+(the buyer's contract leaf is `PaymentDisputed.partialRefund`).
+
+**Endpoint.** `POST /api/merchant/payments/[id]/refund-offer` (`signedRoute`, signer `session`, `refundOfferSchema`,
+48 KiB cap, `storeBody: false`: the PSBTs live once, in `Payment.merchantRefundOffer`). `storeRefundOffer` is a
+compare-and-set on `status in (paid, disputed)` and ownership; a new offer replaces the previous one. 404 for an
+unknown payment or another merchant's, 409 for no buyer yet, a contract without the leaf, or another status, 413 / 422
+as for the release. The server validates nothing about the PSBTs: it cannot move funds with them, and the buyer's
+browser accepts only exactly its own build. The offer is dropped by the watcher when the coin is renewed or
+disputed, and on settlement. **A signed offer cannot be withdrawn**: until the coin moves (a renewal, a release, a
+dispute, a refund) the buyer may still submit it, so the dialog says so.
+
+**Display.** The detail (`GET /api/merchant/payments/[id]`) answers `refundOffer: { merchantShare } | null`,
+`partialRefundSupported`; a payment page with an offer shows "Partial refund offered", and once refunded shows what
+the buyer received (`refundedAmount`). The list and the public API answer `refundedAmount` (sats the buyer got back,
+null unless refunded; a value below `paidAmount` is a partial refund) and the `payment.refunded` webhook carries
+`refundAmount` ([merchant/webhooks.md](merchant/webhooks.md)). The status after the buyer completes it is
+`refunded` ([lifecycle.md](lifecycle.md#statuses-and-transitions)).
 
 ## API keys
 
@@ -243,6 +282,7 @@ same shape `GET` returns):
   "paidAmount": null,
   "flags": [],
   "extraCoins": [],
+  "refundedAmount": null,
   "settledAt": null,
   "txids": []
 }
@@ -269,7 +309,8 @@ payment unpaid with the flag `underpaid`: the merchant may refund it, and after 
 anyone may claim it (it then settles, paying the merchant less). `flags` lists the watcher's flags
 (`underpaid`, `extra_coin`, `bounced`, `swept`, `unclassified`, `no_watch_data`,
 `ambiguous_renewal`, `renew_fee`, `renew_overdue`, `unspendable`; see
-[lifecycle.md](lifecycle.md#flags)). `extraCoins` lists other funded coins at the same address
+[lifecycle.md](lifecycle.md#flags)). `refundedAmount` is the sats the buyer received when the payment was refunded (the whole coin for a
+refund, the buyer's leg for a partial refund; null otherwise). `extraCoins` lists other funded coins at the same address
 (`[{ outpoint, value }]`, e.g. a buyer who paid twice), which the merchant may refund before the
 dispute window ends; otherwise they are claimed for the merchant after it. `paidAt` is when a paid
 payment's coin was created, `settledAt` when the watcher saw the payment settle, and `txids` lists

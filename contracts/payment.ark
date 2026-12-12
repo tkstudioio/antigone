@@ -71,6 +71,18 @@ contract PaymentOpen(
     require(checkMultisig([merchantPk, tweak(operator, refund)], [merchantSig, operatorSig]));
   }
 
+  // Merchant and buyer agree on a partial refund off-chain: the merchant chooses merchantShare, the
+  // buyer gets the rest after the fee. Both sign, so neither can impose a split: a merchant-only
+  // split path would let the merchant take the coin before the buyer could dispute. Layouts and
+  // share rules in splitPayout. No deadline: both parties agree.
+  function partialRefund(int merchantShare) {
+    splitPayout(merchantShare);
+  }
+
+  function partialRefund(signature merchantSig, signature buyerSig, signature operatorSig) tapscript {
+    require(checkMultisig([merchantPk, buyerPk, tweak(operator, partialRefund)], [merchantSig, buyerSig, operatorSig]));
+  }
+
   // The buyer freezes a funded payment into PaymentDisputed before T, whole value.
   function dispute() {
     require(tx.numInputs == 1, "one input");
@@ -153,5 +165,41 @@ contract PaymentOpen(
     require(tx.numOutputs == 3, "outputs");
     require(tx.outputs[0].script == buyerRefundScript, "out0 buyer");
     require(tx.outputs[0].value >= tx.input.current.value, "buyer");
+  }
+
+  // The merchant gets merchantShare, the buyer the rest after the fee. A share is either 0 (its
+  // output is omitted) or above dust. Layouts: [merchant, buyer, fee], [buyer, fee] or
+  // [merchant, fee]. The merchant's share is at most amount - fee, the surplus being the buyer's;
+  // when the buyer gets nothing, a surplus at or below dust folds into the merchant's share, as
+  // settle folds it. The same rules as PaymentDisputed.arbitrate.
+  private function splitPayout(int merchantShare) {
+    require(tx.numInputs == 1, "one input");
+    int value = tx.input.current.value;
+    int buyerShare = value - fee - merchantShare;
+    require(merchantShare >= 0 && buyerShare >= 0, "negative share");
+    require(merchantShare <= amount - fee || (buyerShare == 0 && value - amount <= DUST), "merchant share");
+    require(merchantShare == 0 || merchantShare > DUST, "merchant dust");
+    require(buyerShare == 0 || buyerShare > DUST, "buyer dust");
+    if (merchantShare == 0) {
+      require(tx.numOutputs == 4, "outputs");
+      require(tx.outputs[0].script == buyerRefundScript, "out0 buyer");
+      require(tx.outputs[0].value == buyerShare, "buyer");
+      require(tx.outputs[1].script == feeScript, "out1 fee");
+      require(tx.outputs[1].value >= fee, "fee");
+    } else if (buyerShare == 0) {
+      require(tx.numOutputs == 4, "outputs");
+      require(tx.outputs[0].script == merchantScript, "out0 merchant");
+      require(tx.outputs[0].value == merchantShare, "merchant");
+      require(tx.outputs[1].script == feeScript, "out1 fee");
+      require(tx.outputs[1].value >= fee, "fee");
+    } else {
+      require(tx.numOutputs == 5, "outputs");
+      require(tx.outputs[0].script == merchantScript, "out0 merchant");
+      require(tx.outputs[0].value == merchantShare, "merchant");
+      require(tx.outputs[1].script == buyerRefundScript, "out1 buyer");
+      require(tx.outputs[1].value == buyerShare, "buyer");
+      require(tx.outputs[2].script == feeScript, "out2 fee");
+      require(tx.outputs[2].value >= fee, "fee");
+    }
   }
 }

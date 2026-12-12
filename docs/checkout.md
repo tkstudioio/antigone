@@ -126,6 +126,18 @@ a server. The page loads the same public view, config and operator info as the c
 - **Renew now** when the coin is within `renewalWindow` of its batch expiry (otherwise "renewal opens
   …"): the keyless `useRenewCoin` (the renewal job does the same every 15 minutes).
 - **Dispute path overview**: [contract/dispute.md](contract/dispute.md).
+- **Partial refund offered by the merchant** (`ReceiptRefundOfferCard`, `useRefundOffer`, `useOfferCoin`,
+  `useAcceptPartialRefund`): when the view's `refundOffer` is set (status `paid` or `disputed`) and the
+  contract is verified, the card lists the **exact outputs** of the refund this browser builds itself
+  (`buildSpend("partialRefund")` from the verified parameters, the offer's `merchantShare` and the coin read from
+  the operator's indexer by `coinOutpoint`, at the open or the disputed script). "Accept partial refund" opens a
+  confirmation; on "Sign and accept" the coin is re-read, the build must equal the reviewed outputs, and
+  `cosignPartialRefund` requires the merchant's transaction and checkpoints to have this build's txids and the
+  merchant's signature, signs its own build with the receipt key, submits and finalizes (one round, the merchant
+  signed first, [merchant.md](merchant.md#partial-refund)); then `POST /api/pay/<id>/sync`. A mismatch is shown
+  (`ReleaseMismatchError`: "does not match the refund shown"; `ReleaseStaleCoinError`: "the merchant must sign
+  again"); nothing is signed. After a dispute the same offer settles it without the arbiter. Once settled,
+  the summary shows what went back to the buyer (`refundedAmount`).
 - **Dispute chat**: once a dispute is opened (`CheckoutView.disputeOpened`) and the contract is
   verified, `DisputeChatThread` shows the E2E chat with the merchant and the arbiter, keyed by the
   receipt key and the verified contract's merchant and buyer keys ([crypto/chat.md](crypto/chat.md)).
@@ -163,6 +175,11 @@ the funds moved (or not) on the operator.
 | 413    | Body over 16 KiB                                                                  |
 | 422    | Body schema                                                                       |
 | 429    | Rate limit                                                                        |
+
+**`GET /api/pay/[id]/refund-offer`** (`src/app/api/pay/[id]/refund-offer/route.ts`, public): the merchant's stored
+partial refund while the payment is `paid` or `disputed`, `{ merchantShare, psbt, checkpoints }` (the merchant's
+signatures only, useless without the buyer's), `getPublicRefundOffer`; 404 when there is none. Nothing in it is
+trusted: the receipt rebuilds the spend.
 
 **`POST /api/pay/[id]/release`** (`src/app/api/pay/[id]/release/route.ts`): `signedRoute`, signer
 `payment-buyer` (the payment's `buyerPubkey`, [auth/flows.md](auth/flows.md)), body
@@ -262,7 +279,7 @@ registration, `Payment.payoutActionId`, so a later payout change does not make a
 checkout or receipt look tampered; before registration, and for payments registered before the
 column existed, the merchant's current one), `feeAddressAction` (the action frozen with the
 payment), `paidAmount` (the payment's coin as the watcher saw it, or null), `coinOutpoint` (the coin
-the watcher follows), `buyerRelease` (true once the buyer stored a signed release that parses, `parseBuyerRelease`), `disputeOpened` (true once the buyer's reason is stored; the reason is never public), and `contract { params,
+the watcher follows), `buyerRelease` (true once the buyer stored a signed release that parses, `parseBuyerRelease`), `refundOffer` (`{ merchantShare }` once the merchant offered a partial refund, else null; the PSBTs only through the endpoint above), `refundedAmount` (sats the buyer received on `refunded`), `disputeOpened` (true once the buyer's reason is stored; the reason is never public), and `contract { params,
 address, buyerPubkey, buyerRefundAddress, claimAt, arbitrateBy }` once registered (else null).
 
 Never returned: the webhook URL or secret, `metadata`, the idempotency key, the artifacts.
@@ -274,18 +291,19 @@ saves its settings again.
 
 ## Resource → endpoint → backend
 
-| Resource        | Hook (`src/hooks/checkout.ts`)                      | Endpoint                                                                         | Backend                                                                 |
-| --------------- | --------------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| Checkout view   | `useCheckoutView`                                   | `GET /api/pay/[id]` (public)                                                     | `getCheckoutView` (`query-checkout.ts`)                                 |
-| Gateway config  | `useGatewayConfig`                                  | `GET /api/public/config` (public)                                                | `getPublicConfig` (`query-settings.ts`)                                 |
-| Operator info   | `useOperatorInfo`                                   | operator `GET /v1/info` (from the browser)                                       | —                                                                       |
-| Register buyer  | `useRegisterBuyer` (`postSigned`)                   | `POST /api/pay/[id]/contract` (signed, `body-pubkey`)                            | `registerBuyer` (`mutations-checkout.ts`)                               |
-| Verify contract | `useContractVerification`                           | none (in the browser)                                                            | `verifyPaymentContract` (`src/lib/contract/verify.ts`)                  |
-| Sync now        | `useCheckoutView` (each poll while awaiting)        | `GET`/`POST /api/pay/[id]/sync` (public, per-IP limit)                           | `syncPublicPayment` (`mutations-sync.ts`, [lifecycle.md](lifecycle.md)) |
-| Receipt coin    | `useReceiptCoin`                                    | operator indexer `getVtxos` (from the browser)                                   | —                                                                       |
-| Buyer release   | `useBuyerRelease` (`postSigned`)                    | `POST /api/pay/[id]/release` (signed, `payment-buyer`)                           | `storeBuyerRelease` (`mutations-checkout.ts`)                           |
-| Renew now       | `useRenewCoin` (`src/hooks/payments.ts`, no key)    | the operator (intent), then `/sync`                                              | `submitUnsigned` (`src/lib/contract/spend.ts`)                          |
-| Open dispute    | `useOpenDispute` (`postSigned`, key in the browser) | the operator (`dispute`), `POST /api/pay/[id]/dispute` (signed, `payment-buyer`) | `submitDispute` (`spend.ts`), `storeDispute` (`mutations-dispute.ts`)   |
+| Resource        | Hook (`src/hooks/checkout.ts`)                             | Endpoint                                                                                        | Backend                                                                          |
+| --------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Checkout view   | `useCheckoutView`                                          | `GET /api/pay/[id]` (public)                                                                    | `getCheckoutView` (`query-checkout.ts`)                                          |
+| Gateway config  | `useGatewayConfig`                                         | `GET /api/public/config` (public)                                                               | `getPublicConfig` (`query-settings.ts`)                                          |
+| Operator info   | `useOperatorInfo`                                          | operator `GET /v1/info` (from the browser)                                                      | —                                                                                |
+| Register buyer  | `useRegisterBuyer` (`postSigned`)                          | `POST /api/pay/[id]/contract` (signed, `body-pubkey`)                                           | `registerBuyer` (`mutations-checkout.ts`)                                        |
+| Verify contract | `useContractVerification`                                  | none (in the browser)                                                                           | `verifyPaymentContract` (`src/lib/contract/verify.ts`)                           |
+| Sync now        | `useCheckoutView` (each poll while awaiting)               | `GET`/`POST /api/pay/[id]/sync` (public, per-IP limit)                                          | `syncPublicPayment` (`mutations-sync.ts`, [lifecycle.md](lifecycle.md))          |
+| Receipt coin    | `useReceiptCoin`                                           | operator indexer `getVtxos` (from the browser)                                                  | —                                                                                |
+| Buyer release   | `useBuyerRelease` (`postSigned`)                           | `POST /api/pay/[id]/release` (signed, `payment-buyer`)                                          | `storeBuyerRelease` (`mutations-checkout.ts`)                                    |
+| Refund offer    | `useRefundOffer`, `useOfferCoin`, `useAcceptPartialRefund` | `GET /api/pay/[id]/refund-offer` (public); the operator (`submitTx`/`finalizeTx`), then `/sync` | `getPublicRefundOffer` (`query-checkout.ts`), `cosignPartialRefund` (`spend.ts`) |
+| Renew now       | `useRenewCoin` (`src/hooks/payments.ts`, no key)           | the operator (intent), then `/sync`                                                             | `submitUnsigned` (`src/lib/contract/spend.ts`)                                   |
+| Open dispute    | `useOpenDispute` (`postSigned`, key in the browser)        | the operator (`dispute`), `POST /api/pay/[id]/dispute` (signed, `payment-buyer`)                | `submitDispute` (`spend.ts`), `storeDispute` (`mutations-dispute.ts`)            |
 
 `GET /api/public/config` also publishes `timing: { disputeWindowSec, arbitrationSec,
 renewalWindowSec }` (`gatewayTiming()` in `src/lib/config.ts`), which the browser checks the

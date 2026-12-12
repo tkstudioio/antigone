@@ -15,6 +15,7 @@ import { postSigned } from "@/lib/auth/signed-request";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { backend } from "@/lib/backend";
 import type { CheckoutView } from "@/lib/backend/query-checkout";
+import type { StoredRefundOffer } from "@/lib/backend/query-payments";
 import {
   addCheckoutAttempt,
   checkoutStorageKey,
@@ -32,10 +33,13 @@ import type { PaymentParams } from "@/lib/contract/params";
 import {
   buildSpend,
   connectSpendClient,
+  cosignPartialRefund,
   presignRelease,
   readContractCoin,
   receiptCoins,
   submitDispute,
+  sameOutputs,
+  type Payout,
 } from "@/lib/contract/spend";
 import {
   verifyPaymentContract,
@@ -341,6 +345,93 @@ export function useBuyerRelease(id: string) {
     onSuccess: () => toast.success("Release signed: the merchant can now collect the payment"),
     onSettled: () => queryClient.invalidateQueries({ queryKey: viewKey(id) }),
     onError: (err) => toast.error(err instanceof Error ? err.message : "Could not release"),
+  });
+}
+
+/**
+ * The merchant's partial refund offer (its share and signed PSBTs), fetched while the view says
+ * there is one. Nothing in it is trusted: `useAcceptPartialRefund` rebuilds the spend from the
+ * verified contract and requires the PSBTs to be exactly that build.
+ */
+export function useRefundOffer(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["checkout", id, "refund-offer"],
+    enabled,
+    queryFn: async () => (await backend.get<StoredRefundOffer>(`/pay/${id}/refund-offer`)).data,
+    retry: false,
+  });
+}
+
+/**
+ * The coin the offer acts on, read from the operator's indexer by the outpoint the watcher follows
+ * (never the gateway's word about its value), with the contract it is at: the offer applies to a
+ * paid coin (open contract) and to a disputed one.
+ */
+export function useOfferCoin(verified: VerifiedPayment | null, coinOutpoint: string | null) {
+  return useQuery({
+    queryKey: ["refund-offer-coin", verified?.derived.script, coinOutpoint],
+    enabled: Boolean(verified && coinOutpoint),
+    queryFn: async () => {
+      const client = await connectSpendClient();
+      return readContractCoin(client, verified!.derived, coinOutpoint!);
+    },
+    retry: false,
+    refetchInterval: 60_000,
+  });
+}
+
+/**
+ * The buyer's half of a partial refund (one round, R-P2-32): this browser re-reads the coin from
+ * the operator, rebuilds the `partialRefund` from the VERIFIED parameters and the merchant's
+ * share, refuses when its outputs differ from the ones the buyer reviewed (`expected`), requires
+ * the merchant's PSBTs to be exactly that build and to carry the merchant's signatures, signs its
+ * own build with the receipt key, submits and finalizes; then asks `/sync` to read it.
+ */
+export function useAcceptPartialRefund(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: ["checkout", id, "accept-refund"],
+    mutationFn: async ({
+      verified,
+      outpoint,
+      offer,
+      privateKey,
+      expected,
+    }: {
+      verified: VerifiedPayment;
+      outpoint: string;
+      offer: StoredRefundOffer;
+      privateKey: string;
+      expected: Payout[];
+    }) => {
+      const client = await connectSpendClient();
+      const { coin, at } = await readContractCoin(client, verified.derived, outpoint);
+      const spend = buildSpend("partialRefund", {
+        params: verified.params,
+        vtxo: coin,
+        at,
+        split: { merchantShare: offer.merchantShare },
+      });
+      if (!sameOutputs(spend.outputs, expected)) {
+        throw new Error("The coin changed since you reviewed this refund: review it again");
+      }
+      await cosignPartialRefund(
+        client,
+        spend,
+        { psbt: offer.psbt, checkpoints: offer.checkpoints },
+        SingleKey.fromHex(privateKey),
+        verified.params.merchantPk
+      );
+      await backend.post(`/pay/${id}/sync`).catch(() => null);
+    },
+    onSuccess: () => toast.success("Refund accepted: it is on its way to your refund address"),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: viewKey(id) });
+      queryClient.invalidateQueries({ queryKey: ["checkout", id, "refund-offer"] });
+      queryClient.invalidateQueries({ queryKey: ["refund-offer-coin"] });
+      queryClient.invalidateQueries({ queryKey: ["receipt-coin"] });
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not accept"),
   });
 }
 

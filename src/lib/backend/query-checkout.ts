@@ -3,7 +3,7 @@ import "server-only";
 import { db } from "@/db";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { isPaymentId } from "@/lib/contract/payment-ref";
-import { parseBuyerRelease } from "@/lib/backend/query-payments";
+import { offerSummary, parseBuyerRelease, parseRefundOffer } from "@/lib/backend/query-payments";
 import { getSettingsRow } from "@/lib/backend/query-settings";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
 import { config } from "@/lib/config";
@@ -55,6 +55,14 @@ export type CheckoutView = {
   coinOutpoint: string | null;
   /** True once the buyer stored a signed release (receipt page) for the merchant to co-sign. */
   buyerRelease: boolean;
+  /**
+   * The partial refund the merchant offered and signed (its share of the coin), or null. The
+   * buyer's receipt rebuilds the transaction from it and fetches the PSBTs from
+   * `GET /api/pay/<id>/refund-offer`; nothing here is trusted for funds.
+   */
+  refundOffer: { merchantShare: number } | null;
+  /** Sats the buyer received when the payment was refunded (partially or not); else null. */
+  refundedAmount: number | null;
   /** True once the buyer's reason for a dispute is stored (the reason itself is never public). */
   disputeOpened: boolean;
   /** Null until a buyer registered: then the frozen parameters and the address the server derived. */
@@ -94,6 +102,8 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
       paidAmount: true,
       coinOutpoint: true,
       buyerReleasePsbt: true,
+      merchantRefundOffer: true,
+      refundedAmount: true,
       disputeActionId: true,
       feeAction: { select: SIGNED_ACTION_SELECT },
       payoutAction: { select: SIGNED_ACTION_SELECT },
@@ -138,6 +148,8 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
     paidAmount: row.paidAmount === null ? null : Number(row.paidAmount),
     coinOutpoint: row.coinOutpoint,
     buyerRelease: parseBuyerRelease(row.buyerReleasePsbt) !== null,
+    refundOffer: offerSummary(row.merchantRefundOffer),
+    refundedAmount: row.refundedAmount === null ? null : Number(row.refundedAmount),
     disputeOpened: row.disputeActionId !== null,
     contract: registered
       ? {
@@ -150,4 +162,18 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
         }
       : null,
   };
+}
+
+/**
+ * The merchant's stored partial refund offer (its share and signed PSBTs) while the payment is
+ * `paid` or `disputed`, else null. The buyer's browser trusts none of it: it rebuilds the spend.
+ */
+export async function getPublicRefundOffer(id: string) {
+  if (!isPaymentId(id)) return null;
+  const row = await db.payment.findUnique({
+    where: { id },
+    select: { status: true, merchantRefundOffer: true },
+  });
+  if (!row || (row.status !== "paid" && row.status !== "disputed")) return null;
+  return parseRefundOffer(row.merchantRefundOffer);
 }

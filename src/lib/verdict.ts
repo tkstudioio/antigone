@@ -6,7 +6,9 @@ export type VerdictSplit = {
 };
 
 /**
- * The arbiter's split of a disputed coin, mirroring `buildSpend("arbitrate")` (spend.ts):
+ * The split of a coin between the merchant and the buyer, mirroring `buildSpend("arbitrate")` (the
+ * arbiter's verdict on a disputed coin) and `buildSpend("partialRefund")` (merchant and buyer
+ * agree, either contract), which share one layout and the same share rules (spend.ts):
  * outputs `[merchant m, buyer V − F − m, fee F]`, a zero leg omitted.
  *
  * Dust rule (nothing is folded or rounded; the arbiter must choose a valid split): a leg that is

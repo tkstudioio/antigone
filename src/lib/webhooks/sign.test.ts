@@ -282,6 +282,14 @@ describe("verifyPaymentEvent", () => {
     await expect(verify(event(bare))).rejects.toThrow(/contract/);
   });
 
+  it("accepts a refund event with or without the refunded amount (payloads from before it)", async () => {
+    const refunded = (extra: Record<string, unknown>) =>
+      event({ status: "refunded", ...extra }, "payment.refunded");
+    await expect(verify(refunded({ refundAmount: 12_345 }))).resolves.toBeTruthy();
+    await expect(verify(refunded({ refundAmount: null }))).resolves.toBeTruthy();
+    await expect(verify(refunded({}))).resolves.toBeTruthy();
+  });
+
   it("rejects a malformed event: type, status, amounts, flags, txids, version", async () => {
     const malformed: [Record<string, unknown>, string?][] = [
       [{}, "payment.stolen"],
@@ -289,6 +297,8 @@ describe("verifyPaymentEvent", () => {
       [{ status: "paid" }, "payment.released"],
       [{ paidAmount: -1 }],
       [{ paidAmount: "100000" }],
+      [{ refundAmount: -1 }],
+      [{ refundAmount: "5" }],
       [{ flags: "underpaid" }],
       [{ flags: [1] }],
       [{ txids: ["not-a-txid"] }],

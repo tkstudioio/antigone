@@ -30,8 +30,8 @@ use the x-only form (BIP340).
   (checkout and merchant dashboard), the arbiter's fee settings (against the browser's arbiter pin,
   TOFU, `src/lib/arbiter-pin.ts`), the merchant's webhook action (dashboard). Values are read from
   the signed body, never from the columns next to it.
-- **Arkade spends** (BIP340 tapscript signatures): `release` needs merchant + buyer + operator,
-  `refund` merchant + operator, `dispute` buyer + operator, `arbitrate` arbiter + operator; `claim`,
+- **Arkade spends** (BIP340 tapscript signatures): `release` and `partialRefund` need merchant + buyer +
+  operator (a partial refund is the merchant's choice of split, so the buyer must sign too), `refund` merchant + operator, `dispute` buyer + operator, `arbitrate` arbiter + operator; `claim`,
   `bounce`, `fallback` and `renew` need only the operator, which runs the Arkade Script first
   ([contract.md](contract.md)). The arbiter's `arbitrate` follows the same rule: the admin's browser re-derives the contract from
   the stored parameters (the address must match) and reads the coin from the indexer at the derived

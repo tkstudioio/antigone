@@ -1,13 +1,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ArkAddress } from "@arkade-os/sdk";
-import { hex } from "@scure/base";
+import { base64, hex } from "@scure/base";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WatchedCoin } from "@/lib/contract/classify";
 import { readContractArtifacts } from "@/lib/contract/artifacts";
-import { deriveContract, type DeriveOperator } from "@/lib/contract/derive";
+import { deriveContract, offlineClient, type DeriveOperator } from "@/lib/contract/derive";
 import { OPERATOR, PAYMENT_PARAMS } from "@/lib/contract/fixtures";
 import type { PaymentParams } from "@/lib/contract/params";
+import { buildSpend, buildUnsignedTx } from "@/lib/contract/spend";
 import { testKey } from "@/test/sign-request";
 
 // The Arkade indexer is the only network boundary: an in-memory one, filled per test with coins
@@ -1219,5 +1220,121 @@ describe("routes", () => {
     const ok = await RENEW_GET(renewReq(`Bearer ${CRON_SECRET}`));
     expect(ok.status).toBe(200);
     expect(await ok.json()).toEqual({ watched: 0, transitions: 0, renewals: {} });
+  });
+});
+
+// A partial refund (merchant and buyer both signed): no real spend has run on mutinynet yet (the
+// e2e scripts add one), so the transaction is assembled by the SDK's own builder.
+describe("syncPayment: partial refund and refunded amounts", () => {
+  const OFFER = JSON.stringify({
+    merchantShare: 60_000,
+    psbt: "cHNidP8=",
+    checkpoints: ["cHNidP8="],
+  });
+
+  /** A payment whose coin was spent by `partialRefund` (or not yet), on the fake chain. */
+  async function partiallyRefunded(where: "open" | "disputed", merchantShare: number) {
+    const reg = await registered(where === "open" ? "paid" : "disputed", {
+      merchantRefundOffer: OFFER,
+      paidAmount: BigInt(PAYMENT_PARAMS.amount),
+    });
+    const script = where === "open" ? reg.openScript : reg.disputeScript;
+    const funded = coin(script, PAYMENT_PARAMS.amount);
+    funded.isSpent = true;
+    await db.payment.update({
+      where: { id: reg.id },
+      data: { coinOutpoint: `${funded.txid}:0`, txids: JSON.stringify([funded.txid]) },
+    });
+    const noIndexer = {
+      getVtxos: async () => {
+        throw new Error("offline");
+      },
+      getVirtualTxs: async () => {
+        throw new Error("offline");
+      },
+    };
+    const client = await offlineClient(OPERATOR, { indexer: noIndexer as never });
+    const spend = buildSpend("partialRefund", {
+      params: PAYMENT_PARAMS,
+      vtxo: {
+        txid: funded.txid,
+        vout: 0,
+        value: funded.value,
+        script,
+        sourceTx: new Uint8Array([2, 0, 0, 0]),
+      },
+      at: where,
+      split: { merchantShare },
+    });
+    const { arkTx, checkpoints } = await buildUnsignedTx(client, spend);
+    funded.spentBy = checkpoints[0].id;
+    funded.arkTxId = arkTx.id;
+    chain.txs.set(arkTx.id, base64.encode(arkTx.toPSBT()));
+    return { ...reg, txid: arkTx.id, funded };
+  }
+
+  for (const where of ["open", "disputed"] as const) {
+    it(`moves ${where === "open" ? "paid" : "disputed"} → refunded, recording the buyer's leg, dropping the offer`, async () => {
+      const { id, txid, funded } = await partiallyRefunded(where, 60_000);
+      const now = new Date();
+      const result = await sync.syncPayment(id, now);
+      expect(result.transitions).toEqual([
+        {
+          paymentId: id,
+          from: where === "open" ? "paid" : "disputed",
+          to: "refunded",
+          at: now,
+          txid,
+          spend: "partialRefund",
+        },
+      ]);
+      expect(await row(id)).toMatchObject({
+        status: "refunded",
+        refundedAmount: BigInt(PAYMENT_PARAMS.amount - PAYMENT_PARAMS.fee - 60_000),
+        settledAt: now,
+        merchantRefundOffer: null,
+        verdict: null,
+        flags: null,
+        txids: JSON.stringify([funded.txid, txid]),
+      });
+      const [event] = await db.webhookEvent.findMany({ where: { paymentId: id } });
+      expect(event.type).toBe("payment.refunded");
+      expect(JSON.parse(event.payload).data).toMatchObject({
+        status: "refunded",
+        refundAmount: PAYMENT_PARAMS.amount - PAYMENT_PARAMS.fee - 60_000,
+      });
+    });
+  }
+
+  it("a full refund records the whole coin as refunded", async () => {
+    const f = fixture("open.refund");
+    const id = await fromFixture(f, "paid");
+    onChain(f);
+    await sync.syncPayment(id);
+    expect(await row(id)).toMatchObject({
+      status: "refunded",
+      refundedAmount: BigInt(f.coin.value),
+    });
+    const [event] = await db.webhookEvent.findMany({ where: { paymentId: id } });
+    expect(JSON.parse(event.payload).data.refundAmount).toBe(f.coin.value);
+  });
+
+  it("a payment settled by another function has no refunded amount", async () => {
+    const f = fixture("open.claim");
+    const id = await fromFixture(f, "paid");
+    onChain(f);
+    await sync.syncPayment(id);
+    expect(await row(id)).toMatchObject({ status: "released", refundedAmount: null });
+    const [event] = await db.webhookEvent.findMany({ where: { paymentId: id } });
+    expect(JSON.parse(event.payload).data.refundAmount).toBeNull();
+  });
+
+  it("drops the merchant's offer when the coin is disputed or renewed (it signed the old coin)", async () => {
+    const dispute = fixture("open.dispute");
+    const id = await fromFixture(dispute, "paid");
+    await db.payment.update({ where: { id }, data: { merchantRefundOffer: OFFER } });
+    onChain(dispute);
+    await sync.syncPayment(id);
+    expect(await row(id)).toMatchObject({ status: "disputed", merchantRefundOffer: null });
   });
 });

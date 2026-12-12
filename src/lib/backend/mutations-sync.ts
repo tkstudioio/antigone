@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { addressToScript } from "@/lib/ark/address";
 import { getIndexer, type IndexedCoin } from "@/lib/ark/indexer";
 import {
+  buyerAmountOf,
   classifySpend,
   renewalOf,
   type ContractLeaves,
@@ -300,6 +301,9 @@ const UNPAID_NEXT: Partial<Record<SpendFunction, PaymentStatus>> = {
   release: "released",
   claim: "released",
   refund: "refunded",
+  // The merchant and the buyer settled by hand (both signed); not offered by the app on an
+  // underpaid coin, but classified rather than left `unclassified`.
+  partialRefund: "refunded",
   // Not expected (a funded coin cannot be bounced) unless fee-paying renewals shrank it.
   bounce: "refunded",
 };
@@ -312,10 +316,18 @@ const NEXT: Partial<Record<PaymentStatus, Partial<Record<SpendFunction, PaymentS
     release: "released",
     claim: "released",
     refund: "refunded",
+    // Merchant and buyer agreed on a split (the buyer's leg is `refundedAmount`).
+    partialRefund: "refunded",
     dispute: "disputed",
     bounce: "refunded",
   },
-  disputed: { arbitrate: "resolved", fallback: "resolved", refund: "refunded" },
+  disputed: {
+    arbitrate: "resolved",
+    fallback: "resolved",
+    refund: "refunded",
+    // Merchant and buyer settled the dispute between themselves, without the arbiter.
+    partialRefund: "refunded",
+  },
 };
 
 /** Why the walk along the payment's coin stopped. */
@@ -435,8 +447,9 @@ async function advance(
     }
 
     if (coin.arkTxId) {
-      const fn = await classifyArkadeTx(contract, coin);
-      if (fn === null) break; // the indexer does not return the transaction (yet)
+      const classified = await classifyArkadeTx(contract, coin);
+      if (classified === null) break; // the indexer does not return the transaction (yet)
+      const fn = classified.fn;
       const to: PaymentStatus | undefined = fn === "unknown" ? undefined : NEXT[status]?.[fn];
       if (fn === "unknown" || !to) {
         console.warn("[sync] unclassified spend", row.id, coin.arkTxId, fn);
@@ -451,8 +464,18 @@ async function advance(
         // buyer signed spent the old coin: it can never be co-signed now.
         patch.coinOutpoint = nextRef;
         patch.buyerReleasePsbt = null;
+        patch.merchantRefundOffer = null;
       } else {
         patch.settledAt = now;
+        // Settled: no offer can apply any more.
+        patch.merchantRefundOffer = null;
+      }
+      if (to === "refunded") {
+        // What the buyer received: the whole coin for a refund or bounce, the buyer's leg of a
+        // partial refund (read from the transaction the indexer returned).
+        const received =
+          fn === "partialRefund" ? buyerAmountOf(contract, classified.psbt) : coin.value;
+        if (received !== null) patch.refundedAmount = BigInt(received);
       }
       if (to === "resolved") patch.verdict = fn;
       // `bounced` is written with the transition, so the payment.refunded event carries it.
@@ -496,8 +519,10 @@ async function advance(
           coinOutpoint: outpoint(next),
           vtxoExpiresAt: next.expiresAt ?? null,
           lastRenewedAt: now,
-          // The buyer's release spends the old coin: the buyer must sign the renewed one again.
+          // The buyer's release and the merchant's refund offer spend the old coin: the signer
+          // must sign the renewed one again.
           buyerReleasePsbt: null,
+          merchantRefundOffer: null,
         },
       });
       if (count === 0) return await lost();
@@ -562,16 +587,19 @@ async function advance(
   return { transitions, pending };
 }
 
-/** The function that spent `coin`, "unknown", or null when the indexer returned no transaction. */
+/**
+ * The function that spent `coin` (with the transaction that did), "unknown", or null when the
+ * indexer returned no transaction.
+ */
 async function classifyArkadeTx(
   contract: WatchedContract,
   coin: IndexedCoin
-): Promise<SpendFunction | "unknown" | null> {
+): Promise<{ fn: SpendFunction | "unknown"; psbt: string } | null> {
   const { txs } = await getIndexer().getVirtualTxs([coin.arkTxId!]);
   if (txs.length === 0) return null;
   for (const psbt of txs) {
     const fn = classifySpend(contract, coin, { kind: "arkade-tx", psbt });
-    if (fn !== "unknown") return fn;
+    if (fn !== "unknown") return { fn, psbt };
   }
-  return "unknown";
+  return { fn: "unknown", psbt: txs[0] };
 }

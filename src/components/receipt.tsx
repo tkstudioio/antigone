@@ -8,6 +8,7 @@ import { match } from "ts-pattern";
 import { DisputeChatThread } from "@/components/dispute-chat-thread";
 import { Identicon } from "@/components/identicon";
 import { PaymentStatusBadge, STATUS_LABELS } from "@/components/payment-status-badge";
+import { ReceiptRefundOfferCard } from "@/components/receipt-refund-offer-card";
 import { ReceiptReleaseCard } from "@/components/receipt-release-card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -195,6 +196,9 @@ export function Receipt({ params }: { params: Promise<{ id: string }> }) {
                   </AlertDescription>
                 </Alert>
               )}
+              {v.refundOffer && (v.status === "paid" || v.status === "disputed") && (
+                <ReceiptRefundOfferCard view={v} verified={verified} privateKey={key!.privateKey} />
+              )}
               {receiptActsOnCoin(v.status as PaymentStatus, v.paidAmount) ? (
                 <ReceiptReleaseCard view={v} verified={verified} privateKey={key!.privateKey} />
               ) : (
@@ -265,6 +269,11 @@ function ReceiptSummary({
           <p className="text-3xl font-semibold">{formatPrice(amount)}</p>
           <PaymentStatusBadge status={view.status as PaymentStatus} />
         </div>
+        {view.status === "refunded" && view.refundedAmount !== null && (
+          <p className="text-sm text-muted-foreground">
+            Refunded: {formatPrice(view.refundedAmount)} went back to your refund address.
+          </p>
+        )}
         {underpaid && (
           <p className="text-sm text-negative">
             Received {formatPrice(view.paidAmount!)} of {formatPrice(amount)}: underpaid. Do not pay

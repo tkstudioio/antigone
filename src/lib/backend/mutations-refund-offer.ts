@@ -1,0 +1,49 @@
+import "server-only";
+
+import { db } from "@/db";
+import { CheckoutConflictError, CheckoutNotFoundError } from "@/lib/backend/mutations-checkout";
+import { supportsPartialRefund } from "@/lib/contract/classify";
+import type { RefundOfferInput } from "@/validators/payments";
+
+/**
+ * Stores the merchant's half of a partial refund (`POST /api/merchant/payments/<id>/refund-offer`):
+ * its share of the coin and the Arkade transaction and checkpoints it signed on input 0, for the
+ * buyer's receipt to rebuild, review and co-sign. The server validates nothing about the PSBTs: it
+ * cannot move funds with them, and the buyer's browser refuses anything that is not exactly the
+ * partial refund it builds itself. A new offer replaces the previous one; it cannot be revoked
+ * on-chain (a signed offer stays valid until the coin moves), only superseded.
+ *
+ * Compare-and-set on `status in (paid, disputed)` and ownership. Throws `CheckoutNotFoundError`
+ * (unknown payment or another merchant's) and `CheckoutConflictError` (no buyer yet, a contract
+ * without the `partialRefund` leaf, or a status that cannot be refunded this way).
+ */
+export async function storeRefundOffer(
+  merchantPubkey: string,
+  paymentId: string,
+  offer: RefundOfferInput
+): Promise<void> {
+  const row = await db.payment.findFirst({
+    where: { id: paymentId, merchantPubkey },
+    select: { buyerPubkey: true, contractLeaves: true },
+  });
+  if (!row) throw new CheckoutNotFoundError();
+  if (!row.buyerPubkey) throw new CheckoutConflictError("No buyer registered for this payment");
+  if (!supportsPartialRefund(row.contractLeaves)) {
+    throw new CheckoutConflictError(
+      "This payment's contract was created before partial refunds existed"
+    );
+  }
+  const { count } = await db.payment.updateMany({
+    where: { id: paymentId, merchantPubkey, status: { in: ["paid", "disputed"] } },
+    data: {
+      merchantRefundOffer: JSON.stringify({
+        merchantShare: offer.merchantShare,
+        psbt: offer.psbt,
+        checkpoints: offer.checkpoints,
+      }),
+    },
+  });
+  if (count === 0) {
+    throw new CheckoutConflictError("Only a paid or disputed payment can be partially refunded");
+  }
+}

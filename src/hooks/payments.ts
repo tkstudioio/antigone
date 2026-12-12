@@ -3,25 +3,35 @@
 import { SingleKey } from "@arkade-os/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSession } from "next-auth/react";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMemo } from "react";
+import { useForm } from "react-hook-form";
 import { toast } from "react-toastify";
+import { z } from "zod";
 import { useMerchantKey } from "@/hooks/accounts";
 import { useGatewayConfig, useOperatorInfo } from "@/hooks/checkout";
+import { postSigned } from "@/lib/auth/signed-request";
 import { backend } from "@/lib/backend";
 import type {
   MerchantPaymentDetail,
   MerchantPaymentRow,
   StoredBuyerRelease,
 } from "@/lib/backend/query-payments";
+import { CONTRACT_DUST } from "@/lib/contract/fee";
 import {
   RenewFeeError,
   buildSpend,
   connectSpendClient,
   cosignRelease,
+  presignPartialRefund,
   readContractCoin,
+  sameOutputs,
   submitRefund,
   submitUnsigned,
+  type Payout,
 } from "@/lib/contract/spend";
 import { verifyMerchantPayment, type VerifiedPayment } from "@/lib/contract/verify";
+import { computeVerdictSplit } from "@/lib/verdict";
 import type { MerchantPaymentsQuery } from "@/validators/payments";
 
 export type { MerchantPaymentDetail, MerchantPaymentRow };
@@ -228,6 +238,110 @@ export function useCosignRelease(id: string) {
       await after();
     },
     onError: (err) => toast.error(errorText(err, "Could not release")),
+  });
+}
+
+/** What a partial refund is checked against: the coin as last seen and the contract's terms. */
+export type PartialRefundTerms = { value: number; fee: number; amount: number };
+
+/** The split of `value` for a buyer refund of `buyerAmount`, or the reason the contract refuses it. */
+export function partialRefundSplit(terms: PartialRefundTerms, buyerAmount: number) {
+  if (buyerAmount <= 0) throw new RangeError("The refund must be above 0 sats");
+  return computeVerdictSplit({
+    value: terms.value,
+    fee: terms.fee,
+    dust: CONTRACT_DUST,
+    buyerAmount,
+    amount: terms.amount,
+  });
+}
+
+/** The partial refund form: the sats the buyer gets back, checked against the contract's rules. */
+export function usePartialRefundForm(terms: PartialRefundTerms) {
+  const { value, fee, amount } = terms;
+  const schema = useMemo(
+    () =>
+      z.object({
+        buyerAmount: z
+          .string()
+          .trim()
+          .regex(/^\d+$/, "Enter a whole number of sats")
+          .superRefine((text, ctx) => {
+            try {
+              partialRefundSplit({ value, fee, amount }, Number(text));
+            } catch (err) {
+              ctx.addIssue({
+                code: "custom",
+                message: err instanceof Error ? err.message : "Invalid refund",
+              });
+            }
+          }),
+      }),
+    [value, fee, amount]
+  );
+  return useForm<{ buyerAmount: string }>({
+    defaultValues: { buyerAmount: "" },
+    resolver: zodResolver(schema),
+  });
+}
+
+/**
+ * Offer the buyer a partial refund (one round, R-P2-32): this browser re-reads the coin from the
+ * operator, builds the `partialRefund` from the VERIFIED parameters and the split you chose,
+ * refuses when it differs from the outputs you reviewed (`expected`: the coin moved), signs its
+ * half with the merchant key and stores it (`POST /api/merchant/payments/<id>/refund-offer`). The
+ * buyer's receipt rebuilds the same transaction and co-signs; nothing moves until then.
+ */
+export function useOfferPartialRefund(id: string) {
+  const key = useMerchantKey();
+  const after = useAfterSpend(id);
+  return useMutation({
+    mutationKey: ["merchant", "payment", id, "refund-offer"],
+    mutationFn: async ({
+      verified,
+      outpoint,
+      buyerAmount,
+      expected,
+    }: {
+      verified: VerifiedPayment;
+      outpoint: string;
+      /** Sats the buyer gets back; the merchant gets the rest after the gateway fee. */
+      buyerAmount: number;
+      /** The payouts the merchant reviewed: the signed build must be exactly these. */
+      expected?: Payout[];
+    }) => {
+      if (!key) throw new Error("Unlock your key to offer a refund");
+      const client = await connectSpendClient();
+      const { coin, at } = await freshCoin(client, verified, outpoint);
+      const { params } = verified;
+      const split = computeVerdictSplit({
+        value: coin.value,
+        fee: params.fee,
+        dust: CONTRACT_DUST,
+        buyerAmount,
+        amount: params.amount,
+      });
+      const spend = buildSpend("partialRefund", {
+        params,
+        vtxo: coin,
+        at,
+        split: { merchantShare: split.merchant },
+      });
+      if (expected && !sameOutputs(spend.outputs, expected)) {
+        throw new Error("The coin changed since you reviewed this refund: review it again");
+      }
+      const signed = await presignPartialRefund(client, spend, SingleKey.fromHex(key.privateKey));
+      await postSigned(
+        `/merchant/payments/${id}/refund-offer`,
+        { merchantShare: split.merchant, ...signed },
+        key.privateKey
+      );
+    },
+    onSuccess: async () => {
+      toast.success("Refund offered: the buyer can accept it from their receipt");
+      await after();
+    },
+    onError: (err) => toast.error(errorText(err, "Could not offer the refund")),
   });
 }
 

@@ -2,9 +2,10 @@
 
 Every Antigone Pay payment is one coin at a `PaymentOpen` address ([`payment.ark`](payment.ark)).
 The buyer funds it; the script decides who gets paid. `release`, `claim`, `refund` and `bounce` spend
-it to its payees. `dispute` spends it into one new coin at a `PaymentDisputed` address
-([`payment_disputed.ark`](payment_disputed.ark)), which only `arbitrate`, `refund`, `fallback`,
-`renew` and `exit` spend. Nothing spends a `PaymentDisputed` coin back into `PaymentOpen`, and no
+it to its payees; `partialRefund` splits it between the merchant, the buyer and the fee once both sign.
+`dispute` spends it into one new coin at a `PaymentDisputed` address
+([`payment_disputed.ark`](payment_disputed.ark)), which only `arbitrate`, `partialRefund`, `refund`,
+`fallback`, `renew` and `exit` spend. Nothing spends a `PaymentDisputed` coin back into `PaymentOpen`, and no
 function continues either contract except `renew`, which moves the same coin into a new batch.
 
 A direct send to either address is a second coin beside the payment. Each function spends exactly
@@ -21,9 +22,10 @@ formulas:
 - settlement (`release`, `claim`), the merchant getting at least min(V, `amount`) − `fee`: when
   V − `amount` > 330, merchant ≥ `amount − fee`, fee ≥ `fee`, buyer ≥ V − `amount`; otherwise
   merchant ≥ V − `fee`, fee ≥ `fee`;
-- arbitration: merchant = `merchantShare` (0 or above 330, at most `amount − fee`, or V − `fee`
-  when the buyer gets 0 and V − `amount` ≤ 330), buyer = V − `fee` − `merchantShare` (0 or above
-  330), fee ≥ `fee`;
+- arbitration and partial refund (one layout, `splitPayout` in both `.ark` files): merchant =
+  `merchantShare` (0 or above 330, at most `amount − fee`, or V − `fee` when the buyer gets 0 and
+  V − `amount` ≤ 330), buyer = V − `fee` − `merchantShare` (0 or above 330), fee ≥ `fee`; the arbiter
+  picks `merchantShare` in `arbitrate`, the merchant in `partialRefund`, which the buyer must sign too;
 - renewal, one coin per intent: the renewed output + `maxRenewFee` ≥ V.
 
 **Output layout.** Every Arkade transaction carries the payouts, then the Arkade Script extension
@@ -134,6 +136,25 @@ The whole coin back to the buyer, no fee, signed by the merchant (`merchantPk`,
 - `tx.numInputs == 1`, `tx.numOutputs == 3`
 - `tx.outputs[0].script == buyerRefundScript`, `tx.outputs[0].value >= tx.input.current.value`
 
+**partialRefund**(merchantShare) `Arkade Script + Tapscript`
+
+The merchant and the buyer agree on a partial refund: the merchant chooses `merchantShare`, the
+buyer gets the rest after the fee. Signed by both (`merchantPk`, `buyerPk`,
+`tweak(operator, partialRefund)`): a merchant-only split path would let the merchant take the coin
+before the buyer could dispute, so the buyer's signature is the agreement. `merchantShare` is a
+witness argument. No deadline. The checks and layouts are `PaymentDisputed.arbitrate`'s.
+
+- `tx.numInputs == 1`; `buyerShare = value - fee - merchantShare`;
+  `merchantShare >= 0 && buyerShare >= 0`
+- `merchantShare <= amount - fee || (buyerShare == 0 && value - amount <= 330)`
+- `merchantShare == 0 || merchantShare > 330`; `buyerShare == 0 || buyerShare > 330`
+- `merchantShare == 0`: `tx.numOutputs == 4`, out 0 `buyerRefundScript` `== buyerShare`, out 1
+  `feeScript` `>= fee`
+- `buyerShare == 0`: `tx.numOutputs == 4`, out 0 `merchantScript` `== merchantShare`, out 1
+  `feeScript` `>= fee`
+- otherwise: `tx.numOutputs == 5`, out 0 `merchantScript` `== merchantShare`, out 1
+  `buyerRefundScript` `== buyerShare`, out 2 `feeScript` `>= fee`
+
 **dispute**() `Arkade Script + Tapscript`
 
 Freezes the payment into `PaymentDisputed`, signed by the buyer (`buyerPk`, `tweak(operator, dispute)`).
@@ -191,6 +212,12 @@ The arbiter's verdict, signed by the arbiter (`arbiterPk`, `tweak(operator, arbi
   `feeScript` `>= fee`
 - otherwise: `tx.numOutputs == 5`, out 0 `merchantScript` `== merchantShare`, out 1
   `buyerRefundScript` `== buyerShare`, out 2 `feeScript` `>= fee`
+
+**partialRefund**(merchantShare) `Arkade Script + Tapscript`
+
+The merchant and the buyer settle the dispute between themselves, without the arbiter: the same
+function as `PaymentOpen.partialRefund` on the disputed coin, signed by both. No deadline, so it also
+works after T2 while nobody has spent the coin.
 
 **refund**() `Arkade Script + Tapscript`
 
@@ -474,6 +501,49 @@ flowchart LR
   I0 -. "arbitrate checks<br/>script + value" .-> O0
   I0 -. "arbitrate checks<br/>script + value" .-> O1
   I0 -. "arbitrate checks<br/>script + value" .-> O2
+
+  classDef default fill:#ffffff,stroke:#d4d4d4,color:#171717,stroke-width:1px
+  classDef entry fill:#f45d3c,stroke:#f45d3c,color:#ffffff,stroke-width:1px
+  classDef muted fill:#f5f5f4,stroke:#a8a29e,color:#171717,stroke-width:1px
+  classDef accent fill:#3d1a9b,stroke:#3d1a9b,color:#ffffff,stroke-width:1px
+  class I0 entry
+  class O3,O4 muted
+  class O0,O1,O2 accent
+  linkStyle default stroke:#737373,stroke-width:1px
+```
+
+### Partial refund
+
+`PaymentOpen.partialRefund` splits a coin the merchant and the buyer agreed on, signed by both;
+`PaymentDisputed.partialRefund` is the same transaction on a disputed coin, settling the dispute
+without the arbiter. The merchant picks `merchantShare`, the buyer gets the rest after the fee. The
+layouts are Arbitrate's (with a zero share, `[buyer, fee]` or `[merchant, fee]`, 4 outputs). The
+merchant signs first and the buyer completes it, so the buyer reviews the exact outputs.
+
+```mermaid
+flowchart LR
+  subgraph IN["Inputs"]
+    direction TB
+    I0(["in 0 · the payment or the disputed coin<br/>partialRefund · signed by merchant and buyer"])
+  end
+  TX(("Partial refund<br/>tx.numOutputs == 5"))
+  subgraph OUT["Outputs"]
+    direction TB
+    O0(["out 0 · merchantScript<br/>== merchantShare"])
+    O1(["out 1 · buyerRefundScript<br/>== V − fee − merchantShare"])
+    O2(["out 2 · feeScript<br/>≥ fee"])
+    O3["out 3 · extension<br/>OP_RETURN · 0"]
+    O4["out 4 · anchor<br/>P2A · 0"]
+  end
+  I0 --> TX
+  TX --> O0
+  TX --> O1
+  TX --> O2
+  TX --> O3
+  TX --> O4
+  I0 -. "partialRefund checks<br/>script + value" .-> O0
+  I0 -. "partialRefund checks<br/>script + value" .-> O1
+  I0 -. "partialRefund checks<br/>script + value" .-> O2
 
   classDef default fill:#ffffff,stroke:#d4d4d4,color:#171717,stroke-width:1px
   classDef entry fill:#f45d3c,stroke:#f45d3c,color:#ffffff,stroke-width:1px

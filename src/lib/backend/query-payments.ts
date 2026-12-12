@@ -9,6 +9,7 @@ import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed
 import { appUrl } from "@/lib/config";
 import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
 import { parseFlags, type PaymentFlag } from "@/lib/payment-flags";
+import { supportsPartialRefund } from "@/lib/contract/classify";
 import type { MerchantPaymentsQuery } from "@/validators/payments";
 
 /** What the public API returns for a payment (`POST` and `GET /api/v1/payments`). */
@@ -28,6 +29,8 @@ export type PaymentDto = {
   flags: PaymentFlag[];
   /** Other funded coins at the payment's address, which the merchant may refund before T. */
   extraCoins: ExtraCoin[];
+  /** Sats the buyer received when the payment became `refunded` (full or partial); else null. */
+  refundedAmount: number | null;
   settledAt: string | null;
   txids: string[];
 };
@@ -48,6 +51,7 @@ export function toPaymentDto(row: Payment): PaymentDto {
     paidAmount: row.paidAmount === null ? null : Number(row.paidAmount),
     flags: parseFlags(row.flags),
     extraCoins: row.extraCoins ? (JSON.parse(row.extraCoins) as ExtraCoin[]) : [],
+    refundedAmount: row.refundedAmount === null ? null : Number(row.refundedAmount),
     settledAt: iso(row.settledAt),
     txids: row.txids ? (JSON.parse(row.txids) as string[]) : [],
   };
@@ -145,6 +149,37 @@ export function parseBuyerRelease(text: string | null): StoredBuyerRelease | nul
 }
 
 /**
+ * The merchant's one-round half of a partial refund (`POST /api/merchant/payments/<id>/refund-offer`):
+ * its share of the coin, and the Arkade transaction and checkpoints signed by the merchant on input
+ * 0, stored as JSON in `merchantRefundOffer` for the buyer's browser to rebuild and co-sign.
+ */
+export type StoredRefundOffer = { merchantShare: number; psbt: string; checkpoints: string[] };
+
+export function parseRefundOffer(text: string | null): StoredRefundOffer | null {
+  if (!text) return null;
+  try {
+    const value = JSON.parse(text) as Partial<StoredRefundOffer>;
+    if (
+      typeof value.merchantShare === "number" &&
+      Number.isSafeInteger(value.merchantShare) &&
+      value.merchantShare >= 0 &&
+      typeof value.psbt === "string" &&
+      Array.isArray(value.checkpoints) &&
+      value.checkpoints.every((cp) => typeof cp === "string")
+    ) {
+      return {
+        merchantShare: value.merchantShare,
+        psbt: value.psbt,
+        checkpoints: value.checkpoints,
+      };
+    }
+  } catch {
+    // fall through
+  }
+  return null;
+}
+
+/**
  * Everything the merchant's browser needs to verify a payment's contract against its own key and
  * to refund, co-sign a release or renew (`GET /api/merchant/payments/[id]`). The browser trusts
  * none of it for funds: it re-derives the contract, checks the payout against the merchant's own
@@ -168,6 +203,10 @@ export type MerchantPaymentDetail = PaymentDto & {
   feeAddressAction: SignedActionRecord | null;
   payoutActions: SignedActionRecord[];
   buyerRelease: StoredBuyerRelease | null;
+  /** The merchant's share of the partial refund it offered (the PSBTs are not repeated here). */
+  refundOffer: { merchantShare: number } | null;
+  /** False for a payment created before `partialRefund` existed: its stored leaves lack it. */
+  partialRefundSupported: boolean;
   /** True once the buyer's dispute reason was recorded (the dispute chat is open). */
   disputeOpened: boolean;
 };
@@ -206,6 +245,14 @@ export async function getMerchantPaymentDetail(
       toSignedActionRecord(row.feeAction) ?? (await getSettingsRow()).feeAddressAction,
     payoutActions: payoutActions.map((a) => toSignedActionRecord(a)!),
     buyerRelease: parseBuyerRelease(row.buyerReleasePsbt),
+    refundOffer: offerSummary(row.merchantRefundOffer),
+    partialRefundSupported: supportsPartialRefund(row.contractLeaves),
     disputeOpened: row.disputeActionId !== null,
   };
+}
+
+/** The part of a stored offer that is not a signature: what the status pages show. */
+export function offerSummary(text: string | null): { merchantShare: number } | null {
+  const offer = parseRefundOffer(text);
+  return offer ? { merchantShare: offer.merchantShare } : null;
 }

@@ -16,7 +16,15 @@ import type { PaymentParams } from "./params";
 export type { ContractLeaves };
 
 export type SpendFunction =
-  "release" | "claim" | "refund" | "dispute" | "bounce" | "renew" | "arbitrate" | "fallback";
+  | "release"
+  | "claim"
+  | "refund"
+  | "partialRefund"
+  | "dispute"
+  | "bounce"
+  | "renew"
+  | "arbitrate"
+  | "fallback";
 
 /** What the server stored for a payment at registration. */
 export type WatchedContract = {
@@ -54,8 +62,8 @@ export type ObservedSpend =
 // The functions an Arkade transaction can run, per contract (`renew` needs a batch proof, `exit`
 // is the unilateral path and pins no output).
 const TX_FUNCTIONS = {
-  open: ["release", "claim", "refund", "dispute", "bounce"],
-  disputed: ["arbitrate", "refund", "fallback"],
+  open: ["release", "claim", "refund", "partialRefund", "dispute", "bounce"],
+  disputed: ["arbitrate", "partialRefund", "refund", "fallback"],
 } as const satisfies Record<"open" | "disputed", readonly SpendFunction[]>;
 
 const EXTENSION = /^6a/; // OP_RETURN carrying the Arkade Script packet
@@ -154,10 +162,49 @@ function hasLayout(contract: WatchedContract, fn: SpendFunction, outputs: string
       [b, f],
       [m, f],
     ],
+    // The same layouts as arbitrate; the leaf tells them apart.
+    partialRefund: [
+      [m, b, f],
+      [b, f],
+      [m, f],
+    ],
     fallback: [[b, f]],
     renew: [],
   };
   return layouts[fn].some((layout) => layout.join(",") === payouts);
+}
+
+/**
+ * What the buyer's refund script received in an Arkade transaction: the sum of its outputs paying
+ * `buyerRefundScript` (a `refund` or `bounce`: the whole coin; a `partialRefund`: the buyer's
+ * leg). Null when `psbt` does not decode.
+ */
+export function buyerAmountOf(contract: WatchedContract, psbt: string): number | null {
+  const tx = decode(psbt);
+  if (!tx) return null;
+  let total = BigInt(0);
+  for (let i = 0; i < tx.outputsLength; i++) {
+    const out = tx.getOutput(i);
+    if (out.script && hex.encode(out.script) === contract.params.buyerRefundScript) {
+      total += out.amount ?? BigInt(0);
+    }
+  }
+  return Number(total);
+}
+
+/**
+ * Whether a payment's stored contract has the `partialRefund` leaf in both contracts: payments
+ * created before the function existed keep their old artifacts and do not offer the action.
+ * `stored` is the `contractLeaves` JSON text a payment stores at registration.
+ */
+export function supportsPartialRefund(stored: string | null): boolean {
+  if (!stored) return false;
+  try {
+    const leaves = JSON.parse(stored) as Partial<ContractLeaves>;
+    return Boolean(leaves.open?.partialRefund && leaves.disputed?.partialRefund);
+  } catch {
+    return false;
+  }
 }
 
 /** What a batch did to a coin (`renewalOf`). */
