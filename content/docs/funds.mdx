@@ -1,0 +1,123 @@
+---
+title: When is the money mine?
+description: Who must do what, and when funds land in your wallet, the buyer's wallet and the gateway's.
+---
+
+A `paid` payment is **not yet money in your wallet**. The coin sits in the payment's contract until
+it is released, claimed, refunded or arbitrated. This page tells you exactly when it moves, and what
+you have to do (usually nothing).
+
+## Where each party's money lands
+
+| Party   | Address                                                                                     | Wallet                              |
+| ------- | ------------------------------------------------------------------------------------------- | ----------------------------------- |
+| You     | The **payout address** you signed in Settings (by default your own wallet's Arkade address) | `/wallet` of your merchant account  |
+| Buyer   | The **refund address** the buyer entered on the checkout                                    | The buyer's own Arkade wallet       |
+| Gateway | The **fee address** the admin signed (frozen with each payment at creation)                 | Usually the admin's `/admin/wallet` |
+
+All outputs are ordinary Arkade coins at those addresses: they are spendable as soon as the Arkade
+transaction is accepted by the operator (seconds), with no on-chain confirmation to wait for.
+
+## Path by path
+
+| Path                         | Who must act, and when                                                                                             | You receive                        | Buyer receives             | Gateway | Status / webhook                  |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------- | -------------------------- | ------- | --------------------------------- |
+| Buyer releases early         | Buyer: **Release now** on the receipt. **You: Co-sign and release** on the payment page, any time before `claimAt` | `amount − fee` at co-sign time     | overpayment above 330 sats | `fee`   | `released` / `payment.released`   |
+| Nobody acts                  | Nobody. The **tick** submits `claim` at its first run after `claimAt` (7 days after registration)                  | `amount − fee` after `claimAt`     | overpayment above 330 sats | `fee`   | `released` / `payment.released`   |
+| You refund                   | You: **Refund** on the payment page                                                                                | nothing                            | the whole coin, no fee     | nothing | `refunded` / `payment.refunded`   |
+| Dispute, arbiter decides     | Buyer: dispute before `claimAt`. Arbiter: split before `arbitrateBy`                                               | the arbiter's share                | `value − fee − your share` | `fee`   | `resolved` / `payment.resolved`   |
+| Dispute, you concede         | You: **Refund** the disputed coin                                                                                  | nothing                            | the whole coin, no fee     | nothing | `refunded` / `payment.refunded`   |
+| Dispute, arbiter silent      | Nobody. The tick submits `fallback` after `arbitrateBy`                                                            | nothing                            | `value − fee`              | `fee`   | `resolved` / `payment.resolved`   |
+| Underpaid coin, not refunded | Nobody. The tick claims it after `claimAt`                                                                         | `value − fee` (less than expected) | nothing                    | `fee`   | `released` / `payment.released`   |
+| Coin too small (not funded)  | Nobody. The tick bounces it                                                                                        | nothing                            | the whole coin             | nothing | no status change for another coin |
+
+`payment.released` is the moment the money is **yours**: treat it as "funds collected". Until then
+a `paid` payment can still be disputed (before `claimAt`) or refunded.
+
+## After the buyer releases: what you must do
+
+When the buyer clicks **Release now**, their browser signs the release once and stores it on the
+gateway. **The money does not move yet**: the release needs your signature too.
+
+- **To get paid now**: open the payment (`/payments/<id>`). The card **The buyer released this
+  payment** appears ("Co-sign to receive it now instead of after the dispute window"). Click
+  **Co-sign and release**. Your browser rebuilds the release from the verified contract, checks the
+  buyer's signatures, signs its own copy and submits it to the operator. `amount − fee` is in your
+  wallet within seconds; the status becomes `released` at the next sync.
+- **If you never co-sign**: nothing is lost. After `claimAt` the tick submits a keyless `claim`
+  with exactly the same outputs. You get the same amount, later.
+
+How you find out the buyer released: the dashboard list shows a **Release signed** badge on the
+payment. **There is no webhook and no notification for this step** (webhooks follow status
+changes, and storing a release changes no status). If you want early payouts, check the dashboard,
+or poll `GET /api/pay/{id}` from your server: its `buyerRelease` field becomes `true`.
+
+If the coin is renewed after the buyer signed (or the buyer opens a dispute), the stored release no
+longer matches the coin: the gateway drops it at its next sync (until then the card says **The
+buyer must sign again**), and the receipt page offers **Release now** again. The `claim` after
+`claimAt` is unaffected.
+
+## The tick must run
+
+Three things depend on the gateway's scheduled jobs and on nothing else:
+
+1. **`claim`** after `claimAt` (your money, when the buyer did not release or you did not co-sign);
+2. **`fallback`** after `arbitrateBy` and **`bounce`** of too-small coins;
+3. **webhook delivery** and **checkout expiry**.
+
+The contract coin's **renewal** (`renew`) is done by a second job. On Vercel both run every 15
+minutes from `vercel.json`. **Nothing else submits a `claim`**: the dashboard has no "claim" button,
+and `/api/pay/{id}/sync` only reads. If the jobs do not run (a local gateway, a misconfigured
+`CRON_SECRET`), released money waits in the contract and webhooks are not sent.
+
+Run them by hand (the secret must be at least 16 characters, or every call is refused with 401):
+
+```bash
+curl -H "Authorization: Bearer $CRON_SECRET" "$GATEWAY/api/internal/tick"
+curl -H "Authorization: Bearer $CRON_SECRET" "$GATEWAY/api/internal/renew"
+```
+
+The tick answers counts only, for example
+`{"watched":3,"transitions":1,"pending":1,"spends":{"submitted":1},"webhooks":{…}}`. It submits at
+most 8 keyless spends per run (`claim`, `bounce`, `fallback`); the rest wait for the next run.
+
+## Coins in the contract: renewal
+
+Every Arkade coin belongs to a batch that expires after 7 days on mutinynet. A contract coin that
+reaches its batch expiry is swept by the operator. To prevent that, the **renewal job** renews each
+contract coin in the last 24 hours before its expiry (keyless, one intent per coin), and the payment
+page has **Renew now**. If the operator charges for a renewal the job does not pay it (flag
+`renew_fee`); a coin under 12 hours from expiry raises `renew_overdue`. A swept coin raises `swept`
+and needs a person.
+
+## Coins in your wallet: batch expiry and renewal
+
+Once the payout lands in your wallet it is an ordinary coin of your key, and it has a batch expiry
+too. It inherits the expiry of the contract coin it came from, so a payout can arrive with only a
+few days, or in the worst case hours, left.
+
+The wallet (the Arkade SDK's `VtxoManager`, started by the app for the unlocked key) checks every
+minute and **renews coins that are less than 3 days from expiry**. It also settles on-chain boarding
+funds and recovers coins that were already swept. But it runs **only in a browser tab of the
+gateway app where your key is unlocked**: the gateway server does not renew your wallet, because it
+does not have your key.
+
+What this means for you:
+
+- Open the app (any page, with your key unlocked) at least every few days, or move the money out
+  (**Send**) soon after it arrives.
+- If you do not, a coin can pass its batch expiry and be **swept** by the operator. It is not lost:
+  the next time the wallet runs, it asks the operator to include the swept coin in a new batch
+  (recovery). That step relies on the operator, so do not leave funds unattended.
+
+## What can go wrong
+
+| Situation                                  | Effect                                                 | What to do                                                                                                                            |
+| ------------------------------------------ | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| The tick does not run                      | No claim, fallback, bounce, expiry or webhook          | Schedule `/api/internal/tick` and `/api/internal/renew` with a valid `CRON_SECRET`.                                                   |
+| The buyer released but you did not co-sign | You are paid at `claimAt` instead of now               | Co-sign from the payment page to get paid early.                                                                                      |
+| Contract verification fails on your page   | Co-sign, refund and renew are disabled                 | The page lists each mismatch. Do not sign; contact the gateway operator. If the payout does not match, the contract does not pay you. |
+| `renew_fee` / `renew_overdue`              | A contract coin was not renewed and is near its expiry | **Renew now** on the payment page, in its last 24 hours.                                                                              |
+| `swept`                                    | The contract coin's batch was swept                    | Contact the gateway operator (recovery is not automated for contract coins).                                                          |
+| Wallet coins near expiry                   | Swept if no wallet tab runs before expiry              | Open the app regularly, or send the funds on.                                                                                         |
+| A dispute                                  | Funds move only by arbitrate, your refund, or fallback | Answer in the dispute chat; refund if the buyer is right.                                                                             |

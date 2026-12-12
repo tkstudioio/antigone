@@ -1,0 +1,98 @@
+---
+title: Concepts
+description: Self-custody, the three actors, satoshi amounts and the payment contract.
+---
+
+## Self-custody: the gateway never holds the money
+
+A payment is not a balance on the gateway. When the buyer pays, the coin sits at an **Arkade
+address that belongs to a covenant contract** built for that one payment. The contract's script
+fixes every way the coin can move:
+
+- to **your payout address** (minus the gateway fee), when the buyer releases it or after the
+  dispute window;
+- back to the **buyer's refund address**, when you refund it;
+- as the **arbiter** splits it, only if the buyer opened a dispute.
+
+The Arkade operator checks that script before it co-signs any spend, so the gateway server cannot
+send the coin anywhere else, even if it is compromised. The gateway stores no private key that can
+move funds: your key lives encrypted in your browser, the buyer's key lives in the buyer's browser
+and in their receipt link.
+
+The rule behind every design choice: **the server never trusts the client, and the client never
+trusts the server for anything about funds.** Your dashboard re-derives and verifies each payment's
+contract in your browser before you can sign anything; the buyer's checkout does the same before it
+shows a QR code.
+
+## The three actors
+
+| Actor        | Who                                        | Holds                                              | Can                                                                                |
+| ------------ | ------------------------------------------ | -------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| **Merchant** | You: a shop with an account on the gateway | A key derived from a 12-word seed and passphrase   | Create payments (API key), co-sign a release, refund, renew, read the dispute chat |
+| **Buyer**    | Your customer; no account needed           | A fresh key per checkout, kept in the receipt link | Pay, release early, open a dispute before the window ends                          |
+| **Arbiter**  | The gateway owner (admin), `ADMIN_PUBKEY`  | The admin key                                      | Earn the fee; split a disputed payment before its deadline. Nothing else           |
+
+The arbiter key is baked into every contract and signs the fee settings. Browsers pin it on first
+sight (trust on first use), so a server that swaps it is detected.
+
+## Amounts are integer satoshi
+
+Every amount in the API, the webhooks and the dashboard is an **integer number of satoshi**
+(1 BTC = 100,000,000 sats). There are no decimals, no floats and no fiat conversion: convert your
+prices to sats in your shop before you create a payment. The dashboard displays amounts as
+`1,234 sats`.
+
+The gateway fee is `max(dust, ceil(amount × feeBps / 10000))`: a percentage set by the admin (at
+most 10 %) with the operator's dust (330 sats on mutinynet) as a floor. It comes **out of** the
+amount: the buyer pays `amount`, you receive `amount − fee`. The fee rate is frozen when the
+payment is created.
+
+Because of the dust floor and the contract's renewal budget, very small amounts are refused: the
+create call answers 422 with the smallest payable amount in `minimum`.
+
+## Mutinynet
+
+The gateway runs on **mutinynet**, a Bitcoin signet with 30-second blocks, against the Arkade
+operator `https://mutinynet.arkade.sh`. Arkade addresses there start with `tark1…`, on-chain
+addresses with `tb1…`. Buyers pay from an **Arkade wallet on the same operator**: the checkout shows
+an Arkade address (or a `bitcoin:?ark=…&amount=…` URI), not an on-chain address.
+
+## The payment contract in one picture
+
+```mermaid
+flowchart TD
+  P["Coin at the PaymentOpen address<br/>(amount paid by the buyer)"]
+  P -->|"release: buyer + merchant sign, any time"| M["Merchant: amount − fee<br/>Gateway: fee<br/>Buyer: overpayment above 330"]
+  P -->|"claim: nobody signs, after claimAt"| M
+  P -->|"refund: merchant signs"| R["Buyer: whole coin"]
+  P -->|"dispute: buyer signs, before claimAt"| D["Coin at the PaymentDisputed address"]
+  D -->|"arbitrate: arbiter signs, before arbitrateBy"| S["Split chosen by the arbiter<br/>+ gateway fee"]
+  D -->|"refund: merchant signs"| R
+  D -->|"fallback: nobody signs, after arbitrateBy"| F["Buyer: value − fee<br/>Gateway: fee"]
+```
+
+## Timing
+
+| Name               | Default                                       | Meaning                                                                                             |
+| ------------------ | --------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Checkout TTL       | 30 minutes (`CHECKOUT_TTL_MINUTES`)           | `expiresAt`: the checkout stops offering a QR. A late payment still counts.                         |
+| `claimAt` (T)      | registration + 7 days (`DISPUTE_WINDOW_DAYS`) | End of the dispute window: the buyer can dispute before it; anyone can `claim` after it.            |
+| `arbitrateBy` (T2) | `claimAt` + 3 days (`ARBITRATION_DAYS`)       | The arbiter's deadline; after it the disputed coin goes back to the buyer (minus the fee).          |
+| Renewal window     | 24 hours (`RENEW_WINDOW_HOURS`)               | A contract coin can be renewed only in the last 24 h before its batch expires.                      |
+| Batch lifetime     | 7 days (mutinynet)                            | Every Arkade coin must be renewed (re-batched) before its batch expires, or the operator sweeps it. |
+
+"Registration" is the moment the buyer opens the checkout and submits a refund address: that is
+when the contract (and `claimAt`) is fixed. `GET /api/public/config` publishes the instance's
+timing in seconds.
+
+## Glossary
+
+| Term               | Meaning                                                                                                    |
+| ------------------ | ---------------------------------------------------------------------------------------------------------- |
+| Operator           | The Arkade server: co-signs spends after checking the contract script, runs batches, indexes coins.        |
+| Coin (VTXO)        | An off-chain output at a script, with a value and a batch expiry.                                          |
+| Arkade transaction | An off-chain spend of coins, co-signed by the operator; final in seconds.                                  |
+| Batch, renewal     | An on-chain commitment that settles many coins; renewing moves a coin into a new batch, with a new expiry. |
+| Keyless spend      | `claim`, `bounce`, `fallback`, `renew`: anyone may submit them; the script fixes the outputs.              |
+| Tick               | The gateway's 15-minute job: reads coins, moves statuses, sends webhooks, submits keyless spends.          |
+| Receipt link       | `/receipt/<id>#k=<buyer key>`: the buyer's only copy of its key, used to release or dispute.               |

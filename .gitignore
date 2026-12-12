@@ -56,3 +56,6 @@ storybook-static
 
 # Arkade spike (throwaway)
 /spike/
+
+# Fumadocs MDX build output
+/.source/

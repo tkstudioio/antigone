@@ -1,0 +1,65 @@
+---
+title: Introduction
+description: Accept Bitcoin on Arkade from your shop, without handing your funds to anyone.
+---
+
+Antigone Pay is a payment gateway in the style of Stripe or SumUp, for Bitcoin on
+**Arkade** (a Bitcoin layer 2). You create a payment from your server with an
+API key, send the buyer to a hosted checkout page, and follow the payment with webhooks.
+
+What makes it different: **every payment sits in its own Arkade covenant contract**. The contract,
+not the gateway, decides who can move the money and where it can go: to your payout address, back
+to the buyer, or (in a dispute) as the arbiter splits it. The gateway never holds funds or private
+keys. A compromised gateway can refuse service, but it cannot redirect a payment.
+
+<Callout type="warn" title="Test network only">
+  Antigone Pay runs on **mutinynet** (a Bitcoin signet) today. Coins have no value. Mainnet comes
+  later, behind configuration.
+</Callout>
+
+## How an integration fits together
+
+```mermaid
+sequenceDiagram
+  participant B as Buyer
+  participant S as Your shop (Next.js)
+  participant G as Antigone Pay
+  participant O as Arkade operator
+  B->>S: Checkout (order 1042)
+  S->>G: POST /api/v1/payments (API key, Idempotency-Key: 1042)
+  G-->>S: { id, checkoutUrl, status: created }
+  S-->>B: Redirect to checkoutUrl
+  B->>G: Hosted checkout: refund address, verify contract, save receipt link
+  B->>O: Pay the contract address (Arkade wallet)
+  G->>O: Watcher reads the coin (every 15 min, or sooner from the open checkout)
+  G->>S: Webhook payment.paid (signed)
+  S->>B: Order confirmed, ship
+  Note over G,O: After the dispute window: release (buyer + you) or claim (automatic)
+  G->>S: Webhook payment.released: amount − fee is in your wallet
+```
+
+## Where to start
+
+<Cards>
+  <Card title="Concepts" href="/docs/concepts">
+    Self-custody, the three actors, satoshi amounts, the contract and its timing.
+  </Card>
+  <Card title="Merchant setup" href="/docs/merchant-setup">
+    Create your account, wallet, payout address, webhook and API key in the dashboard.
+  </Card>
+  <Card title="Quickstart" href="/docs/quickstart">
+    Create and pay your first payment with curl in a few minutes.
+  </Card>
+  <Card title="Next.js guide" href="/docs/nextjs-guide">
+    A complete shop integration: create, redirect, webhooks, fulfilment, refunds.
+  </Card>
+  <Card title="Payment lifecycle" href="/docs/payment-lifecycle">
+    Every status and path: paid, released, refunded, disputed, resolved, expired.
+  </Card>
+  <Card title="When is the money mine?" href="/docs/funds">
+    Who must do what, and when funds land in which wallet.
+  </Card>
+  <Card title="API reference" href="/docs/reference">
+    Endpoints, fields, status codes, webhooks. Generated from the code.
+  </Card>
+</Cards>

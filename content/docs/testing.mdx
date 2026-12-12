@@ -1,0 +1,108 @@
+---
+title: Testing on mutinynet
+description: Run a gateway locally, fund test wallets, pay a checkout and drive the scheduled jobs by hand.
+---
+
+## Run the gateway locally
+
+Requirements: Node `22.22.2` (see `.nvmrc`) and pnpm. No Docker: the database is an embedded
+Postgres.
+
+```bash
+pnpm install
+cp .env.example .env
+pnpm db:start          # embedded Postgres on :5433, data in .pgdata/ (keep it running)
+pnpm db:migrate        # in a second terminal: apply the migrations
+pnpm dev               # http://localhost:3000
+```
+
+Fill in `.env`:
+
+| Variable                                                                                | Value                                                                                                                                  |
+| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                                                          | Already set for `pnpm db:start`.                                                                                                       |
+| `NEXT_PUBLIC_ARK_OPERATOR_URL`                                                          | `https://mutinynet.arkade.sh` (inlined into the browser bundle: rebuild after changing it).                                            |
+| `NEXTAUTH_SECRET`                                                                       | Any long random string (`openssl rand -base64 32`).                                                                                    |
+| `NEXTAUTH_URL`, `APP_URL`                                                               | `http://localhost:3000`.                                                                                                               |
+| `AT_REST_KEY`                                                                           | 32 random bytes, base64 (`openssl rand -base64 32`): encrypts webhook secrets.                                                         |
+| `CRON_SECRET`                                                                           | At least 16 random characters: protects the scheduled jobs.                                                                            |
+| `ADMIN_PUBKEY`                                                                          | The admin's public key (below).                                                                                                        |
+| `CHECKOUT_TTL_MINUTES`, `DISPUTE_WINDOW_DAYS`, `ARBITRATION_DAYS`, `RENEW_WINDOW_HOURS` | Timing; shorten the windows to test claim and fallback quickly (fractions are accepted, e.g. `DISPUTE_WINDOW_DAYS=0.003` ≈ 4 minutes). |
+
+### Configure the admin (fee)
+
+Payments cannot be created until the admin has signed the fee settings (otherwise 503):
+
+1. Create an account in the app for the admin and copy its public key from the dashboard, or derive
+   it offline: `DERIVE_MNEMONIC="…12 words…" DERIVE_PASSPHRASE="…" pnpm derive:pubkey`.
+2. Set `ADMIN_PUBKEY` to it and restart `pnpm dev`.
+3. Sign in as the admin, open **`/admin/settings`**: **Fee (basis points)** (e.g. `100` = 1 %,
+   at most 1000) and **Fee address** (the admin wallet's Arkade address, see `/admin/wallet`),
+   then sign.
+
+Then create a merchant account and follow [Merchant setup](/docs/merchant-setup).
+
+## Run the scheduled jobs locally
+
+On Vercel, `vercel.json` runs two jobs every 15 minutes. Locally nothing runs them: call them
+yourself, or loop them in a terminal.
+
+```bash
+export CRON_SECRET=...   # the value in .env
+curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/internal/tick
+curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/internal/renew
+
+# every minute while you test
+while true; do
+  curl -s -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/internal/tick; echo
+  sleep 60
+done
+```
+
+```powershell
+# Windows PowerShell
+$h = @{ Authorization = "Bearer $env:CRON_SECRET" }
+Invoke-RestMethod -Headers $h http://localhost:3000/api/internal/tick
+```
+
+| Job                   | Does                                                                                            | Without it                                  |
+| --------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `/api/internal/tick`  | Syncs payments, expires checkouts, **delivers webhooks**, submits `claim`, `bounce`, `fallback` | No webhooks, no expiry, no automatic payout |
+| `/api/internal/renew` | Syncs payments, renews contract coins in their last `RENEW_WINDOW_HOURS` before batch expiry    | Contract coins can expire and be swept      |
+
+A missing or short `CRON_SECRET` answers 401 to every call.
+
+## Get test coins
+
+Mutinynet coins are free and worthless.
+
+1. Create a second account in the app to act as the buyer (or use any Arkade wallet on mutinynet).
+2. Its **Wallet** → **Receive** → **On-chain** shows a boarding address (`tb1…`).
+3. Send signet coins to it from the mutinynet faucet (`https://faucet.mutinynet.com`). Blocks come
+   every 30 seconds.
+4. Keep the wallet page open: once confirmed, the coins show under **Onboarding** and are moved
+   into Arkade automatically at the next batch; they then appear in **Available balance**.
+
+## Pay a test checkout
+
+1. Create a payment ([Quickstart](/docs/quickstart)) and open `checkoutUrl` in a private window.
+2. Enter the buyer wallet's Arkade address as the refund address, save the receipt link.
+3. In the buyer account's wallet, **Send**: paste the checkout's address or its `bitcoin:?ark=…`
+   URI (the amount comes from the URI).
+4. The checkout shows **Payment received** within seconds; `GET /api/v1/payments/{id}` says
+   `paid`; run the tick to deliver `payment.paid`.
+5. Release: open the receipt link, **Release now**, then in the merchant dashboard **Co-sign and
+   release**. Or shorten `DISPUTE_WINDOW_DAYS` and run the tick after `claimAt` to see the
+   automatic `claim`. Either way: `released`, and `payment.released`.
+
+## Receive webhooks on localhost
+
+A gateway running with `pnpm dev` delivers to `http://localhost:…` and `http://127.0.0.1:…`, so
+point the endpoint URL at your shop's dev server (e.g. `http://localhost:4000/api/antigone/webhook`).
+A production gateway delivers only to `https://`: use a tunnel to your machine in that case.
+
+## End-to-end scripts
+
+The gateway repository has two scripts that run the full lifecycle on mutinynet with their own
+database and dev server (they need funded test keys, `E2E_KEYS`): `pnpm e2e:happy` (release, claim,
+bounce, refund, disputed refund, fallback) and `pnpm e2e:dispute` (arbitrate and fallback).
