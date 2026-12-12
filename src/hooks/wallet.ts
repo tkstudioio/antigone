@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ramps, type ArkTransaction } from "@arkade-os/sdk";
+import { toast } from "react-toastify";
 
 import { useMerchantKey } from "@/hooks/accounts";
 import { parseDestination } from "@/lib/ark/payment-uri";
@@ -69,6 +70,56 @@ export function useWalletBalance() {
     queryFn: () => wallet!.getBalance(),
     refetchInterval: 30_000,
     enabled: !!wallet,
+  });
+}
+
+/**
+ * How close to their batch expiry wallet coins must be to warn about them (and to renew them from
+ * the button). A payout inherits the batch expiry of the contract coin it came from, so it can
+ * arrive with little time left; the SDK renews coins in the background (same 3-day threshold), but
+ * only while a page with the key unlocked is open.
+ */
+export const WALLET_EXPIRY_WARNING_MS = 3 * 24 * 60 * 60 * 1000;
+
+/** Wallet coins within {@link WALLET_EXPIRY_WARNING_MS} of their batch expiry. */
+export function useWalletExpiringCoins() {
+  const { wallet, pubkey } = useWalletStore();
+  return useQuery({
+    queryKey: walletKey(pubkey, "expiring"),
+    queryFn: async () => {
+      const coins = await (
+        await wallet!.getVtxoManager()
+      ).getExpiringVtxos(WALLET_EXPIRY_WARNING_MS);
+      const expiries = coins.flatMap((c) => (c.expiresAt ? [c.expiresAt.getTime()] : []));
+      return {
+        count: coins.length,
+        value: coins.reduce((sum, c) => sum + c.value, 0),
+        earliest: expiries.length ? new Date(Math.min(...expiries)) : null,
+      };
+    },
+    refetchInterval: 60_000,
+    enabled: !!wallet,
+  });
+}
+
+/**
+ * Renews the expiring wallet coins now: one intent that settles them into a fresh batch (waits for
+ * the operator's next batch). The same thing the SDK does in the background while the page is open.
+ */
+export function useRenewWalletCoins() {
+  const wallet = useWalletStore((s) => s.wallet);
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () =>
+      (await wallet!.getVtxoManager()).renewVtxos(undefined, {
+        thresholdSeconds: WALLET_EXPIRY_WARNING_MS / 1000,
+      }),
+    onSuccess: async () => {
+      toast.success("Coins renewed into a fresh batch");
+      await queryClient.invalidateQueries({ queryKey: ["wallet"] });
+    },
+    onError: (err) =>
+      toast.error(err instanceof Error ? err.message : "Could not renew the wallet coins"),
   });
 }
 

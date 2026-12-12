@@ -125,6 +125,8 @@ a server. The page loads the same public view, config and operator info as the c
   The buyer never returns: no second round.
 - **Renew now** when the coin is within `renewalWindow` of its batch expiry (otherwise "renewal opens
   …"): the keyless `useRenewCoin` (the renewal job does the same every 15 minutes).
+- **Settle now** once `claimAt` has passed on a `paid` payment (`ClaimNowButton`, the keyless
+  `useClaimCoin`): submits the `claim` the tick would, paying the merchant without waiting for it.
 - **Dispute path overview**: [contract/dispute.md](contract/dispute.md).
 - **Partial refund offered by the merchant** (`ReceiptRefundOfferCard`, `useRefundOffer`, `useOfferCoin`,
   `useAcceptPartialRefund`): when the view's `refundOffer` is set (status `paid` or `disputed`) and the
@@ -187,7 +189,9 @@ trusted: the receipt rebuilds the spend.
 `maxBytes` 48 KiB; a release measures about 3 KB: one ~1,500-character PSBT and one checkpoint),
 own rate-limit bucket `release` (10/min per IP, checked before the payment lookup).
 `storeBuyerRelease` writes JSON `{ psbt, checkpoints }` to `Payment.buyerReleasePsbt` by
-compare-and-set on `status = paid` (a later call replaces it). That column is the evidence: the
+compare-and-set on `status = paid` (a later call replaces it), and in the same transaction writes
+the `payment.release_signed` webhook event (status unchanged) so the merchant's server learns it
+must co-sign ([merchant/webhooks.md](merchant/webhooks.md)). That column is the evidence: the
 request's `SignedAction` row keeps only the body hash (`storeBody: false`), so the PSBTs are not
 stored twice. The server validates nothing else: it cannot move funds with it, and the
 merchant's browser refuses anything that is not exactly the release it builds.

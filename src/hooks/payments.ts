@@ -350,6 +350,41 @@ export function useOfferPartialRefund(id: string) {
  * the operator's next batch (up to about a minute). Refused before the contract's renewal window,
  * and when the operator charges a fee (the pinned SDK cannot pay one).
  */
+/**
+ * Claim one coin now, with no key, once the dispute window is over (`claim`, the same spend the
+ * tick submits every 15 minutes): the merchant gets amount − fee, the gateway the fee, any surplus
+ * above dust goes back to the buyer. Anyone may submit it (merchant dashboard or receipt page), so
+ * a payment never depends on the tick alone. The coin is re-read from the operator: it must be at
+ * the verified open script; the contract and the operator's clock enforce `claimAt`.
+ */
+export function useClaimCoin(id: string) {
+  const after = useAfterSpend(id);
+  return useMutation({
+    mutationKey: ["payment", id, "claim"],
+    mutationFn: async ({ verified, outpoint }: { verified: VerifiedPayment; outpoint: string }) => {
+      if (Date.now() < verified.params.claimAt * 1000) {
+        throw new Error(
+          `Too early: the dispute window ends ${new Date(verified.params.claimAt * 1000).toLocaleString("en-US")}`
+        );
+      }
+      const client = await connectSpendClient();
+      const { coin, at } = await freshCoin(client, verified, outpoint);
+      if (at !== "open") throw new Error("This coin is disputed: it cannot be claimed");
+      const spend = buildSpend("claim", { params: verified.params, vtxo: coin, at });
+      return submitUnsigned(spend, { client });
+    },
+    onSuccess: async (outcome) => {
+      toast.success(
+        outcome.kind === "submitted"
+          ? "Claimed: the payout is on its way to the merchant"
+          : "The coin was already claimed or spent"
+      );
+      await after();
+    },
+    onError: (err) => toast.error(errorText(err, "Could not claim")),
+  });
+}
+
 export function useRenewCoin(id: string) {
   const after = useAfterSpend(id);
   return useMutation({

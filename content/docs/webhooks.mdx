@@ -4,22 +4,23 @@ description: Events, payload, signature, retries, and how to verify an event wit
 ---
 
 The gateway POSTs an event to your **Endpoint URL** (Webhooks page) every time one of your payments
-changes status. Each event is written in the same database transaction as the status change, so a
-change never happens without its event.
+changes status, and when the buyer signs a release you must co-sign. Each event is written in the
+same database transaction as the change, so a change never happens without its event.
 
 ## Events
 
-| Type               | Sent when                                                                                      | Typical shop action                                            |
-| ------------------ | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `payment.paid`     | A coin with the whole amount is at the contract address (also for a late payment after expiry) | Mark the order paid, start fulfilment                          |
-| `payment.disputed` | The buyer opened a dispute before `claimAt`                                                    | Hold or stop fulfilment, answer in the chat                    |
-| `payment.released` | The coin was paid out by `release` or `claim`: `amount − fee` is in your wallet                | Mark the order **settled** (funds collected)                   |
-| `payment.refunded` | The coin went back to the buyer, in full or in part (`data.refundAmount`)                      | Cancel or close the order                                      |
-| `payment.resolved` | A dispute ended (arbiter split, or fallback to the buyer)                                      | Close the order according to the outcome                       |
-| `payment.expired`  | The checkout expired unpaid                                                                    | Release reserved stock; a late `payment.paid` may still follow |
+| Type                     | Sent when                                                                                      | Typical shop action                                                                                                                     |
+| ------------------------ | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `payment.paid`           | A coin with the whole amount is at the contract address (also for a late payment after expiry) | Mark the order paid, start fulfilment                                                                                                   |
+| `payment.disputed`       | The buyer opened a dispute before `claimAt`                                                    | Hold or stop fulfilment, answer in the chat                                                                                             |
+| `payment.released`       | The coin was paid out by `release` or `claim`: `amount − fee` is in your wallet                | Mark the order **settled** (funds collected)                                                                                            |
+| `payment.refunded`       | The coin went back to the buyer, in full or in part (`data.refundAmount`)                      | Cancel or close the order                                                                                                               |
+| `payment.resolved`       | A dispute ended (arbiter split, or fallback to the buyer)                                      | Close the order according to the outcome                                                                                                |
+| `payment.expired`        | The checkout expired unpaid                                                                    | Release reserved stock; a late `payment.paid` may still follow                                                                          |
+| `payment.release_signed` | The buyer signed **Release now**; `data.status` stays `paid`. Sent again if the buyer re-signs | Alert whoever runs the dashboard: **Co-sign and release** to collect now ([why](/docs/funds#after-the-buyer-releases-what-you-must-do)) |
 
-There is no event for `awaiting_payment` (the buyer opened the checkout) and none when the buyer
-stores a release ([see why it matters](/docs/funds#after-the-buyer-releases-what-you-must-do)).
+There is no event for `awaiting_payment` (the buyer opened the checkout). `payment.release_signed`
+is the only event that is not a status change: do not move your order's status on it.
 
 ## The request
 

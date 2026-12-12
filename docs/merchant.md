@@ -84,7 +84,8 @@ session `GET` and replaced by a signed `POST` (rotate, refused with 409 when no 
 
 Every status change of a payment (`payment.paid`, `.disputed`, `.released`, `.refunded`,
 `.resolved`, `.expired`) writes a `WebhookEvent` in the same transaction as the change (the
-outbox); the tick `POST`s it to the webhook URL signed with this secret
+outbox), and so does the buyer storing a signed release (`payment.release_signed`, status still
+`paid`: co-sign to collect now); the tick `POST`s it to the webhook URL signed with this secret
 (`x-gateway-signature: t=…,v1=HMAC-SHA256`), retrying after at least 1 m, 5 m, 30 m, 2 h and 12 h
 (at the next tick after each wait). Events carry the payment's contract (`params`, `nonce`,
 `contractVersion`, `contractAddress`); `verifyPaymentEvent` requires the merchant's own key,
@@ -163,6 +164,7 @@ refused with a message, nothing signed.
 | --------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Refund          | merchant key (`RefundDialog`) | `buildSpend("refund")` from the verified params and the fresh coin, `submitRefund` (`.send()` on a client with the merchant's identity): the whole coin to the buyer's refund script, no fee. Also how the merchant concedes a `disputed` payment: the coin is then at the `PaymentDisputed` script (read from the operator) and the refund ends the dispute without the arbiter |
 | Co-sign release | merchant key                  | `CosignReleaseCard` when the buyer stored a release and the payment is `paid`: `cosignRelease` rebuilds the release, requires the buyer's PSBTs to be that build (same txids) and signed by `buyerPk`, signs its own build, submits and finalizes (one round); a release signed over a coin since renewed is "the buyer must sign again" (`ReleaseStaleCoinError`)               |
+| Claim now       | nobody (`ClaimNowButton`)     | shown on a coin once the verified `claimAt` has passed (by this browser's clock), not for a disputed payment; `useClaimCoin` re-reads the coin (must be at the open script) and `submitUnsigned(buildSpend("claim"))`: the same keyless claim the tick submits, so collecting never depends on the scheduled jobs                                                                |
 | Renew now       | nobody (`RenewNowButton`)     | refused before `expiresAt − renewalWindow` of the fresh coin; `submitUnsigned(buildSpend("renew"))`, one intent for this coin, waits for the next batch; a fee the operator charges is shown (`RenewFeeError`: nothing spent)                                                                                                                                                    |
 
 The browser never signs a PSBT the server (or the buyer) assembled: it signs its own build only.

@@ -17,6 +17,12 @@ you ship.
 | `payment.resolved` | `resolved`: the arbiter's verdict (`arbitrate`) or the deadline split (`fallback`)                  |
 | `payment.expired`  | `expired`: the checkout expired unpaid (a payment that arrives later still sends `payment.paid`)    |
 
+One event is **not** a status change: `payment.release_signed` (`data.status` stays `paid`) is
+written by `storeBuyerRelease` in the same transaction that stores the buyer's signed release
+(`POST /api/pay/[id]/release`; again on each re-sign, e.g. after a renewal): the merchant must
+co-sign in the dashboard to collect before `claimAt`. `statusOfEvent(type)` (`sign.ts`) gives the
+status every type carries, and `verifyPaymentEvent` checks `data.status` against it.
+
 The status machine is in [../lifecycle.md](../lifecycle.md). An underpaid payment that is refunded
 or claimed sends `payment.refunded` / `payment.released` without a `payment.paid` before it.
 

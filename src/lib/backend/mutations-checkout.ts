@@ -14,6 +14,7 @@ import { BATCH_LIFETIME_SEC, buildPaymentParams, type PaymentParams } from "@/li
 import { computePaymentRef, isPaymentId } from "@/lib/contract/payment-ref";
 import { verifyFeeSettings } from "@/lib/fee-address";
 import { verifyPayoutAction } from "@/lib/merchant/settings";
+import { createPaymentEvent } from "@/lib/webhooks/events";
 
 /** No such payment (404). */
 export class CheckoutNotFoundError extends Error {
@@ -221,11 +222,18 @@ export async function storeBuyerRelease(
   paymentId: string,
   release: { psbt: string; checkpoints: string[] }
 ): Promise<void> {
-  const { count } = await db.payment.updateMany({
-    where: { id: paymentId, status: "paid" },
-    data: {
-      buyerReleasePsbt: JSON.stringify({ psbt: release.psbt, checkpoints: release.checkpoints }),
-    },
+  // The merchant must co-sign before the money is theirs: `payment.release_signed` tells its server
+  // (each signing, a re-sign after a renewal included), in the same transaction as the write.
+  const stored = await db.$transaction(async (tx) => {
+    const { count } = await tx.payment.updateMany({
+      where: { id: paymentId, status: "paid" },
+      data: {
+        buyerReleasePsbt: JSON.stringify({ psbt: release.psbt, checkpoints: release.checkpoints }),
+      },
+    });
+    if (count === 0) return false;
+    await createPaymentEvent(tx, paymentId, "payment.release_signed", new Date());
+    return true;
   });
-  if (count === 0) throw new CheckoutConflictError("Only a paid payment can be released");
+  if (!stored) throw new CheckoutConflictError("Only a paid payment can be released");
 }

@@ -7,6 +7,7 @@ import { ArrowLeft, Scale } from "lucide-react";
 import { match } from "ts-pattern";
 
 import { DisputeChatThread } from "@/components/dispute-chat-thread";
+import { ClaimNowButton } from "@/components/claim-now-button";
 import { CosignReleaseCard } from "@/components/cosign-release-card";
 import { PartialRefundDialog } from "@/components/partial-refund-dialog";
 import { PaymentFlags, PaymentStatusBadge } from "@/components/payment-status-badge";
@@ -312,6 +313,14 @@ function CoinRow({
             outpoint={outpoint}
             lastSeenValue={value}
             disputed={payment.status === "disputed"}
+          />
+        )}
+        {payment.status !== "disputed" && (
+          <ClaimNowButton
+            paymentId={payment.id}
+            verified={verified}
+            outpoint={outpoint}
+            hideBeforeClaimAt
           />
         )}
         <RenewNowButton paymentId={payment.id} verified={verified} outpoint={outpoint} />

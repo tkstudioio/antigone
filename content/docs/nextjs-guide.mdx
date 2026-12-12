@@ -316,6 +316,7 @@ import { Prisma } from "@prisma/client";
 import { verifyGatewaySignature } from "@/lib/antigone/verify-signature";
 import { syncOrderFromPayment } from "@/lib/antigone/sync-order";
 import { prisma } from "@/lib/db";
+import { notifyOperations } from "@/lib/notify"; // your own: e-mail, Slack, ...
 
 type PaymentEvent = { id: string; type: string; data: { paymentId: string } };
 
@@ -345,6 +346,11 @@ export async function POST(request: Request) {
 
   // 3. Act on the CURRENT state of the payment, not on the event alone.
   try {
+    if (event.type === "payment.release_signed") {
+      // Not a status change: the buyer released, a person must co-sign in the dashboard to
+      // collect now (otherwise the coin is claimed after claimAt). Your own alert code.
+      await notifyOperations(`Co-sign the release of payment ${event.data.paymentId}`);
+    }
     await syncOrderFromPayment(event.data.paymentId);
   } catch (error) {
     // Forget the id so the gateway's retry runs this again.
@@ -446,4 +452,6 @@ webhook (or the polling job) still updates the order.
 - [ ] Order state taken from `GET /api/v1/payments/{id}`, not from event order.
 - [ ] Polling job (`reconcileOpenOrders`) as a fallback for missed webhooks.
 - [ ] `payment.released` treated as money collected; disputes and refunds handled.
-- [ ] The gateway's scheduled jobs run (otherwise no webhooks and no automatic claim).
+- [ ] The gateway's scheduled jobs run (otherwise no webhooks and no automatic claim; **Claim now**
+      on the payment page collects without them).
+- [ ] `payment.release_signed` alerts a person who co-signs in the dashboard.

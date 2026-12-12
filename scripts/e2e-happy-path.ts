@@ -666,6 +666,8 @@ async function main() {
       }),
       "store release"
     );
+    // The merchant's server is told to co-sign (a verified event, status still paid).
+    await webhook(release, "payment.release_signed");
     const { detail, mine } = await merchantView(release);
     assert(detail.buyerRelease, "P1: the merchant sees the buyer's release");
     const fresh = await readContractCoin(client, mine.derived, detail.coinOutpoint);

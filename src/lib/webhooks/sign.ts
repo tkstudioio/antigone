@@ -32,9 +32,19 @@ export const PAYMENT_EVENT_TYPES = [
   "payment.refunded",
   "payment.resolved",
   "payment.expired",
+  "payment.release_signed",
 ] as const;
 
 export type PaymentEventType = (typeof PAYMENT_EVENT_TYPES)[number];
+
+/**
+ * The payment status an event carries in `data.status`. A status event carries the status it
+ * announces; `payment.release_signed` is not a status change: the payment is still `paid`, the
+ * buyer signed its release and the merchant must co-sign it.
+ */
+export function statusOfEvent(type: PaymentEventType): string {
+  return type === "payment.release_signed" ? "paid" : type.slice("payment.".length);
+}
 
 /** The JSON body of every webhook. */
 export type PaymentEvent = {
@@ -198,7 +208,7 @@ function assertShape(event: unknown): asserts event is PaymentEvent {
   if (typeof event.id !== "string" || !/^evt_[0-9a-f]{32}$/.test(event.id)) fail("id");
   if (!PAYMENT_EVENT_TYPES.includes(event.type as PaymentEventType)) fail("type");
   if (typeof event.createdAt !== "string") fail("createdAt");
-  if (data.status !== String(event.type).slice("payment.".length)) fail("status");
+  if (data.status !== statusOfEvent(event.type as PaymentEventType)) fail("status");
   if (typeof data.paymentId !== "string") fail("paymentId");
   if (data.reference !== null && typeof data.reference !== "string") fail("reference");
   if (typeof data.nonce !== "string" || !HEX32.test(data.nonce)) fail("nonce");

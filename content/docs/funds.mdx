@@ -48,28 +48,32 @@ gateway. **The money does not move yet**: the release needs your signature too.
 - **If you never co-sign**: nothing is lost. After `claimAt` the tick submits a keyless `claim`
   with exactly the same outputs. You get the same amount, later.
 
-How you find out the buyer released: the dashboard list shows a **Release signed** badge on the
-payment. **There is no webhook and no notification for this step** (webhooks follow status
-changes, and storing a release changes no status). If you want early payouts, check the dashboard,
-or poll `GET /api/pay/{id}` from your server: its `buyerRelease` field becomes `true`.
+How you find out the buyer released: your webhook receives **`payment.release_signed`** (the
+status stays `paid`; it is sent again if the buyer re-signs, e.g. after a renewal), and the
+dashboard list shows a **Release signed** badge on the payment. `GET /api/pay/{id}` also answers
+`buyerRelease: true`. Use the webhook to alert whoever operates the dashboard (e-mail, Slack…).
 
 If the coin is renewed after the buyer signed (or the buyer opens a dispute), the stored release no
 longer matches the coin: the gateway drops it at its next sync (until then the card says **The
 buyer must sign again**), and the receipt page offers **Release now** again. The `claim` after
 `claimAt` is unaffected.
 
-## The tick must run
+## The tick, and Claim now
 
-Three things depend on the gateway's scheduled jobs and on nothing else:
+The gateway's scheduled jobs do these automatically:
 
 1. **`claim`** after `claimAt` (your money, when the buyer did not release or you did not co-sign);
 2. **`fallback`** after `arbitrateBy` and **`bounce`** of too-small coins;
 3. **webhook delivery** and **checkout expiry**.
 
 The contract coin's **renewal** (`renew`) is done by a second job. On Vercel both run every 15
-minutes from `vercel.json`. **Nothing else submits a `claim`**: the dashboard has no "claim" button,
-and `/api/pay/{id}/sync` only reads. If the jobs do not run (a local gateway, a misconfigured
-`CRON_SECRET`), released money waits in the contract and webhooks are not sent.
+minutes from `vercel.json`.
+
+**You do not depend on the tick to collect.** Once `claimAt` has passed, the payment page shows
+**Claim now** on the coin: it submits the same keyless `claim` from your browser (no key needed:
+the contract fixes the outputs, `amount − fee` to your payout address). The buyer's receipt page
+offers the same action (**Settle now**). If the jobs do not run (a local gateway, a misconfigured
+`CRON_SECRET`), use **Claim now**; webhooks and checkout expiry still need the tick.
 
 Run them by hand (the secret must be at least 16 characters, or every call is refused with 401):
 
@@ -105,6 +109,9 @@ does not have your key.
 
 What this means for you:
 
+- The **Wallet** page warns you when coins are less than 3 days from expiry ("… close to expiry",
+  with the first expiry date) and has **Renew now**, which renews them into a fresh batch at once
+  (it waits for the operator's next batch, about a minute).
 - Open the app (any page, with your key unlocked) at least every few days, or move the money out
   (**Send**) soon after it arrives.
 - If you do not, a coin can pass its batch expiry and be **swept** by the operator. It is not lost:
@@ -113,12 +120,12 @@ What this means for you:
 
 ## What can go wrong
 
-| Situation                                  | Effect                                                 | What to do                                                                                                                            |
-| ------------------------------------------ | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| The tick does not run                      | No claim, fallback, bounce, expiry or webhook          | Schedule `/api/internal/tick` and `/api/internal/renew` with a valid `CRON_SECRET`.                                                   |
-| The buyer released but you did not co-sign | You are paid at `claimAt` instead of now               | Co-sign from the payment page to get paid early.                                                                                      |
-| Contract verification fails on your page   | Co-sign, refund and renew are disabled                 | The page lists each mismatch. Do not sign; contact the gateway operator. If the payout does not match, the contract does not pay you. |
-| `renew_fee` / `renew_overdue`              | A contract coin was not renewed and is near its expiry | **Renew now** on the payment page, in its last 24 hours.                                                                              |
-| `swept`                                    | The contract coin's batch was swept                    | Contact the gateway operator (recovery is not automated for contract coins).                                                          |
-| Wallet coins near expiry                   | Swept if no wallet tab runs before expiry              | Open the app regularly, or send the funds on.                                                                                         |
-| A dispute                                  | Funds move only by arbitrate, your refund, or fallback | Answer in the dispute chat; refund if the buyer is right.                                                                             |
+| Situation                                  | Effect                                                  | What to do                                                                                                                            |
+| ------------------------------------------ | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| The tick does not run                      | No automatic claim, fallback, bounce, expiry or webhook | Schedule `/api/internal/tick` and `/api/internal/renew` with a valid `CRON_SECRET`; meanwhile **Claim now** on the payment page.      |
+| The buyer released but you did not co-sign | You are paid at `claimAt` instead of now                | React to `payment.release_signed`: co-sign from the payment page to get paid early.                                                   |
+| Contract verification fails on your page   | Co-sign, refund and renew are disabled                  | The page lists each mismatch. Do not sign; contact the gateway operator. If the payout does not match, the contract does not pay you. |
+| `renew_fee` / `renew_overdue`              | A contract coin was not renewed and is near its expiry  | **Renew now** on the payment page, in its last 24 hours.                                                                              |
+| `swept`                                    | The contract coin's batch was swept                     | Contact the gateway operator (recovery is not automated for contract coins).                                                          |
+| Wallet coins near expiry                   | Swept if no wallet tab runs before expiry               | **Renew now** on the Wallet page, open the app regularly, or send the funds on.                                                       |
+| A dispute                                  | Funds move only by arbitrate, your refund, or fallback  | Answer in the dispute chat; refund if the buyer is right.                                                                             |

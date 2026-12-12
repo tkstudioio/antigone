@@ -5,6 +5,7 @@ import type { VirtualCoin } from "@arkade-os/sdk";
 import { Coins, HandCoins, Loader2, Scale } from "lucide-react";
 
 import { ReceiptDisputeDialog } from "@/components/receipt-dispute-dialog";
+import { ClaimNowButton } from "@/components/claim-now-button";
 import { RenewNowButton } from "@/components/renew-now-button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -170,10 +171,18 @@ export function ReceiptReleaseCard({
               />
             </div>
           ) : (
-            <p className="text-sm text-muted-foreground">
-              The dispute window ended on {formatDate(claimAt)}: the payment is released to the
-              merchant.
-            </p>
+            <div className="space-y-2">
+              <p className="text-sm text-muted-foreground">
+                The dispute window ended on {formatDate(claimAt)}: the payment is released to the
+                merchant automatically. You can also settle it now (no key needed).
+              </p>
+              <ClaimNowButton
+                paymentId={view.id}
+                verified={verified}
+                outpoint={outpoint}
+                label="Settle now"
+              />
+            </div>
           ))}
         {renewable ? (
           <div className="space-y-2">

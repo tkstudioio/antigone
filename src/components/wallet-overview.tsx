@@ -1,16 +1,30 @@
 "use client";
 
-import { ArrowDownLeft, ArrowUpRight, CloudOff, ExternalLink } from "lucide-react";
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  CloudOff,
+  ExternalLink,
+  Loader2,
+  RefreshCw,
+  TimerReset,
+} from "lucide-react";
 import type { ArkTransaction } from "@arkade-os/sdk";
 
 import { ReceiveDialog } from "@/components/receive-dialog";
 import { SendDialog } from "@/components/send-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useMerchantKey } from "@/hooks/accounts";
-import { useWalletBalance, useWalletTransactions } from "@/hooks/wallet";
+import {
+  useRenewWalletCoins,
+  useWalletBalance,
+  useWalletExpiringCoins,
+  useWalletTransactions,
+} from "@/hooks/wallet";
 import { cn, formatPrice } from "@/lib/utils";
 import { useWalletStore } from "@/stores/wallet";
 
@@ -81,6 +95,46 @@ function TxRow({ tx }: { tx: ArkTransaction }) {
 }
 
 /**
+ * Warns about wallet coins close to their batch expiry: a coin the operator sweeps at expiry needs a
+ * batch swap to recover. The SDK renews them in the background while this app is open with the key
+ * unlocked; the button does it now.
+ */
+function ExpiringCoinsAlert() {
+  const expiring = useWalletExpiringCoins();
+  const renew = useRenewWalletCoins();
+  const data = expiring.data;
+  if (!data || data.count === 0) return null;
+  return (
+    <Alert action="negative">
+      <TimerReset />
+      <AlertTitle>
+        {formatPrice(data.value)} in {data.count} {data.count === 1 ? "coin" : "coins"} close to
+        expiry
+      </AlertTitle>
+      <AlertDescription className="space-y-3">
+        <p>
+          {data.earliest
+            ? `The first expires ${data.earliest.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}. `
+            : ""}
+          Coins are renewed automatically while this app is open with your key unlocked; renew them
+          now if you will not be back before then.
+        </p>
+        <Button
+          size="sm"
+          action="warning"
+          variant="outline"
+          disabled={renew.isPending}
+          onClick={() => renew.mutate()}
+        >
+          {renew.isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+          {renew.isPending ? "Waiting for the next batch…" : "Renew now"}
+        </Button>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/**
  * Balance, Send / Receive and the transaction history of the wallet of the unlocked key. The same
  * key signs in, receives payouts and refunds, and owns this wallet; it works for merchants and the
  * admin alike.
@@ -113,6 +167,7 @@ export function WalletOverview() {
 
   return (
     <>
+      <ExpiringCoinsAlert />
       <Card className="space-y-0 p-6">
         <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
           <div className="space-y-2">

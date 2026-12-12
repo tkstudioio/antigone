@@ -788,6 +788,63 @@
           }
         }
       }
+    },
+    "payment.release_signed": {
+      "post": {
+        "summary": "payment.release_signed",
+        "description": "Not a status change (`data.status` stays `paid`): the buyer signed **Release now** on the receipt. Open the payment in the dashboard and **Co-sign and release** to collect now; otherwise the coin is claimed for you after `claimAt`. Sent again if the buyer re-signs (e.g. after a renewal).\n\nSent by the tick (every 15 minutes) to your webhook URL; retried after 1 m, 5 m, 30 m, 2 h and 12 h (6 attempts, at the first tick after each wait) until a 2xx. Redirects are not followed; the timeout is 10 s. Verify `x-gateway-signature` on the raw body, then deduplicate on `id`.",
+        "operationId": "webhook-payment-release_signed",
+        "tags": [
+          "Webhooks"
+        ],
+        "parameters": [
+          {
+            "name": "x-gateway-signature",
+            "in": "header",
+            "required": true,
+            "description": "`t=<unix seconds>,v1=<hex HMAC-SHA256(secret, `${t}.${rawBody}`)>`. The secret (`whsec_…`) is used as a UTF-8 string, prefix included.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user-agent",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "const": "AntigonePay-Webhooks/1"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PaymentEvent"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "const": "payment.release_signed"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Delivered. Any other answer (3xx included) is a failed attempt."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1151,7 +1208,8 @@
           "payment.released",
           "payment.refunded",
           "payment.resolved",
-          "payment.expired"
+          "payment.expired",
+          "payment.release_signed"
         ]
       },
       "PaymentParams": {

@@ -48,5 +48,15 @@ collaborative exit settled in the next batch.
 - **Checkout refund address**: a buyer who is signed in has their wallet address filled in; an
   anonymous buyer (no account) still enters one.
 
+## Coin expiry
+
+Wallet coins expire with their batch (7 days on mutinynet), and a payout inherits the expiry of the
+contract coin it came from. The SDK's `VtxoManager` renews coins less than 3 days from expiry in the
+background, but only while a page with the key unlocked is open (the server has no key).
+`WalletOverview` therefore shows `ExpiringCoinsAlert` when `useWalletExpiringCoins`
+(`getExpiringVtxos(WALLET_EXPIRY_WARNING_MS)`, 3 days, polled every minute) finds any: their total,
+the first expiry and **Renew now** (`useRenewWalletCoins` → `renewVtxos`, one intent, waits for the
+next batch).
+
 Known limits: the wallet needs the operator reachable; the on-chain balance shows as "Onboarding"
 until the next batch settles it; a lost key is a lost wallet (the seed phrase is the backup).

@@ -223,7 +223,9 @@ registered before these columns existed) is flagged `no_watch_data` and not watc
 contract (`contractParams`, the open script from `contractAddress`, `disputeScript`, the stored
 artifacts) with `buildSpend` ([contract.md](contract.md#spend-builders)) and submit it with no key
 (`submitUnsigned`): the operator runs the script and cosigns, so the script, not the gateway,
-decides who is paid. The public `/sync` lists spends but never submits them.
+decides who is paid. The public `/sync` lists spends but never submits them. A `claim` can also be
+submitted from a browser (**Claim now** on the merchant's payment page, **Settle now** on the
+receipt, `useClaimCoin`), so collecting does not depend on the tick.
 
 - **Fresh coin first.** Each coin is read again from the indexer by outpoint
   (`getVtxos({ outpoints })`). Already spent (or unknown) → `duplicate`, nothing submitted; swept

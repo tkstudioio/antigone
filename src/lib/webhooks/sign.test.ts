@@ -290,6 +290,13 @@ describe("verifyPaymentEvent", () => {
     await expect(verify(refunded({}))).resolves.toBeTruthy();
   });
 
+  it("accepts payment.release_signed only with status paid", async () => {
+    await expect(verify(event({ status: "paid" }, "payment.release_signed"))).resolves.toBeTruthy();
+    await expect(
+      verify(event({ status: "release_signed" }, "payment.release_signed"))
+    ).rejects.toThrow(/status/);
+  });
+
   it("rejects a malformed event: type, status, amounts, flags, txids, version", async () => {
     const malformed: [Record<string, unknown>, string?][] = [
       [{}, "payment.stolen"],

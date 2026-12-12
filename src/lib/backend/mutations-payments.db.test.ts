@@ -375,6 +375,11 @@ describe("getMerchantPaymentDetail", () => {
       again
     );
     await expect(storeBuyerRelease("pay_" + "0".repeat(32), release)).rejects.toThrow(/paid/);
+    // Each stored release tells the merchant to co-sign; the refused one wrote nothing.
+    const events = await db.webhookEvent.findMany({ where: { paymentId: payment.id } });
+    expect(events.map((e) => e.type)).toEqual(["payment.release_signed", "payment.release_signed"]);
+    const payload = JSON.parse(events[0].payload) as { type: string; data: { status: string } };
+    expect(payload.data.status).toBe("paid");
   });
 
   it("parses the buyer's stored release and ignores a malformed one", async () => {
