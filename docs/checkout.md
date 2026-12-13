@@ -88,9 +88,14 @@ no address is ever shown for a contract this browser did not register.
 
 ## Receipt page
 
-`/receipt/<id>#k=<hex>` (`Receipt`, `ReceiptReleaseCard`). The key is read from the URL fragment
-only (`useReceiptKey` → `parseReceiptKey`, `src/lib/checkout-key.ts`): a fragment is never sent to
-a server. The page loads the same public view, config and operator info as the checkout.
+`/receipt/<id>` (`Receipt`, `ReceiptReleaseCard`). The key comes from `useReceiptUnlock`
+(`src/hooks/checkout.ts`), held in React state only (never storage, a URL or a log): (1) a `pay:<id>`
+record of this browser that still holds a code or private key, no prompt; (2) a legacy `#k=<hex>`
+fragment (`parseReceiptKey`), read once and removed from the address bar; (3) a receipt code typed,
+pasted or scanned (QR, only where `BarcodeDetector` exists) in `ReceiptCodeForm`. "Lock receipt"
+forgets 2 and 3. A code of another payment shows "This code is not this payment's"; verification
+passes `refundToBuyerKey` for a code-derived key. The page loads the same public view, config and
+operator info as the checkout.
 
 - **Read-only** without a key (or with a malformed one): merchant, description, amount, status,
   an underpaid note, and the time left to `claimAt` ("released automatically in …"). A key whose
