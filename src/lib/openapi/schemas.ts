@@ -256,8 +256,9 @@ export const publicConfigSchema = z
       disputeWindowSec: z.number().int(),
       arbitrationSec: z.number().int(),
       renewalWindowSec: z.number().int(),
-      checkoutTtlSec: z.number().int().meta({
-        description: "How long a checkout stays open: a buyer registers within it of creation.",
+      payWindowSec: z.number().int().meta({
+        description:
+          "Time to pay once the buyer started the payment (registered); the expiry bar total.",
       }),
     }),
   })

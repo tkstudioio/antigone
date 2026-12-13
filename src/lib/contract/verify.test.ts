@@ -70,7 +70,7 @@ const GATEWAY = {
   disputeWindowSec: 7 * 86_400,
   arbitrationSec: 3 * 86_400,
   renewalWindowSec: 86_400,
-  checkoutTtlSec: 1_800,
+  payWindowSec: 1_800,
 };
 
 const payoutAddress = arkAddress();

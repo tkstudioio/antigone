@@ -230,6 +230,7 @@ async function startApp(databaseUrl: string) {
     AT_REST_KEY: secrets.atRest,
     ADMIN_PUBKEY: arbiter.pubkey,
     CHECKOUT_TTL_MINUTES: "30",
+    PAY_WINDOW_MINUTES: "30",
     DISPUTE_WINDOW_DAYS: String(DISPUTE_SEC / 86_400),
     ARBITRATION_DAYS: String(ARBITRATION_SEC / 86_400),
     RENEW_WINDOW_HOURS: "24",

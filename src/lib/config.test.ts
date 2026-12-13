@@ -21,3 +21,10 @@ describe("appUrl", () => {
     expect(() => appUrl()).toThrow(GatewayNotConfiguredError);
   });
 });
+
+describe("gatewayTiming", () => {
+  it("publishes the pay window, default 10 minutes", async () => {
+    const { gatewayTiming } = await import("./config");
+    expect(gatewayTiming().payWindowSec).toBe(600);
+  });
+});

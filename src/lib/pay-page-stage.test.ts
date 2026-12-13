@@ -22,7 +22,7 @@ const base: Parameters<typeof payPageStage>[0] = {
   verification: { kind: "ok" },
   claimAtSec: nowSec + DISPUTE_WINDOW,
   disputeWindowSec: DISPUTE_WINDOW,
-  checkoutTtlSec: 900,
+  payWindowSec: 900,
 };
 
 const stage = (o: Partial<typeof base>) => payPageStage({ ...base, ...o });
@@ -117,7 +117,7 @@ describe("payPageStage", () => {
       stage({
         key: { source: "code", ours: true },
         hasLocalRecord: false,
-        checkoutTtlSec: NaN,
+        payWindowSec: NaN,
       })
     ).toEqual({ kind: "pay-blocked" });
   });

@@ -120,7 +120,7 @@ export async function createPayment(
         cancelUrl: input.cancelUrl,
         artifact: artifacts.artifact,
         disputedArtifact: artifacts.disputedArtifact,
-        expiresAt: new Date(Date.now() + config.checkoutTtlMs),
+        expiresAt: new Date(Date.now() + config.defaultLinkTtlMs),
         idempotencyKey: idempotencyKey ?? null,
         requestHash: idempotencyKey ? hash : null,
       },

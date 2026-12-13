@@ -1613,16 +1613,16 @@
               "renewalWindowSec": {
                 "type": "integer"
               },
-              "checkoutTtlSec": {
+              "payWindowSec": {
                 "type": "integer",
-                "description": "How long a checkout stays open: a buyer registers within it of creation."
+                "description": "Time to pay once the buyer started the payment (registered); the expiry bar total."
               }
             },
             "required": [
               "disputeWindowSec",
               "arbitrationSec",
               "renewalWindowSec",
-              "checkoutTtlSec"
+              "payWindowSec"
             ],
             "additionalProperties": false
           }

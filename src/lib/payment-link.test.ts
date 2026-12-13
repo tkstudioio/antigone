@@ -1,0 +1,38 @@
+import { describe, expect, it } from "vitest";
+import {
+  LINK_TTL_MAX_MINUTES,
+  LINK_TTL_MIN_MINUTES,
+  LINK_TTL_PRESETS,
+  linkTtlMinutesSchema,
+  resolveLinkTtlMinutes,
+} from "./payment-link";
+
+describe("resolveLinkTtlMinutes", () => {
+  it("prefers the requested lifetime", () => {
+    expect(resolveLinkTtlMinutes(60, 1440, 30)).toBe(60);
+  });
+  it("falls back to the merchant's default", () => {
+    expect(resolveLinkTtlMinutes(undefined, 1440, 30)).toBe(1440);
+  });
+  it("falls back to the gateway's default", () => {
+    expect(resolveLinkTtlMinutes(undefined, null, 30)).toBe(30);
+    expect(resolveLinkTtlMinutes(undefined, undefined, 30)).toBe(30);
+  });
+});
+
+describe("linkTtlMinutesSchema", () => {
+  it("accepts whole minutes from 10 to 30 days", () => {
+    expect(linkTtlMinutesSchema.safeParse(LINK_TTL_MIN_MINUTES).success).toBe(true);
+    expect(linkTtlMinutesSchema.safeParse(LINK_TTL_MAX_MINUTES).success).toBe(true);
+    expect(LINK_TTL_MAX_MINUTES).toBe(43_200);
+  });
+  it("refuses out of range and fractional values", () => {
+    expect(linkTtlMinutesSchema.safeParse(9).success).toBe(false);
+    expect(linkTtlMinutesSchema.safeParse(43_201).success).toBe(false);
+    expect(linkTtlMinutesSchema.safeParse(10.5).success).toBe(false);
+  });
+  it("every preset is valid", () => {
+    for (const p of LINK_TTL_PRESETS)
+      expect(linkTtlMinutesSchema.safeParse(p.minutes).success).toBe(true);
+  });
+});

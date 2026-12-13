@@ -14,7 +14,11 @@ export const config = {
   // Read from NEXT_PUBLIC_ARK_OPERATOR_URL so the buyer's browser sees the same operator.
   operatorUrl: OPERATOR_URL,
   emulatorUrl: process.env.ARK_EMULATOR_URL || "https://emulator.mutinynet.arkade.sh",
-  checkoutTtlMs: num("CHECKOUT_TTL_MINUTES", 30) * MINUTE,
+  // Default lifetime of a payment link, until the customer clicks "Pay now" (the env name is kept).
+  // A payment, or the merchant's settings, may choose another one.
+  defaultLinkTtlMs: num("CHECKOUT_TTL_MINUTES", 30) * MINUTE,
+  // Time to pay once the customer clicked "Pay now" (the buyer registered).
+  payWindowMs: num("PAY_WINDOW_MINUTES", 10) * MINUTE,
   disputeWindowMs: num("DISPUTE_WINDOW_DAYS", 7) * DAY,
   arbitrationMs: num("ARBITRATION_DAYS", 3) * DAY,
   renewWindowMs: num("RENEW_WINDOW_HOURS", 24) * HOUR,
@@ -64,8 +68,9 @@ export function gatewayTiming() {
     disputeWindowSec: Math.round(config.disputeWindowMs / 1000),
     arbitrationSec: Math.round(config.arbitrationMs / 1000),
     renewalWindowSec: Math.round(config.renewWindowMs / 1000),
-    // Bounds how long before now an unpaid contract can have been registered: the receipt checks
-    // it before showing a QR to a browser with no checkout record.
-    checkoutTtlSec: Math.round(config.checkoutTtlMs / 1000),
+    // Time to pay after registering, so it also bounds how long before now an unpaid contract can
+    // have been registered: the pay page checks it before showing a QR to a browser with no
+    // checkout record.
+    payWindowSec: Math.round(config.payWindowMs / 1000),
   };
 }

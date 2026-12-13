@@ -149,7 +149,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           ? Math.floor(Date.parse(contract.claimAt) / 1000)
           : null,
       disputeWindowSec: timing?.disputeWindowSec ?? 0,
-      checkoutTtlSec: timing?.checkoutTtlSec ?? 0,
+      payWindowSec: timing?.payWindowSec ?? 0,
     });
   }
 
@@ -353,7 +353,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
               </Alert>
             ) : (
               <div className="space-y-6">
-                <ExpiryBar expiresAt={v.expiresAt} ttlSec={timing.checkoutTtlSec} nowMs={nowMs} />
+                <ExpiryBar expiresAt={v.expiresAt} ttlSec={timing.payWindowSec} nowMs={nowMs} />
                 <CheckoutPayStep verified={verified} refundAddress={contract.buyerRefundAddress} />
                 {codeCard && <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />}
               </div>

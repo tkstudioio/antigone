@@ -50,7 +50,7 @@ export function payPageStage(input: {
   /** The VERIFIED params' `claimAt` when verified, else the view's. Unix seconds. */
   claimAtSec: number | null;
   disputeWindowSec: number;
-  checkoutTtlSec: number;
+  payWindowSec: number;
 }): PayPageStage {
   if (input.viewError) return { kind: "error", reason: input.viewError };
   if (input.depsError) return { kind: "error", reason: "cannot-verify" };
@@ -89,15 +89,16 @@ export function payPageStage(input: {
   if (input.status === "awaiting_payment" && input.paidAmount === null) {
     if (pastExpiry) return { kind: "expired" };
     if (!input.hasLocalRecord) {
-      // Without this browser's own record `claimAt` is only the gateway's word: a buyer registers
-      // within the checkout TTL, so an older start means a shorter dispute window than published.
-      const { claimAtSec, disputeWindowSec, checkoutTtlSec } = input;
-      const earliest = input.nowMs / 1000 - checkoutTtlSec - CLAIM_AT_TOLERANCE_SEC;
+      // Without this browser's own record `claimAt` is only the gateway's word: an unpaid contract was
+      // registered within the pay window of now, so an older start means a shorter dispute window
+      // than published.
+      const { claimAtSec, disputeWindowSec, payWindowSec } = input;
+      const earliest = input.nowMs / 1000 - payWindowSec - CLAIM_AT_TOLERANCE_SEC;
       if (
         claimAtSec === null ||
         !Number.isFinite(claimAtSec) ||
         !Number.isFinite(disputeWindowSec) ||
-        !Number.isFinite(checkoutTtlSec) ||
+        !Number.isFinite(payWindowSec) ||
         claimAtSec - disputeWindowSec < earliest
       ) {
         return { kind: "pay-blocked" };
