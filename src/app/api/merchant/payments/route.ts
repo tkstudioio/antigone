@@ -1,7 +1,16 @@
 import { apiError } from "@/lib/api-route";
 import { requireSessionRoute } from "@/lib/auth/session";
+import { rateLimit } from "@/lib/auth/rate-limit";
+import { signedRoute } from "@/lib/auth/signed-route";
+import {
+  MerchantNotReadyError,
+  MerchantSuspendedError,
+  PaymentAmountTooSmallError,
+  createMerchantPayment,
+} from "@/lib/backend/mutations-payments";
 import { listMerchantPayments } from "@/lib/backend/query-payments";
-import { merchantPaymentsQuerySchema } from "@/validators/payments";
+import { GatewayNotConfiguredError } from "@/lib/backend/query-settings";
+import { merchantCreatePaymentSchema, merchantPaymentsQuerySchema } from "@/validators/payments";
 
 // GET /api/merchant/payments?page=N&status=S&search=Q — the session merchant's payments, newest
 // first. `status` is one payment status or `all`; `search` matches id, reference and description.
@@ -15,3 +24,28 @@ export async function GET(request: Request) {
   const result = await listMerchantPayments(auth.session.user.pubkey, parsed.data);
   return Response.json(result, { headers: { "Cache-Control": "no-store" } });
 }
+
+// POST /api/merchant/payments — create a payment from the dashboard (signer `session`): the API's
+// fields without metadata, return URLs optional. Answers the same PaymentDto as /api/v1.
+export const POST = signedRoute({
+  schema: merchantCreatePaymentSchema,
+  signer: "session",
+  handler: async ({ pubkey, payload }) => {
+    // Per merchant, not per IP: a session script cannot flood the table with open links.
+    if (!rateLimit(`create-payment:${pubkey}`, 30, 60_000)) {
+      return apiError(429, "Too many payments created. Try again shortly.");
+    }
+    try {
+      const { payment } = await createMerchantPayment(pubkey, payload);
+      return Response.json(payment, { status: 201 });
+    } catch (error) {
+      if (error instanceof MerchantSuspendedError) return apiError(403, error.message);
+      if (error instanceof MerchantNotReadyError) return apiError(403, error.message);
+      if (error instanceof PaymentAmountTooSmallError) {
+        return apiError(422, error.message, { minimum: error.minimum });
+      }
+      if (error instanceof GatewayNotConfiguredError) return apiError(503, error.message);
+      throw error;
+    }
+  },
+});

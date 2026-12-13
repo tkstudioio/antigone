@@ -224,6 +224,50 @@ describe("createPayment", () => {
   });
 });
 
+describe("createMerchantPayment (dashboard)", () => {
+  it("creates a payment without return URLs", async () => {
+    const pubkey = await merchant();
+    const { payment } = await mutations.createMerchantPayment(pubkey, {
+      amount: 100_000,
+      description: "At the counter",
+      linkTtlMinutes: 10,
+    });
+    expect(payment.status).toBe("created");
+  });
+
+  it("refuses a suspended merchant", async () => {
+    const pubkey = await merchant();
+    await db.merchant.update({ where: { pubkey }, data: { suspendedAt: new Date() } });
+    await expect(
+      mutations.createMerchantPayment(pubkey, { amount: 100_000, description: "x" })
+    ).rejects.toBeInstanceOf(mutations.MerchantSuspendedError);
+    expect(await db.payment.count()).toBe(0);
+  });
+});
+
+describe("cancelPayment", () => {
+  it("expires a created payment and writes one payment.expired event", async () => {
+    const pubkey = await merchant();
+    const { payment } = await mutations.createPayment(pubkey, INPUT);
+    expect(await mutations.cancelPayment(pubkey, payment.id)).toBe("cancelled");
+    const row = await db.payment.findUniqueOrThrow({ where: { id: payment.id } });
+    expect(row.status).toBe("expired");
+    const events = await db.webhookEvent.findMany({ where: { paymentId: payment.id } });
+    expect(events.map((e) => e.type)).toEqual(["payment.expired"]);
+    // A second cancel changes nothing.
+    expect(await mutations.cancelPayment(pubkey, payment.id)).toBe("not-cancellable");
+  });
+
+  it("refuses a payment the buyer already started, and another merchant's", async () => {
+    const pubkey = await merchant();
+    const { payment } = await mutations.createPayment(pubkey, INPUT);
+    await db.payment.update({ where: { id: payment.id }, data: { status: "awaiting_payment" } });
+    expect(await mutations.cancelPayment(pubkey, payment.id)).toBe("not-cancellable");
+    expect(await mutations.cancelPayment(await merchant(), payment.id)).toBe("not-found");
+    expect(await mutations.cancelPayment(pubkey, "pay_unknown")).toBe("not-found");
+  });
+});
+
 describe("idempotency", () => {
   it("same key and same body return the same payment, with no second row", async () => {
     const pubkey = await merchant();

@@ -15,7 +15,7 @@ outputs the script fixes ([Keyless spends](#keyless-spends-srclibbackendmutation
 | From                          | To                 | What moves it                                                                                                                |
 | ----------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
 | `created`                     | `awaiting_payment` | the buyer registers (`registerBuyer`, [checkout.md](checkout.md#server-register-the-buyer))                                  |
-| `created`                     | `expired`          | the tick, past `expiresAt` (the link expired, no buyer registered)                                                           |
+| `created`                     | `expired`          | the tick, past `expiresAt` (the link expired, no buyer registered); the merchant's "Cancel link" (`cancelPayment`)           |
 | `awaiting_payment`            | `paid`             | the first funded coin carries the whole `amount` (below)                                                                     |
 | `awaiting_payment`            | `expired`          | the tick, past `expiresAt` (the pay window ended), not paid                                                                  |
 | `expired`                     | `paid`             | a late payment (the contract ignores the pay window; Review Focus 3)                                                         |

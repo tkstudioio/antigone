@@ -286,6 +286,25 @@ describe("POST /api/pay/[id]/contract (registerBuyer)", () => {
     expect(row.expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + config.payWindowMs);
   });
 
+  it("a merchant's cancel and a buyer's registration: exactly one wins", async () => {
+    const m = await merchant();
+    const id = await newPayment(m.pubkey);
+    const [res, cancelled] = await Promise.all([
+      register(id).response,
+      payments.cancelPayment(m.pubkey, id),
+    ]);
+    const row = await db.payment.findUniqueOrThrow({ where: { id } });
+    if (cancelled === "cancelled") {
+      expect(res.status).toBeGreaterThanOrEqual(409);
+      expect(row.status).toBe("expired");
+      expect(row.contractAddress).toBeNull();
+    } else {
+      expect(cancelled).toBe("not-cancellable");
+      expect(res.status).toBe(200);
+      expect(row.status).toBe("awaiting_payment");
+    }
+  });
+
   it("refuses a registration after expiresAt with 410", async () => {
     const m = await merchant();
     const id = await newPayment(m.pubkey);

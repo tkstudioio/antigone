@@ -196,6 +196,20 @@ export const ROUTES: readonly RouteEntry[] = [
     summary: "Paged payment list (page, status, search)",
   },
   {
+    path: "/api/merchant/payments",
+    method: "POST",
+    audience: "merchant-dashboard",
+    auth: "signed: session",
+    summary: "Create a payment from the dashboard (return URLs optional)",
+  },
+  {
+    path: "/api/merchant/payments/{id}/cancel",
+    method: "POST",
+    audience: "merchant-dashboard",
+    auth: "signed: session",
+    summary: "Cancel a payment link nobody opened (created → expired)",
+  },
+  {
     path: "/api/merchant/payments/{id}",
     method: "GET",
     audience: "merchant-dashboard",

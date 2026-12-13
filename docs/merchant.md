@@ -107,6 +107,8 @@ retries, the verification helper and its code sample: [merchant/webhooks.md](mer
 | Rotate secret         | `useRotateWebhookSecret` (`postSigned`)                | `POST /api/merchant/webhook-secret`                                     | `rotateWebhookSecret` (`mutations-merchant.ts`)                                                                                                        |
 | Deliveries            | `useWebhookDeliveries({ page })`                       | `GET /api/merchant/webhook-deliveries?page=N` (session)                 | `listWebhookDeliveries` (`query-webhooks.ts`)                                                                                                          |
 | Payments              | `useMerchantPayments` (`src/hooks/payments.ts`)        | `GET /api/merchant/payments?page&status&search`                         | `listMerchantPayments` (`query-payments.ts`)                                                                                                           |
+| New payment           | `useCreatePayment` (`requestSigned("POST", …)`)        | `POST /api/merchant/payments` (signed, `session`)                       | `createMerchantPayment` (`mutations-payments.ts`)                                                                                                      |
+| Cancel link           | `useCancelPayment` (`postSigned`)                      | `POST /api/merchant/payments/[id]/cancel` (signed, `session`)           | `cancelPayment` (`mutations-payments.ts`)                                                                                                              |
 | One payment           | `useMerchantPayment`, `useMerchantVerification`        | `GET /api/merchant/payments/[id]` (session)                             | `getMerchantPaymentDetail` (`query-payments.ts`)                                                                                                       |
 | Refund                | `useRefundCoin` (merchant key, in the browser)         | the operator (`submitTx`/`finalizeTx`), then `/sync`                    | `submitRefund` (`src/lib/contract/spend.ts`)                                                                                                           |
 | Co-sign               | `useCosignRelease` (merchant key, in the browser)      | the operator, then `/sync`                                              | `cosignRelease` (`spend.ts`)                                                                                                                           |
@@ -122,6 +124,22 @@ The server never signs and is never trusted about funds: the merchant's **browse
 payment's contract and builds, signs and submits every spend straight to the Arkade operator. The
 server learns the outcome from the next sync (the page calls `POST /api/pay/<id>/sync` after each
 action, and the watcher runs every 15 minutes).
+
+**New payment** (`CreatePaymentDialog`, the button above the list; for taking a payment at the counter).
+Amount, description, an optional reference, the link lifetime (preselected from the merchant's default) and
+optional return URLs. `POST /api/merchant/payments` (`signedRoute`, signer `session`,
+`merchantCreatePaymentSchema`: the API's fields without metadata, `successUrl`/`cancelUrl` optional) runs
+`createMerchantPayment` (`mutations-payments.ts`): 403 for a suspended merchant (the API-key check does not
+run on a session) or one without settings, 422 with `minimum` for an amount too small, 503 when the gateway
+is not configured, 429 past 30 creations a minute per merchant (`rateLimit`, keyed by pubkey). The dialog
+then shows the QR of `checkoutUrl` for the customer to scan, Copy, the link's deadline and a warning: the
+link must not be opened on the merchant's device ("Pay now" there would make this browser the payer).
+
+**Cancel link** (the payment detail and the dialog's result, behind an `AlertDialog`): `POST
+/api/merchant/payments/[id]/cancel` (signed, `session`, empty body) → `cancelPayment`: `created → expired`
+by compare-and-set (`transition`, so `payment.expired` is written like the tick's). 404 for another
+merchant's payment, 409 once the buyer clicked "Pay now" (a coin may be on its way; it expires by itself).
+A link is single-use: a customer who started paying and let the pay window lapse needs a new payment.
 
 **List** (`PaymentsTable`, fe-patterns): one `useQueryStates` for `page`, `status` (`all` or one
 status) and `search` (debounced 350 ms, matches id, reference and description, case-insensitive);

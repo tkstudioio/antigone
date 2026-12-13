@@ -8,6 +8,7 @@ import { appUrl, config } from "@/lib/config";
 import { readContractArtifacts } from "@/lib/contract/artifacts";
 import { computeFee, isPayableAmount, minimumPayableAmount } from "@/lib/contract/fee";
 import { newPaymentId } from "@/lib/contract/payment-ref";
+import { transition } from "@/lib/backend/mutations-sync";
 import { getFeeConfig } from "@/lib/backend/query-settings";
 import { toPaymentDto, type PaymentDto } from "@/lib/backend/query-payments";
 import { resolveLinkTtlMinutes } from "@/lib/payment-link";
@@ -144,4 +145,44 @@ export async function createPayment(
     }
     throw error;
   }
+}
+
+/** The merchant is suspended by the admin: it cannot create payments. */
+export class MerchantSuspendedError extends Error {
+  constructor() {
+    super("Your account is suspended");
+    this.name = "MerchantSuspendedError";
+  }
+}
+
+/**
+ * Create a payment from the dashboard (`POST /api/merchant/payments`, a session): the API key
+ * check that refuses a suspended merchant does not run there, so it runs here.
+ */
+export async function createMerchantPayment(
+  merchantPubkey: string,
+  input: MerchantCreatePaymentInput
+): Promise<{ payment: PaymentDto; created: boolean }> {
+  const merchant = await db.merchant.findUnique({
+    where: { pubkey: merchantPubkey },
+    select: { suspendedAt: true },
+  });
+  if (merchant?.suspendedAt) throw new MerchantSuspendedError();
+  return createPayment(merchantPubkey, input);
+}
+
+/**
+ * Cancel a payment link nobody opened: `created → expired` by compare-and-set, with its
+ * `payment.expired` event. Once the buyer registered a coin may already be on its way, so the
+ * payment is left to expire by itself ("not-cancellable").
+ */
+export async function cancelPayment(
+  merchantPubkey: string,
+  id: string
+): Promise<"cancelled" | "not-found" | "not-cancellable"> {
+  const row = await db.payment.findFirst({ where: { id, merchantPubkey }, select: { id: true } });
+  if (!row) return "not-found";
+  return (await transition(id, "created", "expired", {}, {}, { at: new Date() }))
+    ? "cancelled"
+    : "not-cancellable";
 }
