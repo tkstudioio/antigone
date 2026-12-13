@@ -50,6 +50,12 @@ describe("payPageStage", () => {
   it("fresh, past expiry", () => {
     expect(stage({ ...fresh, nowMs: base.expiresAtMs })).toEqual({ kind: "expired" });
   });
+  it("fresh, non-finite expiry fails closed", () => {
+    expect(stage({ ...fresh, expiresAtMs: NaN })).toEqual({ kind: "expired" });
+  });
+  it("pay, non-finite expiry fails closed", () => {
+    expect(stage({ expiresAtMs: NaN })).toEqual({ kind: "expired" });
+  });
   it("lost response, reload (RF2)", () => {
     expect(stage({})).toMatchObject({ kind: "pay" });
   });

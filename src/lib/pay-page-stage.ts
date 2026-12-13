@@ -57,7 +57,11 @@ export function payPageStage(input: {
   if (!input.loaded) return { kind: "loading" };
   if (!input.arbiterTrusted) return { kind: "arbiter" };
 
-  const pastExpiry = input.nowMs >= input.expiresAtMs;
+  // Fail closed: a clock or expiry that is not a number counts as expired.
+  const pastExpiry =
+    !Number.isFinite(input.expiresAtMs) ||
+    !Number.isFinite(input.nowMs) ||
+    input.nowMs >= input.expiresAtMs;
 
   if (!input.hasContract) {
     if (input.status === "expired" || pastExpiry) return { kind: "expired" };

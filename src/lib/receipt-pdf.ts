@@ -24,7 +24,7 @@ export type ReceiptPdfData = {
   network: string;
   /** The formatted receipt code (groups joined with dashes). */
   code: string;
-  /** `<origin>/receipt/<id>`, without the secret. */
+  /** `<origin>/pay/<id>`, without the secret. */
   receiptUrl: string;
 };
 
@@ -285,8 +285,8 @@ export function receiptPdfData(
 }
 
 /**
- * What the checkout's and the receipt's "save your receipt code" step shows for a code record of
- * a VERIFIED contract: the formatted code and the PDF's data. Null (fail closed: no QR either)
+ * What the code card next to the QR shows for a code record of a VERIFIED contract: the
+ * formatted code and the PDF's data. Null (fail closed: no QR either)
  * when the stored code cannot yield the record's key or the payout record does not verify. Pure
  * apart from `issuedAt`; callers memoise it on its inputs (it re-verifies a Schnorr signature).
  */
