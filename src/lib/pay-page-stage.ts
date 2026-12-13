@@ -16,8 +16,9 @@ export type PayPageStage =
   | { kind: "error"; reason: "not-found" | "unreachable" | "cannot-verify" }
   | { kind: "storage" } // fresh payment, storage not writable: never register
   | { kind: "arbiter" }
-  | { kind: "registering" } // created, no contract, not expired
-  | { kind: "register-failed" } // the automatic registration failed: offer "Try again"
+  | { kind: "start" } // created, no contract, not expired: "Pay now" (a click registers)
+  | { kind: "registering" } // the click's registration is running
+  | { kind: "register-failed"; final: boolean } // final: refused (409), the link is dead
   | { kind: "expired" }
   | { kind: "locked"; unpaid: boolean } // contract exists, no key of this payment here
   | { kind: "wrong-key" } // a typed code that is not this payment's
@@ -42,7 +43,10 @@ export function payPageStage(input: {
   hasContract: boolean;
   storageWritable: boolean;
   arbiterTrusted: boolean;
-  registerFailed: boolean;
+  /** The customer clicked "Pay now" in this page. */
+  registerStarted: boolean;
+  /** The registration failed: "final" when the gateway refused it (409), else retryable. */
+  registerFailed: false | "retry" | "final";
   key: { source: ReceiptKeySource; ours: boolean } | null;
   /** A `pay:<id>` record exists for the key in use. */
   hasLocalRecord: boolean;
@@ -66,8 +70,10 @@ export function payPageStage(input: {
   if (!input.hasContract) {
     if (input.status === "expired" || pastExpiry) return { kind: "expired" };
     if (!input.storageWritable) return { kind: "storage" };
-    if (input.registerFailed) return { kind: "register-failed" };
-    return { kind: "registering" };
+    if (input.registerFailed) {
+      return { kind: "register-failed", final: input.registerFailed === "final" };
+    }
+    return input.registerStarted ? { kind: "registering" } : { kind: "start" };
   }
 
   if (!input.key || !input.key.ours) {

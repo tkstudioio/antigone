@@ -16,6 +16,7 @@ const base: Parameters<typeof payPageStage>[0] = {
   hasContract: true,
   storageWritable: true,
   arbiterTrusted: true,
+  registerStarted: false,
   registerFailed: false,
   key: { source: "local", ours: true },
   hasLocalRecord: true,
@@ -38,14 +39,29 @@ describe("payPageStage", () => {
   it("not loaded", () => {
     expect(stage({ loaded: false })).toEqual({ kind: "loading" });
   });
-  it("fresh payment", () => {
-    expect(stage(fresh)).toEqual({ kind: "registering" });
+  it("fresh payment waits for the click", () => {
+    expect(stage(fresh)).toEqual({ kind: "start" });
+  });
+  it("after the click", () => {
+    expect(stage({ ...fresh, registerStarted: true })).toEqual({ kind: "registering" });
+  });
+  it("link expired on the start screen", () => {
+    expect(stage({ ...fresh, expiresAtMs: nowMs })).toEqual({ kind: "expired" });
   });
   it("fresh, private mode", () => {
     expect(stage({ ...fresh, storageWritable: false })).toEqual({ kind: "storage" });
   });
-  it("fresh, failed", () => {
-    expect(stage({ ...fresh, registerFailed: true })).toEqual({ kind: "register-failed" });
+  it("fresh, failed: try again", () => {
+    expect(stage({ ...fresh, registerStarted: true, registerFailed: "retry" })).toEqual({
+      kind: "register-failed",
+      final: false,
+    });
+  });
+  it("fresh, refused (409): the link is dead", () => {
+    expect(stage({ ...fresh, registerStarted: true, registerFailed: "final" })).toEqual({
+      kind: "register-failed",
+      final: true,
+    });
   });
   it("fresh, past expiry", () => {
     expect(stage({ ...fresh, nowMs: base.expiresAtMs })).toEqual({ kind: "expired" });

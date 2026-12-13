@@ -11,6 +11,17 @@ import {
 
 type SignedMethod = "POST" | "PUT" | "PATCH" | "DELETE";
 
+/** A signed request the server refused: its `{ error }` message and the HTTP status. */
+export class SignedRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = "SignedRequestError";
+  }
+}
+
 function freshNonce(): string {
   // Browser + modern Node both expose crypto.randomUUID.
   return crypto.randomUUID();
@@ -60,7 +71,10 @@ async function sendSigned<TResponse>(params: {
     const error = (await response.json().catch(() => ({}))) as {
       error?: string;
     };
-    throw new Error(error.error ?? `Request failed (${response.status})`);
+    throw new SignedRequestError(
+      error.error ?? `Request failed (${response.status})`,
+      response.status
+    );
   }
   return (await response.json()) as TResponse;
 }

@@ -10,7 +10,7 @@ import { toast } from "react-toastify";
 import { z } from "zod";
 import { checkArbiter, trustedArbiter, type ArbiterCheck } from "@/lib/arbiter-pin";
 import { getOperatorInfo, type OperatorInfo } from "@/lib/ark/operator";
-import { postSigned } from "@/lib/auth/signed-request";
+import { SignedRequestError, postSigned } from "@/lib/auth/signed-request";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { backend } from "@/lib/backend";
 import type { CheckoutView } from "@/lib/backend/query-checkout";
@@ -261,41 +261,41 @@ function useRegisterBuyer(id: string) {
 }
 
 /**
- * Registers the buyer once, by itself, when `enabled` (page stage `registering`) and the
- * operator's info is loaded. Single-flight per payment id across re-renders and StrictMode
- * re-mounts. `failed` mirrors the mutation's error; `retry()` resets it and fires again.
+ * Registers the buyer when the customer clicks "Pay now" (`start()`), once the operator's info is
+ * loaded: a link scanner that merely opens the page registers nothing. Single-flight per payment
+ * id across re-renders and StrictMode re-mounts. `started` is true from the click on; `failed` is
+ * "final" when the gateway refused the registration (409: another contract version, a changed
+ * dust, payout settings it cannot verify), else "retry"; `retry()` resets it and fires again.
  */
-export function useAutoRegister(
+export function useStartPayment(
   id: string,
-  input: { enabled: boolean; operator: OperatorInfo | undefined }
-): { failed: boolean; retry(): void } {
-  const { mutate, reset, isError } = useRegisterBuyer(id);
-  const { enabled, operator } = input;
-  const operatorRef = useRef(operator);
-  const failedRef = useRef(isError);
+  input: { operator: OperatorInfo | undefined }
+): { start(): void; started: boolean; failed: false | "retry" | "final"; retry(): void } {
+  const { mutate, reset, status, error } = useRegisterBuyer(id);
+  const operatorRef = useRef(input.operator);
   useEffect(() => {
-    operatorRef.current = operator;
-    failedRef.current = isError;
+    operatorRef.current = input.operator;
   });
 
-  const fire = useCallback(() => {
+  const start = useCallback(() => {
     const op = operatorRef.current;
     if (!op || registering.has(id)) return;
     registering.add(id);
     mutate({ operator: op });
   }, [id, mutate]);
 
-  const hasOperator = Boolean(operator);
-  useEffect(() => {
-    // A failed run waits for `retry()`: only a fresh attempt may fire again.
-    if (enabled && hasOperator && !failedRef.current) fire();
-  }, [enabled, hasOperator, fire]);
-
   const retry = useCallback(() => {
     reset();
-    fire();
-  }, [reset, fire]);
-  return { failed: isError, retry };
+    start();
+  }, [reset, start]);
+
+  const failed =
+    status !== "error"
+      ? false
+      : error instanceof SignedRequestError && error.status === 409
+        ? "final"
+        : "retry";
+  return { start, started: status !== "idle", failed, retry };
 }
 
 /**

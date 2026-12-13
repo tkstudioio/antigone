@@ -21,7 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  useAutoRegister,
+  useStartPayment,
   useCheckoutKeys,
   useCheckoutView,
   useContractVerification,
@@ -35,6 +35,7 @@ import { samePubkey } from "@/lib/auth/verify-signed-action";
 import { findCheckoutKey, type CheckoutKeyRecord } from "@/lib/checkout-key";
 import { MISMATCH_LABELS, type VerifiedPayment } from "@/lib/contract/verify";
 import { payPageStage, type PayPageStage, type VerificationState } from "@/lib/pay-page-stage";
+import { linkTtlLabel } from "@/lib/payment-link";
 import { receiptActsOnCoin, type PaymentStatus } from "@/lib/payment-status";
 import { receiptCodeCardData } from "@/lib/receipt-pdf";
 import { formatPrice } from "@/lib/utils";
@@ -123,43 +124,35 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
 
   const timing = gateway.data?.config.timing;
   const v = view.data;
-  function stageFor(registerFailed: boolean): PayPageStage {
-    return payPageStage({
-      viewError: view.isError
-        ? isAxiosError(view.error) && view.error.response?.status === 404
-          ? "not-found"
-          : "unreachable"
+  const startPayment = useStartPayment(id, { operator: operator.data });
+  const stage: PayPageStage = payPageStage({
+    viewError: view.isError
+      ? isAxiosError(view.error) && view.error.response?.status === 404
+        ? "not-found"
+        : "unreachable"
+      : null,
+    depsError: gateway.isError || operator.isError,
+    loaded: Boolean(v && gateway.data && operator.data && unlock.loaded && local.loaded),
+    status: (v?.status ?? "created") as PaymentStatus,
+    paidAmount: v?.paidAmount ?? null,
+    expiresAtMs: v ? Date.parse(v.expiresAt) : Number.NaN,
+    nowMs,
+    hasContract: Boolean(contract),
+    storageWritable: local.writable,
+    arbiterTrusted: gateway.data ? Boolean(gateway.data.trusted) : true,
+    registerStarted: startPayment.started,
+    registerFailed: startPayment.failed,
+    key: key && unlock.source ? { source: unlock.source, ours } : null,
+    hasLocalRecord: stored !== null,
+    verification: verificationState,
+    claimAtSec: verified
+      ? verified.params.claimAt
+      : contract?.claimAt
+        ? Math.floor(Date.parse(contract.claimAt) / 1000)
         : null,
-      depsError: gateway.isError || operator.isError,
-      loaded: Boolean(v && gateway.data && operator.data && unlock.loaded && local.loaded),
-      status: (v?.status ?? "created") as PaymentStatus,
-      paidAmount: v?.paidAmount ?? null,
-      expiresAtMs: v ? Date.parse(v.expiresAt) : Number.NaN,
-      nowMs,
-      hasContract: Boolean(contract),
-      storageWritable: local.writable,
-      arbiterTrusted: gateway.data ? Boolean(gateway.data.trusted) : true,
-      registerFailed,
-      key: key && unlock.source ? { source: unlock.source, ours } : null,
-      hasLocalRecord: stored !== null,
-      verification: verificationState,
-      claimAtSec: verified
-        ? verified.params.claimAt
-        : contract?.claimAt
-          ? Math.floor(Date.parse(contract.claimAt) / 1000)
-          : null,
-      disputeWindowSec: timing?.disputeWindowSec ?? 0,
-      payWindowSec: timing?.payWindowSec ?? 0,
-    });
-  }
-
-  // The hook is enabled by the stage computed without its own failure: a failed run waits for
-  // `retry()`, so the failure only changes what is shown.
-  const autoRegister = useAutoRegister(id, {
-    enabled: stageFor(false).kind === "registering",
-    operator: operator.data,
+    disputeWindowSec: timing?.disputeWindowSec ?? 0,
+    payWindowSec: timing?.payWindowSec ?? 0,
   });
-  const stage = stageFor(autoRegister.failed);
 
   // Building the card data re-verifies the payout signature: once per input, not per poll.
   const codeCard = useMemo(
@@ -172,6 +165,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
 
   const merchantName = verified?.displayName ?? v?.merchant.displayName ?? "the merchant";
   const showBack =
+    stage.kind === "start" ||
     stage.kind === "registering" ||
     stage.kind === "pay" ||
     stage.kind === "expired" ||
@@ -247,6 +241,22 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
             </AlertDescription>
           </Alert>
         ))
+        .with({ kind: "start" }, () => (
+          <div className="space-y-3">
+            <Button
+              type="button"
+              size="lg"
+              className="w-full"
+              onClick={startPayment.start}
+              disabled={!operator.data}
+            >
+              Pay now
+            </Button>
+            <p className="text-center text-sm text-muted-foreground">
+              You will have {linkTtlLabel(Math.round((timing?.payWindowSec ?? 0) / 60))} to pay.
+            </p>
+          </div>
+        ))
         .with({ kind: "registering" }, () => (
           <Alert action="muted">
             <Loader2 className="animate-spin" />
@@ -256,22 +266,32 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
             </AlertDescription>
           </Alert>
         ))
-        .with({ kind: "register-failed" }, () => (
-          <Alert action="negative">
-            <TriangleAlert />
-            <AlertTitle>Could not start the payment</AlertTitle>
-            <AlertDescription>
-              <p>Nothing was paid. Try again, or ask the merchant for a new payment link.</p>
-              <Button type="button" variant="outline" size="sm" onClick={autoRegister.retry}>
-                Try again
-              </Button>
-            </AlertDescription>
-          </Alert>
-        ))
+        .with({ kind: "register-failed" }, ({ final }) =>
+          final ? (
+            <Alert action="negative">
+              <TriangleAlert />
+              <AlertTitle>This payment link is no longer valid</AlertTitle>
+              <AlertDescription>
+                Nothing was paid. Ask the merchant for a new payment link.
+              </AlertDescription>
+            </Alert>
+          ) : (
+            <Alert action="negative">
+              <TriangleAlert />
+              <AlertTitle>Could not start the payment</AlertTitle>
+              <AlertDescription>
+                <p>Nothing was paid. Try again, or ask the merchant for a new payment link.</p>
+                <Button type="button" variant="outline" size="sm" onClick={startPayment.retry}>
+                  Try again
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )
+        )
         .with({ kind: "expired" }, () => (
           <Alert action="muted">
             <Clock />
-            <AlertTitle>This checkout has expired</AlertTitle>
+            <AlertTitle>This payment link has expired</AlertTitle>
             <AlertDescription>
               Ask the merchant for a new payment link. Do not pay.
             </AlertDescription>

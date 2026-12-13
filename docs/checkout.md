@@ -2,8 +2,8 @@
 
 The buyer's side of a payment (spec 7.3, 7.5). Public: no account, no session. The buyer has **one
 address for the whole life of a payment: `/pay/<id>`**, the `checkoutUrl` a merchant got from
-`POST /api/v1/payments`. Opening it needs no click: the browser derives a key from a fresh **receipt
-code**, registers it (refunds go to that key's own wallet address, so there is no refund address to
+`POST /api/v1/payments` (or created in the dashboard). Opening it shows the payment and a **Pay now**
+button: the click derives a key from a fresh **receipt code**, registers it (refunds go to that key's own wallet address, so there is no refund address to
 enter), **verifies the contract the server built** and shows the payment QR with an expiry bar and
 the receipt code next to it (Copy, PDF). After payment the same page follows the payment and lets the
 buyer release it, dispute it, accept a partial refund, renew its coin and collect refunds from the
@@ -39,8 +39,9 @@ computed by `payPageStage` (`src/lib/pay-page-stage.ts`, pure and tested) and re
 | `arbiter`         | the arbiter key differs from this browser's pin (or none can be trusted)                                                                                                                                                               | error with pinned and reported keys                                                                                                             |
 | `expired`         | no contract and status `expired` or past `expiresAt` (this browser's clock); with a contract, only once it is verified with this browser's key (no key here: `locked`) and status `expired` without a coin, or unpaid past `expiresAt` | "expired, do not pay", ask the merchant for a new link                                                                                          |
 | `storage`         | no contract yet and `localStorage` not writable (private mode)                                                                                                                                                                         | error: the key cannot be kept, nothing is registered                                                                                            |
-| `registering`     | no contract, not expired                                                                                                                                                                                                               | "Preparing your payment…" while `useAutoRegister` registers                                                                                     |
-| `register-failed` | the automatic registration failed                                                                                                                                                                                                      | error and **Try again** (retries with the same key)                                                                                             |
+| `start`           | no contract, link not expired (status `created`)                                                                                                                                                                                       | **Pay now** and "You will have N minutes to pay" (`payWindowSec`)                                                                               |
+| `registering`     | the customer clicked **Pay now**, no contract yet                                                                                                                                                                                      | "Preparing your payment…" while `useStartPayment` registers                                                                                     |
+| `register-failed` | the registration failed (`final`: refused with 409)                                                                                                                                                                                    | error and **Try again** (same key); `final`: "no longer valid", no retry                                                                        |
 | `locked`          | a contract exists but this browser holds no key of it                                                                                                                                                                                  | `ReceiptCodeForm`: unpaid, "Started on another device" (type the code to continue, or ask for a new link); after payment, "Receipt code needed" |
 | `wrong-key`       | a typed code that is not this payment's                                                                                                                                                                                                | error and the code form again                                                                                                                   |
 | `verifying`       | `verifyPaymentContract` running                                                                                                                                                                                                        | spinner                                                                                                                                         |
@@ -51,8 +52,8 @@ computed by `payPageStage` (`src/lib/pay-page-stage.ts`, pure and tested) and re
 | `underpaid`       | verified, `awaiting_payment` or `expired` with a `paidAmount` (a coin short of the amount, flag `underpaid`)                                                                                                                           | "received X of Y, do not pay again, contact the merchant"; **no QR**; the management cards below it                                             |
 | `manage`          | verified, a coin exists or the payment moved on (`paid`, `released`, `refunded`, `disputed`, `resolved`)                                                                                                                               | "Return to <merchant>" (`successUrl?payment_id=`) and the management cards ([After payment](#after-payment))                                    |
 
-"Back to <merchant>" (`cancelUrl`) shows below the `registering`, `pay`, `expired` and unpaid `locked`
-stages. Fail closed: a non-finite `expiresAt` or clock counts as expired. A stored code that cannot be
+"Back to <merchant>" (`cancelUrl`, when the payment has one) shows below the `start`, `registering`, `pay`,
+`expired` and unpaid `locked` stages; "Return to <merchant>" likewise needs a `successUrl`. Fail closed: a non-finite `expiresAt` or clock counts as expired. A stored code that cannot be
 built into the card makes `pay` an alert ("Your receipt code could not be read in this browser, so
 the payment address is not shown. Use the receipt code you saved, or ask the merchant for a new
 payment link."): no QR.
@@ -65,10 +66,12 @@ payment link."): no QR.
    on a mismatch), `useOperatorInfo` (`getOperatorInfo()` called **from the browser straight to the
    operator**, never through the gateway), `useCheckoutKeys` (the `pay:<id>` attempts) and
    `useReceiptUnlock` (the key in use, [below](#after-payment)).
-2. **Register automatically** (`useAutoRegister` → `useRegisterBuyer`): only when the stage is
-   `registering` (status `created`, no contract, not expired, storage writable) and the operator
-   info is loaded. There is no button and no input. A single-flight guard per payment id stops
-   StrictMode re-mounts and reloads from registering twice at once. **One attempt per browser:** if
+2. **Register on "Pay now"** (`useStartPayment` → `useRegisterBuyer`): only from the `start` stage
+   (status `created`, no contract, link not expired, storage writable) once the operator info is
+   loaded, and only on the click: a link scanner that opens the page registers nothing. The click
+   starts the pay window (`PAY_WINDOW_MINUTES`, default 10: `registerBuyer` moves `expiresAt`). A
+   single-flight guard per payment id stops double clicks and StrictMode re-mounts from registering
+   twice at once; after a reload the page shows `start` again and the click reuses the pending key. **One attempt per browser:** if
    `pay:<id>` already holds an attempt that still has its code (`pendingAttempt`), the page never
    draws a new code; it retries with the **same key** (a new signed request, same pubkey).
    Otherwise a fresh receipt code is drawn (`newReceiptCode`, 128 random bits; the key derives from
@@ -353,8 +356,9 @@ Response `{ params, address, nonce }`.
 | 503         | Gateway not configured (no `ADMIN_PUBKEY`, no valid signed fee address, fee address on another operator)                                                                                                                     |
 
 Anyone holding the payment link can register first (the link is the capability, and the page now
-registers by itself on open). The legitimate buyer then sees the `locked` stage ("Started on another
-device") and pays nothing; the merchant can issue a new link.
+registers on **Pay now**). The legitimate buyer then sees the `locked` stage ("Started on another
+device") and pays nothing; the merchant can issue a new link. A link is single-use: once a buyer
+started paying and the pay window lapsed, the payment is `expired` and the merchant creates a new one.
 
 ## Server: public view
 
@@ -383,7 +387,7 @@ saves its settings again.
 | Pay page view   | `useCheckoutView`                                          | `GET /api/pay/[id]` (public)                                                                        | `getCheckoutView` (`query-checkout.ts`)                                          |
 | Gateway config  | `useGatewayConfig`                                         | `GET /api/public/config` (public)                                                                   | `getPublicConfig` (`query-settings.ts`)                                          |
 | Operator info   | `useOperatorInfo`                                          | operator `GET /v1/info` (from the browser)                                                          | —                                                                                |
-| Register buyer  | `useAutoRegister` (`useRegisterBuyer`, `postSigned`)       | `POST /api/pay/[id]/contract` (signed, `body-pubkey`)                                               | `registerBuyer` (`mutations-checkout.ts`)                                        |
+| Register buyer  | `useStartPayment` (`useRegisterBuyer`, `postSigned`)       | `POST /api/pay/[id]/contract` (signed, `body-pubkey`)                                               | `registerBuyer` (`mutations-checkout.ts`)                                        |
 | Local keys      | `useCheckoutKeys`, `useReceiptUnlock`                      | none (`localStorage`, React state)                                                                  | —                                                                                |
 | Verify contract | `useContractVerification`                                  | none (in the browser)                                                                               | `verifyPaymentContract` (`src/lib/contract/verify.ts`)                           |
 | Sync now        | `useCheckoutView` (each poll while awaiting)               | `GET`/`POST /api/pay/[id]/sync` (public, per-IP limit)                                              | `syncPublicPayment` (`mutations-sync.ts`, [lifecycle.md](lifecycle.md))          |
@@ -416,12 +420,9 @@ old operator until the app is rebuilt (the page would then block every contract 
 
 ## Known limits
 
-- **Link scanners that execute JavaScript** (for example email safe-link checkers) would register the
-  contract with a key nobody holds if a payment _request_ link were ever sent by email; the real
-  buyer would then see "Started on another device". Not an issue today: payment links come from the
-  merchant's own site, and receipt emails are sent after payment (a paid payment is never
-  registered by opening it, the automatic registration only runs for status `created`). If payment
-  requests by email are added, add a guard then.
+- **Link scanners** (email safe-link checkers that execute JavaScript) only open the page: the
+  registration needs the **Pay now** click, so they cannot burn a link. One that clicks buttons would
+  still register a key nobody holds; the buyer then asks the merchant for a new link.
 - **The code rests in this browser's `localStorage`.** A script on the origin can read it; the
   alternatives (IndexedDB with a non-extractable key, a passkey lock) were rejected for now. A buyer
   who neither saved the code nor keeps this browser's storage loses the ability to release, dispute
