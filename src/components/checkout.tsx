@@ -6,7 +6,7 @@ import { CircleCheck, Clock, Loader2, ShieldAlert, TriangleAlert } from "lucide-
 import { match } from "ts-pattern";
 
 import { CheckoutPayStep } from "@/components/checkout-pay-step";
-import { CheckoutRefundStep } from "@/components/checkout-refund-step";
+import { CheckoutStartStep } from "@/components/checkout-start-step";
 import { Identicon } from "@/components/identicon";
 import { ReceiptLinkStep } from "@/components/receipt-link-step";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -24,7 +24,7 @@ import {
 } from "@/hooks/checkout";
 import type { ArbiterCheck } from "@/lib/arbiter-pin";
 import type { OperatorInfo } from "@/lib/ark/operator";
-import { findCheckoutKey, type CheckoutKeyRecord } from "@/lib/checkout-key";
+import { findCheckoutKey, recordPrivateKey, type CheckoutKeyRecord } from "@/lib/checkout-key";
 import { MISMATCH_LABELS, type GatewayTiming, type VerifiedPayment } from "@/lib/contract/verify";
 import { formatPrice } from "@/lib/utils";
 
@@ -38,7 +38,7 @@ type Stage =
   | { kind: "expired" }
   | { kind: "settled"; status: string }
   | { kind: "underpaid"; paid: number; amount: number }
-  | { kind: "refund"; operator: OperatorInfo; initial: string }
+  | { kind: "start"; operator: OperatorInfo }
   | { kind: "foreign" }
   | { kind: "verifying" }
   | { kind: "blocked"; mismatches: string[] }
@@ -123,10 +123,7 @@ export function Checkout({ params }: { params: Promise<{ id: string }> }) {
     }
     if (!local.writable) return { kind: "storage" };
     if (!gateway.data.trusted) return { kind: "arbiter", check: gateway.data.arbiter };
-    if (!contract) {
-      const last = local.records.at(-1);
-      return { kind: "refund", operator: operator.data, initial: last?.refundAddress ?? "" };
-    }
+    if (!contract) return { kind: "start", operator: operator.data };
     if (!record) return { kind: "foreign" };
     if (verification.isPending) return { kind: "verifying" };
     const result = verification.data;
@@ -137,8 +134,11 @@ export function Checkout({ params }: { params: Promise<{ id: string }> }) {
         ? { kind: "blocked", mismatches: result.mismatches }
         : { kind: "unverifiable" };
     }
-    if (record.privateKey) {
-      return { kind: "receipt", privateKey: record.privateKey, pubkey: record.pubkey };
+    // The key is still in this browser (legacy private key, or the code it derives from):
+    // the buyer has not saved the receipt yet.
+    if (record.privateKey || record.code) {
+      const privateKey = recordPrivateKey(record, id);
+      if (privateKey) return { kind: "receipt", privateKey, pubkey: record.pubkey };
     }
     return { kind: "pay", verified: result, record };
   })();
@@ -241,8 +241,8 @@ export function Checkout({ params }: { params: Promise<{ id: string }> }) {
             </AlertDescription>
           </Alert>
         ))
-        .with({ kind: "refund" }, ({ operator: info, initial }) => (
-          <CheckoutRefundStep paymentId={id} operator={info} initialRefundAddress={initial} />
+        .with({ kind: "start" }, ({ operator: info }) => (
+          <CheckoutStartStep paymentId={id} operator={info} />
         ))
         .with({ kind: "foreign" }, () => (
           <Alert action="negative">

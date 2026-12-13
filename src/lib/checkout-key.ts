@@ -109,7 +109,13 @@ export function parseCheckoutKeys(raw: string | null, paymentId: string): Checko
     const keys = (JSON.parse(raw) as { keys?: unknown } | null)?.keys;
     if (!Array.isArray(keys)) return [];
     return keys
-      .map((key) => parseRecord(key, paymentId))
+      .map((key) => {
+        try {
+          return parseRecord(key, paymentId);
+        } catch {
+          return null; // one unreadable record drops only itself
+        }
+      })
       .filter((r): r is CheckoutKeyRecord => r !== null);
   } catch {
     return [];

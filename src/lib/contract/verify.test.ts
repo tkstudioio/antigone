@@ -12,6 +12,7 @@ import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
 import { testKey } from "@/test/sign-request";
 import { deriveContract } from "./derive";
 import { computeFee, computeMaxRenewFee } from "./fee";
+import { walletAddressForKey } from "@/lib/refund-wallet";
 import { OPERATOR } from "./fixtures";
 import type { PaymentParams } from "./params";
 import { computePaymentRef } from "./payment-ref";
@@ -230,6 +231,23 @@ describe("verifyPaymentContract", () => {
     expect(await mismatches(await tampered({ buyerPk: testKey().pubkey }))).toEqual(["buyerPk"]);
     const buyerRefundScript = addressToScript(arkAddress());
     expect(await mismatches(await tampered({ buyerRefundScript }))).toEqual(["buyerRefundScript"]);
+  });
+
+  it("with refundToBuyerKey, requires the refund to be the buyer key's own address", async () => {
+    const own = walletAddressForKey(buyer.pubkey, operator);
+    const expected = (buyerRefundAddress: string) => ({
+      ...input().expected,
+      buyerRefundAddress,
+      refundToBuyerKey: true,
+    });
+    const ownContract = await tampered({ buyerRefundScript: addressToScript(own) });
+    expect(await mismatches({ ...ownContract, expected: expected(own) })).toEqual([]);
+    // Another address fails even when it is exactly what `expected` says was entered.
+    const other = arkAddress();
+    const otherContract = await tampered({ buyerRefundScript: addressToScript(other) });
+    expect(await mismatches({ ...otherContract, expected: expected(other) })).toEqual([
+      "buyerRefundScript",
+    ]);
   });
 
   it("names merchantPk when the contract's merchant is not the one this checkout shows", async () => {

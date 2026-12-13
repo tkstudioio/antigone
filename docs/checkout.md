@@ -31,7 +31,7 @@ another amount, under another arbiter or on another operator is **blocked**: no 
 | `expired`      | status `expired`, or `created` past `expiresAt` (browser clock)                                                 | "expired, do not pay"                                            |
 | `storage`      | `localStorage` not writable (private mode)                                                                      | error: the key cannot be kept                                    |
 | `arbiter`      | the arbiter key differs from this browser's pin (or none can be trusted)                                        | error with pinned and reported keys                              |
-| `refund`       | no contract yet                                                                                                 | `CheckoutRefundStep`                                             |
+| `start`        | no contract yet                                                                                                 | `CheckoutStartStep`: one **Continue to payment** button          |
 | `foreign`      | a contract exists but its `buyerPubkey` is not this browser's key                                               | error: started in another browser                                |
 | `verifying`    | `verifyPaymentContract` running                                                                                 | spinner                                                          |
 | `blocked`      | verification returned mismatches                                                                                | error listing each mismatch (`MISMATCH_LABELS`)                  |
@@ -51,10 +51,9 @@ signed payout body.
    pinned TOFU **in the query function, before it is used for anything**, `trustedArbiter` is null
    on a mismatch), `useOperatorInfo` (`getOperatorInfo()` called **from the browser straight to the
    operator**, never through the gateway), `useCheckoutKeys` (the `pay:<id>` attempts).
-2. **Refund address** (`CheckoutRefundStep`, `useRefundAddressForm`; prefilled with the wallet address of a signed-in buyer, [wallet.md](wallet.md)): an Arkade address of the
-   network whose operator key is the browser's operator `signerPubkey` (`isOnOperator`).
-3. **Register** (`useRegisterBuyer`): a **fresh key per attempt** (`newBuyerKey`); the attempt
-   `{ privateKey, pubkey, refundAddress, registeredAt }` is **appended to `pay:<id>` before anything
+2. **Start** (`CheckoutStartStep`): no input. There is no refund-address field: the refund goes to the buyer key's own wallet address on this operator (`walletAddressForKey`, `src/lib/refund-wallet.ts`).
+3. **Register** (`useRegisterBuyer`): a **fresh receipt code per attempt** (`newReceiptCode`; the key derives from it with the payment id); the attempt
+   `{ pubkey, code, refundAddress, registeredAt }` is **appended to `pay:<id>` before anything
    is sent and never rewritten**, then `postSigned("/pay/<id>/contract", { pubkey,
 buyerRefundAddress })` is signed with that key. The view is refetched. If the request fails (for
    example a 409 because an earlier attempt committed and its response was lost) but the view's
@@ -62,7 +61,7 @@ buyerRefundAddress })` is signed with that key. The view is refetched. If the re
    the page goes on to verify it.
 4. **Verify** (`useContractVerification` → `verifyPaymentContract`, see
    [contract.md](contract.md#how-the-buyers-browser-verifies-a-contract)): only for a contract whose
-   `buyerPubkey` is one of this browser's keys, against **the values that very attempt sent**
+   `buyerPubkey` is one of this browser's keys, against **the values that very attempt sent**, and with `refundToBuyerKey` for a code record: the contract's refund script must be the buyer key's own address (`refundsToBuyerKey`)
    (`findCheckoutKey`), so a retry can never leave the contract blocked on `claimAt` or
    `buyerRefundScript`. The view's `contractVersion` picks the artifacts from the app's own registry (an
    unknown version is a mismatch). Any mismatch is the `blocked` stage.

@@ -9,6 +9,7 @@ import {
   verifyPayoutAction,
   type MerchantSettings,
 } from "@/lib/merchant/settings";
+import { refundsToBuyerKey } from "@/lib/refund-wallet";
 import { deriveContract, type DerivedContract } from "./derive";
 import { computeFee, computeMaxRenewFee } from "./fee";
 import { BATCH_LIFETIME_SEC, validatePaymentParams, type PaymentParams } from "./params";
@@ -90,6 +91,11 @@ export type VerifyPaymentInput = {
     buyerPk: string;
     /** The refund address the buyer entered in this browser. */
     buyerRefundAddress: string;
+    /**
+     * The refund must also be the buyer key's own wallet address on this operator (checkouts
+     * that make the key from a receipt code enter no refund address).
+     */
+    refundToBuyerKey?: boolean;
     /** Unix seconds when this browser registered its key (stored with the key). */
     registeredAt: number;
   };
@@ -232,7 +238,11 @@ async function verifyTerms(input: CommonInput, rules: Rules): Promise<VerifyPaym
   // and its own key).
   check("amount", params.amount === expected.amount);
   check("buyerPk", sameKey(params.buyerPk, expected.buyerPk));
-  check("buyerRefundScript", params.buyerRefundScript === scriptOf(expected.buyerRefundAddress));
+  check(
+    "buyerRefundScript",
+    params.buyerRefundScript === scriptOf(expected.buyerRefundAddress) &&
+      (!expected.refundToBuyerKey || refundsToBuyerKey(params, operator))
+  );
   check("merchantPk", sameKey(params.merchantPk, expected.merchantPk));
 
   // The merchant's payout: a body signed by the merchant's key, on this operator's key, whose

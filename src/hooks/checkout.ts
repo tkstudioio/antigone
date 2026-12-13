@@ -9,7 +9,6 @@ import { useForm } from "react-hook-form";
 import { toast } from "react-toastify";
 import { z } from "zod";
 import { checkArbiter, trustedArbiter, type ArbiterCheck } from "@/lib/arbiter-pin";
-import { isOnOperator } from "@/lib/ark/address";
 import { getOperatorInfo, type OperatorInfo } from "@/lib/ark/operator";
 import { postSigned } from "@/lib/auth/signed-request";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
@@ -23,12 +22,13 @@ import {
   findCheckoutKey,
   forgetCheckoutPrivateKey,
   isStorageWritable,
-  newBuyerKey,
   parseCheckoutKeys,
   parseReceiptKey,
   readCheckoutKeys,
   type CheckoutKeyRecord,
 } from "@/lib/checkout-key";
+import { codeHex, newReceiptCode, receiptKeyFromCode } from "@/lib/receipt-code";
+import { walletAddressForKey } from "@/lib/refund-wallet";
 import type { PaymentParams } from "@/lib/contract/params";
 import {
   buildSpend,
@@ -49,7 +49,6 @@ import {
   type VerifyPaymentResult,
 } from "@/lib/contract/verify";
 
-import { arkadeAddressSchema } from "@/validators";
 import { disputeSchema } from "@/validators/payments";
 
 export type { CheckoutView };
@@ -175,7 +174,7 @@ export function confirmReceiptSaved(id: string, pubkey: string) {
 type RegisterResponse = { params: PaymentParams; address: string; nonce: string };
 
 /**
- * Register a FRESH buyer key per attempt: the attempt (key, refund address, time) is stored under
+ * Register a FRESH buyer key per attempt (derived from a new receipt code): the attempt (code, refund address, time) is stored under
  * `pay:<id>` BEFORE anything is sent and never rewritten, then the signed registration is posted.
  * The contract is read back from the view and verified against the attempt whose key it names.
  *
@@ -187,9 +186,18 @@ export function useRegisterBuyer(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: ["checkout", id, "register"],
-    mutationFn: async ({ refundAddress }: { refundAddress: string }) => {
-      const key = newBuyerKey();
-      const record = { ...key, refundAddress, registeredAt: Math.floor(Date.now() / 1000) };
+    mutationFn: async ({ operator }: { operator: OperatorInfo }) => {
+      // A fresh receipt code per attempt; the key and the refund address (the key's own wallet)
+      // derive from it, so the buyer enters nothing.
+      const code = newReceiptCode();
+      const key = receiptKeyFromCode(code, id);
+      const refundAddress = walletAddressForKey(key.pubkey, operator);
+      const record = {
+        pubkey: key.pubkey,
+        code: codeHex(code),
+        refundAddress,
+        registeredAt: Math.floor(Date.now() / 1000),
+      };
       if (!addCheckoutAttempt(id, record)) {
         throw new Error("This browser does not let the checkout save your key");
       }
@@ -236,6 +244,7 @@ export function useContractVerification(params: {
       JSON.stringify(contract?.params ?? null),
       record?.pubkey,
       record?.refundAddress,
+      Boolean(record?.code),
       record?.registeredAt,
       gateway?.trusted,
       operator?.signerPubkey,
@@ -260,6 +269,7 @@ export function useContractVerification(params: {
           merchantPk: view!.merchant.pubkey,
           buyerPk: record!.pubkey,
           buyerRefundAddress: record!.refundAddress,
+          refundToBuyerKey: Boolean(record!.code),
           registeredAt: record!.registeredAt,
         },
       }),
@@ -549,23 +559,5 @@ export function useDisputeForm() {
   return useForm<DisputeFormValues>({
     defaultValues: { reason: "" },
     resolver: zodResolver(disputeFormSchema),
-  });
-}
-
-/** Refund address form: an Arkade address of this network AND of the operator this browser uses. */
-export function useRefundAddressForm(operator: OperatorInfo | undefined, initial: string) {
-  const schema = useMemo(
-    () =>
-      z.object({
-        refundAddress: arkadeAddressSchema.refine(
-          (value) => !operator || isOnOperator(value, operator.signerPubkey, operator.network),
-          "This address belongs to another Arkade operator"
-        ),
-      }),
-    [operator]
-  );
-  return useForm<{ refundAddress: string }>({
-    defaultValues: { refundAddress: initial },
-    resolver: zodResolver(schema),
   });
 }
