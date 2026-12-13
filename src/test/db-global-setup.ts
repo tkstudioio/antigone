@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import EmbeddedPostgres from "embedded-postgres";
 
-const PORT = 5434;
+// TEST_DB_PORT lets a second checkout (a worktree) run its db tests while another run holds 5434.
+const PORT = Number(process.env.TEST_DB_PORT) || 5434;
 const DATABASE = "antigone_pay_test";
 
 let pg: EmbeddedPostgres | undefined;

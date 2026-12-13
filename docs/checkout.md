@@ -96,7 +96,7 @@ payment link."): no QR.
    (`satsToBtc`, integer arithmetic), both built **only from the verified result** (re-derived
    address, verified amount), never from the server's raw values, with the address and amount as
    text. Above it the **expiry bar** (`ExpiryBar`, `expiryProgress`): remaining = `expiresAt − now`
-   (this browser's clock), total = `timing.checkoutTtlSec` from `GET /api/public/config`, bar =
+   (this browser's clock), total = `timing.payWindowSec` from `GET /api/public/config`, bar =
    remaining / total clamped to 0..1, countdown `m:ss` (`h:mm:ss`), ticking every second. At 0 the
    stage becomes `expired` and the QR goes. The countdown is advisory: `expiresAt` is the server's
    word, and a lie only misstates the time left, it cannot move funds; a late coin is still
@@ -112,7 +112,7 @@ payment link."): no QR.
    refunds, so the card says so; whether to save it is the buyer's call.
 6. **Detection** is the watcher's job (`awaiting_payment → paid`, [lifecycle.md](lifecycle.md)): the
    tick, or `GET`/`POST /api/pay/[id]/sync` for this payment now. While the status is
-   `awaiting_payment`, or `expired` with a contract (the contract ignores the checkout TTL, so a
+   `awaiting_payment`, or `expired` with a contract (the contract ignores the pay window, so a
    late payment is accepted), `useCheckoutView` polls every 10 s and `POST`s `/sync` before each
    refetch (errors, e.g. the 429 of the per-IP limit, are ignored), so the page moves to `manage`
    without waiting for the tick. An `expired` view without a contract is not polled.
@@ -127,8 +127,8 @@ this browser did not register unless the buyer types the receipt code, which unl
 Typing the receipt code on another device unlocks the page (`useReceiptUnlock`, source `code`). That
 browser has no checkout record, so `claimAt` is only the gateway's word (`receiptPayGate`,
 `src/lib/receipt-pay-gate.ts`, inside `payPageStage`). The QR is shown only when `claimAt −
-disputeWindowSec ≥ now − checkoutTtlSec − CLAIM_AT_TOLERANCE_SEC` (this browser's clock;
-`checkoutTtlSec` from `GET /api/public/config`): a buyer registers within the checkout TTL, so an
+disputeWindowSec ≥ now − payWindowSec − CLAIM_AT_TOLERANCE_SEC` (this browser's clock;
+`payWindowSec` from `GET /api/public/config`): an unpaid contract was registered within the pay window, so an
 older start means a dispute window shorter than published. Otherwise the stage is `pay-blocked` with
 the `claimAt` mismatch ("Pay from the browser where you started the checkout, or ask the merchant for
 a new payment link"). Signing paths on an existing coin (release, dispute, renew, refund offer) are
@@ -335,7 +335,8 @@ limit bucket `checkout` (10/min per client IP, see [auth/flows.md](auth/flows.md
    request), `payoutActionId` (the merchant's settings action of step 3, frozen like the fee
    action), `contractAddress`, `contractParams` (JSON text), `disputeScript` and `contractLeaves`
    (what the watcher reads instead of deriving, [lifecycle.md](lifecycle.md)), `claimAt`,
-   `arbitrateBy`. If another
+   `arbitrateBy`, and moves `expiresAt` to now + the pay window (`PAY_WINDOW_MINUTES`, default 10:
+   until then it was the link's deadline; a coin after it is still accepted). If another
    registration won, the loser gets 409 (or 410 if it expired meanwhile).
 
 Response `{ params, address, nonce }`.
@@ -393,9 +394,9 @@ saves its settings again.
 | Open dispute    | `useOpenDispute` (`postSigned`, key in the browser)        | the operator (`dispute`), `POST /api/pay/[id]/dispute` (signed, `payment-buyer`)                    | `submitDispute` (`spend.ts`), `storeDispute` (`mutations-dispute.ts`)            |
 
 `GET /api/public/config` also publishes `timing: { disputeWindowSec, arbitrationSec,
-renewalWindowSec, checkoutTtlSec }` (`gatewayTiming()` in `src/lib/config.ts`), which the browser
-checks the contract's dates against, and uses for the expiry bar (`checkoutTtlSec`, from
-`CHECKOUT_TTL_MINUTES`) and the fresh-`claimAt` rule above.
+renewalWindowSec, payWindowSec }` (`gatewayTiming()` in `src/lib/config.ts`), which the browser
+checks the contract's dates against, and uses for the expiry bar (`payWindowSec`, from
+`PAY_WINDOW_MINUTES`, default 10) and the fresh-`claimAt` rule above.
 
 ## Entities
 

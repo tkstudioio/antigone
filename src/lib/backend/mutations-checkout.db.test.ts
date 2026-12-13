@@ -270,6 +270,22 @@ describe("POST /api/pay/[id]/contract (registerBuyer)", () => {
     expect(statuses.map((r) => r.status).sort()).toEqual([200, 409]);
   });
 
+  it("gives the buyer the pay window from registration, whatever the link lifetime", async () => {
+    const { config } = await import("@/lib/config");
+    const m = await merchant();
+    const id = await newPayment(m.pubkey);
+    // A long-lived link: the deadline to open it is a week away.
+    await db.payment.update({
+      where: { id },
+      data: { expiresAt: new Date(Date.now() + 7 * 24 * 3600_000) },
+    });
+    const before = Date.now();
+    expect((await register(id).response).status).toBe(200);
+    const row = await db.payment.findUniqueOrThrow({ where: { id } });
+    expect(row.expiresAt.getTime()).toBeGreaterThanOrEqual(before + config.payWindowMs);
+    expect(row.expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + config.payWindowMs);
+  });
+
   it("refuses a registration after expiresAt with 410", async () => {
     const m = await merchant();
     const id = await newPayment(m.pubkey);

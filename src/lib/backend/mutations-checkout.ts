@@ -7,7 +7,7 @@ import { getOperatorInfo } from "@/lib/ark/operator";
 import { getAdminPubkey } from "@/lib/backend/admin-key";
 import { GatewayNotConfiguredError, getSettingsRow } from "@/lib/backend/query-settings";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
-import { gatewayTiming } from "@/lib/config";
+import { config, gatewayTiming } from "@/lib/config";
 import { readContractArtifacts } from "@/lib/contract/artifacts";
 import { deriveContract } from "@/lib/contract/derive";
 import { findContractVersionOfTexts } from "@/lib/contract/versions";
@@ -185,6 +185,9 @@ export async function registerBuyer(
     where: { id: paymentId, status: "created", expiresAt: { gt: now } },
     data: {
       status: "awaiting_payment",
+      // Until now `expiresAt` was the link's deadline (the `where` above); from here it is the
+      // deadline to pay. A later coin is still accepted (`expired → paid`).
+      expiresAt: new Date(now.getTime() + config.payWindowMs),
       buyerPubkey: buyerPk,
       buyerRefundAddress,
       buyerActionId: action.id,

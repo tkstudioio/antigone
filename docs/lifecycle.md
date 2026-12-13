@@ -15,10 +15,10 @@ outputs the script fixes ([Keyless spends](#keyless-spends-srclibbackendmutation
 | From                          | To                 | What moves it                                                                                                                |
 | ----------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
 | `created`                     | `awaiting_payment` | the buyer registers (`registerBuyer`, [checkout.md](checkout.md#server-register-the-buyer))                                  |
-| `created`                     | `expired`          | the tick, past `expiresAt` (no buyer registered)                                                                             |
+| `created`                     | `expired`          | the tick, past `expiresAt` (the link expired, no buyer registered)                                                           |
 | `awaiting_payment`            | `paid`             | the first funded coin carries the whole `amount` (below)                                                                     |
-| `awaiting_payment`            | `expired`          | the tick, past `expiresAt`, not paid                                                                                         |
-| `expired`                     | `paid`             | a late payment (the contract ignores the checkout TTL; Review Focus 3)                                                       |
+| `awaiting_payment`            | `expired`          | the tick, past `expiresAt` (the pay window ended), not paid                                                                  |
+| `expired`                     | `paid`             | a late payment (the contract ignores the pay window; Review Focus 3)                                                         |
 | `awaiting_payment`, `expired` | `refunded`         | the merchant `refund`s an **underpaid** coin (below), or it is bounced (flag `bounced`)                                      |
 | `awaiting_payment`, `expired` | `released`         | an underpaid coin spent by `claim` after `claimAt` (or by `release`)                                                         |
 | `paid`                        | `released`         | the coin spent by `release` (buyer; contract `v1`: buyer + merchant) or `claim` (keyless, after `claimAt`)                   |
@@ -28,6 +28,11 @@ outputs the script fixes ([Keyless spends](#keyless-spends-srclibbackendmutation
 | `disputed`                    | `refunded`         | the merchant concedes (`refund`: whole coin to the buyer, no fee) or both settle (`partialRefund`); no arbiter, no `verdict` |
 
 `released`, `refunded` and `resolved` are terminal.
+
+**`expiresAt` follows the status.** While `created` it is the payment link's deadline (the link
+lifetime chosen at creation, [merchant.md](merchant.md)); when the buyer clicks "Pay now"
+(`registerBuyer`) it becomes registration + the pay window (`PAY_WINDOW_MINUTES`, default 10). Both
+expiries emit `payment.expired`; neither binds the contract, so a coin after either is still paid.
 
 **Partial refunds are `refunded`, with the amount recorded.** No new status: the payment is refunded to
 the buyer by agreement, the rest going to the merchant and the gateway fee. `Payment.refundedAmount`

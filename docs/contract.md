@@ -258,8 +258,8 @@ Notes:
 - **Pay page without a checkout record** (another device, a typed receipt code): there is no
   `registeredAt` of this browser, so the page verifies against `claimAt − disputeWindowSec` as
   the gateway reports it, which passes trivially. Before it shows a QR it therefore also requires
-  `claimAt − disputeWindowSec ≥ now − checkoutTtlSec − CLAIM_AT_TOLERANCE_SEC` (this browser's
-  clock; `checkoutTtlSec` is the published checkout TTL): a buyer registers within the TTL, so an
+  `claimAt − disputeWindowSec ≥ now − payWindowSec − CLAIM_AT_TOLERANCE_SEC` (this browser's
+  clock; `payWindowSec` is the published pay window): an unpaid contract was registered within it, so an
   older start means a shorter dispute window than published, and the pay step is blocked as a
   `claimAt` mismatch (`receiptPayGate`, [checkout.md](checkout.md#pay-from-another-device)). Signing on an
   existing coin is unchanged: the funds are already in that contract.
