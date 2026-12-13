@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { toast } from "react-toastify";
 import { Check, Copy, KeyRound } from "lucide-react";
 
 import { DownloadReceiptButton } from "@/components/download-receipt-button";
@@ -33,14 +34,19 @@ type Props = {
  * refund later, so the QR stays hidden until the buyer proves they have it by typing the 8th group.
  * Downloading the PDF does not skip that gate.
  */
-export function ReceiptCodeStep({ code, paymentId, pdfData, onSaved }: Props) {
+export function ReceiptCodeStep({ code, pdfData, onSaved }: Props) {
   const [copied, setCopied] = useState(false);
   const [typed, setTyped] = useState("");
   const matches = typed.trim().toUpperCase() === codeGroup(code, 8).toUpperCase();
-  const receiptUrl = `${window.location.origin}/receipt/${paymentId}`;
+  const { receiptUrl } = pdfData;
 
   async function copy() {
-    await navigator.clipboard.writeText(code);
+    try {
+      await navigator.clipboard.writeText(code);
+    } catch {
+      toast.error("Could not copy: select the code and copy it by hand");
+      return;
+    }
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   }
@@ -91,7 +97,7 @@ export function ReceiptCodeStep({ code, paymentId, pdfData, onSaved }: Props) {
             autoComplete="off"
             autoCapitalize="characters"
             spellCheck={false}
-            maxLength={8}
+            maxLength={4}
             className="font-mono"
             placeholder="XXXX"
           />

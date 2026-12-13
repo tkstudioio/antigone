@@ -17,10 +17,12 @@ import { CheckoutPayStep } from "@/components/checkout-pay-step";
 import { DisputeChatThread } from "@/components/dispute-chat-thread";
 import { Identicon } from "@/components/identicon";
 import { PaymentStatusBadge, STATUS_LABELS } from "@/components/payment-status-badge";
+import { ReceiptCodeForm } from "@/components/receipt-code-form";
 import { ReceiptRefundOfferCard } from "@/components/receipt-refund-offer-card";
 import { ReceiptReleaseCard } from "@/components/receipt-release-card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -29,7 +31,7 @@ import {
   useContractVerification,
   useGatewayConfig,
   useOperatorInfo,
-  useReceiptKey,
+  useReceiptUnlock,
   type CheckoutView,
 } from "@/hooks/checkout";
 import { samePubkey } from "@/lib/auth/verify-signed-action";
@@ -51,7 +53,7 @@ function timeLeft(ms: number): string | null {
 }
 
 /**
- * The buyer's receipt (spec 7.5). The key comes from the URL fragment only (`#k=<hex>`), never from
+ * The buyer's receipt (spec 7.5). The key comes from this browser's checkout record, a legacy `#k=` fragment or a typed code (`useReceiptUnlock`), never from
  * a server; without it the page is read-only. With it, the contract is verified in this browser
  * before anything can be signed: against this browser's checkout record when it has one, else
  * against the key alone, with the refund address and dispute deadline as the gateway reports them
@@ -63,10 +65,10 @@ export function Receipt({ params }: { params: Promise<{ id: string }> }) {
   const view = useCheckoutView(id);
   const gateway = useGatewayConfig();
   const operator = useOperatorInfo();
-  const receipt = useReceiptKey();
+  const unlock = useReceiptUnlock(id, view.data?.contract?.buyerPubkey);
   const local = useCheckoutKeys(id);
   const contract = view.data?.contract ?? null;
-  const key = receipt.key;
+  const key = unlock.key;
   const ours = Boolean(key && contract && samePubkey(key.pubkey, contract.buyerPubkey));
   const stored = key ? findCheckoutKey(local.records, key.pubkey) : null;
 
@@ -87,6 +89,8 @@ export function Receipt({ params }: { params: Promise<{ id: string }> }) {
     gateway: gateway.data,
     operator: operator.data,
     record,
+    // A code-derived key's refund address is its own wallet (`verifyPaymentContract` checks it).
+    refundToBuyerKey: unlock.source === "code" || Boolean(stored?.code),
   });
 
   if (view.isError) {
@@ -102,7 +106,7 @@ export function Receipt({ params }: { params: Promise<{ id: string }> }) {
       </Alert>
     );
   }
-  if (!view.data || !receipt.loaded || !local.loaded) return <Skeleton className="h-64 w-full" />;
+  if (!view.data || !unlock.loaded || !local.loaded) return <Skeleton className="h-64 w-full" />;
   const v = view.data;
   const verified = ours && verification.data?.ok ? verification.data : null;
   const payStage = receiptPayStage(v.status as PaymentStatus, v.paidAmount, v.pastExpiry);
@@ -117,6 +121,12 @@ export function Receipt({ params }: { params: Promise<{ id: string }> }) {
   return (
     <div className="space-y-6">
       <ReceiptSummary view={v} verified={verified} local={Boolean(stored)} />
+      {contract && !ours && <ReceiptCodeForm onSubmit={unlock.unlockWithCode} />}
+      {ours && (unlock.source === "code" || unlock.source === "legacy-link") && (
+        <Button type="button" variant="outline" size="sm" onClick={unlock.lock}>
+          Lock receipt
+        </Button>
+      )}
       {match({ key: Boolean(key), ours, contract: Boolean(contract) })
         .with({ contract: false }, () =>
           payStage === "expired" ? (
@@ -133,21 +143,32 @@ export function Receipt({ params }: { params: Promise<{ id: string }> }) {
             <Eye />
             <AlertTitle>Read-only receipt</AlertTitle>
             <AlertDescription>
-              Open the full receipt link you saved at checkout (it ends with <code>#k=…</code>) to
-              release the payment or renew it.
+              Enter the receipt code you saved at checkout to release the payment, dispute it or
+              renew it.
             </AlertDescription>
           </Alert>
         ))
-        .with({ ours: false }, () => (
-          <Alert action="negative">
-            <KeyRound />
-            <AlertTitle>This receipt key is not this payment&apos;s</AlertTitle>
-            <AlertDescription>
-              The key in the link does not match the buyer key of this payment&apos;s contract.
-              Check that you opened the receipt link you saved for this payment.
-            </AlertDescription>
-          </Alert>
-        ))
+        .with({ ours: false }, () =>
+          unlock.source === "code" ? (
+            <Alert action="negative">
+              <KeyRound />
+              <AlertTitle>This code is not this payment&apos;s</AlertTitle>
+              <AlertDescription>
+                The code does not match the buyer key of this payment&apos;s contract. Check that
+                you used the receipt code saved for this payment.
+              </AlertDescription>
+            </Alert>
+          ) : (
+            <Alert action="negative">
+              <KeyRound />
+              <AlertTitle>This receipt key is not this payment&apos;s</AlertTitle>
+              <AlertDescription>
+                The key in the link does not match the buyer key of this payment&apos;s contract.
+                Check that you opened the receipt link you saved for this payment.
+              </AlertDescription>
+            </Alert>
+          )
+        )
         .otherwise(() =>
           gateway.isError || operator.isError ? (
             <Alert action="negative">
@@ -207,7 +228,7 @@ export function Receipt({ params }: { params: Promise<{ id: string }> }) {
                   <ShieldCheck />
                   <AlertTitle>Contract verified against your receipt key</AlertTitle>
                   <AlertDescription>
-                    The contract is checked against the key in your receipt link. This browser has
+                    The contract is checked against the key from your receipt code. This browser has
                     no record of the checkout, so the refund address and the dispute deadline are as
                     reported by the gateway: not verified by this browser. Check that the refund
                     address is yours:{" "}

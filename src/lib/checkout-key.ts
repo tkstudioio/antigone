@@ -187,7 +187,12 @@ export function forgetCheckoutPrivateKey(
   return writeKeys(paymentId, [{ pubkey, refundAddress, registeredAt }], storage);
 }
 
-/** `<origin>/receipt/<id>#k=<hex private key>`: the key stays in the fragment, never sent. */
+/** `<origin>/receipt/<id>`: the receipt page, with no secret in it. */
+export function receiptUrl(origin: string, paymentId: string): string {
+  return `${origin.replace(/\/+$/, "")}/receipt/${paymentId}`;
+}
+
+/** Legacy: `<origin>/receipt/<id>#k=<hex private key>`; only for records that hold a private key. */
 export function receiptLink(origin: string, paymentId: string, privateKey: string): string {
   return `${origin.replace(/\/+$/, "")}/receipt/${paymentId}#k=${privateKey}`;
 }

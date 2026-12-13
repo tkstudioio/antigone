@@ -4,7 +4,7 @@ import { SingleKey, type VirtualCoin } from "@arkade-os/sdk";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
-import { useMemo, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "react-toastify";
 import { z } from "zod";
@@ -25,9 +25,10 @@ import {
   parseCheckoutKeys,
   parseReceiptKey,
   readCheckoutKeys,
+  recordPrivateKey,
   type CheckoutKeyRecord,
 } from "@/lib/checkout-key";
-import { codeHex, newReceiptCode, receiptKeyFromCode } from "@/lib/receipt-code";
+import { codeHex, newReceiptCode, parseReceiptCode, receiptKeyFromCode } from "@/lib/receipt-code";
 import { walletAddressForKey } from "@/lib/refund-wallet";
 import type { PaymentParams } from "@/lib/contract/params";
 import {
@@ -231,8 +232,11 @@ export function useContractVerification(params: {
   gateway: { config: PublicConfig; trusted: string | null } | undefined;
   operator: OperatorInfo | undefined;
   record: CheckoutKeyRecord | null;
+  /** The refund address is the buyer key's own wallet; defaults to "the record holds a code". */
+  refundToBuyerKey?: boolean;
 }) {
   const { view, gateway, operator, record } = params;
+  const refundToBuyerKey = params.refundToBuyerKey ?? Boolean(record?.code);
   const contract = view?.contract ?? null;
   return useQuery<VerifyPaymentResult>({
     queryKey: [
@@ -244,7 +248,7 @@ export function useContractVerification(params: {
       JSON.stringify(contract?.params ?? null),
       record?.pubkey,
       record?.refundAddress,
-      Boolean(record?.code),
+      refundToBuyerKey,
       record?.registeredAt,
       gateway?.trusted,
       operator?.signerPubkey,
@@ -269,7 +273,7 @@ export function useContractVerification(params: {
           merchantPk: view!.merchant.pubkey,
           buyerPk: record!.pubkey,
           buyerRefundAddress: record!.refundAddress,
-          refundToBuyerKey: Boolean(record!.code),
+          refundToBuyerKey,
           registeredAt: record!.registeredAt,
         },
       }),
@@ -280,31 +284,76 @@ export function useContractVerification(params: {
 
 // --- Receipt (`/receipt/<id>#k=<hex>`) ----------------------------------------------------------
 
-const subscribeHash = (listener: () => void) => {
-  window.addEventListener("hashchange", listener);
-  return () => window.removeEventListener("hashchange", listener);
-};
+type ReceiptKey = { privateKey: string; pubkey: string };
+export type ReceiptKeySource = "local" | "code" | "legacy-link";
 
 /**
- * The buyer key in this page's URL fragment, which never reaches a server. `loaded` is false
- * during server rendering; `key` is null without a (valid) `#k=`: the receipt is then read-only.
+ * The buyer key behind the receipt page, by precedence:
+ * 1. a `pay:<id>` record of this browser that still holds a code or a private key (checkout not
+ *    finished): no prompt; with several, the one naming `buyerPubkey`, else the newest;
+ * 2. a legacy `#k=<hex>` fragment, read once and then removed from the address bar;
+ * 3. a code typed by the buyer (`unlockWithCode`).
+ * The key lives in React state only: never in storage, a URL or a log. `lock()` forgets the keys
+ * of 2 and 3. `loaded` is false during server rendering.
  */
-export function useReceiptKey(): {
+export function useReceiptUnlock(
+  id: string,
+  buyerPubkey?: string | null
+): {
   loaded: boolean;
-  key: { privateKey: string; pubkey: string } | null;
+  key: ReceiptKey | null;
+  source: ReceiptKeySource | null;
+  unlockWithCode(input: string): "ok" | "format" | "typo";
+  lock(): void;
 } {
-  const hash = useSyncExternalStore(
-    subscribeHash,
-    () => window.location.hash,
-    () => undefined
+  const local = useCheckoutKeys(id);
+  const [legacy, setLegacy] = useState<{ read: boolean; key: ReceiptKey | null }>({
+    read: false,
+    key: null,
+  });
+  const [typed, setTyped] = useState<ReceiptKey | null>(null);
+
+  useEffect(() => {
+    // Read the legacy fragment once, then drop it from the address bar (Review Focus 5).
+    const key = parseReceiptKey(window.location.hash);
+    if (window.location.hash) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-off read of the URL fragment
+    setLegacy({ read: true, key });
+  }, []);
+
+  const localKey = useMemo((): ReceiptKey | null => {
+    const candidates = local.records.filter((r) => r.privateKey || r.code);
+    const record =
+      candidates.find((r) => r.pubkey === buyerPubkey) ?? candidates[candidates.length - 1];
+    const privateKey = record ? recordPrivateKey(record, id) : null;
+    return record && privateKey ? { privateKey, pubkey: record.pubkey } : null;
+  }, [local.records, buyerPubkey, id]);
+
+  const unlockWithCode = useCallback(
+    (input: string): "ok" | "format" | "typo" => {
+      const parsed = parseReceiptCode(input);
+      if (!parsed.ok) return parsed.error;
+      setTyped(receiptKeyFromCode(parsed.code, id));
+      return "ok";
+    },
+    [id]
   );
-  return useMemo(
-    () =>
-      hash === undefined
-        ? { loaded: false, key: null }
-        : { loaded: true, key: parseReceiptKey(hash) },
-    [hash]
-  );
+  const lock = useCallback(() => {
+    setTyped(null);
+    setLegacy((current) => ({ ...current, key: null }));
+  }, []);
+
+  const loaded = local.loaded && legacy.read;
+  const { key, source } = localKey
+    ? { key: localKey, source: "local" as const }
+    : legacy.key
+      ? { key: legacy.key, source: "legacy-link" as const }
+      : typed
+        ? { key: typed, source: "code" as const }
+        : { key: null, source: null };
+  return { loaded, key, source, unlockWithCode, lock };
 }
 
 /**

@@ -10,6 +10,7 @@ import {
   readCheckoutKeys,
   recordPrivateKey,
   receiptLink,
+  receiptUrl,
   type CheckoutStorage,
 } from "@/lib/checkout-key";
 import { codeFromHex, codeHex, newReceiptCode, receiptKeyFromCode } from "@/lib/receipt-code";
@@ -103,6 +104,11 @@ describe("buyer checkout key", () => {
     expect(isStorageWritable(storage)).toBe(true);
     expect(storage.map.size).toBe(0);
     expect(isStorageWritable(null)).toBe(false);
+  });
+
+  it("builds the receipt URL with no fragment", () => {
+    expect(receiptUrl("https://x/", "pay_1")).toBe("https://x/receipt/pay_1");
+    expect(receiptUrl("https://x", "pay_1")).not.toContain("#");
   });
 
   it("builds the receipt link with the key in the fragment only", () => {
