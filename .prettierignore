@@ -14,3 +14,6 @@ contracts/artifacts.generated.ts
 public/openapi.json
 # Fumadocs MDX build output.
 .source
+# Frozen artifacts of earlier contract versions and their bundle, byte-exact.
+contracts/archive/
+contracts/archive.generated.ts

@@ -286,7 +286,10 @@
               "injected": true
             }
           ],
-          "asm": ["<OPERATOR_KEY:claim>", "OP_CHECKSIG"]
+          "asm": [
+            "<OPERATOR_KEY:claim>",
+            "OP_CHECKSIG"
+          ]
         }
       ]
     },
@@ -339,7 +342,12 @@
               "injected": true
             }
           ],
-          "asm": ["<merchantPk>", "OP_CHECKSIGVERIFY", "<OPERATOR_KEY:refund>", "OP_CHECKSIG"]
+          "asm": [
+            "<merchantPk>",
+            "OP_CHECKSIGVERIFY",
+            "<OPERATOR_KEY:refund>",
+            "OP_CHECKSIG"
+          ]
         }
       ]
     },
@@ -660,7 +668,12 @@
               "injected": true
             }
           ],
-          "asm": ["<buyerPk>", "OP_CHECKSIGVERIFY", "<OPERATOR_KEY:dispute>", "OP_CHECKSIG"]
+          "asm": [
+            "<buyerPk>",
+            "OP_CHECKSIGVERIFY",
+            "<OPERATOR_KEY:dispute>",
+            "OP_CHECKSIG"
+          ]
         }
       ]
     },
@@ -712,7 +725,10 @@
               "injected": true
             }
           ],
-          "asm": ["<OPERATOR_KEY:bounce>", "OP_CHECKSIG"]
+          "asm": [
+            "<OPERATOR_KEY:bounce>",
+            "OP_CHECKSIG"
+          ]
         }
       ]
     },
@@ -769,7 +785,10 @@
               "injected": true
             }
           ],
-          "asm": ["<OPERATOR_KEY:renew>", "OP_CHECKSIG"]
+          "asm": [
+            "<OPERATOR_KEY:renew>",
+            "OP_CHECKSIG"
+          ]
         }
       ]
     },
