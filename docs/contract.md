@@ -182,6 +182,10 @@ registry (`CONTRACT_VERSIONS`: the archived versions, then `CURRENT_VERSION`), k
 - **New payments use the current version only.** `registerBuyer` refuses a payment whose artifacts are not the
   bundled current ones (409). `classifySpend` compares against the payment's stored leaves, so it recognises
   `release` on every version.
+- **Payments older than `v1`** (created before `partialRefund` existed) are not in the registry: every browser
+  blocks them as a `contractVersion` mismatch.
+- **Checkouts still `created` on `v1` artifacts at deploy** get 409 at registration (not the current
+  artifacts): the merchant reissues the payment link.
 - **Changing a contract:** archive the committed artifacts first, see
   [`contracts/README.md`](../contracts/README.md). Tests fail if the registry and the archive drift.
 
@@ -251,6 +255,14 @@ Notes:
 - The timing values are the gateway's own policy, so the browser can only check that the contract
   matches what is published and what the page shows (the dispute window in the summary, the
   `claimAt` date in the pay step), and that `claimAt` is anchored on its own registration time.
+- **Receipt without a checkout record** (another device, a typed receipt code): there is no
+  `registeredAt` of this browser, so the receipt verifies against `claimAt − disputeWindowSec` as
+  the gateway reports it, which passes trivially. Before it shows a QR it therefore also requires
+  `claimAt − disputeWindowSec ≥ now − checkoutTtlSec − CLAIM_AT_TOLERANCE_SEC` (this browser's
+  clock; `checkoutTtlSec` is the published checkout TTL): a buyer registers within the TTL, so an
+  older start means a shorter dispute window than published, and the pay step is blocked as a
+  `claimAt` mismatch (`receiptPayGate`, [checkout.md](checkout.md#receipt-page)). Signing on an
+  existing coin is unchanged: the funds are already in that contract.
 - **Trust limit (merchant identity):** the merchant's identity (`merchantPk`) reaches the buyer through the gateway.
   The browser checks that the payout address is signed by that key and that the page shows that
   key, but it cannot know by itself that the key is the shop's: a gateway serving a fake merchant

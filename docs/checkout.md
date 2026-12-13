@@ -60,7 +60,7 @@ signed payout body.
    `src/lib/refund-wallet.ts`).
 3. **Register** (`useRegisterBuyer`): a **fresh receipt code per attempt** (`newReceiptCode`, 128
    random bits; the key derives from it and the payment id with HKDF, `receiptKeyFromCode`); the
-   attempt `{ pubkey, code, refundAddress, registeredAt }` is **appended to `pay:<id>` before
+   attempt `{ pubkey, code, kind: "code", refundAddress, registeredAt }` is **appended to `pay:<id>` before
    anything is sent and never rewritten**, then `postSigned("/pay/<id>/contract", { pubkey,
 buyerRefundAddress })` is signed with that key (`buyerRefundAddress` is the derived wallet address;
    the server still takes any address on the operator, so older clients and scripts keep working).
@@ -78,10 +78,13 @@ buyerRefundAddress })` is signed with that key (`buyerRefundAddress` is the deri
 5. **Receipt code** (`ReceiptCodeStep`): the code `XXXX-…-XXXX-CCCC` (`formatReceiptCode`: 8 groups
    of the 128-bit code, then a 16-bit check group), shown with Copy and a **PDF receipt** built in
    the browser (`receiptPdfData`, `buildReceiptPdf`, `src/lib/receipt-pdf.ts`: payment, merchant,
-   amount, the code and a QR of it; nothing is uploaded). The code is the buyer's only copy of the
+   amount, the code and a QR of it; nothing is uploaded; text is WinAnsi-safe, `winAnsiSafe`, so
+   Latin-1 names such as "Caffè" print as they are and anything else becomes "?"; the code step's
+   data is memoised, `receiptCodeStepData`, as it re-verifies the payout signature). The code is shown
+   in 4-character groups that only wrap after a dash. The code is the buyer's only copy of the
    key and of the refunds, so Continue stays disabled until the buyer **types group 8 back**
    (`codeGroup`). Continuing calls `confirmReceiptSaved`, which keeps only the registered attempt
-   **without its code and private key** (`{ pubkey, refundAddress, registeredAt }`) and drops the
+   **without its code and private key** (`{ pubkey, refundAddress, registeredAt, kind }`) and drops the
    other attempts with their keys. A record from before receipt codes (a stored private key) shows
    the legacy `ReceiptLinkStep` instead: `/receipt/<id>#k=<hex private key>` (`receiptLink`), copy
    or download, "I saved the receipt link" gates Continue, same `confirmReceiptSaved`.
@@ -127,15 +130,32 @@ operator info as the checkout.
   did not verify those, shows the refund address and the badge reads "key verified"). Pin
   mismatch, mismatches or no verdict block everything below. Nothing is signed for an unverified
   contract.
-- **Pay from the receipt** (`receiptPayStage`, `src/lib/payment-status.ts`): once the contract is
-  verified in this browser and the status is `awaiting_payment` with no `paidAmount`, the page renders
-  `CheckoutPayStep` (the same QR and BIP21 as the checkout, built only from the verified result:
-  re-derived address and verified amount), so the buyer can pay later or from another device with the
-  receipt code. It never renders for an unverified contract or a foreign key. The page uses
-  `useCheckoutView`, so the 10 s poll and `/sync` apply: it moves to the paid state by itself. For
-  `expired` without a coin, or `created` past `expiresAt`, it shows "This checkout has expired ... Do not
-  pay" instead (also before any contract exists). The pay step replaces the release card while no coin
-  exists.
+- **Pay from the receipt** (`receiptPayGate`, `src/lib/receipt-pay-gate.ts`, on top of
+  `receiptPayStage`): once the contract is verified in this browser and the status is
+  `awaiting_payment` with no `paidAmount`, the page renders `CheckoutPayStep` (the same QR and BIP21
+  as the checkout, built only from the verified result: re-derived address and verified amount), so
+  the buyer can pay later or from another device with the receipt code. It never renders for an
+  unverified contract or a foreign key, and two gates come first:
+  - **Save the code first.** When the key comes from this browser's `pay:<id>` record that still
+    holds its code (source `local`), the page shows the checkout's `ReceiptCodeStep` instead (type
+    the 8th group, same `confirmReceiptSaved`); a legacy record that still holds a private key shows
+    `ReceiptLinkStep`. Confirming drops the code (or key) from storage but keeps the key in memory
+    (`unlockWithCode`, `keepLegacyKey`), so the receipt goes on to the QR. The record's `kind:
+"code"` survives the save, so `refundToBuyerKey` and the verification do not change (no re-run).
+  - **No checkout record: `claimAt` must be fresh.** Without this browser's record, `claimAt` is
+    the gateway's word. The QR is shown only when `claimAt − disputeWindowSec ≥ now −
+checkoutTtlSec − CLAIM_AT_TOLERANCE_SEC` (this browser's clock; `checkoutTtlSec` from
+    `GET /api/public/config`): a buyer registers within the checkout TTL, so an older start means a
+    dispute window shorter than published. Otherwise the pay step is blocked with the `claimAt`
+    mismatch ("Pay from the browser where you started the checkout, or ask the merchant for a new
+    payment link"). Signing paths on an existing coin (release, dispute, renew, refund offer) are
+    unchanged.
+
+  The page uses `useCheckoutView`, so the 10 s poll and `/sync` apply: it moves to the paid state by
+  itself. For `expired` without a coin, or `created` past `expiresAt`, it shows "This checkout has
+  expired ... Do not pay" instead (also before any contract exists). The pay step replaces the release
+  card while no coin exists.
+
 - **The release card** is shown only while the coin can still move (`receiptActsOnCoin`,
   `src/lib/payment-status.ts`: `awaiting_payment`, `expired` with an underpaid coin, `paid`);
   otherwise one neutral line ("This payment is released: there is nothing to sign with this
@@ -252,8 +272,9 @@ merchant's browser refuses anything that is not exactly the release it builds.
 ## Buyer key storage (`src/lib/checkout-key.ts`)
 
 `pay:<id>` = `{ keys: CheckoutKeyRecord[] }`, one entry per registration attempt, oldest first, at
-most `MAX_CHECKOUT_ATTEMPTS` (5). A record holds `pubkey`, `refundAddress`, `registeredAt` and, until
-the code is saved, the 32-hex `code` (or, legacy, a `privateKey`). The code module is
+most `MAX_CHECKOUT_ATTEMPTS` (5). A record holds `pubkey`, `refundAddress`, `registeredAt`, `kind:
+"code"` for a code-born attempt (kept after the save, also inferred for older code records; absent on
+legacy ones) and, until the code is saved, the 32-hex `code` (or, legacy, a `privateKey`). The code module is
 `src/lib/receipt-code.ts` (`newReceiptCode`, `formatReceiptCode`, `parseReceiptCode`,
 `receiptKeyFromCode`, `codeGroup`).
 
@@ -265,6 +286,7 @@ the code is saved, the 32-hex `code` (or, legacy, a `privateKey`). The code modu
 | `findCheckoutKey(records, pubkey)`     | the attempt that used `pubkey`, or null                                        |
 | `recordPrivateKey(record, id)`         | the attempt's key: stored (legacy), derived from its `code`, or null           |
 | `forgetCheckoutPrivateKey(id, pubkey)` | keep only that attempt, without `privateKey` and `code` (code saved)           |
+| `nextLegacyRead(current, parsed)`      | the legacy fragment state after one read; idempotent under StrictMode          |
 | `pickReceiptKey({ … })`                | which key the receipt page uses: local, legacy link or typed code              |
 | `receiptUrl(origin, id)`               | `<origin>/receipt/<id>` (no secret)                                            |
 | `receiptLink(origin, id, k)`           | legacy `<origin>/receipt/<id>#k=<k>`                                           |
@@ -359,8 +381,9 @@ saves its settings again.
 | Open dispute    | `useOpenDispute` (`postSigned`, key in the browser)        | the operator (`dispute`), `POST /api/pay/[id]/dispute` (signed, `payment-buyer`)                    | `submitDispute` (`spend.ts`), `storeDispute` (`mutations-dispute.ts`)            |
 
 `GET /api/public/config` also publishes `timing: { disputeWindowSec, arbitrationSec,
-renewalWindowSec }` (`gatewayTiming()` in `src/lib/config.ts`), which the browser checks the
-contract's dates against.
+renewalWindowSec, checkoutTtlSec }` (`gatewayTiming()` in `src/lib/config.ts`), which the browser
+checks the contract's dates against (`checkoutTtlSec`, from `CHECKOUT_TTL_MINUTES`: the receipt's
+fresh-`claimAt` rule above).
 
 ## Entities
 

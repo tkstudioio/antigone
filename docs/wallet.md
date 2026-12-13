@@ -64,28 +64,27 @@ until the next batch settles it; a lost key is a lost wallet (the seed phrase is
 
 ## Refund wallet on the receipt (buyer)
 
-A payment whose refund script is the default Arkade address of the buyer's own key
-(`refundsToBuyerKey`, `src/lib/refund-wallet.ts`) refunds into that wallet, so the receipt code is
-also its key. `ReceiptRefundWalletCard` (`src/components/receipt-refund-wallet-card.tsx`, mounted by
-`Receipt` once the contract is verified) shows it only when that holds, and only then does
+The buyer's key derives from the receipt code, and on a code-born payment the refund script is the
+default Arkade address of that key (`walletAddressForKey`, `refundsToBuyerKey`,
+`src/lib/refund-wallet.ts`), so the receipt code is also the key to the refunded money.
+`ReceiptRefundWalletCard` (`src/components/receipt-refund-wallet-card.tsx`, mounted by `Receipt`
+once the contract is **verified**) renders only when that holds, and only then does
 `useRefundWallet` (`src/hooks/refund-wallet.ts`) start: an SDK `Wallet` of the unlocked key with
 **in-memory repositories only** (nothing in IndexedDB or localStorage), separate from the global
-wallet store, and disposed when the key is locked, the card unmounts or the payment changes. The
-card shows the balance ("No refunds on this receipt" at 0), an expiry alert with **Renew** when a
-coin is within 3 days of expiry, and **Send to my wallet** (destination parsed by `parseDestination`,
-amount defaulting to the whole balance, confirmation listing destination and amount). The send logic
-is `sendFromWallet(wallet, …)` (`src/lib/ark/send.ts`), shared with `useSendPayment`.
+wallet store, disposed when the key is locked, the card unmounts or the key changes.
 
-## Refund wallet on the receipt
+The card shows the balance (30 s refresh; at 0: "Balance: 0 sats. Refunds of this payment will
+show up here."), **Send to my wallet** (an Arkade or on-chain address or BIP21 URI, parsed by
+`parseDestination`; the amount defaults to the whole balance; a confirmation lists destination and
+amount; the send is `sendFromWallet(wallet, …)`, `src/lib/ark/send.ts`, shared with
+`useSendPayment`) and, when coins are within 3 days of expiry, an alert with **Renew**
+(`renewVtxos`). While the receipt is open the SDK's background auto-renew (`VtxoManager`) also
+renews them; both stop when the page closes, so coins left in the wallet can expire. After a send
+the card keeps a "Sent." line even when the balance reaches 0 ("Sent. Nothing is left in this
+wallet (0 sats).").
 
-The buyer's key derives from the receipt code, and refunds go to that key's default Arkade address, so
-the code is also the key to the refunded money. `ReceiptRefundWalletCard` (`useRefundWallet`,
-`src/hooks/refund-wallet.ts`) shows it on the receipt page, only for a **verified** contract whose
-refund script is that address (`refundsToBuyerKey`). It is not the global wallet store: an SDK
-`Wallet` created from the unlocked key with in-memory repositories (nothing in IndexedDB or
-localStorage), disposed when the key goes, the page closes or the key changes. The card shows the
-balance (30 s refresh), **Send to my wallet** (an Arkade or on-chain address or BIP21 URI, with a
-confirmation; the same `sendFromWallet` as the main wallet) and, when coins are within 3 days of
-expiry, an alert with **Renew** (`renewVtxos`). While the receipt is open the SDK's own background
-auto-renew (`VtxoManager`) also renews them; both stop when the page closes, so coins left in the
-wallet can expire. After a send the card keeps a "Sent." line even when the balance reaches 0.
+Known limit: the refund wallet is found through the operator's **current** signer key and exit
+delay (`walletAddressForKey` with the browser's operator info). If the operator rotates them, the
+contract's refund script stays the old address, `refundsToBuyerKey` no longer matches and the card
+hides refunds made to it. The receipt code still controls those funds; recovering them is manual
+(a wallet built for the old signer key and exit delay).
