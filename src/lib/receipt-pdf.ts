@@ -130,7 +130,7 @@ function wrap(text: string, font: PDFFont, size: number, width: number): string[
 const MARGIN = 48;
 const PAGE: [number, number] = [595.28, 841.89]; // A4
 const LABEL_W = 140;
-const QR_SIZE = 110;
+const QR_SIZE = 90;
 
 /** Build the A4 receipt PDF entirely in memory. `qrPng` encodes the code without dashes. */
 export async function buildReceiptPdf(
@@ -177,43 +177,49 @@ export async function buildReceiptPdf(
 
   for (const section of receiptPdfSections(data)) {
     const isCode = section.title === "Receipt code";
-    ensure(isCode ? QR_SIZE + 40 : 50);
+    ensure(isCode ? QR_SIZE + 60 : 40);
     page.drawText(section.title.toUpperCase(), {
       x: MARGIN,
-      y: y - 10,
+      y: y - 8,
       size: 9,
       font: bold,
       color: muted,
     });
-    y -= 18;
+    y -= 15;
     const valueX = MARGIN + LABEL_W;
-    const valueW = contentW - LABEL_W - (isCode ? QR_SIZE + 12 : 0);
-    const sectionTop = y;
+    const fullW = contentW - LABEL_W;
     for (const [label, value] of section.rows) {
-      const strong = label === "Total to pay" || label === "Warning";
+      const isWarning = isCode && label === "Warning";
+      const strong = label === "Total to pay" || isWarning;
       const valueFont = strong ? bold : label === "Code" ? mono : font;
-      const size = label === "Code" ? 9 : 10;
+      const size =
+        label === "Code" || label === "Receipt page" || /key|address/i.test(label) ? 9 : 10;
+      const valueW = isWarning ? fullW - QR_SIZE - 12 : fullW;
       const lines = wrap(value, valueFont, size, valueW);
-      ensure(lines.length * 13 + 6);
-      page.drawText(label, { x: MARGIN, y: y - 10, size: 10, font, color: muted });
-      for (const line of lines) {
-        page.drawText(line, { x: valueX, y: y - 10, size, font: valueFont, color: ink });
-        y -= 13;
+      const labelLines = wrap(label, font, 10, LABEL_W - 10);
+      const rowLines = Math.max(lines.length, labelLines.length);
+      ensure(rowLines * 12 + 4);
+      labelLines.forEach((l, i) =>
+        page.drawText(l, { x: MARGIN, y: y - 10 - i * 12, size: 10, font, color: muted })
+      );
+      lines.forEach((l, i) =>
+        page.drawText(l, { x: valueX, y: y - 10 - i * 12, size, font: valueFont, color: ink })
+      );
+      if (isWarning) {
+        // The QR sits beside the warning, under the full-width code and URL rows.
+        page.drawImage(qr, {
+          x: PAGE[0] - MARGIN - QR_SIZE,
+          y: y - QR_SIZE,
+          width: QR_SIZE,
+          height: QR_SIZE,
+        });
+        y -= Math.max(rowLines * 12, QR_SIZE);
+      } else {
+        y -= rowLines * 12;
       }
-      y -= 4;
+      y -= 3;
     }
-    if (isCode) {
-      // The QR sits to the right of the rows, on the same page as the section start.
-      const qrY = sectionTop - QR_SIZE;
-      page.drawImage(qr, {
-        x: PAGE[0] - MARGIN - QR_SIZE,
-        y: qrY,
-        width: QR_SIZE,
-        height: QR_SIZE,
-      });
-      y = Math.min(y, qrY - 4);
-    }
-    y -= 10;
+    y -= 8;
   }
 
   for (const p of pdf.getPages()) {

@@ -36,7 +36,11 @@ export function DownloadReceiptButton({ data }: Props) {
       link.download = `antigone-receipt-${data.paymentId}.pdf`;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch {
+    } catch (error) {
+      console.error(
+        "Receipt PDF failed:",
+        error instanceof Error ? error.message : "unknown error"
+      );
       toast.error("Could not build the PDF receipt");
     } finally {
       setBuilding(false);
