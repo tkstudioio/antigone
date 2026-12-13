@@ -25,6 +25,8 @@ export type GatewayTiming = {
   disputeWindowSec: number;
   arbitrationSec: number;
   renewalWindowSec: number;
+  /** How long a checkout stays open (`CHECKOUT_TTL_MINUTES`): a buyer registers within it. */
+  checkoutTtlSec: number;
 };
 
 /**

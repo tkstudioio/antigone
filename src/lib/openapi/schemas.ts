@@ -256,6 +256,9 @@ export const publicConfigSchema = z
       disputeWindowSec: z.number().int(),
       arbitrationSec: z.number().int(),
       renewalWindowSec: z.number().int(),
+      checkoutTtlSec: z.number().int().meta({
+        description: "How long a checkout stays open: a buyer registers within it of creation.",
+      }),
     }),
   })
   .meta({ id: "PublicConfig" });

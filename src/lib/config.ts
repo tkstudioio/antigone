@@ -64,5 +64,8 @@ export function gatewayTiming() {
     disputeWindowSec: Math.round(config.disputeWindowMs / 1000),
     arbitrationSec: Math.round(config.arbitrationMs / 1000),
     renewalWindowSec: Math.round(config.renewWindowMs / 1000),
+    // Bounds how long before now an unpaid contract can have been registered: the receipt checks
+    // it before showing a QR to a browser with no checkout record.
+    checkoutTtlSec: Math.round(config.checkoutTtlMs / 1000),
   };
 }

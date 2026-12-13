@@ -1612,12 +1612,17 @@
               },
               "renewalWindowSec": {
                 "type": "integer"
+              },
+              "checkoutTtlSec": {
+                "type": "integer",
+                "description": "How long a checkout stays open: a buyer registers within it of creation."
               }
             },
             "required": [
               "disputeWindowSec",
               "arbitrationSec",
-              "renewalWindowSec"
+              "renewalWindowSec",
+              "checkoutTtlSec"
             ],
             "additionalProperties": false
           }

@@ -73,6 +73,7 @@ import {
   verifyDisputeForArbiter,
   verifyMerchantPayment,
   verifyPaymentContract,
+  type GatewayTiming,
   type VerifiedPayment,
 } from "@/lib/contract/verify";
 import { computeVerdictSplit } from "@/lib/verdict";
@@ -385,7 +386,7 @@ type Payment = {
 
 let apiKey = "";
 let webhookSecret = "";
-let timing: { disputeWindowSec: number; arbitrationSec: number; renewalWindowSec: number };
+let timing: GatewayTiming;
 
 const tick = async () =>
   ok(await http("GET", "/api/internal/tick", { bearer: secrets.cron }), "tick") as {

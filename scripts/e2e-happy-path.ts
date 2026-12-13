@@ -85,6 +85,7 @@ import {
 import {
   verifyMerchantPayment,
   verifyPaymentContract,
+  type GatewayTiming,
   type VerifiedPayment,
 } from "@/lib/contract/verify";
 import { derivePubkey } from "@/lib/utils";
@@ -409,7 +410,7 @@ type Payment = {
 let apiKey = "";
 let merchantJar: Jar = new Map();
 let webhookSecret = "";
-let timing: { disputeWindowSec: number; arbitrationSec: number; renewalWindowSec: number };
+let timing: GatewayTiming;
 
 const tick = async () =>
   ok(await http("GET", "/api/internal/tick", { bearer: secrets.cron }), "tick") as {

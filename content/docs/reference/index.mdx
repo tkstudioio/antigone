@@ -117,8 +117,8 @@ them; your shop may too.
   status and record the webhook event (delivered at the next tick). It never submits a spend: it
   does not claim or renew. 30 calls per minute per IP, 429 beyond.
 - **`GET /api/public/config`**: `arbiterPubkey`, the signed fee settings, `network`, and `timing`
-  (`disputeWindowSec`, `arbitrationSec`, `renewalWindowSec`). Record the arbiter key and timing
-  once if you use `verifyPaymentEvent`.
+  (`disputeWindowSec`, `arbitrationSec`, `renewalWindowSec`, `checkoutTtlSec`). Record the
+  arbiter key and timing once if you use `verifyPaymentEvent`.
 
 ## Hosted pages
 
