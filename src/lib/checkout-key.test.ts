@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   addCheckoutAttempt,
   touchAttempt,
+  retryAction,
   findCheckoutKey,
   isStorageWritable,
   MAX_CHECKOUT_ATTEMPTS,
@@ -59,6 +60,15 @@ describe("buyer checkout key", () => {
     expect(touchAttempt(ID, a.pubkey, 1_800_009_999, storage)).toBe(true);
     expect(readCheckoutKeys(ID, storage)).toEqual([{ ...a, registeredAt: 1_800_009_999 }, b]);
     expect(touchAttempt(ID, newBuyerKey().pubkey, 5, storage)).toBe(false);
+  });
+
+  it("retryAction decides from the fetched view", () => {
+    const a = attempt("tark1a", 1_800_000_000);
+    const other = newBuyerKey().pubkey;
+    expect(retryAction(null, [a])).toBe("post");
+    expect(retryAction({ contract: null }, [a])).toBe("touch");
+    expect(retryAction({ contract: { buyerPubkey: a.pubkey } }, [a])).toBe("resolve");
+    expect(retryAction({ contract: { buyerPubkey: other } }, [a])).toBe("post");
   });
 
   // R-P2-23b: a retry must never rewrite what an earlier attempt sent with its key.

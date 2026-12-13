@@ -22,6 +22,7 @@ import {
   findCheckoutKey,
   pendingAttempt,
   touchAttempt,
+  retryAction,
   recordPrivateKey,
   isStorageWritable,
   parseCheckoutKeys,
@@ -199,9 +200,10 @@ function useRegisterBuyer(id: string) {
         const view = await queryClient
           .fetchQuery({ queryKey: viewKey(id), queryFn: () => fetchView(id), staleTime: 0 })
           .catch(() => null);
-        if (findCheckoutKey(readCheckoutKeys(id), view?.contract?.buyerPubkey)) return;
+        const action = retryAction(view, readCheckoutKeys(id));
+        if (action === "resolve") return;
         // Never accepted: the server sets claimAt at this retry, so the record's time moves with it.
-        if (!view?.contract) {
+        if (action === "touch") {
           touchAttempt(id, pending.pubkey, Math.floor(Date.now() / 1000));
           notify();
         }

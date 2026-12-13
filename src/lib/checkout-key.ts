@@ -181,6 +181,21 @@ export function touchAttempt(
   );
 }
 
+/**
+ * What a retry with a pending attempt does, from the freshly fetched view (null: the fetch failed).
+ * `resolve`: the view's contract names one of our keys, the earlier request committed.
+ * `touch`: the view was fetched and has no contract, so the attempt was never accepted.
+ * `post`: anything else (fetch failed, or a contract naming another key): send as is.
+ */
+export function retryAction(
+  view: { contract: { buyerPubkey: string } | null } | null,
+  records: CheckoutKeyRecord[]
+): "resolve" | "touch" | "post" {
+  if (!view) return "post";
+  if (!view.contract) return "touch";
+  return findCheckoutKey(records, view.contract.buyerPubkey) ? "resolve" : "post";
+}
+
 /** The attempt that used `pubkey`, or null. */
 export function findCheckoutKey(
   records: CheckoutKeyRecord[],
