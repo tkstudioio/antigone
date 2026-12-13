@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { expiryProgress, payPageStage } from "@/lib/pay-page-stage";
+import { SignedRequestError } from "@/lib/auth/signed-request";
+import { expiryProgress, payPageStage, registerFailure } from "@/lib/pay-page-stage";
 
 const nowMs = 1_800_000_000_000;
 const nowSec = nowMs / 1000;
@@ -170,5 +171,16 @@ describe("expiryProgress", () => {
   });
   it("clamps to 1", () => {
     expect(expiryProgress(nowMs + 2_000_000, 900, nowMs).fraction).toBe(1);
+  });
+});
+
+describe("registerFailure", () => {
+  it("a refusal (409) or a link that expired on the server (410) is final", () => {
+    expect(registerFailure(new SignedRequestError("x", 409))).toBe("final");
+    expect(registerFailure(new SignedRequestError("x", 410))).toBe("final");
+  });
+  it("anything else can be retried", () => {
+    expect(registerFailure(new SignedRequestError("x", 429))).toBe("retry");
+    expect(registerFailure(new Error("network"))).toBe("retry");
   });
 });

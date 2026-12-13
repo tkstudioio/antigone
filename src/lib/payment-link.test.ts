@@ -3,6 +3,7 @@ import {
   LINK_TTL_MAX_MINUTES,
   LINK_TTL_MIN_MINUTES,
   LINK_TTL_PRESETS,
+  clampLinkTtlMinutes,
   linkTtlLabel,
   linkTtlMinutesSchema,
   resolveLinkTtlMinutes,
@@ -47,5 +48,16 @@ describe("linkTtlLabel", () => {
     expect(linkTtlLabel(120)).toBe("2 hours");
     expect(linkTtlLabel(10_080)).toBe("7 days");
     expect(linkTtlLabel(2_880)).toBe("2 days");
+  });
+});
+
+describe("clampLinkTtlMinutes", () => {
+  it("brings any configured lifetime into the accepted whole-minute range", () => {
+    expect(clampLinkTtlMinutes(30)).toBe(30);
+    expect(clampLinkTtlMinutes(5)).toBe(10);
+    expect(clampLinkTtlMinutes(0.5)).toBe(10);
+    expect(clampLinkTtlMinutes(30.4)).toBe(30);
+    expect(clampLinkTtlMinutes(50_000)).toBe(43_200);
+    expect(linkTtlMinutesSchema.safeParse(clampLinkTtlMinutes(12.7)).success).toBe(true);
   });
 });

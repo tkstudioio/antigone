@@ -1,4 +1,5 @@
 import { OPERATOR_URL } from "@/lib/ark/operator";
+import { clampLinkTtlMinutes } from "@/lib/payment-link";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -16,7 +17,8 @@ export const config = {
   emulatorUrl: process.env.ARK_EMULATOR_URL || "https://emulator.mutinynet.arkade.sh",
   // Default lifetime of a payment link, until the customer clicks "Pay now" (the env name is kept).
   // A payment, or the merchant's settings, may choose another one.
-  defaultLinkTtlMs: num("CHECKOUT_TTL_MINUTES", 30) * MINUTE,
+  // Clamped to the bounds a request may ask for, so the dashboard can always send it back.
+  defaultLinkTtlMs: clampLinkTtlMinutes(num("CHECKOUT_TTL_MINUTES", 30)) * MINUTE,
   // Time to pay once the customer clicked "Pay now" (the buyer registered).
   payWindowMs: num("PAY_WINDOW_MINUTES", 10) * MINUTE,
   disputeWindowMs: num("DISPUTE_WINDOW_DAYS", 7) * DAY,

@@ -31,3 +31,8 @@ export function linkTtlLabel(minutes: number): string {
   if (minutes % 60 === 0) return unit(minutes / 60, "hour");
   return unit(minutes, "minute");
 }
+
+/** A configured lifetime (env, possibly fractional) as whole minutes within the accepted range. */
+export function clampLinkTtlMinutes(minutes: number): number {
+  return Math.min(LINK_TTL_MAX_MINUTES, Math.max(LINK_TTL_MIN_MINUTES, Math.round(minutes)));
+}

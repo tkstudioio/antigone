@@ -132,3 +132,13 @@ export function expiryProgress(
   const label = h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
   return { fraction, label };
 }
+
+/**
+ * How a failed "Pay now" registration ends: "final" when the gateway refused it (409: another
+ * contract version, a changed dust, payout settings it cannot verify) or the link already expired
+ * on the server (410: this browser's clock may run behind), else "retry".
+ */
+export function registerFailure(error: unknown): "retry" | "final" {
+  const status = error instanceof Error && "status" in error ? error.status : null;
+  return status === 409 || status === 410 ? "final" : "retry";
+}

@@ -10,7 +10,8 @@ import { toast } from "react-toastify";
 import { z } from "zod";
 import { checkArbiter, trustedArbiter, type ArbiterCheck } from "@/lib/arbiter-pin";
 import { getOperatorInfo, type OperatorInfo } from "@/lib/ark/operator";
-import { SignedRequestError, postSigned } from "@/lib/auth/signed-request";
+import { postSigned } from "@/lib/auth/signed-request";
+import { registerFailure } from "@/lib/pay-page-stage";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { backend } from "@/lib/backend";
 import type { CheckoutView } from "@/lib/backend/query-checkout";
@@ -289,12 +290,7 @@ export function useStartPayment(
     start();
   }, [reset, start]);
 
-  const failed =
-    status !== "error"
-      ? false
-      : error instanceof SignedRequestError && error.status === 409
-        ? "final"
-        : "retry";
+  const failed = status === "error" ? registerFailure(error) : false;
   return { start, started: status !== "idle", failed, retry };
 }
 

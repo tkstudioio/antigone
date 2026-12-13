@@ -896,7 +896,7 @@
           "expiresAt": {
             "type": "string",
             "format": "date-time",
-            "description": "End of the checkout (creation + `CHECKOUT_TTL_MINUTES`). Not a contract deadline: a late payment still counts."
+            "description": "While `created`: the link's deadline (creation + `linkTtlMinutes`, else the merchant's default, else `CHECKOUT_TTL_MINUTES`). Once the buyer clicks Pay now (registers): the pay deadline, registration + `PAY_WINDOW_MINUTES`. Not a contract deadline: a late payment still counts."
           },
           "contractAddress": {
             "description": "Arkade address of the payment contract. Null until the buyer opens the checkout.",
