@@ -94,7 +94,11 @@ function RefundWalletBody({ privateKey }: { privateKey: string }) {
         ) : wallet.balance.isError ? (
           <p className="text-sm text-destructive">Unable to load the balance.</p>
         ) : balance === 0 ? (
-          <p className="text-sm text-muted-foreground">No refunds on this receipt (0 sats).</p>
+          <p className="text-sm text-muted-foreground">
+            {wallet.sendState.isSuccess
+              ? "Sent. Nothing is left in this wallet (0 sats)."
+              : "Balance: 0 sats. Refunds of this payment will show up here."}
+          </p>
         ) : (
           <>
             <p className="text-3xl font-bold tabular-nums">{formatPrice(balance)}</p>
