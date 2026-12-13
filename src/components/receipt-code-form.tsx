@@ -137,12 +137,17 @@ function QrScanner({ onValue, onStop }: { onValue: (value: string) => void; onSt
           if (!video.current) return;
           try {
             const [found] = await detector.detect(video.current);
-            if (found?.rawValue && !cancelled) onValueRef.current(found.rawValue);
+            if (found?.rawValue && !cancelled) {
+              cancelled = true;
+              clearInterval(timer);
+              onValueRef.current(found.rawValue);
+            }
           } catch {
             // A frame that cannot be read is skipped.
           }
         }, 300);
       } catch {
+        stream?.getTracks().forEach((track) => track.stop());
         if (!cancelled) {
           setError("Camera unavailable or permission denied. Type the code instead.");
         }

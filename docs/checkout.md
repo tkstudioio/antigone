@@ -101,7 +101,7 @@ operator info as the checkout.
   an underpaid note, and the time left to `claimAt` ("released automatically in …"). A key whose
   pubkey is not the contract's `buyerPubkey` is refused ("not this payment's").
 - **With the key**, the contract is verified in this browser (`useContractVerification` →
-  `verifyPaymentContract`) against the key from the fragment and, when this browser has the
+  `verifyPaymentContract`) against the unlocked key (local record, receipt code, or a legacy link) and, when this browser has the
   checkout record for that key (`pay:<id>`), its refund address and registration time ("Verified
   in this browser"); otherwise against the key alone, with the refund address and `claimAt` as the
   gateway reports them ("Contract verified against your receipt key": the page says this browser

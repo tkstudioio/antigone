@@ -208,3 +208,43 @@ export function parseReceiptKey(hash: string): { privateKey: string; pubkey: str
     return null;
   }
 }
+
+export type ReceiptKeySource = "local" | "code" | "legacy-link";
+type ReceiptKey = { privateKey: string; pubkey: string };
+
+/**
+ * Which key the receipt page uses. With the contract's `buyerPubkey` known, the first of local
+ * record, legacy link, typed code that MATCHES it wins (a stale local attempt never blocks the
+ * others); if none matches, the typed code (else the legacy link) is returned so the page can say
+ * it is not this payment's. Without a `buyerPubkey` yet: local (newest), legacy, typed.
+ */
+export function pickReceiptKey(input: {
+  paymentId: string;
+  records: CheckoutKeyRecord[];
+  buyerPubkey: string | null | undefined;
+  legacy: ReceiptKey | null;
+  typed: ReceiptKey | null;
+}): { key: ReceiptKey; source: ReceiptKeySource } | null {
+  const { paymentId, records, buyerPubkey, legacy, typed } = input;
+  const candidates = records.filter((r) => r.privateKey || r.code);
+  const asLocal = (record: CheckoutKeyRecord | undefined) => {
+    const privateKey = record ? recordPrivateKey(record, paymentId) : null;
+    return record && privateKey ? { privateKey, pubkey: record.pubkey } : null;
+  };
+  if (!buyerPubkey) {
+    const local = asLocal(candidates[candidates.length - 1]);
+    if (local) return { key: local, source: "local" };
+    if (legacy) return { key: legacy, source: "legacy-link" };
+    return typed ? { key: typed, source: "code" } : null;
+  }
+  const matches = (k: ReceiptKey | null) =>
+    k && k.pubkey.toLowerCase() === buyerPubkey.toLowerCase();
+  const local = asLocal(
+    candidates.find((r) => r.pubkey.toLowerCase() === buyerPubkey.toLowerCase())
+  );
+  if (local) return { key: local, source: "local" };
+  if (matches(legacy)) return { key: legacy!, source: "legacy-link" };
+  if (matches(typed)) return { key: typed!, source: "code" };
+  if (typed) return { key: typed, source: "code" };
+  return legacy ? { key: legacy, source: "legacy-link" } : null;
+}

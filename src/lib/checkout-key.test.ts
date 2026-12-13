@@ -11,6 +11,7 @@ import {
   recordPrivateKey,
   receiptLink,
   receiptUrl,
+  pickReceiptKey,
   type CheckoutStorage,
 } from "@/lib/checkout-key";
 import { codeFromHex, codeHex, newReceiptCode, receiptKeyFromCode } from "@/lib/receipt-code";
@@ -179,5 +180,73 @@ describe("buyer checkout key with a receipt code", () => {
     expect(
       recordPrivateKey({ pubkey: record.pubkey, refundAddress: "x", registeredAt: 1 }, ID)
     ).toBeNull();
+  });
+});
+
+describe("pickReceiptKey", () => {
+  const code = newReceiptCode();
+  const mine = receiptKeyFromCode(code, ID);
+  const staleCode = newReceiptCode();
+  const stale = {
+    pubkey: receiptKeyFromCode(staleCode, ID).pubkey,
+    code: codeHex(staleCode),
+    refundAddress: "x",
+    registeredAt: 1,
+  };
+
+  it("lets a typed code win over a stale local attempt", () => {
+    const picked = pickReceiptKey({
+      paymentId: ID,
+      records: [stale],
+      buyerPubkey: mine.pubkey,
+      legacy: null,
+      typed: mine,
+    });
+    expect(picked).toEqual({ key: mine, source: "code" });
+  });
+
+  it("lets a legacy link win over a stale local attempt", () => {
+    const legacy = newBuyerKey();
+    const picked = pickReceiptKey({
+      paymentId: ID,
+      records: [stale],
+      buyerPubkey: legacy.pubkey,
+      legacy,
+      typed: null,
+    });
+    expect(picked?.source).toBe("legacy-link");
+  });
+
+  it("uses the matching local record, and the newest while the buyer is unknown", () => {
+    const own = { ...stale, pubkey: mine.pubkey, code: codeHex(code) };
+    expect(
+      pickReceiptKey({
+        paymentId: ID,
+        records: [own, stale],
+        buyerPubkey: mine.pubkey,
+        legacy: null,
+        typed: null,
+      })?.source
+    ).toBe("local");
+    expect(
+      pickReceiptKey({
+        paymentId: ID,
+        records: [own, stale],
+        buyerPubkey: null,
+        legacy: null,
+        typed: null,
+      })?.key.pubkey
+    ).toBe(stale.pubkey);
+  });
+
+  it("returns the typed key when nothing matches, so the page can reject it", () => {
+    const picked = pickReceiptKey({
+      paymentId: ID,
+      records: [stale],
+      buyerPubkey: newBuyerKey().pubkey,
+      legacy: null,
+      typed: mine,
+    });
+    expect(picked?.source).toBe("code");
   });
 });

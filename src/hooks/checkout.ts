@@ -25,7 +25,8 @@ import {
   parseCheckoutKeys,
   parseReceiptKey,
   readCheckoutKeys,
-  recordPrivateKey,
+  pickReceiptKey,
+  type ReceiptKeySource,
   type CheckoutKeyRecord,
 } from "@/lib/checkout-key";
 import { codeHex, newReceiptCode, parseReceiptCode, receiptKeyFromCode } from "@/lib/receipt-code";
@@ -285,7 +286,7 @@ export function useContractVerification(params: {
 // --- Receipt (`/receipt/<id>#k=<hex>`) ----------------------------------------------------------
 
 type ReceiptKey = { privateKey: string; pubkey: string };
-export type ReceiptKeySource = "local" | "code" | "legacy-link";
+export type { ReceiptKeySource };
 
 /**
  * The buyer key behind the receipt page, by precedence:
@@ -319,17 +320,10 @@ export function useReceiptUnlock(
     if (window.location.hash) {
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
     }
+    // Idempotent: StrictMode runs this twice and the second read sees no hash.
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-off read of the URL fragment
-    setLegacy({ read: true, key });
+    setLegacy((current) => ({ read: true, key: key ?? current.key }));
   }, []);
-
-  const localKey = useMemo((): ReceiptKey | null => {
-    const candidates = local.records.filter((r) => r.privateKey || r.code);
-    const record =
-      candidates.find((r) => r.pubkey === buyerPubkey) ?? candidates[candidates.length - 1];
-    const privateKey = record ? recordPrivateKey(record, id) : null;
-    return record && privateKey ? { privateKey, pubkey: record.pubkey } : null;
-  }, [local.records, buyerPubkey, id]);
 
   const unlockWithCode = useCallback(
     (input: string): "ok" | "format" | "typo" => {
@@ -346,13 +340,19 @@ export function useReceiptUnlock(
   }, []);
 
   const loaded = local.loaded && legacy.read;
-  const { key, source } = localKey
-    ? { key: localKey, source: "local" as const }
-    : legacy.key
-      ? { key: legacy.key, source: "legacy-link" as const }
-      : typed
-        ? { key: typed, source: "code" as const }
-        : { key: null, source: null };
+  const picked = useMemo(
+    () =>
+      pickReceiptKey({
+        paymentId: id,
+        records: local.records,
+        buyerPubkey,
+        legacy: legacy.key,
+        typed,
+      }),
+    [id, local.records, buyerPubkey, legacy.key, typed]
+  );
+  const key = picked?.key ?? null;
+  const source = picked?.source ?? null;
   return { loaded, key, source, unlockWithCode, lock };
 }
 

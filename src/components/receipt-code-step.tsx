@@ -23,7 +23,6 @@ import type { ReceiptPdfData } from "@/lib/receipt-pdf";
 type Props = {
   /** The formatted code (9 groups joined with dashes). */
   code: string;
-  paymentId: string;
   pdfData: ReceiptPdfData;
   /** Called once the buyer typed the 8th group and continues. */
   onSaved: () => void;

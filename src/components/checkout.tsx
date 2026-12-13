@@ -316,7 +316,6 @@ export function Checkout({ params }: { params: Promise<{ id: string }> }) {
         .with({ kind: "receipt-code" }, ({ code, pubkey, pdfData }) => (
           <ReceiptCodeStep
             code={code}
-            paymentId={id}
             pdfData={pdfData}
             onSaved={() => confirmReceiptSaved(id, pubkey)}
           />
