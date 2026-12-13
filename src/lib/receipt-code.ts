@@ -67,3 +67,8 @@ export function receiptKeyFromCode(
   const privateKey = bytesToHex(mapHashToField(okm, secp256k1.Point.Fn.ORDER));
   return { privateKey, pubkey: derivePubkey(privateKey) };
 }
+
+/** The n-th group (1-based) of a formatted code; 9 is the check group. */
+export function codeGroup(formatted: string, n: number): string {
+  return formatted.split("-")[n - 1] ?? "";
+}

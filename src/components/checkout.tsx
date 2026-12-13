@@ -8,6 +8,7 @@ import { match } from "ts-pattern";
 import { CheckoutPayStep } from "@/components/checkout-pay-step";
 import { CheckoutStartStep } from "@/components/checkout-start-step";
 import { Identicon } from "@/components/identicon";
+import { ReceiptCodeStep } from "@/components/receipt-code-step";
 import { ReceiptLinkStep } from "@/components/receipt-link-step";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
+  confirmReceiptSaved,
   useCheckoutKeys,
   useCheckoutView,
   useContractVerification,
@@ -26,6 +28,8 @@ import type { ArbiterCheck } from "@/lib/arbiter-pin";
 import type { OperatorInfo } from "@/lib/ark/operator";
 import { findCheckoutKey, recordPrivateKey, type CheckoutKeyRecord } from "@/lib/checkout-key";
 import { MISMATCH_LABELS, type GatewayTiming, type VerifiedPayment } from "@/lib/contract/verify";
+import { codeFromHex, formatReceiptCode } from "@/lib/receipt-code";
+import { receiptPdfData, type ReceiptPdfData } from "@/lib/receipt-pdf";
 import { formatPrice } from "@/lib/utils";
 
 const SETTLED = ["paid", "released", "refunded", "disputed", "resolved"];
@@ -44,6 +48,7 @@ type Stage =
   | { kind: "blocked"; mismatches: string[] }
   | { kind: "unverifiable" }
   | { kind: "receipt"; privateKey: string; pubkey: string }
+  | { kind: "receipt-code"; code: string; pubkey: string; pdfData: ReceiptPdfData }
   | { kind: "pay"; verified: VerifiedPayment; record: CheckoutKeyRecord };
 
 /** "7 days", "3 hours", "15 minutes": a gateway duration in words. */
@@ -136,9 +141,26 @@ export function Checkout({ params }: { params: Promise<{ id: string }> }) {
     }
     // The key is still in this browser (legacy private key, or the code it derives from):
     // the buyer has not saved the receipt yet.
-    if (record.privateKey || record.code) {
-      const privateKey = recordPrivateKey(record, id);
-      if (privateKey) return { kind: "receipt", privateKey, pubkey: record.pubkey };
+    if (record.code) {
+      // Fail closed: a stored code that cannot yield the key or the receipt never reaches the QR.
+      try {
+        const bytes = codeFromHex(record.code);
+        if (!bytes || !recordPrivateKey(record, id)) return { kind: "unverifiable" };
+        const code = formatReceiptCode(bytes);
+        const pdfData = receiptPdfData(
+          v,
+          result,
+          code,
+          window.location.origin,
+          record.refundAddress
+        );
+        return { kind: "receipt-code", code, pubkey: record.pubkey, pdfData };
+      } catch {
+        return { kind: "unverifiable" };
+      }
+    }
+    if (record.privateKey) {
+      return { kind: "receipt", privateKey: record.privateKey, pubkey: record.pubkey };
     }
     return { kind: "pay", verified: result, record };
   })();
@@ -290,6 +312,14 @@ export function Checkout({ params }: { params: Promise<{ id: string }> }) {
         ))
         .with({ kind: "receipt" }, ({ privateKey, pubkey }) => (
           <ReceiptLinkStep paymentId={id} privateKey={privateKey} pubkey={pubkey} />
+        ))
+        .with({ kind: "receipt-code" }, ({ code, pubkey, pdfData }) => (
+          <ReceiptCodeStep
+            code={code}
+            paymentId={id}
+            pdfData={pdfData}
+            onSaved={() => confirmReceiptSaved(id, pubkey)}
+          />
         ))
         .with({ kind: "pay" }, ({ verified, record: own }) => (
           <CheckoutPayStep verified={verified} refundAddress={own.refundAddress} />

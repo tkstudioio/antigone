@@ -1,10 +1,22 @@
+import { ArkAddress } from "@arkade-os/sdk";
+import { schnorr } from "@noble/curves/secp256k1.js";
+import { hex } from "@scure/base";
 import { describe, expect, it } from "vitest";
 
+import { signMessage } from "@/lib/auth/signature";
+import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
+import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
+import type { CheckoutView } from "@/hooks/checkout";
+import type { VerifiedPayment } from "@/lib/contract/verify";
+import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
 import { formatPrice } from "@/lib/utils";
+import { testKey } from "@/test/sign-request";
 
+import { OPERATOR } from "./contract/fixtures";
 import {
   RECEIPT_FOOTER,
   buildReceiptPdf,
+  receiptPdfData,
   receiptPdfSections,
   type ReceiptPdfData,
 } from "./receipt-pdf";
@@ -78,5 +90,95 @@ describe("buildReceiptPdf", () => {
   it("returns a PDF", async () => {
     const bytes = await buildReceiptPdf(data, PNG_1X1);
     expect(new TextDecoder().decode(bytes.slice(0, 5))).toBe("%PDF-");
+  });
+});
+
+describe("receiptPdfData", () => {
+  const merchant = testKey();
+  const buyer = testKey();
+  const arkAddress = () =>
+    new ArkAddress(
+      hex.decode(OPERATOR.signerPubkey).slice(1),
+      schnorr.getPublicKey(schnorr.utils.randomSecretKey()),
+      "tark"
+    ).encode();
+  const payoutAddress = arkAddress();
+  const refundAddress = arkAddress();
+  const sign = (key: ReturnType<typeof testKey>, body: unknown): SignedActionRecord => {
+    const text = JSON.stringify(body);
+    const bodySha256 = bodySha256Hex(new TextEncoder().encode(text));
+    const envelope = {
+      method: "PUT",
+      path: MERCHANT_SETTINGS_PATH,
+      ts: 1_700_000_000_000,
+      nonce: "nonce-" + Math.random().toString(36).slice(2),
+    };
+    return {
+      id: 1,
+      pubkey: key.pubkey,
+      ...envelope,
+      bodySha256,
+      body: text,
+      signature: signMessage(canonicalSignedMessage({ ...envelope, bodySha256 }), key.privateKey),
+    };
+  };
+  const action = sign(merchant, { displayName: "Acme Coffee", payoutAddress });
+  const verified = {
+    ok: true,
+    params: {
+      amount: 100_000,
+      fee: 1_000,
+      merchantPk: merchant.pubkey,
+      buyerPk: buyer.pubkey,
+      claimAt: 1_800_604_800,
+      arbitrateBy: 1_800_864_000,
+    },
+    address: "tark1verifiedaddress",
+    displayName: "Acme Coffee",
+    feeBps: 100,
+  } as unknown as VerifiedPayment;
+  // The server's raw fields lie on purpose: nothing printed may come from them.
+  const view = {
+    id: "pay_x",
+    amount: 5,
+    fee: 5,
+    feeBps: 9_999,
+    description: "Two espressos",
+    reference: "order-42",
+    network: "mutinynet",
+    merchant: { pubkey: "02" + "f".repeat(64), displayName: "Evil", payoutAction: action },
+    contract: { address: "tark1evil", claimAt: "2000-01-01T00:00:00Z" },
+  } as unknown as CheckoutView;
+  const at = new Date("2026-12-13T10:00:00Z");
+  const build = (v: CheckoutView) =>
+    receiptPdfData(v, verified, "0123-AAAA", "https://pay.example", refundAddress, at);
+
+  it("takes every value from the verified contract and the signed payout", () => {
+    const data = build(view);
+    expect(data).toMatchObject({
+      paymentId: "pay_x",
+      issuedAt: at,
+      merchant: { name: "Acme Coffee", pubkey: merchant.pubkey, payoutAddress },
+      buyer: { pubkey: buyer.pubkey, refundAddress },
+      description: "Two espressos",
+      reference: "order-42",
+      amount: 100_000,
+      fee: 1_000,
+      feeBps: 100,
+      contractAddress: "tark1verifiedaddress",
+      network: "mutinynet",
+      code: "0123-AAAA",
+      receiptUrl: "https://pay.example/receipt/pay_x",
+    });
+    expect(data.claimAt).toEqual(new Date(1_800_604_800_000));
+    expect(data.arbitrateBy).toEqual(new Date(1_800_864_000_000));
+  });
+
+  it("refuses a payout action that does not verify", () => {
+    const forged = sign(buyer, { displayName: "x", payoutAddress });
+    expect(() =>
+      build({ ...view, merchant: { ...view.merchant, payoutAction: forged } })
+    ).toThrow();
+    expect(() => build({ ...view, merchant: { ...view.merchant, payoutAction: null } })).toThrow();
   });
 });

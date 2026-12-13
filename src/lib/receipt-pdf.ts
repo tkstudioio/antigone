@@ -1,5 +1,8 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 
+import type { CheckoutView } from "@/hooks/checkout";
+import type { VerifiedPayment } from "@/lib/contract/verify";
+import { verifyPayoutAction } from "@/lib/merchant/settings";
 import { formatPrice } from "@/lib/utils";
 
 /** Everything the PDF prints. The caller builds it from the VERIFIED contract and signed actions. */
@@ -226,4 +229,42 @@ export async function buildReceiptPdf(
     p.drawText(RECEIPT_FOOTER, { x: MARGIN, y: MARGIN - 6, size: 8, font, color: muted });
   }
   return pdf.save();
+}
+
+/**
+ * The PDF's content from the VERIFIED contract and the merchant's signed payout, never from the
+ * server's raw fields. Throws when the payout action does not verify (fail closed).
+ */
+export function receiptPdfData(
+  view: CheckoutView,
+  verified: VerifiedPayment,
+  code: string,
+  origin: string,
+  refundAddress: string,
+  issuedAt: Date = new Date()
+): ReceiptPdfData {
+  const { params } = verified;
+  const payout = verifyPayoutAction(view.merchant.payoutAction, params.merchantPk);
+  if (!payout.ok) throw new Error("The merchant payout record does not verify");
+  return {
+    paymentId: view.id,
+    issuedAt,
+    merchant: {
+      name: verified.displayName,
+      pubkey: params.merchantPk,
+      payoutAddress: payout.body.payoutAddress,
+    },
+    buyer: { pubkey: params.buyerPk, refundAddress },
+    description: view.description,
+    reference: view.reference,
+    amount: params.amount,
+    fee: params.fee,
+    feeBps: verified.feeBps,
+    contractAddress: verified.address,
+    claimAt: new Date(params.claimAt * 1000),
+    arbitrateBy: new Date(params.arbitrateBy * 1000),
+    network: view.network,
+    code,
+    receiptUrl: `${origin}/receipt/${view.id}`,
+  };
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   codeFromHex,
+  codeGroup,
   codeHex,
   formatReceiptCode,
   newReceiptCode,
@@ -94,5 +95,15 @@ describe("receipt code", () => {
     // Guards the derivation against accidental change: receipts already issued must keep working.
     const { pubkey } = receiptKeyFromCode(sample, `pay_${"0".repeat(32)}`);
     expect(pubkey).toBe("033a3dae6138ef506358f111afaa189be8388bdea50c5717151dd0c43df7df4dbf");
+  });
+});
+
+describe("codeGroup", () => {
+  it("returns 1-based groups, the 9th being the check group", () => {
+    const formatted = formatReceiptCode(sample);
+    const groups = formatted.split("-");
+    expect(codeGroup(formatted, 1)).toBe(groups[0]);
+    expect(codeGroup(formatted, 8)).toBe(groups[7]);
+    expect(codeGroup(formatted, 9)).toBe(groups[8]);
   });
 });
