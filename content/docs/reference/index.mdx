@@ -41,20 +41,21 @@ Creates the payment in status `created` and returns its `checkoutUrl`. **No cont
 the contract needs the buyer's key and refund address (the address of that key), which the buyer's browser registers on the
 checkout. So `contractAddress` is `null` until then.
 
-| Field         | Type                 | Rules                                                                                    |
-| ------------- | -------------------- | ---------------------------------------------------------------------------------------- |
-| `amount`      | integer              | Required. Sats, 1..2,000,000,000, and at least the payable minimum (422 with `minimum`). |
-| `description` | string               | Required. 1..500 characters. Shown to the buyer.                                         |
-| `successUrl`  | string               | Required. Absolute `http(s)` URL, ≤ 2,048 characters.                                    |
-| `cancelUrl`   | string               | Required. Absolute `http(s)` URL, ≤ 2,048 characters.                                    |
-| `reference`   | string               | Optional. ≤ 128 characters. Your order id; returned in the API and webhooks.             |
-| `metadata`    | object string→string | Optional. ≤ 20 keys, key ≤ 40, value ≤ 500 characters. Stored; never returned.           |
+| Field            | Type                 | Rules                                                                                                   |
+| ---------------- | -------------------- | ------------------------------------------------------------------------------------------------------- |
+| `amount`         | integer              | Required. Sats, 1..2,000,000,000, and at least the payable minimum (422 with `minimum`).                |
+| `description`    | string               | Required. 1..500 characters. Shown to the buyer.                                                        |
+| `successUrl`     | string               | Required. Absolute `http(s)` URL, ≤ 2,048 characters.                                                   |
+| `cancelUrl`      | string               | Required. Absolute `http(s)` URL, ≤ 2,048 characters.                                                   |
+| `reference`      | string               | Optional. ≤ 128 characters. Your order id; returned in the API and webhooks.                            |
+| `linkTtlMinutes` | integer              | Optional. 10..43,200 (30 days): how long the link can be opened. Default: your Settings value, else 30. |
+| `metadata`       | object string→string | Optional. ≤ 20 keys, key ≤ 40, value ≤ 500 characters. Stored; never returned.                          |
 
 Unknown fields are ignored. `null` is not accepted for an optional field: omit it.
 
 What the gateway does at creation: freezes the fee rate and the admin's signed fee settings (a
 later fee change does not affect this payment), computes `fee = max(dust, ceil(amount × feeBps /
-10000))`, sets `expiresAt = now + CHECKOUT_TTL_MINUTES`, draws a random 32-byte nonce and pins the
+10000))`, sets `expiresAt = now + link lifetime` (moved to the pay deadline when the buyer clicks **Pay now**), draws a random 32-byte nonce and pins the
 contract version. No webhook is sent.
 
 **Idempotency.** With `Idempotency-Key` (1..255 characters, scoped to your merchant account), the
@@ -82,21 +83,21 @@ The payment as the watcher last saw it: the same object `POST` returns. Unknown 
 merchants' payments are **404**. Use it as the source of truth when a webhook arrives, and as a
 polling fallback (every 30–60 seconds is plenty; the state changes at most once per sync).
 
-| Field             | Meaning                                                                                                      |
-| ----------------- | ------------------------------------------------------------------------------------------------------------ |
-| `id`              | `pay_…`                                                                                                      |
-| `reference`       | Your reference, or `null`.                                                                                   |
-| `status`          | See [Payment lifecycle](/docs/payment-lifecycle).                                                            |
-| `checkoutUrl`     | `${APP_URL}/pay/<id>`: send the buyer here.                                                                  |
-| `amount`, `fee`   | Sats. You receive `amount − fee` when it is released.                                                        |
-| `expiresAt`       | End of the checkout. Not a contract deadline.                                                                |
-| `contractAddress` | The contract's Arkade address; `null` until the buyer registers.                                             |
-| `paidAt`          | When the paying coin was created.                                                                            |
-| `paidAmount`      | The coin's value: above `amount` if overpaid, below it if underpaid (`underpaid` flag; status stays unpaid). |
-| `flags`           | Watcher alerts ([list](/docs/payment-lifecycle#flags)).                                                      |
-| `extraCoins`      | Other funded coins at the address: `{ outpoint, value }`.                                                    |
-| `settledAt`       | When the gateway saw a terminal status.                                                                      |
-| `txids`           | The funding txid, then each Arkade transaction that spent the coin.                                          |
+| Field             | Meaning                                                                                                        |
+| ----------------- | -------------------------------------------------------------------------------------------------------------- |
+| `id`              | `pay_…`                                                                                                        |
+| `reference`       | Your reference, or `null`.                                                                                     |
+| `status`          | See [Payment lifecycle](/docs/payment-lifecycle).                                                              |
+| `checkoutUrl`     | `${APP_URL}/pay/<id>`: send the buyer here.                                                                    |
+| `amount`, `fee`   | Sats. You receive `amount − fee` when it is released.                                                          |
+| `expiresAt`       | While `created`: the link's deadline. From **Pay now** on: the pay deadline (10 min). Not a contract deadline. |
+| `contractAddress` | The contract's Arkade address; `null` until the buyer registers.                                               |
+| `paidAt`          | When the paying coin was created.                                                                              |
+| `paidAmount`      | The coin's value: above `amount` if overpaid, below it if underpaid (`underpaid` flag; status stays unpaid).   |
+| `flags`           | Watcher alerts ([list](/docs/payment-lifecycle#flags)).                                                        |
+| `extraCoins`      | Other funded coins at the address: `{ outpoint, value }`.                                                      |
+| `settledAt`       | When the gateway saw a terminal status.                                                                        |
+| `txids`           | The funding txid, then each Arkade transaction that spent the coin.                                            |
 
 Not returned: `description`, `metadata`, `successUrl`, `cancelUrl`, `claimAt`, `arbitrateBy`, the
 buyer's key and refund address. `claimAt` (when the automatic claim becomes possible) is in the
@@ -117,16 +118,16 @@ them; your shop may too.
   status and record the webhook event (delivered at the next tick). It never submits a spend: it
   does not claim or renew. 30 calls per minute per IP, 429 beyond.
 - **`GET /api/public/config`**: `arbiterPubkey`, the signed fee settings, `network`, and `timing`
-  (`disputeWindowSec`, `arbitrationSec`, `renewalWindowSec`, `checkoutTtlSec`). Record the
+  (`disputeWindowSec`, `arbitrationSec`, `renewalWindowSec`, `payWindowSec`). Record the
   arbiter key and timing once if you use `verifyPaymentEvent`.
 
 ## Hosted pages
 
-| Page         | Who       | What it does                                                                                                                                                                                                                                                                                                                                          |
-| ------------ | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/pay/{id}`  | the buyer | Registers by itself → contract verified in the browser → QR code with countdown and the receipt code. Polls every 10 s while awaiting payment. After payment it follows the payment (unlocked by this browser's key or the receipt code): **Release now**, **Open a dispute** (before `claimAt`), **Renew now**, the refund wallet, the dispute chat. |
-| `successUrl` | your shop | Linked as **Return to (shop name)** (with `?payment_id=pay_…`) once the payment is received. No automatic redirect.                                                                                                                                                                                                                                   |
-| `cancelUrl`  | your shop | Linked as **Back to** the merchant's name while the payment is being prepared, waiting for payment, expired, or started on another device. Nothing is recorded.                                                                                                                                                                                       |
+| Page         | Who       | What it does                                                                                                                                                                                                                                                                                                                                                                           |
+| ------------ | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/pay/{id}`  | the buyer | **Pay now** (nothing is registered before the click) → contract verified in the browser → QR code with countdown and the receipt code. Polls every 10 s while awaiting payment. After payment it follows the payment (unlocked by this browser's key or the receipt code): **Release now**, **Open a dispute** (before `claimAt`), **Renew now**, the refund wallet, the dispute chat. |
+| `successUrl` | your shop | Linked as **Return to (shop name)** (with `?payment_id=pay_…`) once the payment is received. No automatic redirect.                                                                                                                                                                                                                                                                    |
+| `cancelUrl`  | your shop | Linked as **Back to** the merchant's name while the payment is being prepared, waiting for payment, expired, or started on another device. Nothing is recorded.                                                                                                                                                                                                                        |
 
 ## Regenerating this reference
 

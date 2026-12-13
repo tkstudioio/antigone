@@ -55,8 +55,14 @@ Checked in this order: API key, `Idempotency-Key` header, JSON, fields, then the
 **Creating a payment answers 403 "Set a payout address".** Open Settings, check the payout address
 and click **Sign and save**. The API key alone is not enough.
 
-**The checkout says "This checkout has expired".** `expiresAt` passed (30 minutes by default).
-Create a new payment (a new `Idempotency-Key`: the old key returns the expired payment).
+**The payment page says "This payment link has expired".** Either nobody clicked **Pay now** before
+the link's lifetime ended (`linkTtlMinutes`, your default, else 30 minutes), or the buyer clicked and
+did not pay within the pay window (10 minutes). A link is single-use: create a new payment (a new
+`Idempotency-Key`: the old key returns the expired payment).
+
+**The payment page says "This payment link is no longer valid".** The gateway refused to start the
+payment (409), typically because the contract was upgraded after the link was created. Create a new
+payment.
 
 **The checkout says "Payment blocked: the contract failed verification".** The buyer's browser
 found a contract that does not match the signed evidence: do not pay. A common legitimate cause:

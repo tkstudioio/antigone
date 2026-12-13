@@ -114,6 +114,23 @@ to 10 active keys; **Revoke** stops a key immediately and cannot be undone.
 </Step>
 </Steps>
 
+## Take a payment without code
+
+After signing your payout address you can take payments from the dashboard, no API key needed (for
+example at a counter):
+
+1. **Dashboard → New payment**: amount in sats, description, an optional reference, the **link
+   lifetime** and, optionally, return URLs. **Sign and create**.
+2. The dialog shows a **QR code of the payment link**. Let the customer scan it with their phone.
+   **Do not open the link on your own device**: its **Pay now** would make your browser the payer.
+3. The customer taps **Pay now** and has **10 minutes** to pay. The payment appears in your list.
+
+The link lifetime is how long the link can be opened before the customer taps **Pay now** (10 minutes
+to 30 days). Set a default under **Settings → Payment links**; each payment, and the API's
+`linkTtlMinutes`, can override it. A link is single-use: if the customer taps **Pay now** and does
+not pay in time, create a new payment. **Cancel link** (in the dialog or on the payment page)
+invalidates a link nobody opened yet.
+
 ## Values your shop will need
 
 | Value                    | Where to find it                                                    | Used for                             |

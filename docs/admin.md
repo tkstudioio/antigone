@@ -172,8 +172,8 @@ checkout yet). Treat the arbiter key as long-lived.
 `GET /api/public/config` is what a buyer's browser reads to verify a payment's fee script:
 `arbiterPubkey` is `ADMIN_PUBKEY` (null when unset), `feeAddressAction` the full signed record (null
 when not configured), `timing` the gateway-wide contract timing in seconds (`{ disputeWindowSec,
-arbitrationSec, renewalWindowSec }`, `gatewayTiming()` from `DISPUTE_WINDOW_DAYS`,
-`ARBITRATION_DAYS`, `RENEW_WINDOW_HOURS`). It is a GET, so `src/proxy.ts` (which only gates mutating
+arbitrationSec, renewalWindowSec, payWindowSec }`, `gatewayTiming()` from `DISPUTE_WINDOW_DAYS`,
+`ARBITRATION_DAYS`, `RENEW_WINDOW_HOURS`, `PAY_WINDOW_MINUTES`). It is a GET, so `src/proxy.ts` (which only gates mutating
 methods) needs no allowlist entry.
 
 Hooks: `src/hooks/admin.ts` (`useAdminSettings`, `useSaveAdminSettings`, `useFeeForm`).

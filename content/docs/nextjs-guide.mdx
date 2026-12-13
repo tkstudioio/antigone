@@ -235,9 +235,9 @@ Errors to handle around `createPayment` (an `AntigoneError`):
 | 5xx    | Transient (e.g. the Arkade operator is unreachable): retried above with the same key.         |
 
 <Callout type="warn" title="Late payments of an old attempt">
-  A checkout that expired can still be paid: the contract does not know about the TTL. If you create
-  a new attempt for the same order, the buyer could in theory pay both. The code below marks such an
-  order `needs_review`: refund the extra payment from the dashboard.
+  A checkout that expired can still be paid: the contract does not know about the link or pay
+  deadlines. If you create a new attempt for the same order, the buyer could in theory pay both. The
+  code below marks such an order `needs_review`: refund the extra payment from the dashboard.
 </Callout>
 
 ## 5. Keep the order in sync

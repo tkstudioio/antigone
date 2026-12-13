@@ -18,16 +18,16 @@ pnpm dev               # http://localhost:3000
 
 Fill in `.env`:
 
-| Variable                                                                                | Value                                                                                                                                  |
-| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                                                                          | Already set for `pnpm db:start`.                                                                                                       |
-| `NEXT_PUBLIC_ARK_OPERATOR_URL`                                                          | `https://mutinynet.arkade.sh` (inlined into the browser bundle: rebuild after changing it).                                            |
-| `NEXTAUTH_SECRET`                                                                       | Any long random string (`openssl rand -base64 32`).                                                                                    |
-| `NEXTAUTH_URL`, `APP_URL`                                                               | `http://localhost:3000`.                                                                                                               |
-| `AT_REST_KEY`                                                                           | 32 random bytes, base64 (`openssl rand -base64 32`): encrypts webhook secrets.                                                         |
-| `CRON_SECRET`                                                                           | At least 16 random characters: protects the scheduled jobs.                                                                            |
-| `ADMIN_PUBKEY`                                                                          | The admin's public key (below).                                                                                                        |
-| `CHECKOUT_TTL_MINUTES`, `DISPUTE_WINDOW_DAYS`, `ARBITRATION_DAYS`, `RENEW_WINDOW_HOURS` | Timing; shorten the windows to test claim and fallback quickly (fractions are accepted, e.g. `DISPUTE_WINDOW_DAYS=0.003` ≈ 4 minutes). |
+| Variable                                                                                                                              | Value                                                                                                                                  |
+| ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                                                                                                        | Already set for `pnpm db:start`.                                                                                                       |
+| `NEXT_PUBLIC_ARK_OPERATOR_URL`                                                                                                        | `https://mutinynet.arkade.sh` (inlined into the browser bundle: rebuild after changing it).                                            |
+| `NEXTAUTH_SECRET`                                                                                                                     | Any long random string (`openssl rand -base64 32`).                                                                                    |
+| `NEXTAUTH_URL`, `APP_URL`                                                                                                             | `http://localhost:3000`.                                                                                                               |
+| `AT_REST_KEY`                                                                                                                         | 32 random bytes, base64 (`openssl rand -base64 32`): encrypts webhook secrets.                                                         |
+| `CRON_SECRET`                                                                                                                         | At least 16 random characters: protects the scheduled jobs.                                                                            |
+| `ADMIN_PUBKEY`                                                                                                                        | The admin's public key (below).                                                                                                        |
+| `CHECKOUT_TTL_MINUTES` (default link lifetime), `PAY_WINDOW_MINUTES`, `DISPUTE_WINDOW_DAYS`, `ARBITRATION_DAYS`, `RENEW_WINDOW_HOURS` | Timing; shorten the windows to test claim and fallback quickly (fractions are accepted, e.g. `DISPUTE_WINDOW_DAYS=0.003` ≈ 4 minutes). |
 
 ### Configure the admin (fee)
 

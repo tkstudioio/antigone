@@ -75,7 +75,8 @@ flowchart TD
 
 | Name               | Default                                       | Meaning                                                                                             |
 | ------------------ | --------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Checkout TTL       | 30 minutes (`CHECKOUT_TTL_MINUTES`)           | `expiresAt`: the checkout stops offering a QR. A late payment still counts.                         |
+| Link lifetime      | 30 minutes (`CHECKOUT_TTL_MINUTES`)           | How long the link can be opened (`linkTtlMinutes`, 10 min..30 days; or your default in Settings).   |
+| Pay window         | 10 minutes (`PAY_WINDOW_MINUTES`)             | From the buyer's **Pay now** click: the QR and countdown. A late payment still counts.              |
 | `claimAt` (T)      | registration + 7 days (`DISPUTE_WINDOW_DAYS`) | End of the dispute window: the buyer can dispute before it; anyone can `claim` after it.            |
 | `arbitrateBy` (T2) | `claimAt` + 3 days (`ARBITRATION_DAYS`)       | The arbiter's deadline; after it the disputed coin goes back to the buyer (minus the fee).          |
 | Renewal window     | 24 hours (`RENEW_WINDOW_HOURS`)               | A contract coin can be renewed only in the last 24 h before its batch expires.                      |

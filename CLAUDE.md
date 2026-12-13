@@ -22,11 +22,12 @@ the payment contract, flows, data model, risks R0–R4 to retire in the phase-0 
 support for compiler 0.1.0 artifacts, blocks everything else).
 
 Status: Phase 1 (merchant onboarding) done — passwordless auth, signed merchant settings and webhook
-(verified in the browser against the browser's own key), API keys. Phase 2 done on `feat/payments`, pending
-merge: payments API, hosted checkout and receipt with client-side contract verification, the
+(verified in the browser against the browser's own key), API keys. Phase 2 done: payments API, hosted checkout and receipt with client-side contract verification, the
 merchant payments UI, watcher/tick/renewal jobs, webhooks and the mutinynet e2e (spike:
 `docs/contract/spike-findings.md`; SDK pinned to 0.5.20). Phase 3 (admin UI: fee, merchants, disputes) and Phase 4 (disputes: buyer opens, E2E chat,
-signed arbiter verdict, `pnpm e2e:dispute`) are built on `feat/disputes`, pending merge. The app is built by porting from Antigone (see below).
+signed arbiter verdict, `pnpm e2e:dispute`) are built; all four phases are merged into `main`. Payment links
+(dashboard "New payment" with a QR, link lifetime per merchant/payment, a 10-minute pay window from the
+buyer's "Pay now" click, cancel an unopened link) are on `feat/payment-links`. The app is built by porting from Antigone (see below).
 
 ### Planned structure
 
@@ -86,7 +87,7 @@ functions, hooks, the payment lifecycle, or anything else the docs describe — 
 pnpm dev              # Next dev server
 pnpm build            # prisma generate + migrate deploy + next build (needs DATABASE_URL)
 pnpm test             # vitest unit project (*.test.ts, excluding *.db.test.ts)
-pnpm test:db          # vitest db project (*.db.test.ts); boots a throwaway embedded Postgres on :5434
+pnpm test:db          # vitest db project (*.db.test.ts); boots a throwaway embedded Postgres on :5434 (TEST_DB_PORT overrides)
 pnpm db:start         # local dev Postgres (embedded, no Docker): data in .pgdata/, port 5433, foreground
 pnpm db:migrate:dev   # prisma migrate dev (create/apply a migration locally)
 pnpm db:generate      # prisma generate
