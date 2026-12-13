@@ -3,6 +3,7 @@ import {
   LINK_TTL_MAX_MINUTES,
   LINK_TTL_MIN_MINUTES,
   LINK_TTL_PRESETS,
+  linkTtlLabel,
   linkTtlMinutesSchema,
   resolveLinkTtlMinutes,
 } from "./payment-link";
@@ -34,5 +35,17 @@ describe("linkTtlMinutesSchema", () => {
   it("every preset is valid", () => {
     for (const p of LINK_TTL_PRESETS)
       expect(linkTtlMinutesSchema.safeParse(p.minutes).success).toBe(true);
+  });
+});
+
+describe("linkTtlLabel", () => {
+  it("names presets and other lifetimes in the largest whole unit", () => {
+    expect(linkTtlLabel(30)).toBe("30 minutes");
+    expect(linkTtlLabel(60)).toBe("1 hour");
+    expect(linkTtlLabel(90)).toBe("90 minutes");
+    expect(linkTtlLabel(1440)).toBe("24 hours");
+    expect(linkTtlLabel(120)).toBe("2 hours");
+    expect(linkTtlLabel(10_080)).toBe("7 days");
+    expect(linkTtlLabel(2_880)).toBe("2 days");
   });
 });

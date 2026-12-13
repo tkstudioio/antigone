@@ -12,13 +12,8 @@ export const linkTtlMinutesSchema = z
   .max(LINK_TTL_MAX_MINUTES);
 
 export const LINK_TTL_PRESETS: readonly { minutes: number; label: string }[] = [
-  { minutes: 10, label: "10 minutes" },
-  { minutes: 30, label: "30 minutes" },
-  { minutes: 60, label: "1 hour" },
-  { minutes: 1_440, label: "24 hours" },
-  { minutes: 10_080, label: "7 days" },
-  { minutes: 43_200, label: "30 days" },
-];
+  10, 30, 60, 1_440, 10_080, 43_200,
+].map((minutes) => ({ minutes, label: linkTtlLabel(minutes) }));
 
 /** The link lifetime of a new payment: the request's, else the merchant's default, else the gateway's. */
 export function resolveLinkTtlMinutes(
@@ -27,4 +22,12 @@ export function resolveLinkTtlMinutes(
   gatewayDefault: number
 ): number {
   return requested ?? merchantDefault ?? gatewayDefault;
+}
+
+/** "30 minutes", "1 hour", "24 hours", "7 days": the largest whole unit (a day only past 24 h). */
+export function linkTtlLabel(minutes: number): string {
+  const unit = (n: number, name: string) => `${n} ${name}${n === 1 ? "" : "s"}`;
+  if (minutes > 1_440 && minutes % 1_440 === 0) return unit(minutes / 1_440, "day");
+  if (minutes % 60 === 0) return unit(minutes / 60, "hour");
+  return unit(minutes, "minute");
 }

@@ -18,13 +18,18 @@ import {
   type MerchantSettings,
   type MerchantWebhook,
 } from "@/lib/merchant/settings";
-import { merchantSettingsSchema, webhookUrlSchema } from "@/validators";
+import {
+  merchantSettingsSchema,
+  webhookUrlSchema,
+  type MerchantCheckoutSettings,
+} from "@/validators";
 
 type StoredMerchant = MerchantSettings &
   MerchantWebhook & {
     pubkey: string;
     hasWebhookSecret: boolean;
     suspendedAt: string | null;
+    defaultLinkTtlMinutes: number | null;
   };
 
 type MerchantSettingsResponse =
@@ -32,8 +37,14 @@ type MerchantSettingsResponse =
       merchant: StoredMerchant;
       settingsAction: SignedActionRecord | null;
       webhookAction: SignedActionRecord | null;
+      gatewayDefaultLinkTtlMinutes: number;
     }
-  | { merchant: null; settingsAction: null; webhookAction: null };
+  | {
+      merchant: null;
+      settingsAction: null;
+      webhookAction: null;
+      gatewayDefaultLinkTtlMinutes: number;
+    };
 
 const SETTINGS_KEY = ["merchant", "settings"] as const;
 
@@ -108,6 +119,28 @@ export function useSaveMerchantWebhook() {
     onSuccess: (data) => {
       queryClient.setQueryData(SETTINGS_KEY, data);
       toast.success("Webhook saved");
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not save"),
+  });
+}
+
+/** Save the default lifetime of new payment links (null: the gateway default), signed. */
+export function useSaveCheckoutSettings() {
+  const key = useMerchantKey();
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationKey: ["merchant", "save-checkout-settings"],
+    mutationFn: async (values: MerchantCheckoutSettings) =>
+      requestSigned<MerchantSettingsResponse>(
+        "PUT",
+        "/merchant/checkout-settings",
+        values,
+        signingKey(key)
+      ),
+    onSuccess: (data) => {
+      queryClient.setQueryData(SETTINGS_KEY, data);
+      toast.success("Link lifetime saved");
     },
     onError: (err) => toast.error(err instanceof Error ? err.message : "Could not save"),
   });

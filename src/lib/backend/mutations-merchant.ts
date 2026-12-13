@@ -3,7 +3,7 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { db } from "@/db";
 import { encryptString } from "@/lib/crypto/symmetric";
-import type { MerchantSettings, MerchantWebhook } from "@/validators";
+import type { MerchantCheckoutSettings, MerchantSettings, MerchantWebhook } from "@/validators";
 
 function newWebhookSecret(): string {
   return `whsec_${randomBytes(32).toString("base64url")}`;
@@ -65,4 +65,20 @@ export async function rotateWebhookSecret(pubkey: string): Promise<boolean> {
     data: { webhookSecretEnc: encryptString(newWebhookSecret()) },
   });
   return count > 0;
+}
+
+/**
+ * Store the default payment link lifetime of a verified signed PUT (`actionId` is its evidence
+ * row). Returns false when the merchant has no settings yet.
+ */
+export async function saveCheckoutSettings(
+  pubkey: string,
+  { defaultLinkTtlMinutes }: MerchantCheckoutSettings,
+  actionId: number
+): Promise<boolean> {
+  const { count } = await db.merchant.updateMany({
+    where: { pubkey },
+    data: { defaultLinkTtlMinutes, defaultLinkTtlActionId: actionId },
+  });
+  return count === 1;
 }

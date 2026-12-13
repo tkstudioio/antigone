@@ -1,6 +1,7 @@
 import "server-only";
 
 import { db } from "@/db";
+import { config } from "@/lib/config";
 import { decryptString } from "@/lib/crypto/symmetric";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
 
@@ -19,17 +20,28 @@ export async function getMerchantSettings(pubkey: string) {
       webhookUrl: true,
       webhookSecretEnc: true,
       suspendedAt: true,
+      defaultLinkTtlMinutes: true,
       settingsAction: { select: SIGNED_ACTION_SELECT },
       webhookAction: { select: SIGNED_ACTION_SELECT },
     },
   });
-  if (!row) return { merchant: null, settingsAction: null, webhookAction: null };
+  // The gateway's default link lifetime, shown next to the merchant's own (null) choice.
+  const gatewayDefaultLinkTtlMinutes = config.defaultLinkTtlMs / 60_000;
+  if (!row) {
+    return {
+      merchant: null,
+      settingsAction: null,
+      webhookAction: null,
+      gatewayDefaultLinkTtlMinutes,
+    };
+  }
 
   const { settingsAction, webhookAction, webhookSecretEnc, ...merchant } = row;
   return {
     merchant: { ...merchant, hasWebhookSecret: webhookSecretEnc != null },
     settingsAction: toSignedActionRecord(settingsAction),
     webhookAction: toSignedActionRecord(webhookAction),
+    gatewayDefaultLinkTtlMinutes,
   };
 }
 

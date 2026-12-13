@@ -116,6 +116,43 @@ describe("saveMerchantWebhook", () => {
   });
 });
 
+describe("saveCheckoutSettings", () => {
+  const PATH = "/api/merchant/checkout-settings";
+
+  it("refuses when the merchant has no settings yet", async () => {
+    const { pubkey, newAction } = await setup();
+    expect(
+      await mutations.saveCheckoutSettings(
+        pubkey,
+        { defaultLinkTtlMinutes: 60 },
+        await newAction(PATH)
+      )
+    ).toBe(false);
+  });
+
+  it("stores the default link lifetime with its evidence; null clears it", async () => {
+    const { pubkey, newAction } = await setup();
+    await mutations.saveMerchantSettings(pubkey, SETTINGS, await newAction());
+    const id = await newAction(PATH);
+    expect(await mutations.saveCheckoutSettings(pubkey, { defaultLinkTtlMinutes: 1440 }, id)).toBe(
+      true
+    );
+    let row = await db.merchant.findUniqueOrThrow({ where: { pubkey } });
+    expect(row.defaultLinkTtlMinutes).toBe(1440);
+    expect(row.defaultLinkTtlActionId).toBe(id);
+    const { merchant } = await queries.getMerchantSettings(pubkey);
+    expect(merchant?.defaultLinkTtlMinutes).toBe(1440);
+
+    await mutations.saveCheckoutSettings(
+      pubkey,
+      { defaultLinkTtlMinutes: null },
+      await newAction(PATH)
+    );
+    row = await db.merchant.findUniqueOrThrow({ where: { pubkey } });
+    expect(row.defaultLinkTtlMinutes).toBeNull();
+  });
+});
+
 describe("rotateWebhookSecret", () => {
   it("changes webhookSecretEnc", async () => {
     const { pubkey, newAction, newHookAction } = await setup();
@@ -142,6 +179,7 @@ describe("getMerchantSettings", () => {
       merchant: null,
       settingsAction: null,
       webhookAction: null,
+      gatewayDefaultLinkTtlMinutes: 30,
     });
     const id = await newAction();
     await mutations.saveMerchantSettings(pubkey, SETTINGS, id);
