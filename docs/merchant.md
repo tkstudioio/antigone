@@ -270,7 +270,8 @@ Server-to-server, authenticated with `Authorization: Bearer sk_…` (`requireApi
 
 **`POST /api/v1/payments`**, body: `amount` (integer satoshi, 1..2,000,000,000), `reference?`
 (≤ 128), `description` (1..500), `metadata?` (string to string, ≤ 20 keys), `successUrl`,
-`cancelUrl` (absolute http(s) URLs). Optional header `Idempotency-Key` (1..255). Response (the
+`cancelUrl` (absolute http(s) URLs), `linkTtlMinutes?` (10..43,200: how long the link can be
+opened; default the merchant's, else `CHECKOUT_TTL_MINUTES`). Optional header `Idempotency-Key` (1..255). Response (the
 same shape `GET` returns):
 
 ```json
@@ -298,8 +299,9 @@ address are needed: the checkout registers them, see [checkout.md](checkout.md))
 `contractAddress` is `null` and `contractParams` is empty. At
 creation the gateway freezes `feeBps` and the signed fee settings action itself (`feeActionId`:
 the contract later gets its fee address, and the checkout verifies that record), computes `fee =
-computeFee(amount, feeBps, dust)` with the operator's dust, sets `expiresAt = now +
-CHECKOUT_TTL_MINUTES`, draws a 32-byte `nonce` and stores both contract artifacts (PaymentOpen and
+computeFee(amount, feeBps, dust)` with the operator's dust, sets `expiresAt = now + link lifetime`
+(`linkTtlMinutes`, else the merchant's default, else `CHECKOUT_TTL_MINUTES`; the buyer's "Pay now" moves
+it to the pay window, [lifecycle.md](lifecycle.md)), draws a 32-byte `nonce` and stores both contract artifacts (PaymentOpen and
 PaymentDisputed) as the compiler's file text, which pins the contract version of this payment.
 `metadata` and `txids` are stored as JSON text. `APP_URL` is the base of `checkoutUrl` (`appUrl()`,
 `src/lib/config.ts`): required in production, where an unset value makes creation answer 503 rather

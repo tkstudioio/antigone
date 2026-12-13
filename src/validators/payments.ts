@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PAYMENT_STATUSES } from "@/lib/payment-status";
+import { linkTtlMinutesSchema } from "@/lib/payment-link";
 import { arkadeAddressSchema, pubkeySchema } from "@/validators";
 
 /** Largest payment: the `amount`/`fee` columns are 32-bit integers (about 20 BTC). */
@@ -29,9 +30,22 @@ export const createPaymentSchema = z.object({
     .optional(),
   successUrl: redirectUrlSchema,
   cancelUrl: redirectUrlSchema,
+  /** Minutes the payment link can be opened; default: the merchant's, else the gateway's. */
+  linkTtlMinutes: linkTtlMinutesSchema.optional(),
 });
 
 export type CreatePaymentInput = z.infer<typeof createPaymentSchema>;
+
+/**
+ * Body of the dashboard's signed `POST /api/merchant/payments`: the API's fields without metadata,
+ * the return URLs optional (a payment taken at the counter has no site to return to).
+ */
+export const merchantCreatePaymentSchema = createPaymentSchema.omit({ metadata: true }).extend({
+  successUrl: redirectUrlSchema.optional(),
+  cancelUrl: redirectUrlSchema.optional(),
+});
+
+export type MerchantCreatePaymentInput = z.infer<typeof merchantCreatePaymentSchema>;
 
 export const idempotencyKeySchema = z.string().min(1).max(MAX_IDEMPOTENCY_KEY_LENGTH);
 

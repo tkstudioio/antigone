@@ -126,6 +126,39 @@ describe("createPayment", () => {
     expect(row.idempotencyKey).toBeNull();
   });
 
+  const lifetime = (expiresAt: string, before: number) =>
+    Math.round((new Date(expiresAt).getTime() - before) / 60_000);
+
+  it("uses the requested link lifetime", async () => {
+    const pubkey = await merchant();
+    const before = Date.now();
+    const { payment } = await mutations.createPayment(pubkey, { ...INPUT, linkTtlMinutes: 1440 });
+    expect(lifetime(payment.expiresAt, before)).toBe(1440);
+  });
+
+  it("falls back to the merchant's default link lifetime, then the gateway's", async () => {
+    const pubkey = await merchant();
+    await db.merchant.update({ where: { pubkey }, data: { defaultLinkTtlMinutes: 60 } });
+    const before = Date.now();
+    const { payment } = await mutations.createPayment(pubkey, INPUT);
+    expect(lifetime(payment.expiresAt, before)).toBe(60);
+
+    await db.merchant.update({ where: { pubkey }, data: { defaultLinkTtlMinutes: null } });
+    const { payment: other } = await mutations.createPayment(pubkey, INPUT);
+    expect(lifetime(other.expiresAt, before)).toBe(30);
+  });
+
+  it("stores no return URLs for a dashboard payment", async () => {
+    const pubkey = await merchant();
+    const { payment } = await mutations.createPayment(pubkey, {
+      amount: 100_000,
+      description: "At the counter",
+    });
+    const row = await db.payment.findUniqueOrThrow({ where: { id: payment.id } });
+    expect(row.successUrl).toBeNull();
+    expect(row.cancelUrl).toBeNull();
+  });
+
   it("uses the dust as the fee floor", async () => {
     const pubkey = await merchant();
     const { payment } = await mutations.createPayment(pubkey, { ...INPUT, amount: 10_000 });

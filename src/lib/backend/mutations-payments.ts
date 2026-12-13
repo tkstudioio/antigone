@@ -10,7 +10,8 @@ import { computeFee, isPayableAmount, minimumPayableAmount } from "@/lib/contrac
 import { newPaymentId } from "@/lib/contract/payment-ref";
 import { getFeeConfig } from "@/lib/backend/query-settings";
 import { toPaymentDto, type PaymentDto } from "@/lib/backend/query-payments";
-import type { CreatePaymentInput } from "@/validators/payments";
+import { resolveLinkTtlMinutes } from "@/lib/payment-link";
+import type { CreatePaymentInput, MerchantCreatePaymentInput } from "@/validators/payments";
 
 /** The merchant has not saved settings (no payout address): it cannot take payments yet. */
 export class MerchantNotReadyError extends Error {
@@ -51,7 +52,7 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
-export const requestHash = (input: CreatePaymentInput) =>
+export const requestHash = (input: CreatePaymentInput | MerchantCreatePaymentInput) =>
   createHash("sha256").update(canonicalJson(input)).digest("hex");
 
 async function findByKey(merchantPubkey: string, idempotencyKey: string) {
@@ -67,7 +68,7 @@ function replay(row: NonNullable<Awaited<ReturnType<typeof findByKey>>>, hash: s
 
 /**
  * Create a `created` payment: freeze the fee rate, compute the fee with the operator's dust and
- * set the checkout expiry. The contract is derived later, when the buyer opens the checkout.
+ * set the link's deadline. The contract is derived later, when the buyer opens the checkout.
  *
  * With an `idempotencyKey` the same key and body return the existing payment (`created: false`);
  * the same key with another body throws {@link IdempotencyConflictError}. The unique constraint
@@ -75,7 +76,7 @@ function replay(row: NonNullable<Awaited<ReturnType<typeof findByKey>>>, hash: s
  */
 export async function createPayment(
   merchantPubkey: string,
-  input: CreatePaymentInput,
+  input: CreatePaymentInput | MerchantCreatePaymentInput,
   idempotencyKey?: string
 ): Promise<{ payment: PaymentDto; created: boolean }> {
   const hash = requestHash(input);
@@ -88,7 +89,7 @@ export async function createPayment(
 
   const merchant = await db.merchant.findUnique({
     where: { pubkey: merchantPubkey },
-    select: { pubkey: true },
+    select: { pubkey: true, defaultLinkTtlMinutes: true },
   });
   if (!merchant) throw new MerchantNotReadyError();
 
@@ -101,6 +102,11 @@ export async function createPayment(
     throw new PaymentAmountTooSmallError(input.amount, minimumPayableAmount(feeBps, dust));
   }
   const fee = computeFee(input.amount, feeBps, dust);
+  const linkTtlMinutes = resolveLinkTtlMinutes(
+    input.linkTtlMinutes,
+    merchant.defaultLinkTtlMinutes,
+    config.defaultLinkTtlMs / 60_000
+  );
   const artifacts = readContractArtifacts();
 
   try {
@@ -115,12 +121,13 @@ export async function createPayment(
         feeBps,
         feeActionId: feeAddressActionId,
         description: input.description,
-        metadata: input.metadata ? JSON.stringify(input.metadata) : null,
-        successUrl: input.successUrl,
-        cancelUrl: input.cancelUrl,
+        metadata: "metadata" in input && input.metadata ? JSON.stringify(input.metadata) : null,
+        successUrl: input.successUrl ?? null,
+        cancelUrl: input.cancelUrl ?? null,
         artifact: artifacts.artifact,
         disputedArtifact: artifacts.disputedArtifact,
-        expiresAt: new Date(Date.now() + config.defaultLinkTtlMs),
+        // The link's deadline; registering moves it to the pay window (registerBuyer).
+        expiresAt: new Date(Date.now() + linkTtlMinutes * 60_000),
         idempotencyKey: idempotencyKey ?? null,
         requestHash: idempotencyKey ? hash : null,
       },

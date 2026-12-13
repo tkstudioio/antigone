@@ -410,7 +410,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
         ))
         .with({ kind: "manage" }, () => (
           <div className="space-y-6">
-            {v && (
+            {v?.successUrl && (
               <Button asChild>
                 <a href={withPaymentId(v.successUrl, v.id)}>Return to {merchantName}</a>
               </Button>
@@ -429,7 +429,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           </div>
         ))
         .exhaustive()}
-      {v && showBack && (
+      {v?.cancelUrl && showBack && (
         <Button variant="ghost" action="muted" size="sm" asChild>
           <a href={v.cancelUrl}>Back to {merchantName}</a>
         </Button>

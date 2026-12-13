@@ -103,6 +103,11 @@
                     "type": "string",
                     "maxLength": 2048,
                     "description": "Absolute http(s) URL. The checkout shows a \"Cancel and return to the merchant\" link to it while unpaid."
+                  },
+                  "linkTtlMinutes": {
+                    "type": "integer",
+                    "minimum": 10,
+                    "maximum": 43200
                   }
                 },
                 "required": [
@@ -1380,10 +1385,17 @@
             "type": "string"
           },
           "successUrl": {
-            "type": "string"
+            "description": "Null when the payment was created without return URLs (dashboard).",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "cancelUrl": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "network": {
             "type": "string"

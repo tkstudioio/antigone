@@ -202,8 +202,11 @@ export const checkoutViewSchema = z
     reference: z.string().nullable(),
     nonce: hex64,
     expiresAt: z.string(),
-    successUrl: z.string(),
-    cancelUrl: z.string(),
+    successUrl: z
+      .string()
+      .nullable()
+      .meta({ description: "Null when the payment was created without return URLs (dashboard)." }),
+    cancelUrl: z.string().nullable(),
     network: z.string(),
     merchant: z.object({
       pubkey: z.string(),

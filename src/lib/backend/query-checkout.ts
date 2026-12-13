@@ -28,8 +28,8 @@ export type CheckoutView = {
   /** 32-byte hex, one of the `paymentRef` inputs. */
   nonce: string;
   expiresAt: string;
-  successUrl: string;
-  cancelUrl: string;
+  successUrl: string | null;
+  cancelUrl: string | null;
   network: string;
   merchant: {
     pubkey: string;
