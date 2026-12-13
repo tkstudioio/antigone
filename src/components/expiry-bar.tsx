@@ -1,17 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
-
 import { expiryProgress } from "@/lib/pay-page-stage";
 
-/** The time left to pay: a bar that drains and the countdown, re-rendered every second. */
-export function ExpiryBar({ expiresAt, ttlSec }: { expiresAt: string; ttlSec: number }) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-
+/** The time left to pay: a bar that drains and the countdown, driven by the page clock. */
+export function ExpiryBar({
+  expiresAt,
+  ttlSec,
+  nowMs,
+}: {
+  expiresAt: string;
+  ttlSec: number;
+  nowMs: number;
+}) {
   const { fraction, label } = expiryProgress(Date.parse(expiresAt), ttlSec, nowMs);
   const percent = Math.round(fraction * 100);
 

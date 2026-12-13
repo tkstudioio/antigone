@@ -4,7 +4,6 @@ import {
   PAYMENT_STATUSES,
   canTransition,
   receiptActsOnCoin,
-  receiptPayStage,
   type PaymentStatus,
 } from "./payment-status";
 
@@ -83,24 +82,5 @@ describe("receiptActsOnCoin", () => {
       expect(receiptActsOnCoin(status, 100_000)).toBe(false);
     }
     expect(receiptActsOnCoin("expired", null)).toBe(false);
-  });
-});
-
-describe("receiptPayStage", () => {
-  it("offers the QR only while awaiting funds with no coin", () => {
-    expect(receiptPayStage("awaiting_payment", null, false)).toBe("pay");
-    expect(receiptPayStage("awaiting_payment", 500, false)).toBeNull();
-  });
-
-  it("says expired for an expired payment without a coin or a created one past its expiry", () => {
-    expect(receiptPayStage("expired", null, true)).toBe("expired");
-    expect(receiptPayStage("created", null, true)).toBe("expired");
-    expect(receiptPayStage("created", null, false)).toBeNull();
-    expect(receiptPayStage("expired", 500, true)).toBeNull();
-  });
-
-  it("offers nothing once the payment moved on", () => {
-    expect(receiptPayStage("paid", null, false)).toBeNull();
-    expect(receiptPayStage("released", null, false)).toBeNull();
   });
 });

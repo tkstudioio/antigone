@@ -347,12 +347,13 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
                 <ShieldAlert />
                 <AlertTitle>The receipt code could not be prepared</AlertTitle>
                 <AlertDescription>
-                  Reload the page to try again; do not pay meanwhile.
+                  Your receipt code could not be read in this browser, so the payment address is not
+                  shown. Use the receipt code you saved, or ask the merchant for a new payment link.
                 </AlertDescription>
               </Alert>
             ) : (
               <div className="space-y-6">
-                <ExpiryBar expiresAt={v.expiresAt} ttlSec={timing.checkoutTtlSec} />
+                <ExpiryBar expiresAt={v.expiresAt} ttlSec={timing.checkoutTtlSec} nowMs={nowMs} />
                 <CheckoutPayStep verified={verified} refundAddress={contract.buyerRefundAddress} />
                 {codeCard && <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />}
               </div>
