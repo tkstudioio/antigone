@@ -135,7 +135,13 @@ describe("buyer checkout key with a receipt code", () => {
   const codeAttempt = (paymentId: string, registeredAt = 1) => {
     const code = newReceiptCode();
     const { pubkey } = receiptKeyFromCode(code, paymentId);
-    return { code: codeHex(code), pubkey, refundAddress: "tark1own", registeredAt };
+    return {
+      code: codeHex(code),
+      pubkey,
+      refundAddress: "tark1own",
+      registeredAt,
+      kind: "code" as const,
+    };
   };
 
   it("round-trips a code record and derives its key", () => {
@@ -161,9 +167,25 @@ describe("buyer checkout key with a receipt code", () => {
     addCheckoutAttempt(ID, record, storage);
     forgetCheckoutPrivateKey(ID, record.pubkey, storage);
     expect(readCheckoutKeys(ID, storage)).toEqual([
-      { pubkey: record.pubkey, refundAddress: "tark1own", registeredAt: 2 },
+      { pubkey: record.pubkey, refundAddress: "tark1own", registeredAt: 2, kind: "code" },
     ]);
     expect(storage.map.get(`pay:${ID}`)).not.toContain(record.code);
+  });
+
+  it("marks a code record written before `kind` existed as code-born", () => {
+    const storage = memoryStorage();
+    const { code, pubkey, refundAddress, registeredAt } = codeAttempt(ID, 4);
+    const old = { code, pubkey, refundAddress, registeredAt };
+    storage.setItem(`pay:${ID}`, JSON.stringify({ keys: [old] }));
+    expect(readCheckoutKeys(ID, storage)).toEqual([{ ...old, kind: "code" }]);
+  });
+
+  it("keeps a legacy record unmarked once its key is forgotten", () => {
+    const storage = memoryStorage();
+    const legacy = attempt("tark1legacy", 5);
+    addCheckoutAttempt(ID, legacy, storage);
+    forgetCheckoutPrivateKey(ID, legacy.pubkey, storage);
+    expect(readCheckoutKeys(ID, storage)[0].kind).toBeUndefined();
   });
 
   it("still parses a legacy privateKey record and returns its key", () => {

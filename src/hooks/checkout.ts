@@ -22,6 +22,7 @@ import {
   findCheckoutKey,
   forgetCheckoutPrivateKey,
   isStorageWritable,
+  nextLegacyRead,
   parseCheckoutKeys,
   parseReceiptKey,
   readCheckoutKeys,
@@ -31,6 +32,7 @@ import {
 } from "@/lib/checkout-key";
 import { codeHex, newReceiptCode, parseReceiptCode, receiptKeyFromCode } from "@/lib/receipt-code";
 import { walletAddressForKey } from "@/lib/refund-wallet";
+import { derivePubkey } from "@/lib/utils";
 import type { PaymentParams } from "@/lib/contract/params";
 import {
   buildSpend,
@@ -197,6 +199,7 @@ export function useRegisterBuyer(id: string) {
       const record = {
         pubkey: key.pubkey,
         code: codeHex(code),
+        kind: "code" as const,
         refundAddress,
         registeredAt: Math.floor(Date.now() / 1000),
       };
@@ -233,11 +236,14 @@ export function useContractVerification(params: {
   gateway: { config: PublicConfig; trusted: string | null } | undefined;
   operator: OperatorInfo | undefined;
   record: CheckoutKeyRecord | null;
-  /** The refund address is the buyer key's own wallet; defaults to "the record holds a code". */
+  /**
+   * The refund address is the buyer key's own wallet; defaults to "the record was born from a
+   * receipt code" (`kind`, kept after the code is saved, so the query does not re-run then).
+   */
   refundToBuyerKey?: boolean;
 }) {
   const { view, gateway, operator, record } = params;
-  const refundToBuyerKey = params.refundToBuyerKey ?? Boolean(record?.code);
+  const refundToBuyerKey = params.refundToBuyerKey ?? record?.kind === "code";
   const contract = view?.contract ?? null;
   return useQuery<VerifyPaymentResult>({
     queryKey: [
@@ -305,6 +311,8 @@ export function useReceiptUnlock(
   key: ReceiptKey | null;
   source: ReceiptKeySource | null;
   unlockWithCode(input: string): "ok" | "format" | "typo";
+  /** Keep a legacy key in memory (the receipt confirmed a local record saved: it drops the key). */
+  keepLegacyKey(privateKey: string): void;
   lock(): void;
 } {
   const local = useCheckoutKeys(id);
@@ -322,7 +330,7 @@ export function useReceiptUnlock(
     }
     // Idempotent: StrictMode runs this twice and the second read sees no hash.
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-off read of the URL fragment
-    setLegacy((current) => ({ read: true, key: key ?? current.key }));
+    setLegacy((current) => nextLegacyRead(current, key));
   }, []);
 
   const unlockWithCode = useCallback(
@@ -334,6 +342,9 @@ export function useReceiptUnlock(
     },
     [id]
   );
+  const keepLegacyKey = useCallback((privateKey: string) => {
+    setLegacy({ read: true, key: { privateKey, pubkey: derivePubkey(privateKey) } });
+  }, []);
   const lock = useCallback(() => {
     setTyped(null);
     setLegacy((current) => ({ ...current, key: null }));
@@ -353,7 +364,7 @@ export function useReceiptUnlock(
   );
   const key = picked?.key ?? null;
   const source = picked?.source ?? null;
-  return { loaded, key, source, unlockWithCode, lock };
+  return { loaded, key, source, unlockWithCode, keepLegacyKey, lock };
 }
 
 /**

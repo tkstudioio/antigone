@@ -18,6 +18,8 @@ import { DisputeChatThread } from "@/components/dispute-chat-thread";
 import { Identicon } from "@/components/identicon";
 import { PaymentStatusBadge, STATUS_LABELS } from "@/components/payment-status-badge";
 import { ReceiptCodeForm } from "@/components/receipt-code-form";
+import { ReceiptCodeStep } from "@/components/receipt-code-step";
+import { ReceiptLinkStep } from "@/components/receipt-link-step";
 import { ReceiptRefundOfferCard } from "@/components/receipt-refund-offer-card";
 import { ReceiptRefundWalletCard } from "@/components/receipt-refund-wallet-card";
 import { ReceiptReleaseCard } from "@/components/receipt-release-card";
@@ -27,6 +29,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
+  confirmReceiptSaved,
   useCheckoutKeys,
   useCheckoutView,
   useContractVerification,
@@ -39,7 +42,14 @@ import { samePubkey } from "@/lib/auth/verify-signed-action";
 import { findCheckoutKey, type CheckoutKeyRecord } from "@/lib/checkout-key";
 import { MISMATCH_LABELS, type VerifiedPayment } from "@/lib/contract/verify";
 import { receiptActsOnCoin, receiptPayStage, type PaymentStatus } from "@/lib/payment-status";
+import { receiptPayGate } from "@/lib/receipt-pay-gate";
+import { receiptCodeStepData } from "@/lib/receipt-pdf";
 import { formatPrice } from "@/lib/utils";
+
+/** This browser's clock, unix seconds. */
+function nowSeconds(): number {
+  return Math.floor(Date.now() / 1000);
+}
 
 /** "6 days 23 hours", "45 minutes": the time left until `ms`, or null when it has passed. */
 function timeLeft(ms: number): string | null {
@@ -91,8 +101,19 @@ export function Receipt({ params }: { params: Promise<{ id: string }> }) {
     operator: operator.data,
     record,
     // A code-derived key's refund address is its own wallet (`verifyPaymentContract` checks it).
-    refundToBuyerKey: unlock.source === "code" || Boolean(stored?.code),
+    // `kind` survives saving the code, so the verification does not re-run then.
+    refundToBuyerKey: unlock.source === "code" || stored?.kind === "code",
   });
+  const verifiedResult = ours && verification.data?.ok ? verification.data : null;
+  // A local record that still holds its code: the "save your receipt code" step comes first.
+  // Memoised: building it re-verifies the payout signature, and the view is polled.
+  const codeStep = useMemo(
+    () =>
+      view.data && verifiedResult && unlock.source === "local" && stored?.code
+        ? receiptCodeStepData(view.data, verifiedResult, stored, window.location.origin)
+        : null,
+    [view.data, verifiedResult, unlock.source, stored]
+  );
 
   if (view.isError) {
     return (
@@ -109,8 +130,21 @@ export function Receipt({ params }: { params: Promise<{ id: string }> }) {
   }
   if (!view.data || !unlock.loaded || !local.loaded) return <Skeleton className="h-64 w-full" />;
   const v = view.data;
-  const verified = ours && verification.data?.ok ? verification.data : null;
+  const verified = verifiedResult;
   const payStage = receiptPayStage(v.status as PaymentStatus, v.paidAmount, v.pastExpiry);
+  const payGate = gateway.data
+    ? receiptPayGate({
+        source: unlock.source,
+        record: stored,
+        status: v.status as PaymentStatus,
+        paidAmount: v.paidAmount,
+        pastExpiry: v.pastExpiry,
+        claimAt: contract?.claimAt ? Math.floor(Date.parse(contract.claimAt) / 1000) : null,
+        disputeWindowSec: gateway.data.config.timing.disputeWindowSec,
+        checkoutTtlSec: gateway.data.config.timing.checkoutTtlSec,
+        nowSec: nowSeconds(),
+      })
+    : payStage;
   const expiredAlert = (
     <Alert action="muted">
       <Clock />
@@ -242,10 +276,53 @@ export function Receipt({ params }: { params: Promise<{ id: string }> }) {
               {v.refundOffer && (v.status === "paid" || v.status === "disputed") && (
                 <ReceiptRefundOfferCard view={v} verified={verified} privateKey={key!.privateKey} />
               )}
-              {payStage === "pay" ? (
+              {payGate === "save-code" ? (
+                codeStep ? (
+                  <ReceiptCodeStep
+                    code={codeStep.code}
+                    pdfData={codeStep.pdfData}
+                    onSaved={() => {
+                      // Keep the key in memory: saving drops the code from this browser.
+                      unlock.unlockWithCode(codeStep.code);
+                      confirmReceiptSaved(v.id, stored!.pubkey);
+                    }}
+                  />
+                ) : (
+                  <Alert action="negative">
+                    <ShieldAlert />
+                    <AlertTitle>The receipt code could not be prepared</AlertTitle>
+                    <AlertDescription>
+                      Reload the page to try again; do not pay meanwhile.
+                    </AlertDescription>
+                  </Alert>
+                )
+              ) : payGate === "save-link" ? (
+                <ReceiptLinkStep
+                  paymentId={v.id}
+                  privateKey={stored!.privateKey!}
+                  pubkey={stored!.pubkey}
+                  onSaved={() => unlock.keepLegacyKey(stored!.privateKey!)}
+                />
+              ) : payGate === "blocked" ? (
+                <Alert action="negative">
+                  <ShieldAlert />
+                  <AlertTitle>Payment blocked: the contract failed verification</AlertTitle>
+                  <AlertDescription>
+                    <p>Do not pay from this browser:</p>
+                    <ul className="list-disc pl-5">
+                      <li>{MISMATCH_LABELS.claimAt ?? "claimAt"}</li>
+                    </ul>
+                    <p>
+                      This browser has no record of the checkout, and the dispute window of this
+                      contract started earlier than an open checkout allows. Pay from the browser
+                      where you started the checkout, or ask the merchant for a new payment link.
+                    </p>
+                  </AlertDescription>
+                </Alert>
+              ) : payGate === "pay" ? (
                 // Built only from the verified result (re-derived address, verified amount).
                 <CheckoutPayStep verified={verified} refundAddress={contract!.buyerRefundAddress} />
-              ) : payStage === "expired" ? (
+              ) : payGate === "expired" ? (
                 expiredAlert
               ) : receiptActsOnCoin(v.status as PaymentStatus, v.paidAmount) ? (
                 <ReceiptReleaseCard view={v} verified={verified} privateKey={key!.privateKey} />

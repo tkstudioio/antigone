@@ -13,9 +13,9 @@ import { derivePubkey } from "@/lib/utils";
  * that won, and `findCheckoutKey` returns that attempt's own values, so verification compares
  * against what was really registered (a retry cannot leave the contract blocked).
  *
- * Once the buyer confirms the receipt link is saved, only the registered attempt is kept, without
- * its private key: a reload can still verify the contract, and the key lives on only in the
- * receipt link's fragment (never sent to the server).
+ * Once the buyer confirms the receipt code (legacy: the receipt link) is saved, only the registered
+ * attempt is kept, without its code or private key: a reload can still verify the contract, and
+ * the key lives on only in what the buyer saved (never sent to the server).
  *
  * Client-only in practice, written against a `Storage`-like interface for tests. Every storage
  * access is wrapped: `localStorage` can throw (private mode, disabled storage, quota).
@@ -34,6 +34,12 @@ export type CheckoutKeyRecord = {
   privateKey?: string;
   /** 32 lowercase hex: the receipt code the key derives from; absent once the code is saved. */
   code?: string;
+  /**
+   * `"code"`: the key was born from a receipt code (its refund address is the key's own wallet).
+   * Kept after the code is dropped, so verification asks the same question before and after the
+   * buyer saved the code. Absent on legacy records (random key, typed refund address).
+   */
+  kind?: "code";
 };
 
 /** Attempts kept per payment (the oldest are dropped). */
@@ -99,6 +105,8 @@ function parseRecord(value: unknown, paymentId: string): CheckoutKeyRecord | nul
     if (!code || receiptKeyFromCode(code, paymentId).pubkey !== v.pubkey) return null;
     record.code = v.code.toLowerCase();
   }
+  // A code record written before `kind` existed is still code-born.
+  if (v.kind === "code" || record.code) record.kind = "code";
   return record;
 }
 
@@ -183,8 +191,10 @@ export function forgetCheckoutPrivateKey(
 ): boolean {
   const record = findCheckoutKey(readCheckoutKeys(paymentId, storage), pubkey);
   if (!record) return false;
-  const { refundAddress, registeredAt } = record;
-  return writeKeys(paymentId, [{ pubkey, refundAddress, registeredAt }], storage);
+  const { refundAddress, registeredAt, kind } = record;
+  const saved: CheckoutKeyRecord = { pubkey, refundAddress, registeredAt };
+  if (kind) saved.kind = kind;
+  return writeKeys(paymentId, [saved], storage);
 }
 
 /** `<origin>/receipt/<id>`: the receipt page, with no secret in it. */
@@ -211,6 +221,18 @@ export function parseReceiptKey(hash: string): { privateKey: string; pubkey: str
 
 export type ReceiptKeySource = "local" | "code" | "legacy-link";
 type ReceiptKey = { privateKey: string; pubkey: string };
+
+/**
+ * The legacy fragment state after one read of `location.hash` (`parsed`: what it held, null when
+ * empty or malformed). Idempotent: StrictMode runs the read twice, and the second one sees the
+ * fragment already removed, so a null read never forgets a key the first read found.
+ */
+export function nextLegacyRead(
+  current: { read: boolean; key: ReceiptKey | null },
+  parsed: ReceiptKey | null
+): { read: true; key: ReceiptKey | null } {
+  return { read: true, key: parsed ?? current.key };
+}
 
 /**
  * Which key the receipt page uses. With the contract's `buyerPubkey` known, the first of local

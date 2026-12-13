@@ -19,14 +19,20 @@ import { Label } from "@/components/ui/label";
 import { confirmReceiptSaved } from "@/hooks/checkout";
 import { receiptLink } from "@/lib/checkout-key";
 
-type Props = { paymentId: string; privateKey: string; pubkey: string };
+type Props = {
+  paymentId: string;
+  privateKey: string;
+  pubkey: string;
+  /** Called after this browser dropped the key (the receipt page keeps it in memory). */
+  onSaved?: () => void;
+};
 
 /**
  * Step 2: the receipt link carries the buyer key in its fragment (`#k=…`, never sent to the
  * server). It is the only way to release, dispute or get a refund later, so the QR stays hidden
  * until the buyer confirms it is saved; then the key is dropped from this browser.
  */
-export function ReceiptLinkStep({ paymentId, privateKey, pubkey }: Props) {
+export function ReceiptLinkStep({ paymentId, privateKey, pubkey, onSaved }: Props) {
   const [saved, setSaved] = useState(false);
   const [copied, setCopied] = useState(false);
   const link = receiptLink(window.location.origin, paymentId, privateKey);
@@ -94,7 +100,13 @@ export function ReceiptLinkStep({ paymentId, privateKey, pubkey }: Props) {
         </div>
       </CardContent>
       <CardFooter>
-        <Button disabled={!saved} onClick={() => confirmReceiptSaved(paymentId, pubkey)}>
+        <Button
+          disabled={!saved}
+          onClick={() => {
+            onSaved?.();
+            confirmReceiptSaved(paymentId, pubkey);
+          }}
+        >
           Continue to payment
         </Button>
       </CardFooter>
