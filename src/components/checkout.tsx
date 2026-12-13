@@ -1,6 +1,6 @@
 "use client";
 
-import { use } from "react";
+import { use, useMemo } from "react";
 import { isAxiosError } from "axios";
 import { CircleCheck, Clock, Loader2, ShieldAlert, TriangleAlert } from "lucide-react";
 import { match } from "ts-pattern";
@@ -26,10 +26,9 @@ import {
 } from "@/hooks/checkout";
 import type { ArbiterCheck } from "@/lib/arbiter-pin";
 import type { OperatorInfo } from "@/lib/ark/operator";
-import { findCheckoutKey, recordPrivateKey, type CheckoutKeyRecord } from "@/lib/checkout-key";
+import { findCheckoutKey, type CheckoutKeyRecord } from "@/lib/checkout-key";
 import { MISMATCH_LABELS, type GatewayTiming, type VerifiedPayment } from "@/lib/contract/verify";
-import { codeFromHex, formatReceiptCode } from "@/lib/receipt-code";
-import { receiptPdfData, type ReceiptPdfData } from "@/lib/receipt-pdf";
+import { receiptCodeStepData, type ReceiptPdfData } from "@/lib/receipt-pdf";
 import { formatPrice } from "@/lib/utils";
 
 const SETTLED = ["paid", "released", "refunded", "disputed", "resolved"];
@@ -72,7 +71,8 @@ function withPaymentId(url: string, id: string): string {
 /**
  * The hosted checkout (spec 7.3). Every gate below fails closed: the QR is rendered only from a
  * `verifyPaymentContract` result that is `ok`, for a contract registered with THIS browser's key,
- * after the buyer saved the receipt link. Anything else is a blocking state, never a warning.
+ * after the buyer saved the receipt code (legacy: the receipt link). Anything else is a blocking
+ * state, never a warning.
  */
 export function Checkout({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -91,6 +91,16 @@ export function Checkout({ params }: { params: Promise<{ id: string }> }) {
     operator: operator.data,
     record,
   });
+  const verifiedResult = verification.data?.ok ? verification.data : null;
+  // The receipt code step's data re-verifies the payout signature: built once per input, not on
+  // every render of the polled view.
+  const codeStep = useMemo(
+    () =>
+      view.data && verifiedResult && record?.code
+        ? receiptCodeStepData(view.data, verifiedResult, record, window.location.origin)
+        : null,
+    [view.data, verifiedResult, record]
+  );
 
   const stage: Stage = (() => {
     if (view.isError) {
@@ -143,21 +153,8 @@ export function Checkout({ params }: { params: Promise<{ id: string }> }) {
     // the buyer has not saved the receipt yet.
     if (record.code) {
       // Fail closed: a stored code that cannot yield the key or the receipt never reaches the QR.
-      try {
-        const bytes = codeFromHex(record.code);
-        if (!bytes || !recordPrivateKey(record, id)) return { kind: "unverifiable" };
-        const code = formatReceiptCode(bytes);
-        const pdfData = receiptPdfData(
-          v,
-          result,
-          code,
-          window.location.origin,
-          record.refundAddress
-        );
-        return { kind: "receipt-code", code, pubkey: record.pubkey, pdfData };
-      } catch {
-        return { kind: "unverifiable" };
-      }
+      if (!codeStep) return { kind: "unverifiable" };
+      return { kind: "receipt-code", ...codeStep, pubkey: record.pubkey };
     }
     if (record.privateKey) {
       return { kind: "receipt", privateKey: record.privateKey, pubkey: record.pubkey };
@@ -233,7 +230,11 @@ export function Checkout({ params }: { params: Promise<{ id: string }> }) {
                 Payment {status === "paid" ? "received" : status}
               </CardTitle>
               <CardDescription>
-                Follow it with your receipt link. You can close this page.
+                Follow it on the{" "}
+                <a href={`/receipt/${id}`} className="underline">
+                  receipt page
+                </a>{" "}
+                with your receipt code. You can close this page.
               </CardDescription>
             </CardHeader>
             {view.data && (
@@ -258,7 +259,7 @@ export function Checkout({ params }: { params: Promise<{ id: string }> }) {
               </p>
               <p>
                 The merchant can refund it to your refund address, or it settles to the merchant
-                after the dispute window. Keep your receipt link.
+                after the dispute window. Keep your receipt code.
               </p>
             </AlertDescription>
           </Alert>

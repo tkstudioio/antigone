@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { toast } from "react-toastify";
 import { Check, Copy, KeyRound } from "lucide-react";
 
@@ -61,10 +61,20 @@ export function ReceiptCodeStep({ code, pdfData, onSaved }: Props) {
       </CardHeader>
       <CardContent className="space-y-4">
         <p
-          className="rounded-sm border bg-muted px-4 py-3 font-mono text-base break-all"
+          className="rounded-sm border bg-muted px-4 py-3 font-mono text-base"
           aria-label="Receipt code"
         >
-          {code}
+          {/* Lines break only after a dash, never inside a group. */}
+          {code.split("-").map((group, i) => (
+            <Fragment key={i}>
+              {i > 0 && (
+                <>
+                  -<wbr />
+                </>
+              )}
+              <span className="whitespace-nowrap">{group}</span>
+            </Fragment>
+          ))}
         </p>
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" onClick={copy}>

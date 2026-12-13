@@ -2,7 +2,9 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf
 
 import type { CheckoutView } from "@/hooks/checkout";
 import type { VerifiedPayment } from "@/lib/contract/verify";
+import { recordPrivateKey, type CheckoutKeyRecord } from "@/lib/checkout-key";
 import { verifyPayoutAction } from "@/lib/merchant/settings";
+import { codeFromHex, formatReceiptCode } from "@/lib/receipt-code";
 import { formatPrice } from "@/lib/utils";
 
 /** Everything the PDF prints. The caller builds it from the VERIFIED contract and signed actions. */
@@ -32,16 +34,29 @@ export const RECEIPT_CODE_WARNING =
   "Private receipt code: keep it secret, it controls this payment";
 export const RECEIPT_FOOTER = "This is a payment receipt, not a tax invoice";
 
-/** Standard Helvetica is WinAnsi: replace anything outside printable ASCII. */
-export function asciiSafe(text: string): string {
-  return text
-    .replace(/[‘’]/g, "'")
-    .replace(/[“”]/g, '"')
-    .replace(/[–—]/g, "-")
-    .replace(/…/g, "...")
-    .replace(/→/g, "->")
-    .replace(/[\r\n\t]+/g, " ")
-    .replace(/[^\x20-\x7e]/g, "?");
+/** The Windows-1252 (WinAnsi) characters at 0x80..0x9F, where Latin-1 has C1 controls. */
+const WIN_ANSI_EXTRA = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
+
+/**
+ * Standard Helvetica is WinAnsi-encoded: keep what it can encode (printable ASCII, Latin-1 such as
+ * "Caffè Müller", and the Windows-1252 extras), replace the rest with "?" (pdf-lib would throw).
+ */
+export function winAnsiSafe(text: string): string {
+  return Array.from(
+    text
+      .replace(/→/g, "->")
+      .replace(/[\r\n\t]+/g, " ")
+      .normalize("NFC")
+  )
+    .map((ch) => {
+      const code = ch.codePointAt(0)!;
+      const ok =
+        (code >= 0x20 && code <= 0x7e) ||
+        (code >= 0xa0 && code <= 0xff) ||
+        WIN_ANSI_EXTRA.includes(ch);
+      return ok ? ch : "?";
+    })
+    .join("");
 }
 
 function utc(date: Date): string {
@@ -50,7 +65,7 @@ function utc(date: Date): string {
 
 /** The exact text the PDF prints, section by section. Pure. */
 export function receiptPdfSections(data: ReceiptPdfData): ReceiptPdfSection[] {
-  const s = asciiSafe;
+  const s = winAnsiSafe;
   return [
     {
       title: "Receipt",
@@ -267,4 +282,26 @@ export function receiptPdfData(
     code,
     receiptUrl: `${origin}/receipt/${view.id}`,
   };
+}
+
+/**
+ * What the checkout's and the receipt's "save your receipt code" step shows for a code record of
+ * a VERIFIED contract: the formatted code and the PDF's data. Null (fail closed: no QR either)
+ * when the stored code cannot yield the record's key or the payout record does not verify. Pure
+ * apart from `issuedAt`; callers memoise it on its inputs (it re-verifies a Schnorr signature).
+ */
+export function receiptCodeStepData(
+  view: CheckoutView,
+  verified: VerifiedPayment,
+  record: CheckoutKeyRecord,
+  origin: string
+): { code: string; pdfData: ReceiptPdfData } | null {
+  try {
+    const bytes = record.code ? codeFromHex(record.code) : null;
+    if (!bytes || !recordPrivateKey(record, view.id)) return null;
+    const code = formatReceiptCode(bytes);
+    return { code, pdfData: receiptPdfData(view, verified, code, origin, record.refundAddress) };
+  } catch {
+    return null;
+  }
 }

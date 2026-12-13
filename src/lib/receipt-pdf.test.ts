@@ -18,6 +18,7 @@ import {
   buildReceiptPdf,
   receiptPdfData,
   receiptPdfSections,
+  winAnsiSafe,
   type ReceiptPdfData,
 } from "./receipt-pdf";
 
@@ -77,8 +78,22 @@ describe("receiptPdfSections", () => {
     expect(flat).toContain("Private receipt code: keep it secret, it controls this payment");
   });
 
-  it("is ASCII-safe", () => {
-    for (const s of sections) for (const [l, v] of s.rows) expect(l + v).toMatch(/^[\x20-\x7e]*$/);
+  it("is WinAnsi-safe", () => {
+    for (const s of sections)
+      for (const [l, v] of s.rows)
+        expect(l + v).toMatch(/^[\x20-\x7e\xa0-\xff€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]*$/);
+  });
+});
+
+describe("winAnsiSafe", () => {
+  it("keeps Latin-1 and the Windows-1252 extras", () => {
+    expect(winAnsiSafe("Caffè Müller")).toBe("Caffè Müller");
+    expect(winAnsiSafe("“Crème brûlée” – 5 €…")).toBe("“Crème brûlée” – 5 €…");
+  });
+
+  it("replaces only what WinAnsi cannot encode", () => {
+    expect(winAnsiSafe("Coffee ☕ → shop 日本")).toBe("Coffee ? -> shop ??");
+    expect(winAnsiSafe("a\nb\tc")).toBe("a b c");
   });
 });
 
@@ -89,6 +104,19 @@ describe("buildReceiptPdf", () => {
 
   it("returns a PDF", async () => {
     const bytes = await buildReceiptPdf(data, PNG_1X1);
+    expect(new TextDecoder().decode(bytes.slice(0, 5))).toBe("%PDF-");
+  });
+
+  it("prints Latin-1 names and does not throw on an emoji", async () => {
+    const named = {
+      ...data,
+      merchant: { ...data.merchant, name: "Caffè Müller" },
+      description: "Espresso ☕ 🎉",
+    };
+    expect(receiptPdfSections(named).flatMap((s) => s.rows.map((r) => r[1]))).toEqual(
+      expect.arrayContaining(["Caffè Müller", "Espresso ? ?"])
+    );
+    const bytes = await buildReceiptPdf(named, PNG_1X1);
     expect(new TextDecoder().decode(bytes.slice(0, 5))).toBe("%PDF-");
   });
 });
