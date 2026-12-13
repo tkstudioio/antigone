@@ -8,9 +8,11 @@ import {
   newBuyerKey,
   parseReceiptKey,
   readCheckoutKeys,
+  recordPrivateKey,
   receiptLink,
   type CheckoutStorage,
 } from "@/lib/checkout-key";
+import { codeFromHex, codeHex, newReceiptCode, receiptKeyFromCode } from "@/lib/receipt-code";
 import { derivePubkey } from "@/lib/utils";
 
 const ID = "pay_" + "ab".repeat(16);
@@ -119,5 +121,57 @@ describe("buyer checkout key", () => {
     expect(parseReceiptKey("#k=")).toBeNull();
     expect(parseReceiptKey("#k=zz")).toBeNull();
     expect(parseReceiptKey(`#k=${"0".repeat(64)}`)).toBeNull(); // not a valid secret key
+  });
+});
+
+describe("buyer checkout key with a receipt code", () => {
+  const codeAttempt = (paymentId: string, registeredAt = 1) => {
+    const code = newReceiptCode();
+    const { pubkey } = receiptKeyFromCode(code, paymentId);
+    return { code: codeHex(code), pubkey, refundAddress: "tark1own", registeredAt };
+  };
+
+  it("round-trips a code record and derives its key", () => {
+    const storage = memoryStorage();
+    const record = codeAttempt(ID);
+    expect(addCheckoutAttempt(ID, record, storage)).toBe(true);
+    expect(readCheckoutKeys(ID, storage)).toEqual([record]);
+    expect(recordPrivateKey(record, ID)).toBe(
+      receiptKeyFromCode(codeFromHex(record.code)!, ID).privateKey
+    );
+  });
+
+  it("drops a code record whose pubkey is another payment's", () => {
+    const storage = memoryStorage();
+    const other = codeAttempt("pay_" + "cd".repeat(16));
+    storage.setItem(`pay:${ID}`, JSON.stringify({ keys: [other, { ...other, code: "zz" }] }));
+    expect(readCheckoutKeys(ID, storage)).toEqual([]);
+  });
+
+  it("forgets both the code and the private key once the link is saved", () => {
+    const storage = memoryStorage();
+    const record = codeAttempt(ID, 2);
+    addCheckoutAttempt(ID, record, storage);
+    forgetCheckoutPrivateKey(ID, record.pubkey, storage);
+    expect(readCheckoutKeys(ID, storage)).toEqual([
+      { pubkey: record.pubkey, refundAddress: "tark1own", registeredAt: 2 },
+    ]);
+    expect(storage.map.get(`pay:${ID}`)).not.toContain(record.code);
+  });
+
+  it("still parses a legacy privateKey record and returns its key", () => {
+    const storage = memoryStorage();
+    const legacy = attempt("tark1legacy", 3);
+    addCheckoutAttempt(ID, legacy, storage);
+    const [read] = readCheckoutKeys(ID, storage);
+    expect(read).toEqual(legacy);
+    expect(recordPrivateKey(read, ID)).toBe(legacy.privateKey);
+  });
+
+  it("has no key once forgotten", () => {
+    const record = codeAttempt(ID);
+    expect(
+      recordPrivateKey({ pubkey: record.pubkey, refundAddress: "x", registeredAt: 1 }, ID)
+    ).toBeNull();
   });
 });

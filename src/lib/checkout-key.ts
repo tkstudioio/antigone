@@ -1,5 +1,6 @@
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
+import { codeFromHex, receiptKeyFromCode } from "@/lib/receipt-code";
 import { derivePubkey } from "@/lib/utils";
 
 /**
@@ -29,8 +30,10 @@ export type CheckoutKeyRecord = {
   refundAddress: string;
   /** Unix seconds when this attempt was sent. */
   registeredAt: number;
-  /** 32-byte hex; absent once the receipt link is saved. */
+  /** 32-byte hex (legacy records); absent once the receipt link is saved. */
   privateKey?: string;
+  /** 32 lowercase hex: the receipt code the key derives from; absent once the code is saved. */
+  code?: string;
 };
 
 /** Attempts kept per payment (the oldest are dropped). */
@@ -68,8 +71,8 @@ export function newBuyerKey(): { privateKey: string; pubkey: string } {
   return { privateKey, pubkey: derivePubkey(privateKey) };
 }
 
-/** One stored attempt; null when malformed or its private key is not its pubkey's. */
-function parseRecord(value: unknown): CheckoutKeyRecord | null {
+/** One stored attempt; null when malformed or its private key or code is not its pubkey's. */
+function parseRecord(value: unknown, paymentId: string): CheckoutKeyRecord | null {
   const v = value as Partial<CheckoutKeyRecord> | null;
   if (
     !v ||
@@ -91,16 +94,23 @@ function parseRecord(value: unknown): CheckoutKeyRecord | null {
     if (derivePubkey(v.privateKey) !== v.pubkey) return null;
     record.privateKey = v.privateKey;
   }
+  if (v.code !== undefined) {
+    const code = typeof v.code === "string" ? codeFromHex(v.code) : null;
+    if (!code || receiptKeyFromCode(code, paymentId).pubkey !== v.pubkey) return null;
+    record.code = v.code.toLowerCase();
+  }
   return record;
 }
 
 /** Parse the stored text: the valid attempts, oldest first. */
-export function parseCheckoutKeys(raw: string | null): CheckoutKeyRecord[] {
+export function parseCheckoutKeys(raw: string | null, paymentId: string): CheckoutKeyRecord[] {
   if (!raw) return [];
   try {
     const keys = (JSON.parse(raw) as { keys?: unknown } | null)?.keys;
     if (!Array.isArray(keys)) return [];
-    return keys.map(parseRecord).filter((r): r is CheckoutKeyRecord => r !== null);
+    return keys
+      .map((key) => parseRecord(key, paymentId))
+      .filter((r): r is CheckoutKeyRecord => r !== null);
   } catch {
     return [];
   }
@@ -111,7 +121,7 @@ export function readCheckoutKeys(
   storage: CheckoutStorage | null = defaultCheckoutStorage()
 ): CheckoutKeyRecord[] {
   try {
-    return parseCheckoutKeys(storage?.getItem(checkoutStorageKey(paymentId)) ?? null);
+    return parseCheckoutKeys(storage?.getItem(checkoutStorageKey(paymentId)) ?? null, paymentId);
   } catch {
     return [];
   }
@@ -149,9 +159,16 @@ export function findCheckoutKey(
   return records.find((record) => record.pubkey === pubkey) ?? null;
 }
 
+/** The record's private key: stored (legacy), derived from its code, or null once forgotten. */
+export function recordPrivateKey(record: CheckoutKeyRecord, paymentId: string): string | null {
+  if (record.privateKey) return record.privateKey;
+  const code = record.code ? codeFromHex(record.code) : null;
+  return code ? receiptKeyFromCode(code, paymentId).privateKey : null;
+}
+
 /**
  * The receipt link is saved: keep only the registered attempt (`pubkey`), without its private
- * key; the other attempts were never registered and are dropped with their keys.
+ * key and code; the other attempts were never registered and are dropped with their keys.
  */
 export function forgetCheckoutPrivateKey(
   paymentId: string,

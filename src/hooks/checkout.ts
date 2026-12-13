@@ -161,8 +161,8 @@ export function useCheckoutKeys(id: string): {
     () =>
       raw === undefined
         ? { loaded: false, writable: true, records: [] }
-        : { loaded: true, writable: canWrite, records: parseCheckoutKeys(raw) },
-    [raw, canWrite]
+        : { loaded: true, writable: canWrite, records: parseCheckoutKeys(raw, id) },
+    [raw, canWrite, id]
   );
 }
 
