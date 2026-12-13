@@ -33,7 +33,7 @@ signed arbiter verdict, `pnpm e2e:dispute`) are built on `feat/disputes`, pendin
 Domains are route groups under `src/app/`, each paired with its API routes and backend logic:
 
 - **`(auth)`** — passwordless merchant/admin auth (Schnorr challenge–response, key derived in the browser).
-- **`(checkout)`** — hosted pay page `/pay/[id]` and receipt `/receipt/[id]`.
+- **`(checkout)`** — hosted pay page `/pay/[id]`, also the receipt after payment.
 - **`(merchant)`** — merchant dashboard: payments, payout address, webhook, API keys.
 - **`(admin)`** — owner area: disputes with E2E chat and verdict, fee percentage, merchants.
 

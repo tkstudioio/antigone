@@ -54,18 +54,18 @@ same payment with `200`, never a second one.
 
 Open `checkoutUrl` in a browser (a private window is closest to a real buyer):
 
-1. Press **Continue**. There is no refund address to enter: refunds go to the Arkade address of the
-   buyer's own key.
+1. Nothing to click: the page registers by itself. There is no refund address to enter: refunds go to
+   the Arkade address of the buyer's own key.
 2. The browser derives a key from a new receipt code, registers it, and **verifies the contract** (payout address signed
    by you, fee signed by the arbiter, amounts, timing, re-derived address).
-3. **Save the receipt code** (nine groups, `XXXX-…-XXXX-CCCC`): copy it or download the PDF receipt,
-   then type the 8th group back to continue. It is the buyer's only way to release, dispute or
-   collect a refund.
+3. The **QR code** appears with a countdown, and next to it the **receipt code** (nine groups,
+   `XXXX-…-XXXX-CCCC`): copy it or download the PDF receipt if you want to keep it. It is the
+   buyer's only way, from another device, to release, dispute or collect a refund.
 4. Pay the QR code (an Arkade address, or `bitcoin:?ark=…&amount=…`) from any Arkade wallet on
    mutinynet, for example the **Send** dialog of a second account's `/wallet`.
 
 While the page is open it asks the gateway to sync every 10 seconds, so within seconds it shows
-**Payment received** and a **Return to the merchant** link to
+a **Return to (shop name)** link to
 `successUrl?payment_id=pay_6f1c…`.
 
 ## 3. Read it back
@@ -79,7 +79,7 @@ is the funding transaction. Your webhook receives `payment.paid` at the next tic
 
 ## 4. Get the money
 
-- If the buyer clicks **Release now** on the receipt page, their browser submits the release and
+- If the buyer clicks **Release now** on the payment page, their browser submits the release and
   `amount − fee` lands in your wallet at once: you do nothing.
 - Otherwise the gateway's tick submits a keyless `claim` after `claimAt` (7 days by default) and
   the same amount lands in your wallet.

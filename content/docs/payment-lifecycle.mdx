@@ -25,7 +25,7 @@ transaction.
 ```mermaid
 stateDiagram-v2
   [*] --> created: POST /api/v1/payments
-  created --> awaiting_payment: buyer registers on the checkout
+  created --> awaiting_payment: buyer opens the payment page (registers)
   created --> expired: tick, past expiresAt
   awaiting_payment --> paid: full coin seen
   awaiting_payment --> expired: tick, past expiresAt
@@ -51,10 +51,10 @@ Arkade operator co-signs every spend after checking it.
 
 | Spend       | Who signs | When                             | Outputs                                                                                                  | Submitted by                               |
 | ----------- | --------- | -------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| `release`   | buyer     | any time while `paid`            | you: `amount − fee`; gateway: `fee`; buyer: an overpayment above 330 sats (a smaller one stays with you) | the buyer's browser, from the receipt page |
+| `release`   | buyer     | any time while `paid`            | you: `amount − fee`; gateway: `fee`; buyer: an overpayment above 330 sats (a smaller one stays with you) | the buyer's browser, from the payment page |
 | `claim`     | nobody    | after `claimAt`                  | same as `release`                                                                                        | the gateway's tick                         |
 | `refund`    | you       | any time (open or disputed coin) | buyer: the whole coin, no fee                                                                            | you, from the payment page                 |
-| `dispute`   | buyer     | before `claimAt`                 | the whole coin into the dispute contract                                                                 | buyer, from the receipt page               |
+| `dispute`   | buyer     | before `claimAt`                 | the whole coin into the dispute contract                                                                 | buyer, from the payment page               |
 | `arbitrate` | arbiter   | before `arbitrateBy`             | you: the arbiter's share; buyer: the rest minus the fee; gateway: `fee`                                  | the arbiter, from the admin area           |
 | `fallback`  | nobody    | after `arbitrateBy`              | buyer: `value − fee`; gateway: `fee`                                                                     | the gateway's tick                         |
 | `bounce`    | nobody    | any time                         | buyer: the whole coin (only for a coin too small to be a payment)                                        | the gateway's tick                         |
@@ -77,7 +77,7 @@ sequenceDiagram
   G->>O: watcher sees the full coin
   G->>M: payment.paid
   alt Buyer releases early
-    B->>O: Release now (receipt page): the buyer's browser submits the release
+    B->>O: Release now (payment page): the buyer's browser submits the release
     Note over M: nothing to do: the money is already on its way to your wallet
   else Nobody acts
     Note over G: claimAt passes (7 days)
@@ -104,7 +104,7 @@ sequenceDiagram
 
 ## Path 3: dispute
 
-Before `claimAt`, the buyer can click **Open a dispute** on the receipt page: the whole coin moves
+Before `claimAt`, the buyer can click **Open a dispute** on the payment page: the whole coin moves
 into the dispute contract (this cannot be undone) and the buyer sends a reason. All three parties
 can then talk in an end-to-end encrypted chat. Exactly one of three things ends it:
 
@@ -122,7 +122,7 @@ nothing before `arbitrateBy`, the buyer gets the money back minus the fee: you r
 
 ## Path 4: expiry and late payments
 
-The checkout offers a QR code for `CHECKOUT_TTL_MINUTES` (30 by default). After `expiresAt` the
+The payment page offers a QR code, with a countdown, for `CHECKOUT_TTL_MINUTES` (30 by default). After `expiresAt` the
 tick moves `created` and `awaiting_payment` payments to `expired` and sends `payment.expired`.
 The contract does not know about the TTL, so a buyer who pays after it still pays the contract:
 the watcher keeps reading an expired payment's address until its `arbitrateBy`, and a full coin
@@ -168,5 +168,5 @@ judges each coin at the contract address:
 
 ## Partial refund
 
-You pick how much to return, the buyer co-signs on the receipt page; the payment ends `refunded`
+You pick how much to return, the buyer co-signs on the payment page; the payment ends `refunded`
 with `refundedAmount` = the buyer's leg. See [Partial refund](/docs/partial-refund).

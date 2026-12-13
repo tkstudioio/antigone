@@ -653,7 +653,7 @@ async function main() {
   for (const p of payments.filter((x) => x !== bounce)) await untilStatus(p, "paid");
   await webhook(release, "payment.paid");
 
-  // P1: the buyer releases alone (receipt page): `release` needs the buyer and the operator only,
+  // P1: the buyer releases alone (pay page): `release` needs the buyer and the operator only,
   // so the buyer's browser builds it from its verified contract and submits it; the merchant does
   // nothing. The gateway no longer relays a presigned release for this contract version.
   {

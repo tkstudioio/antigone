@@ -54,7 +54,7 @@ export type CheckoutView = {
   paidAmount: number | null;
   /** The payment's coin the watcher follows (`txid:vout`): the receipt releases this one. */
   coinOutpoint: string | null;
-  /** True once the buyer stored a signed release (receipt page) for the merchant to co-sign. */
+  /** True once the buyer stored a signed release (pay page) for the merchant to co-sign. */
   buyerRelease: boolean;
   /**
    * The partial refund the merchant offered and signed (its share of the coin), or null. The

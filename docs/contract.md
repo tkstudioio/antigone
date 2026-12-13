@@ -85,7 +85,7 @@ merchant signature protected nothing; it only forced a relay (the buyer presigne
 PSBTs, the merchant co-signed). The analysis is in
 [contract/release-buyer-only-security.md](contract/release-buyer-only-security.md) (verdict: unchanged).
 `submitRelease(client, spend, artifacts?)` (`spend.ts`) is `.send()` on a client with the buyer's identity,
-like `submitDispute`: the receipt builds `buildSpend("release")` from the verified parameters and the coin
+like `submitDispute`: the pay page builds `buildSpend("release")` from the verified parameters and the coin
 read from the indexer, submits it and asks `/sync`; the merchant does nothing. A coin the operator already
 reports spent returns `duplicate`. Which contract versions have this leaf: [below](#contract-versions).
 
@@ -255,13 +255,13 @@ Notes:
 - The timing values are the gateway's own policy, so the browser can only check that the contract
   matches what is published and what the page shows (the dispute window in the summary, the
   `claimAt` date in the pay step), and that `claimAt` is anchored on its own registration time.
-- **Receipt without a checkout record** (another device, a typed receipt code): there is no
-  `registeredAt` of this browser, so the receipt verifies against `claimAt − disputeWindowSec` as
+- **Pay page without a checkout record** (another device, a typed receipt code): there is no
+  `registeredAt` of this browser, so the page verifies against `claimAt − disputeWindowSec` as
   the gateway reports it, which passes trivially. Before it shows a QR it therefore also requires
   `claimAt − disputeWindowSec ≥ now − checkoutTtlSec − CLAIM_AT_TOLERANCE_SEC` (this browser's
   clock; `checkoutTtlSec` is the published checkout TTL): a buyer registers within the TTL, so an
   older start means a shorter dispute window than published, and the pay step is blocked as a
-  `claimAt` mismatch (`receiptPayGate`, [checkout.md](checkout.md#receipt-page)). Signing on an
+  `claimAt` mismatch (`receiptPayGate`, [checkout.md](checkout.md#pay-from-another-device)). Signing on an
   existing coin is unchanged: the funds are already in that contract.
 - **Trust limit (merchant identity):** the merchant's identity (`merchantPk`) reaches the buyer through the gateway.
   The browser checks that the payout address is signed by that key and that the page shows that

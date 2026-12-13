@@ -185,8 +185,8 @@ chooses how much; the rest goes to the merchant, and the gateway fee is paid as 
 cannot do this alone**: the `partialRefund` leaf needs the buyer's signature too (a merchant-only split
 would let a merchant "refund" 331 sats and take the rest before `claimAt`, killing the buyer's right to
 dispute). So it is one round with the roles of the release swapped
-([contract.md](contract.md#spend-builders)): the merchant signs first, the buyer accepts from the receipt
-([checkout.md](checkout.md#receipt-page)).
+([contract.md](contract.md#spend-builders)): the merchant signs first, the buyer accepts on the pay page
+([checkout.md](checkout.md#after-payment)).
 
 **Offer** (`PartialRefundDialog`, the "Partial refund" button on the payment's own coin, `useOfferPartialRefund`).
 Shown only while the status is `paid` or `disputed` and `partialRefundSupported` (the payment's stored leaves

@@ -24,7 +24,7 @@ Every mutation is signed by the client (`postSigned`) and verified by `signedRou
    `body-pubkey` (the `pubkey` field of the JSON body, for pre-session routes such as register),
    `payment-buyer` (JSON only: the `buyerPubkey` of the payment named by the route's `id`, read
    after the rate limit; unknown payment → 404, no buyer registered yet → 409; any other key fails
-   the signature check → 401; used by the receipt's `POST /api/pay/[id]/release` and `/dispute`),
+   the signature check → 401; used by the pay page's `POST /api/pay/[id]/release` and `/dispute`),
    `chat-party` (JSON only: the `pubkey` field of the body, which must be the merchant, the buyer or
    `ADMIN_PUBKEY` of the payment named by the route's `id`; unknown payment → 404, any other key →
    403, then the signature check → 401; used by `POST /api/chat/[id]/messages` and `/read`,

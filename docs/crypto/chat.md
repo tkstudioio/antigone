@@ -61,7 +61,7 @@ removed or reordered by the server". Dropping the **last** messages is not detec
 ## Whom the browser trusts
 
 The server never chooses a recipient. `DisputeChatThread` is given the merchant and buyer keys by its
-host (the **verified contract** on the receipt and merchant pages; the stored columns, claimed by the
+host (the **verified contract** on the pay page and the merchant pages; the stored columns, claimed by the
 gateway, on the admin page, which cannot verify the contract) and takes the arbiter from this
 browser's TOFU pin (`trustedArbiter`, [admin.md](../admin.md#the-checkout-pins-the-arbiter-key)).
 `assertChatParties` refuses to read when the parties the server reports differ, and a sender wraps
@@ -84,7 +84,7 @@ pin or a mismatch: the chat is blocked). The admin's own key is its pin.
 | Read     | `useDisputeChat` (polls 10 s)       | `POST /api/chat/[id]/read`     | `readChat` (`query-chat.ts`)            |
 | Send     | `useSendChatMessage` (`postSigned`) | `POST /api/chat/[id]/messages` | `sendChatMessage` (`mutations-chat.ts`) |
 
-Mounted by `DisputeChatThread` (`src/components/dispute-chat-thread.tsx`) in the receipt (verified
+Mounted by `DisputeChatThread` (`src/components/dispute-chat-thread.tsx`) on the pay page (verified
 buyer key, dispute opened), the merchant payment detail (unlocked key, contract verified, dispute
 opened or `disputed`) and the admin dispute detail (unlocked admin key).
 

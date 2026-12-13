@@ -18,7 +18,7 @@ sequenceDiagram
   G->>S: POST /api/antigone/webhook (payment.paid)
   S->>G: GET /api/v1/payments/{id} (current state)
   S->>S: order → paid, fulfil
-  G-->>B: "Return to the merchant" → successUrl?payment_id=…
+  G-->>B: "Return to (shop name)" → successUrl?payment_id=…
   G->>S: payment.released → order settled (money collected)
 ```
 
@@ -395,9 +395,7 @@ check (that the contract pays **your** payout address under the arbiter key you 
 
 ## 7. The success and cancel pages
 
-The checkout never redirects on its own. Once it sees the payment it shows **Payment received**
-with a **Return to the merchant** button to `successUrl?payment_id=pay_…`; while unpaid it shows
-**Cancel and return to the merchant** linking to `cancelUrl` (nothing is appended, and the gateway
+The pay page never redirects on its own. Once it sees the payment it shows a **Return to (your shop name)** button to `successUrl?payment_id=pay_…`; while unpaid it shows a **Back to (your shop name)** link to `cancelUrl` (nothing is appended, and the gateway
 records nothing). Do not trust `payment_id` in the URL: read the order's own payment.
 
 ```tsx title="app/orders/[id]/thanks/page.tsx"
@@ -440,7 +438,7 @@ webhook (or the polling job) still updates the order.
   (arbiter split, or fallback to the buyer after the deadline). The event does not say how the coin
   was split: check the payment page (its transactions) before you close the order.
 - **Funds collected**: `payment.released`. Until then a `paid` order can still be disputed (before
-  `claimAt`) or refunded. If the buyer clicks **Release now** on their receipt, the money moves
+  `claimAt`) or refunded. If the buyer clicks **Release now** on their payment page, the money moves
   at once with no action from you (an old payment needs your co-signature in the dashboard); otherwise
   the gateway claims it for you after `claimAt` (see
   [When is the money mine?](/docs/funds)).

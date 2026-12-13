@@ -8,7 +8,7 @@ export type RouteAudience =
   | "integrator"
   /** Public reads anyone may call (the hosted pages call them too). */
   | "public"
-  /** Called by the hosted checkout and receipt pages, signed in the buyer's browser. */
+  /** Called by the hosted pay page, signed in the buyer's browser. */
   | "hosted-checkout"
   /** Called by the gateway's merchant dashboard (session, signed in the merchant's browser). */
   | "merchant-dashboard"

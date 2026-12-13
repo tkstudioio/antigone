@@ -198,6 +198,6 @@ old coin is `settledBy` the commitment; the new coin keeps the script, 1,000 →
    clients'), `finalizeTx` accepted (`98e4bd50…aba4`). Both parties' rebuilds of the release were
    identical (same ark txid and checkpoint txids). The app's flow (`presignRelease` /
    `cosignRelease`, [contract.md](../contract.md#spend-builders)) ran live as `4690fa64…8510`. So the
-   buyer signs once (receipt page) and leaves; the merchant signs, submits and finalizes alone.
+   buyer signs once (pay page) and leaves; the merchant signs, submits and finalizes alone.
 4. `paymentRef` binding: keep it in a leaf (the spike's `refund` check) when Task 2.2 rewrites the
    contract.

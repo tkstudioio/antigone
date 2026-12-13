@@ -62,12 +62,12 @@ next batch).
 Known limits: the wallet needs the operator reachable; the on-chain balance shows as "Onboarding"
 until the next batch settles it; a lost key is a lost wallet (the seed phrase is the backup).
 
-## Refund wallet on the receipt (buyer)
+## Refund wallet on the pay page (buyer)
 
 The buyer's key derives from the receipt code, and on a code-born payment the refund script is the
 default Arkade address of that key (`walletAddressForKey`, `refundsToBuyerKey`,
 `src/lib/refund-wallet.ts`), so the receipt code is also the key to the refunded money.
-`ReceiptRefundWalletCard` (`src/components/receipt-refund-wallet-card.tsx`, mounted by `Receipt`
+`ReceiptRefundWalletCard` (`src/components/receipt-refund-wallet-card.tsx`, mounted by `PaymentPage`
 once the contract is **verified**) renders only when that holds, and only then does
 `useRefundWallet` (`src/hooks/refund-wallet.ts`) start: an SDK `Wallet` of the unlocked key with
 **in-memory repositories only** (nothing in IndexedDB or localStorage), separate from the global
@@ -78,7 +78,7 @@ show up here."), **Send to my wallet** (an Arkade or on-chain address or BIP21 U
 `parseDestination`; the amount defaults to the whole balance; a confirmation lists destination and
 amount; the send is `sendFromWallet(wallet, …)`, `src/lib/ark/send.ts`, shared with
 `useSendPayment`) and, when coins are within 3 days of expiry, an alert with **Renew**
-(`renewVtxos`). While the receipt is open the SDK's background auto-renew (`VtxoManager`) also
+(`renewVtxos`). While the payment page is open the SDK's background auto-renew (`VtxoManager`) also
 renews them; both stop when the page closes, so coins left in the wallet can expire. After a send
 the card keeps a "Sent." line even when the balance reaches 0 ("Sent. Nothing is left in this
 wallet (0 sats).").

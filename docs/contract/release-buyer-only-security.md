@@ -77,7 +77,7 @@ No. The signature set only affects who must agree, not what the script checks. C
 ## A stolen or leaked buyer receipt key
 
 The buyer's key derives from the receipt code (`receiptKeyFromCode`), so whoever holds the code holds
-the key; the `#k=` receipt link of older checkouts carries the key itself (legacy).
+the key; older checkouts stored the random key itself (legacy).
 
 | Attacker with the key can                      | Before                                                          | After                             |
 | ---------------------------------------------- | --------------------------------------------------------------- | --------------------------------- |
@@ -89,7 +89,7 @@ the key; the `#k=` receipt link of older checkouts carries the key itself (legac
 An early settlement pays the merchant and the buyer's own refund script. An attacker cannot
 profit, only make the buyer forgo its dispute window. The same attacker could already do more harm
 with `dispute`, and could already store a release at the gateway that the merchant would
-co-sign. Net: unchanged. (Treat the receipt code, and a legacy receipt link, as a secret, as before.)
+co-sign. Net: unchanged. (Treat the receipt code as a secret, as before.)
 
 ## A malicious or compromised gateway server
 

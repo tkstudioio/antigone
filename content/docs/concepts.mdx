@@ -81,19 +81,20 @@ flowchart TD
 | Renewal window     | 24 hours (`RENEW_WINDOW_HOURS`)               | A contract coin can be renewed only in the last 24 h before its batch expires.                      |
 | Batch lifetime     | 7 days (mutinynet)                            | Every Arkade coin must be renewed (re-batched) before its batch expires, or the operator sweeps it. |
 
-"Registration" is the moment the buyer opens the checkout and presses Continue: that is
+"Registration" is the moment the buyer opens the payment page (it happens by itself, with no
+click): that is
 when the contract (and `claimAt`) is fixed. `GET /api/public/config` publishes the instance's
 timing in seconds.
 
 ## Glossary
 
-| Term               | Meaning                                                                                                                                     |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Operator           | The Arkade server: co-signs spends after checking the contract script, runs batches, indexes coins.                                         |
-| Coin (VTXO)        | An off-chain output at a script, with a value and a batch expiry.                                                                           |
-| Arkade transaction | An off-chain spend of coins, co-signed by the operator; final in seconds.                                                                   |
-| Batch, renewal     | An on-chain commitment that settles many coins; renewing moves a coin into a new batch, with a new expiry.                                  |
-| Keyless spend      | `claim`, `bounce`, `fallback`, `renew`: anyone may submit them; the script fixes the outputs.                                               |
-| Tick               | The gateway's 15-minute job: reads coins, moves statuses, sends webhooks, submits keyless spends.                                           |
-| Receipt code       | `XXXX-…-XXXX-CCCC`: 128 random bits plus a check group; the buyer's key derives from it. It unlocks the receipt page and the refund wallet. |
-| Receipt link       | `/receipt/<id>`: the buyer's receipt page. It holds no secret; the buyer unlocks it with the receipt code.                                  |
+| Term               | Meaning                                                                                                                                                                         |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Operator           | The Arkade server: co-signs spends after checking the contract script, runs batches, indexes coins.                                                                             |
+| Coin (VTXO)        | An off-chain output at a script, with a value and a batch expiry.                                                                                                               |
+| Arkade transaction | An off-chain spend of coins, co-signed by the operator; final in seconds.                                                                                                       |
+| Batch, renewal     | An on-chain commitment that settles many coins; renewing moves a coin into a new batch, with a new expiry.                                                                      |
+| Keyless spend      | `claim`, `bounce`, `fallback`, `renew`: anyone may submit them; the script fixes the outputs.                                                                                   |
+| Tick               | The gateway's 15-minute job: reads coins, moves statuses, sends webhooks, submits keyless spends.                                                                               |
+| Receipt code       | `XXXX-…-XXXX-CCCC`: 128 random bits plus a check group; the buyer's key derives from it. It unlocks the payment page after payment, from another device, and the refund wallet. |
+| Payment page       | `/pay/<id>` (the `checkoutUrl`): the buyer's one page from checkout to settlement. It holds no secret; another device unlocks it with the receipt code.                         |

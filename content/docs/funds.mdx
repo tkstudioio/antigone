@@ -12,7 +12,7 @@ you have to do (usually nothing).
 | Party   | Address                                                                                         | Wallet                                             |
 | ------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | You     | The **payout address** you signed in Settings (by default your own wallet's Arkade address)     | `/wallet` of your merchant account                 |
-| Buyer   | The **refund wallet**: the Arkade address of the buyer's own key, derived from the receipt code | The refund wallet card on the buyer's receipt page |
+| Buyer   | The **refund wallet**: the Arkade address of the buyer's own key, derived from the receipt code | The refund wallet card on the buyer's payment page |
 | Gateway | The **fee address** the admin signed (frozen with each payment at creation)                     | Usually the admin's `/admin/wallet`                |
 
 All outputs are ordinary Arkade coins at those addresses: they are spendable as soon as the Arkade
@@ -22,10 +22,10 @@ transaction is accepted by the operator (seconds), with no on-chain confirmation
 
 | Path                         | Who must act, and when                                                                            | You receive                        | Buyer receives             | Gateway | Status / webhook                  |
 | ---------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------- | -------------------------- | ------- | --------------------------------- |
-| Buyer releases early         | Buyer: **Release now** on the receipt, any time before `claimAt`. **You: nothing**                | `amount − fee` at once             | overpayment above 330 sats | `fee`   | `released` / `payment.released`   |
+| Buyer releases early         | Buyer: **Release now** on the payment page, any time before `claimAt`. **You: nothing**           | `amount − fee` at once             | overpayment above 330 sats | `fee`   | `released` / `payment.released`   |
 | Nobody acts                  | Nobody. The **tick** submits `claim` at its first run after `claimAt` (7 days after registration) | `amount − fee` after `claimAt`     | overpayment above 330 sats | `fee`   | `released` / `payment.released`   |
 | You refund                   | You: **Refund** on the payment page                                                               | nothing                            | the whole coin, no fee     | nothing | `refunded` / `payment.refunded`   |
-| Partial refund (agreed)      | You: **Partial refund** on the payment page. Buyer: **Accept partial refund** on the receipt      | your share `m`                     | `value − fee − m`          | `fee`   | `refunded` / `payment.refunded`   |
+| Partial refund (agreed)      | You: **Partial refund** on the payment page. Buyer: **Accept partial refund** on the payment page | your share `m`                     | `value − fee − m`          | `fee`   | `refunded` / `payment.refunded`   |
 | Dispute, arbiter decides     | Buyer: dispute before `claimAt`. Arbiter: split before `arbitrateBy`                              | the arbiter's share                | `value − fee − your share` | `fee`   | `resolved` / `payment.resolved`   |
 | Dispute, you concede         | You: **Refund** the disputed coin                                                                 | nothing                            | the whole coin, no fee     | nothing | `refunded` / `payment.refunded`   |
 | Dispute, arbiter silent      | Nobody. The tick submits `fallback` after `arbitrateBy`                                           | nothing                            | `value − fee`              | `fee`   | `resolved` / `payment.resolved`   |
@@ -67,7 +67,7 @@ dashboard list shows a **Release signed** badge on the payment. `GET /api/pay/{i
 
 On an old payment, if the coin is renewed after the buyer signed (or the buyer opens a dispute), the stored release no
 longer matches the coin: the gateway drops it at its next sync (until then the card says **The
-buyer must sign again**), and the receipt page offers **Release now** again. The `claim` after
+buyer must sign again**), and the payment page offers **Release now** again. The `claim` after
 `claimAt` is unaffected.
 
 ## The tick, and Claim now
@@ -83,7 +83,7 @@ minutes from `vercel.json`.
 
 **You do not depend on the tick to collect.** Once `claimAt` has passed, the payment page shows
 **Claim now** on the coin: it submits the same keyless `claim` from your browser (no key needed:
-the contract fixes the outputs, `amount − fee` to your payout address). The buyer's receipt page
+the contract fixes the outputs, `amount − fee` to your payout address). The buyer's payment page
 offers the same action (**Settle now**). If the jobs do not run (a local gateway, a misconfigured
 `CRON_SECRET`), use **Claim now**; webhooks and checkout expiry still need the tick.
 

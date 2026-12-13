@@ -8,7 +8,7 @@ after the gateway fee. It is for the case where you and the buyer agree on a pri
 partial return or an amicable end to a dispute.
 
 **Both of you sign.** You choose the amount and sign first; the buyer reviews and co-signs on their
-receipt page. Neither of you can impose a split: a refund the merchant could sign alone would let a
+payment page. Neither of you can impose a split: a refund the merchant could sign alone would let a
 merchant take the coin before the buyer could dispute it.
 
 ## Outputs
@@ -35,7 +35,7 @@ release.
    preview (to you, back to the buyer, fee), **Review**, then **Sign and offer**. Your browser
    builds and signs the transaction from the verified contract; the gateway only stores your
    signatures.
-3. **The buyer**: opens the receipt page (`/receipt/<id>`) and unlocks it with their receipt code. The page shows "The merchant
+3. **The buyer**: opens the payment page (`/pay/<id>`; this browser unlocks it by itself, any other device with the receipt code). The page shows "The merchant
    offered a partial refund" with the exact outputs. **Accept partial refund**, then **Sign and
    accept**: the buyer's browser rebuilds the transaction itself, checks it is exactly the one you
    signed, co-signs and submits it to the Arkade operator.
@@ -46,7 +46,7 @@ release.
 sequenceDiagram
   participant M as You (dashboard)
   participant G as Gateway
-  participant B as Buyer (receipt page)
+  participant B as Buyer (payment page)
   participant O as Arkade operator
   M->>M: build split from the verified contract, sign
   M->>G: POST /api/merchant/payments/{id}/refund-offer (signed)

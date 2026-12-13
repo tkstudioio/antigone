@@ -171,7 +171,7 @@ function useAfterSpend(id: string) {
     await backend.post(`/pay/${id}/sync`).catch(() => null);
     await queryClient.invalidateQueries({ queryKey: detailKey(id) });
     await queryClient.invalidateQueries({ queryKey: LIST_KEY });
-    // The receipt page (public view) renews through the same hook.
+    // The pay page (public view) renews through the same hook.
     await queryClient.invalidateQueries({ queryKey: ["checkout", id] });
   };
 }
@@ -364,7 +364,7 @@ export function useOfferPartialRefund(id: string) {
 /**
  * Claim one coin now, with no key, once the dispute window is over (`claim`, the same spend the
  * tick submits every 15 minutes): the merchant gets amount − fee, the gateway the fee, any surplus
- * above dust goes back to the buyer. Anyone may submit it (merchant dashboard or receipt page), so
+ * above dust goes back to the buyer. Anyone may submit it (merchant dashboard or pay page), so
  * a payment never depends on the tick alone. The coin is re-read from the operator: it must be at
  * the verified open script; the contract and the operator's clock enforce `claimAt`.
  */
