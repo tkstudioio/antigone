@@ -611,7 +611,7 @@ In the last `renewalWindow` before its batch expires, the coin (open or disputed
 a batch swap with `renew`. This is an intent, not an Arkade transaction, and it renews this coin
 alone: the intent's proof has the message input (in 0) and the coin (in 1), then the renewed coin
 (out 0) and the extension output carrying the Arkade Script packet (out 1, value 0); there is no
-anchor. Nobody signs; the gateway's tick, the merchant's dashboard or the receipt page submits it.
+anchor. Nobody signs; the gateway's tick, the merchant's dashboard or the pay page submits it.
 The sats the renewed coin lacks are the operator's intent fee, at most `maxRenewFee`.
 
 ```mermaid

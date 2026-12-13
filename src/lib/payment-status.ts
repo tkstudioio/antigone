@@ -37,9 +37,9 @@ export function canTransition(from: PaymentStatus, to: PaymentStatus): boolean {
 }
 
 /**
- * Whether the receipt acts on the buyer's coin (release, renew): while the payment is unpaid
- * (`awaiting_payment`, or `expired` with an underpaid coin) or `paid`. Once released, refunded,
- * resolved or in dispute there is nothing for the receipt key to sign.
+ * Whether the pay page (after payment) acts on the buyer's coin (release, renew): while the
+ * payment is unpaid (`awaiting_payment`, or `expired` with an underpaid coin) or `paid`. Once
+ * released, refunded, resolved or in dispute there is nothing for the buyer key to sign.
  */
 export function receiptActsOnCoin(status: PaymentStatus, paidAmount: number | null): boolean {
   if (status === "expired") return paidAmount !== null;

@@ -26,9 +26,9 @@ export type CheckoutKeyRecord = {
   refundAddress: string;
   /** Unix seconds when this attempt was sent. */
   registeredAt: number;
-  /** 32-byte hex (legacy records); absent once the receipt link is saved. */
+  /** 32-byte hex (legacy records); absent on code-born records. */
   privateKey?: string;
-  /** 32 lowercase hex: the receipt code the key derives from; absent once the code is saved. */
+  /** 32 lowercase hex: the receipt code the key derives from; kept on the pay page, legacy records may lack it. */
   code?: string;
   /**
    * `"code"`: the key was born from a receipt code (its refund address is the key's own wallet).
