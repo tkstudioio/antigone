@@ -3,9 +3,10 @@
 import { use } from "react";
 import Link from "next/link";
 import { isAxiosError } from "axios";
-import { ArrowLeft, Scale } from "lucide-react";
+import { ArrowLeft, Link2, Scale } from "lucide-react";
 import { match } from "ts-pattern";
 
+import { CancelPaymentLinkButton } from "@/components/cancel-payment-link-button";
 import { DisputeChatThread } from "@/components/dispute-chat-thread";
 import { ClaimNowButton } from "@/components/claim-now-button";
 import { CosignReleaseCard } from "@/components/cosign-release-card";
@@ -114,6 +115,19 @@ function PaymentView({
           <span className="font-mono text-xs text-muted-foreground">{payment.id}</span>
         </div>
       </div>
+
+      {payment.status === "created" && (
+        <Alert action="muted">
+          <Link2 />
+          <AlertTitle>Waiting for the customer to open the link</AlertTitle>
+          <AlertDescription>
+            <p>
+              The link can be opened until {new Date(payment.expiresAt).toLocaleString("en-US")}.
+            </p>
+            <CancelPaymentLinkButton id={payment.id} />
+          </AlertDescription>
+        </Alert>
+      )}
 
       <PaymentVerificationBadge verification={verification} />
       <PaymentFlags flags={payment.flags} />

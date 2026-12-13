@@ -8,13 +8,14 @@ import { useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "react-toastify";
 import { z } from "zod";
-import { useMerchantKey } from "@/hooks/accounts";
+import { signingKey, useMerchantKey } from "@/hooks/accounts";
 import { useGatewayConfig, useOperatorInfo } from "@/hooks/checkout";
 import { postSigned } from "@/lib/auth/signed-request";
 import { backend } from "@/lib/backend";
 import type {
   MerchantPaymentDetail,
   MerchantPaymentRow,
+  PaymentDto,
   StoredBuyerRelease,
 } from "@/lib/backend/query-payments";
 import { CONTRACT_DUST } from "@/lib/contract/fee";
@@ -32,9 +33,13 @@ import {
 } from "@/lib/contract/spend";
 import { verifyMerchantPayment, type VerifiedPayment } from "@/lib/contract/verify";
 import { computeVerdictSplit } from "@/lib/verdict";
-import type { MerchantPaymentsQuery } from "@/validators/payments";
+import {
+  MAX_PAYMENT_AMOUNT,
+  type MerchantCreatePaymentInput,
+  type MerchantPaymentsQuery,
+} from "@/validators/payments";
 
-export type { MerchantPaymentDetail, MerchantPaymentRow };
+export type { MerchantPaymentDetail, MerchantPaymentRow, PaymentDto };
 
 type PaymentsResponse = { data: MerchantPaymentRow[]; total: number; pageSize: number };
 
@@ -428,5 +433,80 @@ export function useRenewCoin(id: string) {
       await after();
     },
     onError: (err) => toast.error(errorText(err, "Could not renew")),
+  });
+}
+
+/** The new payment form: text inputs, turned into the signed body on submit. */
+const createPaymentFormSchema = z.object({
+  amount: z
+    .string()
+    .trim()
+    .regex(/^\d+$/, "Enter a whole number of sats")
+    .refine((t) => Number(t) > 0 && Number(t) <= MAX_PAYMENT_AMOUNT, "Enter an amount in sats"),
+  description: z.string().trim().min(1, "Describe what is being paid").max(500),
+  reference: z.string().trim().max(128),
+  linkTtlMinutes: z.string(),
+  successUrl: z.union([z.literal(""), z.url("Must be an absolute http(s) URL")]),
+  cancelUrl: z.union([z.literal(""), z.url("Must be an absolute http(s) URL")]),
+});
+
+export type CreatePaymentFormValues = z.infer<typeof createPaymentFormSchema>;
+
+export function useCreatePaymentForm(defaultLinkTtlMinutes: number) {
+  return useForm<CreatePaymentFormValues>({
+    defaultValues: {
+      amount: "",
+      description: "",
+      reference: "",
+      linkTtlMinutes: String(defaultLinkTtlMinutes),
+      successUrl: "",
+      cancelUrl: "",
+    },
+    resolver: zodResolver(createPaymentFormSchema),
+  });
+}
+
+/** The signed body of `POST /api/merchant/payments` from the form's values (empty = omitted). */
+export function createPaymentBody(v: CreatePaymentFormValues): MerchantCreatePaymentInput {
+  return {
+    amount: Number(v.amount),
+    description: v.description,
+    linkTtlMinutes: Number(v.linkTtlMinutes),
+    ...(v.reference ? { reference: v.reference } : {}),
+    ...(v.successUrl ? { successUrl: v.successUrl } : {}),
+    ...(v.cancelUrl ? { cancelUrl: v.cancelUrl } : {}),
+  };
+}
+
+/** Create a payment from the dashboard, signed with the key unlocked in this browser. */
+export function useCreatePayment() {
+  const key = useMerchantKey();
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationKey: ["merchant", "create-payment"],
+    mutationFn: async (values: CreatePaymentFormValues) =>
+      postSigned<PaymentDto>("/merchant/payments", createPaymentBody(values), signingKey(key)),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: LIST_KEY }),
+    onError: (err) =>
+      toast.error(err instanceof Error ? err.message : "Could not create the payment"),
+  });
+}
+
+/** Cancel a payment link nobody opened (`created → expired`). */
+export function useCancelPayment(id: string) {
+  const key = useMerchantKey();
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationKey: ["merchant", "cancel-payment", id],
+    mutationFn: async () =>
+      postSigned<{ ok: true }>(`/merchant/payments/${id}/cancel`, {}, signingKey(key)),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: LIST_KEY });
+      void queryClient.invalidateQueries({ queryKey: detailKey(id) });
+      toast.success("Payment link cancelled");
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not cancel"),
   });
 }

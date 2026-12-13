@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { CreatePaymentDialog } from "@/components/create-payment-dialog";
 import { DashboardWelcome } from "@/components/dashboard-welcome";
 import { PaymentsTable } from "@/components/payments-table";
 
@@ -10,6 +11,9 @@ export default function DashboardPage() {
   return (
     <>
       <DashboardWelcome />
+      <div className="flex justify-end">
+        <CreatePaymentDialog />
+      </div>
       <PaymentsTable />
     </>
   );
