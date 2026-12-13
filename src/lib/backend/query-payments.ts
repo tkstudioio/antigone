@@ -10,6 +10,7 @@ import { appUrl } from "@/lib/config";
 import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
 import { parseFlags, type PaymentFlag } from "@/lib/payment-flags";
 import { supportsPartialRefund } from "@/lib/contract/classify";
+import { contractVersionOf } from "@/lib/contract/versions";
 import type { MerchantPaymentsQuery } from "@/validators/payments";
 
 /** What the public API returns for a payment (`POST` and `GET /api/v1/payments`). */
@@ -205,6 +206,8 @@ export type MerchantPaymentDetail = PaymentDto & {
   buyerRelease: StoredBuyerRelease | null;
   /** The merchant's share of the partial refund it offered (the PSBTs are not repeated here). */
   refundOffer: { merchantShare: number } | null;
+  /** The contract version the payment pinned (`contractVersionOf`, 64 hex): a label for the browser's registry. */
+  contractVersion: string;
   /** False for a payment created before `partialRefund` existed: its stored leaves lack it. */
   partialRefundSupported: boolean;
   /** True once the buyer's dispute reason was recorded (the dispute chat is open). */
@@ -246,6 +249,7 @@ export async function getMerchantPaymentDetail(
     payoutActions: payoutActions.map((a) => toSignedActionRecord(a)!),
     buyerRelease: parseBuyerRelease(row.buyerReleasePsbt),
     refundOffer: offerSummary(row.merchantRefundOffer),
+    contractVersion: contractVersionOf(row.artifact, row.disputedArtifact),
     partialRefundSupported: supportsPartialRefund(row.contractLeaves),
     disputeOpened: row.disputeActionId !== null,
   };

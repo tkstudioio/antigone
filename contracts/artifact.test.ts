@@ -4,8 +4,11 @@ import { describe, expect, it } from "vitest";
 import { PAYMENT_ARTIFACT_TEXT, PAYMENT_DISPUTED_ARTIFACT_TEXT } from "./artifacts.generated";
 import {
   CONTRACT_ARTIFACTS,
+  GENERATED_ARCHIVE,
   GENERATED_ARTIFACTS,
   compilePaymentContracts,
+  readArchive,
+  renderGeneratedArchive,
   renderGeneratedArtifacts,
   serializeArtifact,
 } from "./compile";
@@ -51,6 +54,16 @@ describe("payment contract artifacts", () => {
         committedText(CONTRACT_ARTIFACTS.disputed)
       )
     );
+  });
+
+  it("keep every earlier version, bundled as generated text equal to contracts/archive/", () => {
+    const archive = readArchive();
+    expect(archive.map((v) => v.label)).toContain("v1");
+    expect(committedText(GENERATED_ARCHIVE)).toBe(renderGeneratedArchive(archive));
+    // An archived version is never the current one: archive the artifacts BEFORE changing a contract.
+    for (const v of archive) {
+      expect(v.artifact === committedText(CONTRACT_ARTIFACTS.open)).toBe(false);
+    }
   });
 
   it("compile without warnings", async () => {

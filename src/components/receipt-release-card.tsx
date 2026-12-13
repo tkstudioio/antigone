@@ -33,8 +33,9 @@ const outpointOf = (coin: { txid: string; vout: number }) => `${coin.txid}:${coi
 
 /**
  * What the buyer can do with the receipt key, for a VERIFIED contract only: release the payment to
- * the merchant now (signed once, the merchant co-signs and submits), and renew the coin when it is
- * close to its batch expiry (no key needed, the renewal job does it too).
+ * the merchant now (this browser submits it to the operator; on a legacy contract version, whose
+ * `release` also needs the merchant, it is signed once and the merchant co-signs), and renew the
+ * coin when it is close to its batch expiry (no key needed, the renewal job does it too).
  */
 export function ReceiptReleaseCard({
   view,
@@ -50,6 +51,8 @@ export function ReceiptReleaseCard({
   // The page's clock at mount: good enough to show the renewal button (the hook re-checks it).
   const [now] = useState(() => Date.now());
   const claimAt = verified.params.claimAt * 1000;
+  // Legacy: the payment's contract version needs the merchant's signature on `release`.
+  const legacy = !verified.version.buyerOnlyRelease;
 
   if (view.disputeOpened) {
     return (
@@ -104,7 +107,7 @@ export function ReceiptReleaseCard({
       <CardContent className="space-y-4">
         {paidTwice}
         {view.status === "paid" &&
-          (view.buyerRelease ? (
+          (legacy && view.buyerRelease ? (
             <div className="space-y-2">
               <p className="text-sm">
                 You released this payment. The merchant collects it when they co-sign; otherwise it
@@ -138,8 +141,9 @@ export function ReceiptReleaseCard({
                   <AlertDialogHeader>
                     <AlertDialogTitle>Release the payment to the merchant?</AlertDialogTitle>
                     <AlertDialogDescription>
-                      Your browser signs this release of the contract ({formatPrice(coin.value)}).
-                      Once the merchant co-signs, it cannot be undone.
+                      {legacy
+                        ? `Your browser signs this release of the contract (${formatPrice(coin.value)}). Once the merchant co-signs, it cannot be undone.`
+                        : `Your browser signs this release of the contract (${formatPrice(coin.value)}) and sends it to the Arkade operator. The merchant is paid at once and it cannot be undone.`}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <ReleaseOutputs params={verified.params} coin={coin} />
@@ -149,7 +153,7 @@ export function ReceiptReleaseCard({
                       action="positive"
                       onClick={() => release.mutate({ verified, outpoint, privateKey })}
                     >
-                      Sign the release
+                      {legacy ? "Sign the release" : "Release now"}
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>

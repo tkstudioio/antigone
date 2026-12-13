@@ -5,6 +5,7 @@ import { base64, hex } from "@scure/base";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WatchedCoin } from "@/lib/contract/classify";
 import { readContractArtifacts } from "@/lib/contract/artifacts";
+import { CONTRACT_VERSIONS } from "@/lib/contract/versions";
 import { deriveContract, offlineClient, type DeriveOperator } from "@/lib/contract/derive";
 import { OPERATOR, PAYMENT_PARAMS } from "@/lib/contract/fixtures";
 import type { PaymentParams } from "@/lib/contract/params";
@@ -212,10 +213,12 @@ function addressOf(script: string, operator: DeriveOperator) {
 /**
  * A payment whose stored contract is the fixture's: the coin's script as the open (or disputed)
  * script, and the leaves derived from the recorded params (the spent leaf as revealed when the
- * final artifact cannot reproduce it, see classify.test.ts).
+ * artifact cannot reproduce it, see classify.test.ts). The recorded spends ran on the first
+ * contract version (contracts/archive/v1), which the payment stores.
  */
 async function fromFixture(f: TxFixture, status: Status, openScript?: string) {
-  const derived = await deriveContract(f.params, f.operator);
+  const v1 = CONTRACT_VERSIONS.find((v) => v.label === "v1")!;
+  const derived = await deriveContract(f.params, f.operator, v1);
   const leaves = derived.leaves;
   if (!f.leafFromFinalArtifact) leaves[f.contract as "open"][f.function] = f.leaf;
   const open = f.contract === "open" ? f.coin.script : (openScript ?? derived.script);
@@ -238,7 +241,8 @@ async function fromFixture(f: TxFixture, status: Status, openScript?: string) {
       successUrl: "https://shop.example/ok",
       cancelUrl: "https://shop.example/cancel",
       status,
-      ...readContractArtifacts(),
+      artifact: v1.artifact,
+      disputedArtifact: v1.disputedArtifact,
       contractAddress: addressOf(open, f.operator),
       contractParams: JSON.stringify(f.params),
       disputeScript: disputed,

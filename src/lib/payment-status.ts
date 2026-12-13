@@ -45,3 +45,19 @@ export function receiptActsOnCoin(status: PaymentStatus, paidAmount: number | nu
   if (status === "expired") return paidAmount !== null;
   return status === "awaiting_payment" || status === "paid";
 }
+
+/**
+ * What the receipt offers before any coin exists: `pay` (the verified QR, `awaiting_payment` with
+ * no coin seen), `expired` (`expired` without a coin, or `created` past `expiresAt`: do not pay),
+ * or null (a coin exists or the payment moved on: nothing to pay).
+ */
+export function receiptPayStage(
+  status: PaymentStatus,
+  paidAmount: number | null,
+  pastExpiry: boolean
+): "pay" | "expired" | null {
+  if (paidAmount !== null) return null;
+  if (status === "awaiting_payment") return "pay";
+  if (status === "expired" || (status === "created" && pastExpiry)) return "expired";
+  return null;
+}

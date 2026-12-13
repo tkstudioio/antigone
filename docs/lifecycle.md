@@ -21,7 +21,7 @@ outputs the script fixes ([Keyless spends](#keyless-spends-srclibbackendmutation
 | `expired`                     | `paid`             | a late payment (the contract ignores the checkout TTL; Review Focus 3)                                                       |
 | `awaiting_payment`, `expired` | `refunded`         | the merchant `refund`s an **underpaid** coin (below), or it is bounced (flag `bounced`)                                      |
 | `awaiting_payment`, `expired` | `released`         | an underpaid coin spent by `claim` after `claimAt` (or by `release`)                                                         |
-| `paid`                        | `released`         | the coin spent by `release` (buyer + merchant) or `claim` (keyless, after `claimAt`)                                         |
+| `paid`                        | `released`         | the coin spent by `release` (buyer; contract `v1`: buyer + merchant) or `claim` (keyless, after `claimAt`)                   |
 | `paid`                        | `refunded`         | the coin spent by `refund` (merchant), `partialRefund` (merchant and buyer, below), or `bounce` (flag `bounced`)             |
 | `paid`                        | `disputed`         | the coin spent by `dispute` (buyer): the payment now follows the disputed coin (output 0)                                    |
 | `disputed`                    | `resolved`         | the disputed coin spent by `arbitrate` (arbiter) or `fallback` (keyless, after `arbitrateBy`)                                |
@@ -166,7 +166,7 @@ the indexer's view of the spent coin; `spend` either `{ kind: "arkade-tx", psbt 
 `{ kind: "batch", successors }`. Returns `release | claim | refund | partialRefund | dispute | bounce |
 renew | arbitrate | fallback`, or `unknown`.
 
-- **Arkade transaction.** `release` and `claim` have identical outputs (so do `refund` and
+- **Arkade transaction.** `release` and `claim` have identical outputs on every contract version (so do `refund` and
   `bounce`): the **tap leaf** tells them apart. The transaction's input that spends the coin's
   checkpoint (`coin.spentBy`) reveals the leaf, which is the contract leaf itself; it must equal one
   of the payment's stored leaves of the coin's contract (open: `release`, `claim`, `refund`,
@@ -324,15 +324,15 @@ payout address and webhook (a local receiver on :3201) and creates an API key; s
 payments are created, registered by fresh buyer keys and verified with `verifyPaymentContract`,
 then funded from a test wallet (`E2E_KEYS`, default `spike/.keys.json`). The tick does the rest:
 
-| Payment | Leg                                                                                   | Asserted                                                                                                 |
-| ------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| P1      | buyer `POST /release` (one round), merchant `verifyMerchantPayment` + `cosignRelease` | `paid` → `released`; `payment.paid` and `payment.released` webhooks pass `verifyPaymentEvent`            |
-| P2      | nothing: after T the tick submits `claim`                                             | `released`, `payment.released` verified                                                                  |
-| P3      | a 400-sat coin (not funded)                                                           | the tick bounces it                                                                                      |
-| P4      | merchant `submitRefund`                                                               | `refunded`                                                                                               |
-| P5      | buyer `dispute`, merchant refunds the disputed coin                                   | `disputed` → `refunded`                                                                                  |
-| P6      | buyer `dispute`, nobody arbitrates: after T2 the tick submits `fallback`              | `disputed` → `resolved`                                                                                  |
-| P7      | merchant offers a partial refund (signs first), buyer rebuilds it and co-signs        | `paid` → `refunded`, `refundedAmount` = the buyer's leg; `payment.refunded` verifies with `refundAmount` |
+| Payment | Leg                                                                            | Asserted                                                                                                 |
+| ------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| P1      | buyer `submitRelease` (buyer + operator, no merchant action)                   | `paid` → `released`; `payment.paid` and `payment.released` webhooks pass `verifyPaymentEvent`            |
+| P2      | nothing: after T the tick submits `claim`                                      | `released`, `payment.released` verified                                                                  |
+| P3      | a 400-sat coin (not funded)                                                    | the tick bounces it                                                                                      |
+| P4      | merchant `submitRefund`                                                        | `refunded`                                                                                               |
+| P5      | buyer `dispute`, merchant refunds the disputed coin                            | `disputed` → `refunded`                                                                                  |
+| P6      | buyer `dispute`, nobody arbitrates: after T2 the tick submits `fallback`       | `disputed` → `resolved`                                                                                  |
+| P7      | merchant offers a partial refund (signs first), buyer rebuilds it and co-signs | `paid` → `refunded`, `refundedAmount` = the buyer's leg; `payment.refunded` verifies with `refundAmount` |
 
 The app builds into its own `.next-e2e/` (`NEXT_DIST_DIR`, gitignored), so a developer's `next dev`
 on `.next` can keep running, and inherits only the shell variables it needs to run (`PATH`, home and

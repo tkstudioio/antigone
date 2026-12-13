@@ -564,7 +564,7 @@
     "payment.released": {
       "post": {
         "summary": "payment.released",
-        "description": "The coin was spent by `release` (buyer + merchant) or `claim` (keyless, after `claimAt`): amount − fee is at your payout address.\n\nSent by the tick (every 15 minutes) to your webhook URL; retried after 1 m, 5 m, 30 m, 2 h and 12 h (6 attempts, at the first tick after each wait) until a 2xx. Redirects are not followed; the timeout is 10 s. Verify `x-gateway-signature` on the raw body, then deduplicate on `id`.",
+        "description": "The coin was spent by `release` (the buyer; payments on the first contract version: buyer + merchant) or `claim` (keyless, after `claimAt`): amount − fee is at your payout address.\n\nSent by the tick (every 15 minutes) to your webhook URL; retried after 1 m, 5 m, 30 m, 2 h and 12 h (6 attempts, at the first tick after each wait) until a 2xx. Redirects are not followed; the timeout is 10 s. Verify `x-gateway-signature` on the raw body, then deduplicate on `id`.",
         "operationId": "webhook-payment-released",
         "tags": [
           "Webhooks"
@@ -792,7 +792,7 @@
     "payment.release_signed": {
       "post": {
         "summary": "payment.release_signed",
-        "description": "Not a status change (`data.status` stays `paid`): the buyer signed **Release now** on the receipt. Open the payment in the dashboard and **Co-sign and release** to collect now; otherwise the coin is claimed for you after `claimAt`. Sent again if the buyer re-signs (e.g. after a renewal).\n\nSent by the tick (every 15 minutes) to your webhook URL; retried after 1 m, 5 m, 30 m, 2 h and 12 h (6 attempts, at the first tick after each wait) until a 2xx. Redirects are not followed; the timeout is 10 s. Verify `x-gateway-signature` on the raw body, then deduplicate on `id`.",
+        "description": "Legacy, only for payments created before `release` became buyer-only (never sent for a current payment, whose release pays you with no action). Not a status change (`data.status` stays `paid`): the buyer signed **Release now** on the receipt. Open the payment in the dashboard and **Co-sign and release** to collect now; otherwise the coin is claimed for you after `claimAt`. Sent again if the buyer re-signs (e.g. after a renewal).\n\nSent by the tick (every 15 minutes) to your webhook URL; retried after 1 m, 5 m, 30 m, 2 h and 12 h (6 attempts, at the first tick after each wait) until a 2xx. Redirects are not followed; the timeout is 10 s. Verify `x-gateway-signature` on the raw body, then deduplicate on `id`.",
         "operationId": "webhook-payment-release_signed",
         "tags": [
           "Webhooks"
@@ -1444,7 +1444,12 @@
           },
           "buyerRelease": {
             "type": "boolean",
-            "description": "True once the buyer stored a signed release for the merchant to co-sign."
+            "description": "Legacy: true once the buyer stored a signed release for the merchant to co-sign. Only payments on a contract version whose `release` needs the merchant (created before it became buyer-only) ever store one."
+          },
+          "contractVersion": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "The contract version the payment pinned (sha256 of the artifact hashes). A label: the browser derives with the artifacts of this version from its own bundled registry."
           },
           "disputeOpened": {
             "type": "boolean"
@@ -1543,6 +1548,7 @@
           "paidAmount",
           "coinOutpoint",
           "buyerRelease",
+          "contractVersion",
           "disputeOpened",
           "refundOffer",
           "refundedAmount",

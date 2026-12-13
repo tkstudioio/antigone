@@ -16,6 +16,11 @@ import { deriveContract, offlineClient, type DeriveOperator } from "./derive";
 import { OPERATOR, PAYMENT_PARAMS } from "./fixtures";
 import type { PaymentParams } from "./params";
 import { buildSpend, buildUnsignedTx } from "./spend";
+import { CONTRACT_VERSIONS, CURRENT_VERSION } from "./versions";
+
+// The recorded mutinynet spends ran on the first contract version (release = merchant + buyer +
+// operator), frozen in contracts/archive/v1: the fixtures derive with it.
+const V1 = CONTRACT_VERSIONS.find((v) => v.label === "v1")!;
 
 // Real spends of the payment contract on mutinynet (Task 2.2 runs), regenerated in Task 2.7: see
 // docs/contract/spike-findings.md "Fixtures". No network here: everything is in the JSON files.
@@ -55,7 +60,7 @@ const renew = read<RenewFixture>("open.renew.json");
 
 const derived = new Map<string, Awaited<ReturnType<typeof deriveContract>>>();
 beforeAll(async () => {
-  for (const f of txFixtures) derived.set(f.name, await deriveContract(f.params, f.operator));
+  for (const f of txFixtures) derived.set(f.name, await deriveContract(f.params, f.operator, V1));
 });
 
 /**
@@ -410,6 +415,83 @@ describe("classifySpend: partialRefund", () => {
     // The same leaf under another payment's payees (e.g. a forged contract): layout fails.
     const other = { ...contract, params: { ...P, merchantScript: "5120" + "77".repeat(32) } };
     expect(classifySpend(other, coin, { kind: "arkade-tx", psbt })).toBe("unknown");
+  });
+});
+
+// `release` changed leaf between contract versions (buyer + operator now): a payment is classified
+// with ITS stored leaves, so both versions keep telling a release from a claim. No real release of
+// the new version has run on mutinynet (pnpm e2e:happy does it), so these are assembled by the SDK.
+describe("classifySpend: release on both contract versions", () => {
+  const P = PAYMENT_PARAMS;
+  const TXID = "22".repeat(32);
+
+  async function observed(version: typeof CURRENT_VERSION, fn: "release" | "claim") {
+    const derived = await deriveContract(P, OPERATOR, version);
+    const noIndexer = {
+      getVtxos: async () => {
+        throw new Error("offline");
+      },
+      getVirtualTxs: async () => {
+        throw new Error("offline");
+      },
+    };
+    const client = await offlineClient(OPERATOR, { indexer: noIndexer as never });
+    const spend = buildSpend(fn, {
+      params: P,
+      vtxo: {
+        txid: TXID,
+        vout: 0,
+        value: P.amount,
+        script: derived.script,
+        sourceTx: new Uint8Array([2, 0, 0, 0]),
+      },
+    });
+    const { arkTx, checkpoints } = await buildUnsignedTx(client, spend, version);
+    const contract: WatchedContract = {
+      params: P,
+      openScript: derived.script,
+      disputeScript: derived.disputeScript,
+      leaves: derived.leaves,
+    };
+    const coin: WatchedCoin = {
+      txid: TXID,
+      vout: 0,
+      value: P.amount,
+      script: derived.script,
+      spentBy: checkpoints[0].id,
+      arkTxId: arkTx.id,
+    };
+    return { contract, coin, psbt: base64.encode(arkTx.toPSBT()), derived };
+  }
+
+  it("has a different release leaf per version, and the same claim leaf", async () => {
+    const old = await deriveContract(P, OPERATOR, V1);
+    const now = await deriveContract(P, OPERATOR, CURRENT_VERSION);
+    expect(now.leaves.open.release).not.toBe(old.leaves.open.release);
+    // `claim` embeds nothing of release: its leaf script is the same in both.
+    expect(now.leaves.open.claim).toBe(old.leaves.open.claim);
+  });
+
+  for (const version of [V1, CURRENT_VERSION]) {
+    it(`tells ${version.label}'s release from its claim by the leaf`, async () => {
+      const release = await observed(version, "release");
+      expect(
+        classifySpend(release.contract, release.coin, { kind: "arkade-tx", psbt: release.psbt })
+      ).toBe("release");
+      const claim = await observed(version, "claim");
+      expect(
+        classifySpend(claim.contract, claim.coin, { kind: "arkade-tx", psbt: claim.psbt })
+      ).toBe("claim");
+    });
+  }
+
+  it("does not take a current-version release for a release of the first version's leaves", async () => {
+    const release = await observed(CURRENT_VERSION, "release");
+    const old = await deriveContract(P, OPERATOR, V1);
+    const asOld = { ...release.contract, leaves: old.leaves };
+    expect(classifySpend(asOld, release.coin, { kind: "arkade-tx", psbt: release.psbt })).toBe(
+      "unknown"
+    );
   });
 });
 

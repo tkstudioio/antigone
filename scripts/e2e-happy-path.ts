@@ -9,8 +9,9 @@
 // `verifyPaymentEvent` against the merchant's own key, payout script and pins (arbiter key, fee,
 // timing).
 //
-//   P1 release   buyer signs once (POST /api/pay/<id>/release), merchant verifies the contract
-//                (verifyMerchantPayment) and co-signs (cosignRelease): released, payment.released
+//   P1 release   the buyer releases alone (release = buyer + operator): its browser builds the
+//                spend from the verified contract and submits it (submitRelease), the merchant
+//                does nothing: released, payment.released
 //   P2 claim     after the (shortened) dispute window, the tick claims it: released
 //   P3 bounce    a coin far below the amount: the tick bounces it to the buyer
 //   P4 refund    the merchant refunds (its key): refunded
@@ -74,12 +75,11 @@ import {
   buildSpend,
   connectSpendClient,
   cosignPartialRefund,
-  cosignRelease,
   presignPartialRefund,
-  presignRelease,
   readContractCoin,
   spendBuilder,
   submitRefund,
+  submitRelease,
   type SpendCoin,
 } from "@/lib/contract/spend";
 import {
@@ -493,6 +493,7 @@ async function newPayment(label: string): Promise<Payment> {
   const result = await verifyPaymentContract({
     params: v.contract.params,
     address: v.contract.address,
+    contractVersion: v.contractVersion,
     paymentId: created.id,
     reference: v.reference,
     nonce: v.nonce,
@@ -529,6 +530,7 @@ async function merchantView(p: Payment) {
   const mine = await verifyMerchantPayment({
     params: detail.contractParams,
     address: detail.contractAddress,
+    contractVersion: detail.contractVersion,
     paymentId: p.id,
     reference: detail.reference,
     nonce: detail.nonce,
@@ -650,42 +652,31 @@ async function main() {
   for (const p of payments.filter((x) => x !== bounce)) await untilStatus(p, "paid");
   await webhook(release, "payment.paid");
 
-  // P1: the buyer signs the release once (receipt page), the merchant co-signs from its dashboard.
+  // P1: the buyer releases alone (receipt page): `release` needs the buyer and the operator only,
+  // so the buyer's browser builds it from its verified contract and submits it; the merchant does
+  // nothing. The gateway no longer relays a presigned release for this contract version.
   {
-    const { client, coin, at } = await coinOf(release);
+    assert(release.verified.version.buyerOnlyRelease, "P1: the current contract is buyer-only");
+    const buyerClient = await connectSpendClient({
+      identity: SingleKey.fromHex(release.buyer.privateKey),
+    });
+    const { coin, at } = await coinOf(release);
     assert(at === "open", "P1 coin at the open contract");
-    const signed = await presignRelease(
-      client,
+    const outcome = await submitRelease(
+      buyerClient,
       buildSpend("release", { params: release.verified.params, vtxo: coin }),
-      SingleKey.fromHex(release.buyer.privateKey)
+      release.verified.version
     );
-    ok(
-      await http("POST", `/api/pay/${release.id}/release`, {
-        json: signed,
-        sign: release.buyer.privateKey,
-      }),
-      "store release"
-    );
-    // The merchant's server is told to co-sign (a verified event, status still paid).
-    await webhook(release, "payment.release_signed");
-    const { detail, mine } = await merchantView(release);
-    assert(detail.buyerRelease, "P1: the merchant sees the buyer's release");
-    const fresh = await readContractCoin(client, mine.derived, detail.coinOutpoint);
-    const { arkTxid } = await cosignRelease(
-      client,
-      buildSpend("release", { params: mine.params, vtxo: fresh.coin }),
-      detail.buyerRelease,
-      SingleKey.fromHex(merchant.privateKey),
-      mine.params.buyerPk
-    );
-    log("P1: release finalized", arkTxid);
+    assert(outcome.kind === "submitted", "P1: the release was submitted");
+    const arkTxid = outcome.txid;
+    log("P1: release submitted", arkTxid);
     spends.push([
       "open.release",
       release,
       "open",
       "release",
       arkTxid,
-      "merchant + buyer signed one round each (R-P2-32)",
+      "buyer + operator signed (no merchant co-signature)",
     ]);
     await untilStatus(release, "released");
     await webhook(release, "payment.released");

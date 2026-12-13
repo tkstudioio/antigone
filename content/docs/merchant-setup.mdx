@@ -131,8 +131,9 @@ The **Dashboard** lists your payments (search by id, reference or description; f
 A payment's page (`/payments/<id>`) verifies its contract in your browser ("Verified"), then
 offers, depending on its state:
 
-- **The buyer released this payment** → **Co-sign and release**: receive the money now instead of
-  after the dispute window;
+- **The buyer released this payment** (only payments created before `release` became buyer-only) →
+  **Co-sign and release**: receive the money now instead of after the dispute window. For current
+  payments the buyer's release pays you directly and no action exists;
 - **Refund**: the whole coin back to the buyer (also how you concede a dispute);
 - **Renew now**: renew the contract coin in its last 24 hours before batch expiry (the gateway's
   renewal job does it too);

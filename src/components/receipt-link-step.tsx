@@ -53,7 +53,8 @@ export function ReceiptLinkStep({ paymentId, privateKey, pubkey }: Props) {
         <CardTitle>Save your receipt link</CardTitle>
         <CardDescription>
           This link holds the key of your payment. With it you can release the payment early, open a
-          dispute or follow a refund. Nobody, not even the gateway, can recover it for you.
+          dispute or follow a refund, and to pay later if you have not paid yet. Nobody, not even
+          the gateway, can recover it for you.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

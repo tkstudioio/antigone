@@ -78,9 +78,8 @@ is the funding transaction. Your webhook receives `payment.paid` at the next tic
 
 ## 4. Get the money
 
-- If the buyer clicks **Release now** on the receipt page, your payment page shows **The buyer
-  released this payment**: click **Co-sign and release** and `amount − fee` lands in your wallet
-  at once.
+- If the buyer clicks **Release now** on the receipt page, their browser submits the release and
+  `amount − fee` lands in your wallet at once: you do nothing.
 - Otherwise the gateway's tick submits a keyless `claim` after `claimAt` (7 days by default) and
   the same amount lands in your wallet.
 

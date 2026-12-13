@@ -30,28 +30,33 @@ use the x-only form (BIP340).
   (checkout and merchant dashboard), the arbiter's fee settings (against the browser's arbiter pin,
   TOFU, `src/lib/arbiter-pin.ts`), the merchant's webhook action (dashboard). Values are read from
   the signed body, never from the columns next to it.
-- **Arkade spends** (BIP340 tapscript signatures): `release` and `partialRefund` need merchant + buyer +
+- **Arkade spends** (BIP340 tapscript signatures): `release` needs buyer + operator (its outputs are fixed
+  by the script, the same as `claim`, so a merchant signature protected nothing:
+  [contract/release-buyer-only-security.md](contract/release-buyer-only-security.md); contract version
+  `v1` also needed the merchant), `partialRefund` needs merchant + buyer +
   operator (a partial refund is the merchant's choice of split, so the buyer must sign too), `refund` merchant + operator, `dispute` buyer + operator, `arbitrate` arbiter + operator; `claim`,
   `bounce`, `fallback` and `renew` need only the operator, which runs the Arkade Script first
   ([contract.md](contract.md)). The arbiter's `arbitrate` follows the same rule: the admin's browser re-derives the contract from
   the stored parameters (the address must match) and reads the coin from the indexer at the derived
   disputed script before it signs. A signer signs only a transaction its own browser built from
-  **verified** parameters and a coin read from the operator's indexer; `release` is one round per
-  party (R-P2-32): the buyer's signatures are copied into the merchant's own build only after the
-  txids match.
+  **verified** parameters and a coin read from the operator's indexer; `partialRefund` (and a legacy
+  `release`) is one round per party (R-P2-32): the first signer's signatures are copied into the
+  second's own build only after the txids match. Every derivation uses the payment's own contract
+  version, found in the app's bundled registry ([contract.md](contract.md#contract-versions)): the server
+  sends a version label, never artifacts.
 - **Webhooks**: `x-gateway-signature: t=<unix>,v1=<HMAC-SHA256(secret, "t.body")>`;
   `verifyPaymentEvent` also checks the contract against the merchant's own key, payout scripts and
   pins (arbiter key, highest fee, gateway timing), recomputes `paymentRef` and re-derives the address ([merchant/webhooks.md](merchant/webhooks.md)).
 
 ## Hashes and derivations
 
-| Value             | Definition                                                                                            | Where                             |
-| ----------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `paymentRef`      | `sha256(merchantPk ‖ paymentId ‖ u16be len ‖ reference ‖ nonce)`; binds the contract to one payment   | `src/lib/contract/payment-ref.ts` |
-| Contract address  | Taproot of the compiled `PaymentOpen` leaves with the 13 constructor arguments, on the operator's key | `deriveContract` (`derive.ts`)    |
-| `contractVersion` | `sha256(sha256(artifact) ‖ sha256(disputedArtifact))`                                                 | `contractVersionOf` (webhooks)    |
-| API key hash      | `sha256(secret)` hex, compared in constant time                                                       | `src/lib/api-keys.ts`             |
-| Body hash         | `sha256(raw body bytes)` hex, inside every signed envelope                                            | `bodySha256Hex`                   |
+| Value             | Definition                                                                                            | Where                               |
+| ----------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| `paymentRef`      | `sha256(merchantPk ‖ paymentId ‖ u16be len ‖ reference ‖ nonce)`; binds the contract to one payment   | `src/lib/contract/payment-ref.ts`   |
+| Contract address  | Taproot of the compiled `PaymentOpen` leaves with the 13 constructor arguments, on the operator's key | `deriveContract` (`derive.ts`)      |
+| `contractVersion` | `sha256(sha256(artifact) ‖ sha256(disputedArtifact))`                                                 | `contractVersionOf` (`versions.ts`) |
+| API key hash      | `sha256(secret)` hex, compared in constant time                                                       | `src/lib/api-keys.ts`               |
+| Body hash         | `sha256(raw body bytes)` hex, inside every signed envelope                                            | `bodySha256Hex`                     |
 
 ## What each party verifies
 

@@ -4,6 +4,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "@/db";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
+import { contractVersionOf } from "@/lib/contract/versions";
 import { parseFlags } from "@/lib/payment-flags";
 
 export const ADMIN_DISPUTES_PAGE_SIZE = 20;
@@ -68,6 +69,8 @@ export type AdminDisputeDetail = AdminDisputeRow & {
   buyerPubkey: string | null;
   description: string;
   contractAddress: string | null;
+  /** The contract version the payment pinned (`contractVersionOf`, 64 hex): a label for the registry. */
+  contractVersion: string;
   contractParams: unknown;
   /** The payment's coin as the watcher stores it (at the dispute script once disputed). */
   coinOutpoint: string | null;
@@ -105,6 +108,7 @@ export async function getAdminDispute(id: string): Promise<AdminDisputeDetail | 
     buyerPubkey: p.buyerPubkey,
     description: p.description,
     contractAddress: p.contractAddress,
+    contractVersion: contractVersionOf(p.artifact, p.disputedArtifact),
     contractParams: p.contractParams ? (JSON.parse(p.contractParams) as unknown) : null,
     coinOutpoint: p.coinOutpoint,
     coinValue: p.paidAmount === null ? null : Number(p.paidAmount),

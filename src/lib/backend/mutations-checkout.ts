@@ -10,6 +10,7 @@ import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed
 import { gatewayTiming } from "@/lib/config";
 import { readContractArtifacts } from "@/lib/contract/artifacts";
 import { deriveContract } from "@/lib/contract/derive";
+import { findContractVersionOfTexts } from "@/lib/contract/versions";
 import { BATCH_LIFETIME_SEC, buildPaymentParams, type PaymentParams } from "@/lib/contract/params";
 import { computePaymentRef, isPaymentId } from "@/lib/contract/payment-ref";
 import { verifyFeeSettings } from "@/lib/fee-address";
@@ -217,11 +218,24 @@ export async function registerBuyer(
  * `paid` payment (409 otherwise); a later call replaces it (e.g. after a renewal moved the coin).
  * The server checks nothing else: it cannot move funds with it, and the merchant's browser
  * refuses anything that is not exactly the release it builds itself.
+ *
+ * Legacy path: only for payments on a contract version whose `release` needs the merchant too.
+ * Where the buyer alone releases (`ContractVersion.buyerOnlyRelease`) there is nothing to relay,
+ * so a stored release is refused (409).
  */
 export async function storeBuyerRelease(
   paymentId: string,
   release: { psbt: string; checkpoints: string[] }
 ): Promise<void> {
+  const row = await db.payment.findUnique({
+    where: { id: paymentId },
+    select: { artifact: true, disputedArtifact: true },
+  });
+  if (row && findContractVersionOfTexts(row.artifact, row.disputedArtifact)?.buyerOnlyRelease) {
+    throw new CheckoutConflictError(
+      "This payment's contract is released by the buyer alone: release it directly, there is nothing for the merchant to co-sign"
+    );
+  }
   // The merchant must co-sign before the money is theirs: `payment.release_signed` tells its server
   // (each signing, a re-sign after a renewal included), in the same transaction as the write.
   const stored = await db.$transaction(async (tx) => {

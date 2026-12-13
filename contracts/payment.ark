@@ -15,9 +15,9 @@ contract PaymentOpen(
   int          amount,
   // Sats the gateway owner earns on settlement, out of the merchant's amount.
   int          fee,
-  // 32-byte x-only keys. The merchant releases with the buyer, refunds, and co-signs the exit.
+  // 32-byte x-only keys. The merchant refunds, and co-signs partialRefund and the exit.
   pubkey       merchantPk,
-  // The buyer releases with the merchant, disputes, and co-signs the exit.
+  // The buyer releases and disputes, and co-signs partialRefund and the exit.
   pubkey       buyerPk,
   // The arbiter (gateway owner), named here for PaymentDisputed.
   pubkey       arbiterPk,
@@ -43,13 +43,15 @@ contract PaymentOpen(
   // old coin, plus one spare. The merchant bears them (spec 6.1).
   const int RENEWALS = 4;
 
-  // Merchant and buyer agree on a funded coin: the settlement outputs of `settle`.
+  // The buyer settles a funded coin before T: the settlement outputs of `settle`, the very ones
+  // `claim` allows after T. The outputs are fully fixed, so a merchant signature would protect
+  // nothing (it would only veto the timing): the buyer and the operator sign.
   function release() {
     settle();
   }
 
-  function release(signature merchantSig, signature buyerSig, signature operatorSig) tapscript {
-    require(checkMultisig([merchantPk, buyerPk, tweak(operator, release)], [merchantSig, buyerSig, operatorSig]));
+  function release(signature buyerSig, signature operatorSig) tapscript {
+    require(checkMultisig([buyerPk, tweak(operator, release)], [buyerSig, operatorSig]));
   }
 
   // Auto-release of a funded coin after T: the outputs of release, no signature, anyone may submit.

@@ -100,7 +100,8 @@ export const ROUTES: readonly RouteEntry[] = [
     method: "POST",
     audience: "hosted-checkout",
     auth: "signed: payment-buyer",
-    summary: "Store the buyer's pre-signed release for the merchant to co-sign",
+    summary:
+      "Legacy: store the buyer's pre-signed release for the merchant to co-sign (409 on current payments)",
   },
   {
     path: "/api/pay/{id}/dispute",

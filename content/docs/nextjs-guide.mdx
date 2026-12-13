@@ -347,8 +347,9 @@ export async function POST(request: Request) {
   // 3. Act on the CURRENT state of the payment, not on the event alone.
   try {
     if (event.type === "payment.release_signed") {
-      // Not a status change: the buyer released, a person must co-sign in the dashboard to
-      // collect now (otherwise the coin is claimed after claimAt). Your own alert code.
+      // Only payments created before release became buyer-only. Not a status change: the buyer
+      // released, a person must co-sign in the dashboard to collect now (otherwise the coin is
+      // claimed after claimAt). Your own alert code. Current payments never send this event.
       await notifyOperations(`Co-sign the release of payment ${event.data.paymentId}`);
     }
     await syncOrderFromPayment(event.data.paymentId);
@@ -439,8 +440,9 @@ webhook (or the polling job) still updates the order.
   (arbiter split, or fallback to the buyer after the deadline). The event does not say how the coin
   was split: check the payment page (its transactions) before you close the order.
 - **Funds collected**: `payment.released`. Until then a `paid` order can still be disputed (before
-  `claimAt`) or refunded. If the buyer clicks **Release now** on their receipt, co-sign it in the
-  dashboard to be paid early; otherwise the gateway claims it for you after `claimAt` (see
+  `claimAt`) or refunded. If the buyer clicks **Release now** on their receipt, the money moves
+  at once with no action from you (an old payment needs your co-signature in the dashboard); otherwise
+  the gateway claims it for you after `claimAt` (see
   [When is the money mine?](/docs/funds)).
 
 ## 9. Checklist
@@ -454,4 +456,4 @@ webhook (or the polling job) still updates the order.
 - [ ] `payment.released` treated as money collected; disputes and refunds handled.
 - [ ] The gateway's scheduled jobs run (otherwise no webhooks and no automatic claim; **Claim now**
       on the payment page collects without them).
-- [ ] `payment.release_signed` alerts a person who co-signs in the dashboard.
+- [ ] `payment.release_signed` (old payments only) alerts a person who co-signs in the dashboard.

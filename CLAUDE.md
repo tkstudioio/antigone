@@ -106,7 +106,10 @@ under `allowBuilds`. Git hooks (husky): pre-commit runs `lint-staged`, pre-push 
 
 - **Arkade SDK only** for everything Bitcoin (`@arkade-os/sdk` ≥ 0.5.8; covenants written in `.ark`
   and compiled with `arkadec` 0.1.1 (`@arkade-os/compiler`) — see the Arkade contract skills; the
-  payment covenant and its artifacts live in `contracts/`, never hand-edit an artifact). Use current
+  payment covenant and its artifacts live in `contracts/`, never hand-edit an artifact). **Before changing a
+  `.ark` file archive the committed artifacts** to `contracts/archive/v<N>/` (payments pin their contract
+  version; browsers verify and spend each with its own version's bundled artifacts,
+  `docs/contract.md#contract-versions`). Use current
   Arkade terminology (operator, batch swap, Arkade address, Arkade transaction).
 - **Amounts are integer satoshi**, displayed as `"1,234 sats"` via `formatPrice()`; never floats or fiat.
 - Network: mutinynet operator `https://mutinynet.arkade.sh`, emulator

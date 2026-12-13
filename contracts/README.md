@@ -42,6 +42,17 @@ that the committed artifacts are what the sources compile to. It also writes
 so server, serverless and browser share one source; stored in every payment and parsed by
 `src/lib/contract/derive.ts`); the test fails if it drifts from the `.json` files.
 
+**Contract versions (read before changing a `.ark` file).** A payment pins the artifacts it was created
+with, and any change moves every address, so a released contract is never lost: **before** editing a
+source, copy the committed `payment.artifact.json` and `payment_disputed.artifact.json` to
+`archive/v<N+1>/`, add the version's release rule to `ARCHIVED_BUYER_ONLY_RELEASE`
+(`src/lib/contract/versions.ts`), then edit and run `pnpm contract:compile` (it also writes
+`archive.generated.ts`; a recompile of an unchanged contract keeps the committed bytes). The app bundles
+every version (`CONTRACT_VERSIONS`, keyed by `contractVersionOf`) so browsers verify and spend a payment
+with its own version's artifacts; new payments use only the current one. Versions: `v1` (`release` =
+merchant + buyer + operator), current (`release` = buyer + operator). See
+[../docs/contract.md](../docs/contract.md#contract-versions).
+
 ## Contracts
 
 ### PaymentOpen
@@ -56,8 +67,8 @@ contract PaymentOpen(int amount, int fee, pubkey merchantPk, pubkey buyerPk, pub
 | ------------------- | ------------------------------------------------------------------------------------------- |
 | `amount`            | Sats the buyer pays. Short of it beyond the renewal budget the coin bounces.                |
 | `fee`               | Sats the gateway owner earns on settlement, out of the merchant's amount.                   |
-| `merchantPk`        | Signs `release` with the buyer and `refund` alone; co-signs `exit`.                         |
-| `buyerPk`           | Signs `release` with the merchant and `dispute` alone; co-signs `exit`.                     |
+| `merchantPk`        | Signs `refund` alone; co-signs `partialRefund` and `exit`.                                  |
+| `buyerPk`           | Signs `release` and `dispute` alone; co-signs `partialRefund` and `exit`.                   |
 | `arbiterPk`         | Passed to `PaymentDisputed`, where it signs `arbitrate`.                                    |
 | `merchantScript`    | The merchant's payout address (witness program and version).                                |
 | `buyerRefundScript` | The buyer's refund address: refunds, bounces and the surplus.                               |
@@ -109,8 +120,10 @@ same-name tapscript replaces that leaf and names the keys that must sign.
 
 **release**() `Arkade Script + Tapscript`
 
-The settlement transaction, signed by the merchant and the buyer (`merchantPk`, `buyerPk`,
-`tweak(operator, release)`).
+The settlement transaction, signed by the buyer alone (`buyerPk`, `tweak(operator, release)`): the
+outputs are the very ones `claim` allows after T, so a merchant signature would protect nothing, only
+veto the timing. The buyer's browser submits it straight to the operator and the merchant is paid with
+no action. (Contract versions before this one, `archive/v1`, also needed `merchantPk`.)
 
 - `tx.numInputs == 1`; `funded(value)`: `amount - value <= RENEWALS * maxRenewFee`
 - `tx.outputs[0].script == merchantScript`; `tx.outputs[1].script == feeScript`,
@@ -288,7 +301,7 @@ flowchart LR
 
 ### Release
 
-`PaymentOpen.release` spends a funded payment, signed by the merchant and the buyer. The picture is
+`PaymentOpen.release` spends a funded payment, signed by the buyer (and the operator). The picture is
 an overpaid coin: the merchant gets `amount − fee`, the owner `fee`, the buyer a surplus above 330.
 With a surplus of 330 or less, or a coin short of `amount` by renewal fees, output 2 is absent and
 output 0 is ≥ V − `fee` (4 outputs, as in Claim).

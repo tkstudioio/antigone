@@ -37,7 +37,10 @@ export type FunctionName =
 /** Which of the payment's two contracts holds the coin. */
 export type ContractName = "open" | "disputed";
 
-/** The functions two parties sign (`.send()` cannot: the SDK refuses a leaf with two user keys). */
+/**
+ * The functions two parties sign (`.send()` cannot: the SDK refuses a leaf with two user keys):
+ * `partialRefund`, and `release` of the contract versions before it became buyer-only (legacy).
+ */
 export const TWO_PARTY: readonly FunctionName[] = ["release", "partialRefund"];
 
 /** The functions no person signs: the gateway's tick (or anyone) submits them. */
@@ -690,6 +693,32 @@ export async function submitDispute(
 ): Promise<SubmitOutcome> {
   if (spend.fn !== "dispute") throw new SpendRefusedError(spend.fn, "not a dispute");
   if (!client.identity) throw new SpendRefusedError("dispute", "needs the buyer's key");
+  try {
+    const res = await spendBuilder(client, spend, artifacts).send();
+    return { kind: "submitted", txid: res.txid };
+  } catch (error) {
+    if (isDuplicateSpendError(error)) {
+      return { kind: "duplicate", reason: (error as Error).message };
+    }
+    throw error;
+  }
+}
+
+/**
+ * The buyer's `release` on a contract version where it needs the buyer and the operator only
+ * (`ContractVersion.buyerOnlyRelease`): pays the merchant, the fee and any surplus back to the
+ * buyer, the outputs `buildSpend("release")` fixed. `client` carries the buyer's identity; `spend`
+ * comes from verified parameters and the coin read from the indexer. On an older version (the leaf
+ * also needs the merchant) `.send()` cannot sign it: use `presignRelease` and the merchant's
+ * `cosignRelease`. A coin the operator already reports spent returns `duplicate`.
+ */
+export async function submitRelease(
+  client: Arkade,
+  spend: UnsignedSpend,
+  artifacts?: SpendArtifacts
+): Promise<SubmitOutcome> {
+  if (spend.fn !== "release") throw new SpendRefusedError(spend.fn, "not a release");
+  if (!client.identity) throw new SpendRefusedError("release", "needs the buyer's key");
   try {
     const res = await spendBuilder(client, spend, artifacts).send();
     return { kind: "submitted", txid: res.txid };

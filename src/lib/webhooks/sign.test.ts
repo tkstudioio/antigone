@@ -5,6 +5,7 @@ import { deriveContract } from "@/lib/contract/derive";
 import { OPERATOR, PAYMENT_PARAMS } from "@/lib/contract/fixtures";
 import type { PaymentParams } from "@/lib/contract/params";
 import { computePaymentRef } from "@/lib/contract/payment-ref";
+import { CONTRACT_VERSIONS } from "@/lib/contract/versions";
 import {
   CURRENT_CONTRACT_VERSION,
   contractVersionOf,
@@ -261,6 +262,17 @@ describe("verifyPaymentEvent", () => {
     await expect(
       verify(event({ params: { ...params, buyerRefundScript: params.feeScript } }))
     ).rejects.toThrow(/address/);
+  });
+
+  it("verifies an event of a payment on an older contract version with that version's artifacts", async () => {
+    const v1 = CONTRACT_VERSIONS.find((v) => v.label === "v1")!;
+    const old = (await deriveContract(params, OPERATOR, v1)).address;
+    expect(old).not.toBe(address);
+    await expect(
+      verify(event({ contractVersion: v1.id, contractAddress: old }))
+    ).resolves.toBeTruthy();
+    // The right version label does not bless the other version's address.
+    await expect(verify(event({ contractVersion: v1.id }))).rejects.toThrow(/address/);
   });
 
   it("rejects a contract version this verifier does not derive with", async () => {

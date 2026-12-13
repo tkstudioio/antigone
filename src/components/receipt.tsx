@@ -2,9 +2,18 @@
 
 import { use, useMemo } from "react";
 import { isAxiosError } from "axios";
-import { Eye, KeyRound, Loader2, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
+import {
+  Clock,
+  Eye,
+  KeyRound,
+  Loader2,
+  ShieldAlert,
+  ShieldCheck,
+  TriangleAlert,
+} from "lucide-react";
 import { match } from "ts-pattern";
 
+import { CheckoutPayStep } from "@/components/checkout-pay-step";
 import { DisputeChatThread } from "@/components/dispute-chat-thread";
 import { Identicon } from "@/components/identicon";
 import { PaymentStatusBadge, STATUS_LABELS } from "@/components/payment-status-badge";
@@ -26,7 +35,7 @@ import {
 import { samePubkey } from "@/lib/auth/verify-signed-action";
 import { findCheckoutKey, type CheckoutKeyRecord } from "@/lib/checkout-key";
 import { MISMATCH_LABELS, type VerifiedPayment } from "@/lib/contract/verify";
-import { receiptActsOnCoin, type PaymentStatus } from "@/lib/payment-status";
+import { receiptActsOnCoin, receiptPayStage, type PaymentStatus } from "@/lib/payment-status";
 import { formatPrice } from "@/lib/utils";
 
 /** "6 days 23 hours", "45 minutes": the time left until `ms`, or null when it has passed. */
@@ -96,17 +105,29 @@ export function Receipt({ params }: { params: Promise<{ id: string }> }) {
   if (!view.data || !receipt.loaded || !local.loaded) return <Skeleton className="h-64 w-full" />;
   const v = view.data;
   const verified = ours && verification.data?.ok ? verification.data : null;
+  const payStage = receiptPayStage(v.status as PaymentStatus, v.paidAmount, v.pastExpiry);
+  const expiredAlert = (
+    <Alert action="muted">
+      <Clock />
+      <AlertTitle>This checkout has expired</AlertTitle>
+      <AlertDescription>Ask the merchant for a new payment link. Do not pay.</AlertDescription>
+    </Alert>
+  );
 
   return (
     <div className="space-y-6">
       <ReceiptSummary view={v} verified={verified} local={Boolean(stored)} />
       {match({ key: Boolean(key), ours, contract: Boolean(contract) })
-        .with({ contract: false }, () => (
-          <Alert action="muted">
-            <AlertTitle>Nothing was paid with this link yet</AlertTitle>
-            <AlertDescription>The checkout has not been started.</AlertDescription>
-          </Alert>
-        ))
+        .with({ contract: false }, () =>
+          payStage === "expired" ? (
+            expiredAlert
+          ) : (
+            <Alert action="muted">
+              <AlertTitle>Nothing was paid with this link yet</AlertTitle>
+              <AlertDescription>The checkout has not been started.</AlertDescription>
+            </Alert>
+          )
+        )
         .with({ key: false }, () => (
           <Alert action="muted">
             <Eye />
@@ -199,7 +220,12 @@ export function Receipt({ params }: { params: Promise<{ id: string }> }) {
               {v.refundOffer && (v.status === "paid" || v.status === "disputed") && (
                 <ReceiptRefundOfferCard view={v} verified={verified} privateKey={key!.privateKey} />
               )}
-              {receiptActsOnCoin(v.status as PaymentStatus, v.paidAmount) ? (
+              {payStage === "pay" ? (
+                // Built only from the verified result (re-derived address, verified amount).
+                <CheckoutPayStep verified={verified} refundAddress={contract!.buyerRefundAddress} />
+              ) : payStage === "expired" ? (
+                expiredAlert
+              ) : receiptActsOnCoin(v.status as PaymentStatus, v.paidAmount) ? (
                 <ReceiptReleaseCard view={v} verified={verified} privateKey={key!.privateKey} />
               ) : (
                 <p className="text-sm text-muted-foreground">

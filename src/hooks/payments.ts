@@ -96,6 +96,7 @@ export function useMerchantVerification(
       payment?.id,
       "verify",
       payment?.contractAddress,
+      payment?.contractVersion,
       JSON.stringify(payment?.contractParams ?? null),
       payment?.payoutActions.map((a) => a.id).join(","),
       payment?.feeAddressAction?.id,
@@ -113,6 +114,7 @@ export function useMerchantVerification(
       verifyMerchantPayment({
         params: payment!.contractParams,
         address: payment!.contractAddress!,
+        contractVersion: payment!.contractVersion,
         paymentId: payment!.id,
         reference: payment!.reference,
         nonce: payment!.nonce,
@@ -192,7 +194,7 @@ export function useRefundCoin(id: string) {
       const client = await connectSpendClient({ identity: SingleKey.fromHex(key.privateKey) });
       const { coin, at } = await freshCoin(client, verified, outpoint);
       const spend = buildSpend("refund", { params: verified.params, vtxo: coin, at });
-      return submitRefund(client, spend);
+      return submitRefund(client, spend, verified.version);
     },
     onSuccess: async () => {
       toast.success("Refund sent to the buyer");
@@ -222,6 +224,9 @@ export function useCosignRelease(id: string) {
       buyerRelease: StoredBuyerRelease;
     }) => {
       if (!key) throw new Error("Unlock your key to release");
+      if (verified.version.buyerOnlyRelease) {
+        throw new Error("This payment needs no co-signature: the buyer releases it alone");
+      }
       const client = await connectSpendClient();
       const { coin, at } = await freshCoin(client, verified, outpoint);
       const spend = buildSpend("release", { params: verified.params, vtxo: coin, at });
@@ -230,7 +235,8 @@ export function useCosignRelease(id: string) {
         spend,
         buyerRelease,
         SingleKey.fromHex(key.privateKey),
-        verified.params.buyerPk
+        verified.params.buyerPk,
+        { artifacts: verified.version }
       );
     },
     onSuccess: async () => {
@@ -330,7 +336,12 @@ export function useOfferPartialRefund(id: string) {
       if (expected && !sameOutputs(spend.outputs, expected)) {
         throw new Error("The coin changed since you reviewed this refund: review it again");
       }
-      const signed = await presignPartialRefund(client, spend, SingleKey.fromHex(key.privateKey));
+      const signed = await presignPartialRefund(
+        client,
+        spend,
+        SingleKey.fromHex(key.privateKey),
+        verified.version
+      );
       await postSigned(
         `/merchant/payments/${id}/refund-offer`,
         { merchantShare: split.merchant, ...signed },
@@ -371,7 +382,7 @@ export function useClaimCoin(id: string) {
       const { coin, at } = await freshCoin(client, verified, outpoint);
       if (at !== "open") throw new Error("This coin is disputed: it cannot be claimed");
       const spend = buildSpend("claim", { params: verified.params, vtxo: coin, at });
-      return submitUnsigned(spend, { client });
+      return submitUnsigned(spend, { client, artifacts: verified.version });
     },
     onSuccess: async (outcome) => {
       toast.success(
@@ -400,7 +411,7 @@ export function useRenewCoin(id: string) {
       }
       const spend = buildSpend("renew", { params: verified.params, vtxo: coin, at });
       try {
-        return await submitUnsigned(spend, { client });
+        return await submitUnsigned(spend, { client, artifacts: verified.version });
       } catch (err) {
         if (err instanceof RenewFeeError) {
           throw new Error(

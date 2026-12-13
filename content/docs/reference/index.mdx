@@ -109,8 +109,8 @@ These need no authentication: anyone with the payment id can call them. The host
 them; your shop may too.
 
 - **`GET /api/pay/{id}`**: the checkout view. Useful fields for a shop: `status`, `buyerRelease`
-  (`true` once the buyer signed a release for you to co-sign: there is no webhook for it),
-  `disputeOpened`, `contract.claimAt` and `contract.arbitrateBy`. It never contains the webhook URL,
+  (legacy: `true` once the buyer signed a release for you to co-sign, only for payments created before `release` became buyer-only),
+  `contractVersion` (a hash naming the contract version the payment runs on), `disputeOpened`, `contract.claimAt` and `contract.arbitrateBy`. It never contains the webhook URL,
   metadata or idempotency key.
 - **`POST /api/pay/{id}/sync`** (or `GET`): asks the gateway to read the payment's coins from the
   indexer **now** (the tick's logic for one payment) and answers `{ id, status }`. It may change the

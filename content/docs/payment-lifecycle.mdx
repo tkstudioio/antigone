@@ -51,7 +51,7 @@ Arkade operator co-signs every spend after checking it.
 
 | Spend       | Who signs         | When                             | Outputs                                                                                                  | Submitted by                                                  |
 | ----------- | ----------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `release`   | buyer **and** you | any time while `paid`            | you: `amount − fee`; gateway: `fee`; buyer: an overpayment above 330 sats (a smaller one stays with you) | buyer signs on the receipt page, you co-sign in the dashboard |
+| `release`   | buyer             | any time while `paid`            | you: `amount − fee`; gateway: `fee`; buyer: an overpayment above 330 sats (a smaller one stays with you) | the buyer's browser, from the receipt page                    |
 | `claim`     | nobody            | after `claimAt`                  | same as `release`                                                                                        | the gateway's tick                                            |
 | `refund`    | you               | any time (open or disputed coin) | buyer: the whole coin, no fee                                                                            | you, from the payment page                                    |
 | `dispute`   | buyer             | before `claimAt`                 | the whole coin into the dispute contract                                                                 | buyer, from the receipt page                                  |
@@ -62,8 +62,10 @@ Arkade operator co-signs every spend after checking it.
 
 ## Path 1: release (the happy path)
 
-The buyer pays and is satisfied. Either the buyer releases early and you co-sign, or nobody does
-anything and the tick claims after `claimAt`. Both pay exactly the same outputs.
+The buyer pays and is satisfied. Either the buyer releases early (you do nothing), or nobody does
+anything and the tick claims after `claimAt`. Both pay exactly the same outputs. (Payments created
+before `release` became buyer-only still need your co-signature, see
+[Funds](/docs/funds#after-the-buyer-releases-nothing-to-do).)
 
 ```mermaid
 sequenceDiagram
@@ -75,9 +77,8 @@ sequenceDiagram
   G->>O: watcher sees the full coin
   G->>M: payment.paid
   alt Buyer releases early
-    B->>G: Release now (receipt page): pre-signed release stored
-    Note over M: no webhook for this step: the dashboard shows "Release signed"
-    M->>O: Co-sign and release (your browser)
+    B->>O: Release now (receipt page): the buyer's browser submits the release
+    Note over M: nothing to do: the money is already on its way to your wallet
   else Nobody acts
     Note over G: claimAt passes (7 days)
     G->>O: tick submits claim (keyless)

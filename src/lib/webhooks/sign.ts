@@ -8,11 +8,8 @@
 // the fee and the timing are set by the gateway too, so the helper also requires the merchant's
 // own pins for them. The merchant still reads the coin from the Arkade indexer before shipping.
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex, concatBytes, utf8ToBytes } from "@noble/hashes/utils.js";
 import { hex } from "@scure/base";
 import { getOperatorInfo, type OperatorInfo } from "@/lib/ark/operator";
-import { readContractArtifacts } from "@/lib/contract/artifacts";
 import { deriveContract, type DeriveOperator } from "@/lib/contract/derive";
 import { computeFee, computeMaxRenewFee } from "@/lib/contract/fee";
 import {
@@ -21,6 +18,7 @@ import {
   type PaymentParams,
 } from "@/lib/contract/params";
 import { computePaymentRef } from "@/lib/contract/payment-ref";
+import { CURRENT_VERSION, contractVersionOf, findContractVersion } from "@/lib/contract/versions";
 
 /** The header that carries the signature. */
 export const SIGNATURE_HEADER = "x-gateway-signature";
@@ -82,21 +80,10 @@ export type PaymentEvent = {
   };
 };
 
-/**
- * The version of a payment's contract: `sha256(sha256(artifact) ‖ sha256(disputedArtifact))`, hex,
- * over the compiler's artifact texts the payment pinned (both contracts shape the address).
- */
-export function contractVersionOf(artifact: string, disputedArtifact: string): string {
-  return bytesToHex(
-    sha256(concatBytes(sha256(utf8ToBytes(artifact)), sha256(utf8ToBytes(disputedArtifact))))
-  );
-}
+export { contractVersionOf };
 
 /** The contract version this code derives addresses with. */
-export const CURRENT_CONTRACT_VERSION = (() => {
-  const { artifact, disputedArtifact } = readContractArtifacts();
-  return contractVersionOf(artifact, disputedArtifact);
-})();
+export const CURRENT_CONTRACT_VERSION = CURRENT_VERSION.id;
 
 const hmac = (secret: string, t: number, body: string) =>
   createHmac("sha256", secret).update(`${t}.${body}`).digest();
@@ -238,8 +225,8 @@ function assertShape(event: unknown): asserts event is PaymentEvent {
  *    `options.timing`'s; and `validatePaymentParams` (the contract's own rules) passes.
  * 4. Against the event itself: `amount`/`fee` are the contract's; `paymentRef = sha256(merchantPk ‖
  *    paymentId ‖ len ‖ reference ‖ nonce)` equals `params.paymentRef` (the contract is this
- *    payment's, not another order's); `contractVersion` is the one this code derives with, and
- *    `deriveContract(params, operator)` gives `contractAddress`.
+ *    payment's, not another order's); `contractVersion` is one this code knows, and
+ *    `deriveContract(params, operator, version)` gives `contractAddress`.
  *
  * Only `payment.expired` may come without a contract (a checkout that expired before the buyer
  * registered). Async: deriving the address goes through the Arkade SDK. What remains for the
@@ -320,14 +307,17 @@ export async function verifyPaymentEvent(
     throw new Error("paymentRef does not bind this payment (merchant, id, reference, nonce)");
   }
 
-  if (data.contractVersion !== CURRENT_CONTRACT_VERSION) {
+  // The version the payment pinned, from this verifier's own registry (never artifacts the event
+  // carries): payments created before a contract change keep their contract.
+  const version = findContractVersion(data.contractVersion);
+  if (!version) {
     throw new Error(
-      `contractVersion ${data.contractVersion} is not the contract this verifier derives with`
+      `contractVersion ${data.contractVersion} is not a contract version this verifier knows`
     );
   }
   let address: string;
   try {
-    address = (await deriveContract(params, operator)).address;
+    address = (await deriveContract(params, operator, version)).address;
   } catch {
     throw new Error("The contract address cannot be derived from params");
   }

@@ -468,6 +468,7 @@ async function newPayment(label: string): Promise<Payment> {
   const result = await verifyPaymentContract({
     params: v.contract.params,
     address: v.contract.address,
+    contractVersion: v.contractVersion,
     paymentId: created.id,
     reference: v.reference,
     nonce: v.nonce,
@@ -532,6 +533,7 @@ async function merchantVerify(p: Payment, jar: Jar) {
   const mine = await verifyMerchantPayment({
     params: detail.contractParams,
     address: detail.contractAddress,
+    contractVersion: detail.contractVersion,
     paymentId: p.id,
     reference: detail.reference,
     nonce: detail.nonce,
@@ -768,6 +770,7 @@ async function main() {
   const checked = await verifyDisputeForArbiter({
     params: detail.contractParams,
     address: detail.contractAddress,
+    contractVersion: detail.contractVersion,
     arbiterPubkey: arbiter.pubkey,
     operator,
     expected: { amount: detail.amount, fee: detail.fee },

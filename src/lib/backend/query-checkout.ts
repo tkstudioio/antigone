@@ -3,6 +3,7 @@ import "server-only";
 import { db } from "@/db";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { isPaymentId } from "@/lib/contract/payment-ref";
+import { contractVersionOf } from "@/lib/contract/versions";
 import { offerSummary, parseBuyerRelease, parseRefundOffer } from "@/lib/backend/query-payments";
 import { getSettingsRow } from "@/lib/backend/query-settings";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
@@ -65,6 +66,12 @@ export type CheckoutView = {
   refundedAmount: number | null;
   /** True once the buyer's reason for a dispute is stored (the reason itself is never public). */
   disputeOpened: boolean;
+  /**
+   * The contract version the payment pinned (`contractVersionOf` of its stored artifacts, 64 hex).
+   * A label only: the browser finds the artifacts in its own bundled registry (unknown version:
+   * blocked) and re-derives the address with them.
+   */
+  contractVersion: string;
   /** Null until a buyer registered: then the frozen parameters and the address the server derived. */
   contract: {
     params: unknown;
@@ -90,6 +97,8 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
       description: true,
       reference: true,
       nonce: true,
+      artifact: true,
+      disputedArtifact: true,
       expiresAt: true,
       successUrl: true,
       cancelUrl: true,
@@ -151,6 +160,7 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
     refundOffer: offerSummary(row.merchantRefundOffer),
     refundedAmount: row.refundedAmount === null ? null : Number(row.refundedAmount),
     disputeOpened: row.disputeActionId !== null,
+    contractVersion: contractVersionOf(row.artifact, row.disputedArtifact),
     contract: registered
       ? {
           params: JSON.parse(row.contractParams!) as unknown,

@@ -38,6 +38,7 @@ import {
   readContractCoin,
   receiptCoins,
   submitDispute,
+  submitRelease,
   sameOutputs,
   type Payout,
 } from "@/lib/contract/spend";
@@ -230,6 +231,7 @@ export function useContractVerification(params: {
       "checkout",
       view?.id,
       "verify",
+      view?.contractVersion,
       contract?.address,
       JSON.stringify(contract?.params ?? null),
       record?.pubkey,
@@ -244,6 +246,7 @@ export function useContractVerification(params: {
       verifyPaymentContract({
         params: contract!.params,
         address: contract!.address,
+        contractVersion: view!.contractVersion,
         paymentId: view!.id,
         reference: view!.reference,
         nonce: view!.nonce,
@@ -318,9 +321,12 @@ export function useReceiptCoin(verified: VerifiedPayment | null, coinOutpoint: s
 }
 
 /**
- * The buyer's release, signed once (R-P2-32): built in this browser from the VERIFIED contract and
- * the coin as the indexer reports it, the Arkade transaction and every checkpoint signed with the
- * receipt key, then stored for the merchant (`POST /api/pay/<id>/release`, signed by that key).
+ * The buyer's release, built in this browser from the VERIFIED contract and the coin as the
+ * indexer reports it. On a contract version where `release` needs the buyer and the operator only
+ * (`version.buyerOnlyRelease`) the buyer submits it straight to the operator with the receipt key
+ * and asks `/sync` to read it: the merchant does nothing. On an older version (the leaf also
+ * needs the merchant, legacy) the Arkade transaction and every checkpoint are signed once
+ * (R-P2-32) and stored for the merchant to co-sign (`POST /api/pay/<id>/release`, signed by that key).
  */
 export function useBuyerRelease(id: string) {
   const queryClient = useQueryClient();
@@ -335,14 +341,37 @@ export function useBuyerRelease(id: string) {
       outpoint: string;
       privateKey: string;
     }) => {
+      if (verified.version.buyerOnlyRelease) {
+        const client = await connectSpendClient({ identity: SingleKey.fromHex(privateKey) });
+        const { coin, at } = await readContractCoin(client, verified.derived, outpoint);
+        if (at !== "open") throw new Error("The payment is disputed: it can no longer be released");
+        const spend = buildSpend("release", { params: verified.params, vtxo: coin });
+        const outcome = await submitRelease(client, spend, verified.version);
+        if (outcome.kind === "duplicate") {
+          throw new Error("The coin was spent in the meantime: reload the receipt");
+        }
+        await backend.post(`/pay/${id}/sync`).catch(() => null);
+        return "released" as const;
+      }
       const client = await connectSpendClient();
       const { coin, at } = await readContractCoin(client, verified.derived, outpoint);
       if (at !== "open") throw new Error("The payment is disputed: it can no longer be released");
       const spend = buildSpend("release", { params: verified.params, vtxo: coin });
-      const signed = await presignRelease(client, spend, SingleKey.fromHex(privateKey));
+      const signed = await presignRelease(
+        client,
+        spend,
+        SingleKey.fromHex(privateKey),
+        verified.version
+      );
       await postSigned(`/pay/${id}/release`, signed, privateKey);
+      return "signed" as const;
     },
-    onSuccess: () => toast.success("Release signed: the merchant can now collect the payment"),
+    onSuccess: (result) =>
+      toast.success(
+        result === "released"
+          ? "Released: the merchant is being paid"
+          : "Release signed: the merchant can now collect the payment"
+      ),
     onSettled: () => queryClient.invalidateQueries({ queryKey: viewKey(id) }),
     onError: (err) => toast.error(err instanceof Error ? err.message : "Could not release"),
   });
@@ -420,7 +449,8 @@ export function useAcceptPartialRefund(id: string) {
         spend,
         { psbt: offer.psbt, checkpoints: offer.checkpoints },
         SingleKey.fromHex(privateKey),
-        verified.params.merchantPk
+        verified.params.merchantPk,
+        { artifacts: verified.version }
       );
       await backend.post(`/pay/${id}/sync`).catch(() => null);
     },
@@ -484,7 +514,7 @@ export function useOpenDispute(id: string) {
           vtxo: coin,
           disputeScript: verified.derived.disputeScript,
         });
-        const outcome = await submitDispute(client, spend);
+        const outcome = await submitDispute(client, spend, verified.version);
         if (outcome.kind === "duplicate") {
           throw new Error("The coin was spent in the meantime: reload the receipt");
         }

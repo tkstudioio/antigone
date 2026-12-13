@@ -91,8 +91,7 @@ Mutinynet coins are free and worthless.
    URI (the amount comes from the URI).
 4. The checkout shows **Payment received** within seconds; `GET /api/v1/payments/{id}` says
    `paid`; run the tick to deliver `payment.paid`.
-5. Release: open the receipt link, **Release now**, then in the merchant dashboard **Co-sign and
-   release**. Or shorten `DISPUTE_WINDOW_DAYS` and run the tick after `claimAt` to see the
+5. Release: open the receipt link and click **Release now** (no merchant action needed). Or shorten `DISPUTE_WINDOW_DAYS` and run the tick after `claimAt` to see the
    automatic `claim`. Either way: `released`, and `payment.released`.
 
 ## Receive webhooks on localhost

@@ -22,7 +22,7 @@ transaction is accepted by the operator (seconds), with no on-chain confirmation
 
 | Path                         | Who must act, and when                                                                                             | You receive                        | Buyer receives             | Gateway | Status / webhook                  |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------- | -------------------------- | ------- | --------------------------------- |
-| Buyer releases early         | Buyer: **Release now** on the receipt. **You: Co-sign and release** on the payment page, any time before `claimAt` | `amount − fee` at co-sign time     | overpayment above 330 sats | `fee`   | `released` / `payment.released`   |
+| Buyer releases early         | Buyer: **Release now** on the receipt, any time before `claimAt`. **You: nothing**                                  | `amount − fee` at once             | overpayment above 330 sats | `fee`   | `released` / `payment.released`   |
 | Nobody acts                  | Nobody. The **tick** submits `claim` at its first run after `claimAt` (7 days after registration)                  | `amount − fee` after `claimAt`     | overpayment above 330 sats | `fee`   | `released` / `payment.released`   |
 | You refund                   | You: **Refund** on the payment page                                                                                | nothing                            | the whole coin, no fee     | nothing | `refunded` / `payment.refunded`   |
 | Partial refund (agreed)      | You: **Partial refund** on the payment page. Buyer: **Accept partial refund** on the receipt                       | your share `m`                     | `value − fee − m`          | `fee`   | `refunded` / `payment.refunded`   |
@@ -35,12 +35,24 @@ transaction is accepted by the operator (seconds), with no on-chain confirmation
 `payment.released` is the moment the money is **yours**: treat it as "funds collected". Until then
 a `paid` payment can still be disputed (before `claimAt`) or refunded.
 
-## After the buyer releases: what you must do
+## After the buyer releases: nothing to do
 
-When the buyer clicks **Release now**, their browser signs the release once and stores it on the
-gateway. **The money does not move yet**: the release needs your signature too.
+The contract's `release` is signed by the buyer and the operator only: its outputs are fixed by the
+script (the same ones `claim` pays after `claimAt`), so your signature would add no protection. When
+the buyer clicks **Release now**, their browser submits the release straight to the operator;
+`amount − fee` is in your wallet within seconds, with no action from you. The status becomes
+`released` at the next sync and your webhook receives `payment.released`.
 
-- **To get paid now**: open the payment (`/payments/<id>`). The card **The buyer released this
+A refund you want to make must happen **before** the buyer releases: once the coin is released the
+contract can no longer refund it (return the money from your wallet instead).
+
+### Payments created before this change
+
+Payments registered on the first contract version (before `release` became buyer-only) keep their
+old contract: the buyer's **Release now** only stores a signed release, and the money moves when you
+co-sign. They keep working unchanged, and new payments never use that path.
+
+- **To get paid now (old payments only)**: open the payment (`/payments/<id>`). The card **The buyer released this
   payment** appears ("Co-sign to receive it now instead of after the dispute window"). Click
   **Co-sign and release**. Your browser rebuilds the release from the verified contract, checks the
   buyer's signatures, signs its own copy and submits it to the operator. `amount − fee` is in your
@@ -48,12 +60,12 @@ gateway. **The money does not move yet**: the release needs your signature too.
 - **If you never co-sign**: nothing is lost. After `claimAt` the tick submits a keyless `claim`
   with exactly the same outputs. You get the same amount, later.
 
-How you find out the buyer released: your webhook receives **`payment.release_signed`** (the
+How you find out, on an old payment: your webhook receives **`payment.release_signed`** (the
 status stays `paid`; it is sent again if the buyer re-signs, e.g. after a renewal), and the
 dashboard list shows a **Release signed** badge on the payment. `GET /api/pay/{id}` also answers
 `buyerRelease: true`. Use the webhook to alert whoever operates the dashboard (e-mail, Slack…).
 
-If the coin is renewed after the buyer signed (or the buyer opens a dispute), the stored release no
+On an old payment, if the coin is renewed after the buyer signed (or the buyer opens a dispute), the stored release no
 longer matches the coin: the gateway drops it at its next sync (until then the card says **The
 buyer must sign again**), and the receipt page offers **Release now** again. The `claim` after
 `claimAt` is unaffected.
@@ -62,7 +74,7 @@ buyer must sign again**), and the receipt page offers **Release now** again. The
 
 The gateway's scheduled jobs do these automatically:
 
-1. **`claim`** after `claimAt` (your money, when the buyer did not release or you did not co-sign);
+1. **`claim`** after `claimAt` (your money, when the buyer did not release);
 2. **`fallback`** after `arbitrateBy` and **`bounce`** of too-small coins;
 3. **webhook delivery** and **checkout expiry**.
 
@@ -123,7 +135,7 @@ What this means for you:
 | Situation                                  | Effect                                                  | What to do                                                                                                                            |
 | ------------------------------------------ | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | The tick does not run                      | No automatic claim, fallback, bounce, expiry or webhook | Schedule `/api/internal/tick` and `/api/internal/renew` with a valid `CRON_SECRET`; meanwhile **Claim now** on the payment page.      |
-| The buyer released but you did not co-sign | You are paid at `claimAt` instead of now                | React to `payment.release_signed`: co-sign from the payment page to get paid early.                                                   |
+| Old payment: the buyer released but you did not co-sign | You are paid at `claimAt` instead of now                | React to `payment.release_signed`: co-sign from the payment page to get paid early. New payments need nothing.                        |
 | Contract verification fails on your page   | Co-sign, refund and renew are disabled                  | The page lists each mismatch. Do not sign; contact the gateway operator. If the payout does not match, the contract does not pay you. |
 | `renew_fee` / `renew_overdue`              | A contract coin was not renewed and is near its expiry  | **Renew now** on the payment page, in its last 24 hours.                                                                              |
 | `swept`                                    | The contract coin's batch was swept                     | Contact the gateway operator (recovery is not automated for contract coins).                                                          |

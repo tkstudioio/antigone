@@ -1,7 +1,9 @@
 import { beforeAll, describe, expect, it } from "vitest";
+import { CONTRACT_VERSIONS, CURRENT_VERSION } from "@/lib/contract/versions";
 import { signedRequest, testKey } from "@/test/sign-request";
 
-// POST /api/pay/:id/release: the buyer's one-round release, signed by the payment's buyer key.
+// POST /api/pay/:id/release: the buyer's one-round release, signed by the payment's buyer key. A
+// legacy relay: only for contract versions whose `release` also needs the merchant.
 
 type Db = typeof import("@/db").db;
 let db: Db;
@@ -28,7 +30,13 @@ function call(
   return POST(req, { params: Promise.resolve({ id }) });
 }
 
-async function payment(status: "awaiting_payment" | "paid") {
+async function payment(
+  status: "awaiting_payment" | "paid",
+  artifacts: { artifact: string; disputedArtifact: string } = {
+    artifact: "{}",
+    disputedArtifact: "{}",
+  }
+) {
   const id = "pay_" + crypto.randomUUID().replaceAll("-", "");
   await db.payment.create({
     data: {
@@ -41,8 +49,8 @@ async function payment(status: "awaiting_payment" | "paid") {
       description: "test",
       successUrl: "https://example.com/ok",
       cancelUrl: "https://example.com/cancel",
-      artifact: "{}",
-      disputedArtifact: "{}",
+      artifact: artifacts.artifact,
+      disputedArtifact: artifacts.disputedArtifact,
       expiresAt: new Date(Date.now() + 60_000),
       buyerPubkey: buyer.pubkey,
       status,
@@ -89,6 +97,23 @@ describe("POST /api/pay/:id/release", () => {
     const action = await db.signedAction.findUniqueOrThrow({ where: { nonce } });
     expect(action).toMatchObject({ pubkey: buyer.pubkey, body: null });
     expect(action.bodySha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("stores it for a payment on the first contract version (release needs the merchant)", async () => {
+    const v1 = CONTRACT_VERSIONS.find((v) => v.label === "v1")!;
+    const id = await payment("paid", v1);
+    expect((await call(id, RELEASE)).status).toBe(200);
+    expect((await db.payment.findUniqueOrThrow({ where: { id } })).buyerReleasePsbt).not.toBeNull();
+  });
+
+  it("answers 409 for a payment on the current version: the buyer releases alone, nothing to relay", async () => {
+    const id = await payment("paid", CURRENT_VERSION);
+    const res = await call(id, RELEASE);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: expect.stringMatching(/buyer alone/) });
+    expect((await db.payment.findUniqueOrThrow({ where: { id } })).buyerReleasePsbt).toBeNull();
+    // Nothing was announced to the merchant either.
+    expect(await db.webhookEvent.count({ where: { paymentId: id } })).toBe(0);
   });
 
   it("answers 409 when the payment is not paid", async () => {

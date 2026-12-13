@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { CONTRACT_VERSIONS, CURRENT_VERSION } from "@/lib/contract/versions";
 import { testKey } from "@/test/sign-request";
 import type { MerchantPaymentsQuery } from "@/validators/payments";
 
@@ -138,6 +139,10 @@ describe("createPayment", () => {
     expect(row.artifact).toBe(readFileSync("contracts/payment.artifact.json", "utf8"));
     expect(row.disputedArtifact).toBe(
       readFileSync("contracts/payment_disputed.artifact.json", "utf8")
+    );
+    // New payments pin the current contract version, which the detail reports as a label.
+    expect((await queries.getMerchantPaymentDetail(pubkey, payment.id))!.contractVersion).toBe(
+      CURRENT_VERSION.id
     );
   });
 
@@ -366,6 +371,20 @@ describe("getMerchantPaymentDetail", () => {
     const owner = await merchant();
     const { payment } = await mutations.createPayment(owner, INPUT);
     const release = { psbt: "cHNidP8=", checkpoints: ["cHNidP8="] };
+    // The relay is for payments on a contract version whose release needs the merchant: a new
+    // payment's contract is released by the buyer alone and refuses it.
+    await db.payment.update({ where: { id: payment.id }, data: { status: "paid" } });
+    await expect(storeBuyerRelease(payment.id, release)).rejects.toThrow(/buyer alone/);
+    expect(await db.webhookEvent.count({ where: { paymentId: payment.id } })).toBe(0);
+    const v1 = CONTRACT_VERSIONS.find((v) => v.label === "v1")!;
+    await db.payment.update({
+      where: { id: payment.id },
+      data: {
+        status: "awaiting_payment",
+        artifact: v1.artifact,
+        disputedArtifact: v1.disputedArtifact,
+      },
+    });
     await expect(storeBuyerRelease(payment.id, release)).rejects.toThrow(/paid/);
     await db.payment.update({ where: { id: payment.id }, data: { status: "paid" } });
     await storeBuyerRelease(payment.id, release);

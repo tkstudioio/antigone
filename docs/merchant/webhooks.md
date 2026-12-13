@@ -8,19 +8,22 @@ you ship.
 
 ## Events
 
-| Type               | Sent when the payment becomes                                                                       |
-| ------------------ | --------------------------------------------------------------------------------------------------- |
-| `payment.paid`     | `paid`: a coin carrying the whole `amount` arrived at the contract address (on time or late)        |
-| `payment.disputed` | `disputed`: the buyer opened a dispute (`dispute`)                                                  |
-| `payment.released` | `released`: paid out to you by `release` (buyer and merchant) or `claim` (after the dispute window) |
-| `payment.refunded` | `refunded`: back to the buyer by your `refund`, or by `bounce` (flag `bounced`)                     |
-| `payment.resolved` | `resolved`: the arbiter's verdict (`arbitrate`) or the deadline split (`fallback`)                  |
-| `payment.expired`  | `expired`: the checkout expired unpaid (a payment that arrives later still sends `payment.paid`)    |
+| Type               | Sent when the payment becomes                                                                                                    |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `payment.paid`     | `paid`: a coin carrying the whole `amount` arrived at the contract address (on time or late)                                     |
+| `payment.disputed` | `disputed`: the buyer opened a dispute (`dispute`)                                                                               |
+| `payment.released` | `released`: paid out to you by `release` (the buyer; legacy contracts: buyer and merchant) or `claim` (after the dispute window) |
+| `payment.refunded` | `refunded`: back to the buyer by your `refund`, or by `bounce` (flag `bounced`)                                                  |
+| `payment.resolved` | `resolved`: the arbiter's verdict (`arbitrate`) or the deadline split (`fallback`)                                               |
+| `payment.expired`  | `expired`: the checkout expired unpaid (a payment that arrives later still sends `payment.paid`)                                 |
 
 One event is **not** a status change: `payment.release_signed` (`data.status` stays `paid`) is
 written by `storeBuyerRelease` in the same transaction that stores the buyer's signed release
 (`POST /api/pay/[id]/release`; again on each re-sign, e.g. after a renewal): the merchant must
-co-sign in the dashboard to collect before `claimAt`. `statusOfEvent(type)` (`sign.ts`) gives the
+co-sign in the dashboard to collect before `claimAt`. **Legacy only**: it exists for payments created
+before `release` became buyer-only (contract version `v1`). On the current contract version the buyer's
+`release` needs no merchant signature, the gateway stores nothing and sends no such event: you receive
+`payment.released` once the buyer's release is on the operator and the watcher sees it. `statusOfEvent(type)` (`sign.ts`) gives the
 status every type carries, and `verifyPaymentEvent` checks `data.status` against it.
 
 The status machine is in [../lifecycle.md](../lifecycle.md). An underpaid payment that is refunded
@@ -80,7 +83,8 @@ or claimed sends `payment.refunded` / `payment.released` without a `payment.paid
   `sha256(sha256(artifact) ‖ sha256(disputedArtifact))` (hex) over the compiler's artifact texts
   (`contractVersionOf` in `sign.ts`; the texts are `contracts/payment.artifact.json` and
   `contracts/payment_disputed.artifact.json`). After a contract upgrade, a verifier keeps the
-  artifact sets it knows by version and derives each event's address with the matching one.
+  artifact sets it knows by version and derives each event's address with the matching one
+  (`contracts/archive/` and `src/lib/contract/versions.ts` hold every released version).
 - Events are not ordered across retries: compare `data.status` with what you stored.
 
 ## Signature
@@ -155,8 +159,9 @@ skipped by an unset environment variable. Then, in order (any mismatch throws):
 6. `paymentRef = sha256(merchantPk[33] ‖ utf8(paymentId) ‖ u16be(len(reference)) ‖ utf8(reference) ‖ nonce[32])`
    (`computePaymentRef`) from the event's own fields equals `params.paymentRef`: the contract is
    bound to this payment, so the gateway cannot claim the money paid for order X settled order Y;
-7. `data.contractVersion` is the version this code derives with (`CURRENT_CONTRACT_VERSION`), and
-   `deriveContract(params, operator)` (the Arkade SDK, offline) gives `data.contractAddress`.
+7. `data.contractVersion` is a contract version this code knows (`findContractVersion`: the current one
+   or an archived one), and `deriveContract(params, operator, version)` (the Arkade SDK, offline, with
+   that version's artifacts) gives `data.contractAddress`.
 
 It returns the parsed event. What remains for you: compare `reference` / `amount` with your order,
 and **read the coin at `contractAddress` from the Arkade indexer** (unspent, at least `amount`,
@@ -164,9 +169,9 @@ not swept) before shipping — the event is a notification, the indexer is the e
 
 Dependencies: `node:crypto`, `@scure/base`, `@noble/hashes` (`computePaymentRef`,
 `contractVersionOf`) and `@arkade-os/sdk` with the compiled contract (`deriveContract`,
-`contracts/artifacts.generated.ts`). It derives with one contract version; to verify events of
-payments created before a contract upgrade, keep the older artifact set and pick it by
-`contractVersion`.
+`contracts/artifacts.generated.ts`, `contracts/archive.generated.ts`). It derives with the contract version
+each event names, found in its registry (`src/lib/contract/versions.ts`); a standalone copy must keep
+every released artifact set and pick it by `contractVersion`.
 
 ```ts
 import { ArkAddress } from "@arkade-os/sdk";

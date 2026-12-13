@@ -4,24 +4,25 @@ Every payment is one Arkade covenant: a coin at a `PaymentOpen` address that the
 gateway, decides how to spend (`release`, `claim`, `refund`, `partialRefund`, `dispute`, `bounce`, `renew`, `exit`),
 and a `PaymentDisputed` address a `dispute` moves it to (`arbitrate`, `partialRefund`, `refund`,
 `fallback`, `renew`, `exit`). `partialRefund` (both contracts) refunds part of the coin by agreement:
-it needs the merchant's and the buyer's signatures. The sources, functions, output layouts and transaction pictures are in
+it needs the merchant's and the buyer's signatures; `release` needs the buyer's alone (see [Release](#release-buyer-and-operator-only)). The sources, functions, output layouts and transaction pictures are in
 [`contracts/README.md`](../contracts/README.md); what the mutinynet spike measured (dust, exit delay,
 batch lifetime, fees, renewal) is in [contract/spike-findings.md](contract/spike-findings.md).
 
 ## Code
 
-| Piece                  | Path                                                                                                                                      |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Sources and artifacts  | `contracts/payment.ark`, `contracts/payment_disputed.ark`, `*.artifact.json`, `artifacts.generated.ts`                                    |
-| Parameters, validation | `src/lib/contract/params.ts` (`PaymentParams`, `validatePaymentParams`, `buildPaymentParams`, `BATCH_LIFETIME_SEC`)                       |
-| Fee arithmetic         | `src/lib/contract/fee.ts` (`computeFee`, `computeMaxRenewFee`, `RENEWALS`, `CONTRACT_DUST`, `isPayableAmount`)                            |
-| Payment reference      | `src/lib/contract/payment-ref.ts` (`computePaymentRef`, `newPaymentId`)                                                                   |
-| Address derivation     | `src/lib/contract/derive.ts` (`deriveContract`, async; exactly what the SDK client derives; also every leaf)                              |
-| Spend classification   | `src/lib/contract/classify.ts` (`classifySpend`, `renewalOf`, `buyerAmountOf`, `supportsPartialRefund`; see [lifecycle.md](lifecycle.md)) |
-| Spend builders         | `src/lib/contract/spend.ts` (`buildSpend`, `buildUnsignedTx`, `submitUnsigned`, release helpers; below)                                   |
-| Browser verification   | `src/lib/contract/verify.ts` (`verifyPaymentContract`, `verifyMerchantPayment`, `MISMATCH_LABELS`)                                        |
-| Operator info          | `src/lib/ark/operator.ts` (`getOperatorInfo`, browser and server)                                                                         |
-| Address helpers        | `src/lib/ark/address.ts` (`isArkadeAddress`, `isOnOperator`, `addressToScript`)                                                           |
+| Piece                  | Path                                                                                                                                                                                               |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sources and artifacts  | `contracts/payment.ark`, `contracts/payment_disputed.ark`, `*.artifact.json`, `artifacts.generated.ts`                                                                                             |
+| Contract versions      | `contracts/archive/<label>/` (frozen artifacts of every earlier version), `archive.generated.ts`, `src/lib/contract/versions.ts` (`CONTRACT_VERSIONS`, `findContractVersion`, `contractVersionOf`) |
+| Parameters, validation | `src/lib/contract/params.ts` (`PaymentParams`, `validatePaymentParams`, `buildPaymentParams`, `BATCH_LIFETIME_SEC`)                                                                                |
+| Fee arithmetic         | `src/lib/contract/fee.ts` (`computeFee`, `computeMaxRenewFee`, `RENEWALS`, `CONTRACT_DUST`, `isPayableAmount`)                                                                                     |
+| Payment reference      | `src/lib/contract/payment-ref.ts` (`computePaymentRef`, `newPaymentId`)                                                                                                                            |
+| Address derivation     | `src/lib/contract/derive.ts` (`deriveContract`, async; exactly what the SDK client derives; also every leaf)                                                                                       |
+| Spend classification   | `src/lib/contract/classify.ts` (`classifySpend`, `renewalOf`, `buyerAmountOf`, `supportsPartialRefund`; see [lifecycle.md](lifecycle.md))                                                          |
+| Spend builders         | `src/lib/contract/spend.ts` (`buildSpend`, `buildUnsignedTx`, `submitUnsigned`, release helpers; below)                                                                                            |
+| Browser verification   | `src/lib/contract/verify.ts` (`verifyPaymentContract`, `verifyMerchantPayment`, `MISMATCH_LABELS`)                                                                                                 |
+| Operator info          | `src/lib/ark/operator.ts` (`getOperatorInfo`, browser and server)                                                                                                                                  |
+| Address helpers        | `src/lib/ark/address.ts` (`isArkadeAddress`, `isOnOperator`, `addressToScript`)                                                                                                                    |
 
 None of these import `server-only`: the server builds a contract with them and the buyer's browser
 checks it with the same code.
@@ -42,7 +43,7 @@ dust).
 | `fn`            | Coin at          | Payouts                                                                                                                    | Refused when                                                                                                                             |
 | --------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `claim`         | open             | surplus V − A > 330: `[merchant A − F, fee F, buyer V − A]`; otherwise `[merchant V − F, fee F]`                           | not funded                                                                                                                               |
-| `release`       | open             | same as `claim` (signed by merchant and buyer)                                                                             | not funded                                                                                                                               |
+| `release`       | open             | same as `claim` (signed by the buyer; legacy version: merchant and buyer)                                                  | not funded                                                                                                                               |
 | `refund`        | open or disputed | `[buyer V]` (signed by the merchant)                                                                                       | —                                                                                                                                        |
 | `dispute`       | open             | `[disputeScript V]` (signed by the buyer); `disputeScript` is the payment's stored one                                     | not funded; no `disputeScript`                                                                                                           |
 | `bounce`        | open             | `[buyer V]`                                                                                                                | funded (it can only settle)                                                                                                              |
@@ -75,7 +76,20 @@ answers a resubmission with `INVALID_ARK_PSBT … duplicated offchain tx <txid>`
 operator charges for throws `RenewFeeError` (nothing spent); anything else throws. The jobs' use (tick and renewal job) is
 in [lifecycle.md](lifecycle.md#keyless-spends-srclibbackendmutations-spendsts).
 
-**Two-party release** (R-P2-8; `.send()` refuses a leaf with two user keys): `buildUnsignedTx` →
+<a id="release-buyer-and-operator-only"></a>
+
+**Release (buyer and operator only).** `release` is signed by the buyer and the operator
+(`checkMultisig([buyerPk, tweak(operator, release)], ...)`), so the leaf has one user key and the SDK's
+`.send()` can sign it. The outputs are the ones `claim` pays after `claimAt`, fully fixed by the script, so a
+merchant signature protected nothing; it only forced a relay (the buyer presigned, the gateway stored the
+PSBTs, the merchant co-signed). The analysis is in
+[contract/release-buyer-only-security.md](contract/release-buyer-only-security.md) (verdict: unchanged).
+`submitRelease(client, spend, artifacts?)` (`spend.ts`) is `.send()` on a client with the buyer's identity,
+like `submitDispute`: the receipt builds `buildSpend("release")` from the verified parameters and the coin
+read from the indexer, submits it and asks `/sync`; the merchant does nothing. A coin the operator already
+reports spent returns `duplicate`. Which contract versions have this leaf: [below](#contract-versions).
+
+**Two-party release (legacy versions; `partialRefund` still works this way)** (R-P2-8; `.send()` refuses a leaf with two user keys): `buildUnsignedTx` →
 each party `cosignInput0(arkTxPsbt, identity)` (base64 PSBT in, base64 out) →
 `submitCosigned(arkProvider, signedArkTx, checkpoints)` → each party `cosignInput0` on every
 returned checkpoint → `finalizeCosigned(arkProvider, arkTxid, checkpoints)`.
@@ -93,6 +107,10 @@ operator's returned checkpoints and `finalizeTx`. Nobody signs a PSBT someone el
 When the buyer's checkpoints spend another coin than this build's (the coin was renewed after the
 buyer signed), the error is `ReleaseStaleCoinError` (a `ReleaseMismatchError`): "the coin changed
 since the buyer signed (renewed); the buyer must sign again".
+
+The two-party and one-round release above apply only to payments on a contract version whose `release` needs the merchant
+too (`ContractVersion.buyerOnlyRelease` false): `presignRelease` / `cosignRelease` still work for them and
+take the payment's artifacts (`options.artifacts`).
 
 **Partial refund** (R-P2-32 again, with the roles swapped): the merchant decides the split and signs
 **first**; the buyer completes it. A merchant-only split leaf would let a merchant "refund" 331 sats and
@@ -113,8 +131,9 @@ withdrawn, only replaced by a new offer (a renewal, a dispute or a settlement ma
 **Contract version:** `partialRefund` is a new leaf in both contracts, so artifacts (and every address)
 changed; a payment created before keeps its stored artifacts and leaves, and
 `supportsPartialRefund(contractLeaves)` (`classify.ts`) is false for it, so no offer is accepted
-(`409`) and the merchant UI hides the action. (The browsers verify with the bundled artifacts, so such
-a payment also fails the "address" check there: pre-existing behaviour of any contract change.)
+(`409`) and the merchant UI hides the action. (Payments created before `partialRefund` existed predate the
+contract registry; their artifacts were never archived, so browsers cannot verify them. Every version from
+`v1` on is in the registry, [Contract versions](#contract-versions).)
 
 **Refund** (`submitRefund(client, spend)`): `.send()` on a client with the merchant's identity
 (`connectSpendClient({ identity })`); the leaf has one user key.
@@ -132,6 +151,39 @@ Live on mutinynet (Task 2.9, amount 700, fee 330): `claim` `3255542a…45b0` (4 
 extension, anchor), its resubmission a `duplicate`; `bounce` of 400 `470a8d95…d30b` (3 outputs),
 its resubmission a `duplicate`; `renew` of a fresh coin (more than ~6 days left, 0.2 % charged)
 refused with `RenewFeeError(2)`, nothing spent.
+
+## Contract versions
+
+A payment pins the compiler artifacts it was created with (`Payment.artifact` / `disputedArtifact`), and any
+change to a `.ark` file moves every address. So every released version is kept: the frozen artifacts are in
+`contracts/archive/<label>/` (bundled as `archive.generated.ts`) and `src/lib/contract/versions.ts` is the
+registry (`CONTRACT_VERSIONS`: the archived versions, then `CURRENT_VERSION`), keyed by
+`contractVersionOf(artifact, disputedArtifact)` = `sha256(sha256(artifact) ‖ sha256(disputedArtifact))`.
+
+| Version   | `release` signed by         | Notes                                                              |
+| --------- | --------------------------- | ------------------------------------------------------------------ |
+| `v1`      | merchant + buyer + operator | payments created before the change: presign / co-sign relay        |
+| `current` | buyer + operator            | what `registerBuyer` and `createPayment` use; the buyer submits it |
+
+- **The server sends a label, never artifacts.** The checkout view, the merchant detail and the admin dispute
+  detail carry `contractVersion` (the hash of the stored artifacts). The browser looks it up in its own bundled
+  registry (`findContractVersion`) and derives the address with that version's artifacts
+  (`deriveContract(params, operator, version)`); an unknown version is a `contractVersion` mismatch
+  (blocked), a wrong label for the address a `address` mismatch. A server cannot make a browser derive with
+  artifacts it chose; the worst it can do is register a new payment on an older version, whose contract is the
+  previous (merchant-co-signed) one.
+- **Every spend of a payment uses its version's artifacts.** `verifyPaymentContract`, `verifyMerchantPayment`
+  and `verifyDisputeForArbiter` return the `version`; the hooks pass it to `submitRefund`, `submitDispute`,
+  `submitRelease`, `submitArbitrate`, `submitUnsigned`, `presignRelease` / `cosignRelease` and
+  `cosignPartialRefund` (`artifacts`). The server's keyless spends (tick, renewal job) use the payment's stored
+  artifacts. Webhook verification (`verifyPaymentEvent`) accepts any known `contractVersion` and derives with it.
+- **Capabilities are per version.** `ContractVersion.buyerOnlyRelease` says which release flow applies;
+  `supportsPartialRefund(contractLeaves)` (stored leaves) says whether the payment has `partialRefund`.
+- **New payments use the current version only.** `registerBuyer` refuses a payment whose artifacts are not the
+  bundled current ones (409). `classifySpend` compares against the payment's stored leaves, so it recognises
+  `release` on every version.
+- **Changing a contract:** archive the committed artifacts first, see
+  [`contracts/README.md`](../contracts/README.md). Tests fail if the registry and the archive drift.
 
 ## Parameters
 
@@ -184,7 +236,8 @@ source the server cannot forge. Any mismatch blocks the QR ([checkout.md](checko
 | `arbitrateBy`       | = `claimAt + timing.arbitrationSec`                                                                                                                                                        | the published policy                                            |
 | `paymentRef`        | recomputed from `(merchantPk, paymentId, reference, nonce)`                                                                                                                                | hashing                                                         |
 | `operator`          | the server's address decodes on the operator's network with the operator's `signerPubkey`                                                                                                  | the operator's own info                                         |
-| `address`           | `deriveContract(params, operator)` (bundled artifacts, browser's operator info) = the server's address                                                                                     | re-derivation in the browser                                    |
+| `contractVersion`   | the payment's `contractVersion` is a version in this app's bundled registry ([above](#contract-versions))                                                                                  | the registry (the server sends a label, never artifacts)        |
+| `address`           | `deriveContract(params, operator, version)` (the payment's version's bundled artifacts, browser's operator info) = the server's address                                                    | re-derivation in the browser                                    |
 
 Notes:
 
@@ -192,8 +245,9 @@ Notes:
   the fee action is verified against the pin, never against the key the server reports. A server
   that swaps the arbiter key and re-signs a fee address with its own key fails `arbiterPk` and
   `feeScript`.
-- The derivation uses the artifacts bundled into the app (`artifacts.generated.ts`), not anything
-  the server sends: the server cannot hand the browser another contract version.
+- The derivation uses the artifacts bundled into the app (`artifacts.generated.ts` and the archived
+  versions), not anything the server sends: the server names a version, the browser picks that version's own
+  bundled artifacts, so it cannot hand the browser other contract code.
 - The timing values are the gateway's own policy, so the browser can only check that the contract
   matches what is published and what the page shows (the dispute window in the summary, the
   `claimAt` date in the pay step), and that `claimAt` is anchored on its own registration time.

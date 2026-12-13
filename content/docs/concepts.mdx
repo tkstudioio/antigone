@@ -28,7 +28,7 @@ shows a QR code.
 
 | Actor        | Who                                        | Holds                                              | Can                                                                                |
 | ------------ | ------------------------------------------ | -------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| **Merchant** | You: a shop with an account on the gateway | A key derived from a 12-word seed and passphrase   | Create payments (API key), co-sign a release, refund, renew, read the dispute chat |
+| **Merchant** | You: a shop with an account on the gateway | A key derived from a 12-word seed and passphrase   | Create payments (API key), refund, renew, read the dispute chat |
 | **Buyer**    | Your customer; no account needed           | A fresh key per checkout, kept in the receipt link | Pay, release early, open a dispute before the window ends                          |
 | **Arbiter**  | The gateway owner (admin), `ADMIN_PUBKEY`  | The admin key                                      | Earn the fee; split a disputed payment before its deadline. Nothing else           |
 
@@ -62,7 +62,7 @@ an Arkade address (or a `bitcoin:?ark=…&amount=…` URI), not an on-chain addr
 ```mermaid
 flowchart TD
   P["Coin at the PaymentOpen address<br/>(amount paid by the buyer)"]
-  P -->|"release: buyer + merchant sign, any time"| M["Merchant: amount − fee<br/>Gateway: fee<br/>Buyer: overpayment above 330"]
+  P -->|"release: buyer signs, any time"| M["Merchant: amount − fee<br/>Gateway: fee<br/>Buyer: overpayment above 330"]
   P -->|"claim: nobody signs, after claimAt"| M
   P -->|"refund: merchant signs"| R["Buyer: whole coin"]
   P -->|"dispute: buyer signs, before claimAt"| D["Coin at the PaymentDisputed address"]
@@ -95,4 +95,4 @@ timing in seconds.
 | Batch, renewal     | An on-chain commitment that settles many coins; renewing moves a coin into a new batch, with a new expiry. |
 | Keyless spend      | `claim`, `bounce`, `fallback`, `renew`: anyone may submit them; the script fixes the outputs.              |
 | Tick               | The gateway's 15-minute job: reads coins, moves statuses, sends webhooks, submits keyless spends.          |
-| Receipt link       | `/receipt/<id>#k=<buyer key>`: the buyer's only copy of its key, used to release or dispute.               |
+| Receipt link       | `/receipt/<id>#k=<buyer key>`: the buyer's only copy of its key, used to pay, release or dispute.          |

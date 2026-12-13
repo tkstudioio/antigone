@@ -8,13 +8,22 @@ import {
 } from "@arkade-os/sdk";
 import { hex } from "@scure/base";
 import type { NetworkName } from "@/lib/ark/operator";
-import { readContractArtifacts } from "./artifacts";
 import type { PaymentParams } from "./params";
+import { CURRENT_VERSION, type ContractArtifacts } from "./versions";
 
-// The same text a payment stores, parsed once: one source for server, serverless and browser.
-const texts = readContractArtifacts();
-const openArtifact: unknown = JSON.parse(texts.artifact);
-const disputedArtifact: unknown = JSON.parse(texts.disputedArtifact);
+// The artifact texts a payment stores, parsed once per version: one source for server, serverless
+// and browser. The default is the current version; a payment registered on an older one is derived
+// with that version's texts from the registry (`versions.ts`).
+const parsedArtifacts = new Map<string, { open: unknown; disputed: unknown }>();
+function parseArtifacts(texts: ContractArtifacts) {
+  const key = texts.artifact + "\u0000" + texts.disputedArtifact;
+  let parsed = parsedArtifacts.get(key);
+  if (!parsed) {
+    parsed = { open: JSON.parse(texts.artifact), disputed: JSON.parse(texts.disputedArtifact) };
+    parsedArtifacts.set(key, parsed);
+  }
+  return parsed;
+}
 
 export type DeriveOperator = {
   /** 33-byte compressed hex. */
@@ -128,19 +137,23 @@ export async function offlineClient(
  *
  * Async because `Arkade` can only be built through `Arkade.connect`, which awaits the operator's
  * info. The operator is not contacted here (`offlineClient`): the buyer's browser derives from
- * numbers it fetched itself and never from the gateway's word.
+ * numbers it fetched itself and never from the gateway's word. `artifacts` are the payment's
+ * contract version (default: the current one); callers take them from the bundled registry
+ * (`findContractVersion`), never from the server.
  */
 export async function deriveContract(
   params: PaymentParams,
-  operator: DeriveOperator
+  operator: DeriveOperator,
+  artifacts: ContractArtifacts = CURRENT_VERSION
 ): Promise<DerivedContract> {
   const args = toContractArgs(params);
   const client = await offlineClient(operator);
+  const parsed = parseArtifacts(artifacts);
 
-  const open = arkade.programFromArtifact(openArtifact as never, {
-    contracts: [disputedArtifact as never],
+  const open = arkade.programFromArtifact(parsed.open as never, {
+    contracts: [parsed.disputed as never],
   });
-  const disputed = arkade.programFromArtifact(disputedArtifact as never);
+  const disputed = arkade.programFromArtifact(parsed.disputed as never);
   const openContract = client.contract(open, args);
   const disputedContract = client.contract(disputed, args);
   return {

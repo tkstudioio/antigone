@@ -13,6 +13,7 @@ import { deriveContract, type DerivedContract } from "./derive";
 import { computeFee, computeMaxRenewFee } from "./fee";
 import { BATCH_LIFETIME_SEC, validatePaymentParams, type PaymentParams } from "./params";
 import { computePaymentRef } from "./payment-ref";
+import { CURRENT_VERSION, findContractVersion, type ContractVersion } from "./versions";
 
 // NO server-only import: this is the buyer's browser checking the contract the server built. Every
 // value is compared with evidence the server cannot forge (signatures, the browser's own pin, key
@@ -56,6 +57,12 @@ export type VerifyPaymentInput = {
   params: unknown;
   /** The contract address the server returned. */
   address: string;
+  /**
+   * The contract version the payment pinned (`contractVersionOf`, 64 hex), as the server reports
+   * it. Only a LABEL: the artifacts come from this app's registry (`versions.ts`), so an unknown
+   * version is blocked and a wrong one fails the `address` check. Omitted: the current version.
+   */
+  contractVersion?: string | null;
   paymentId: string;
   reference: string | null;
   /** 32-byte hex, the payment's nonce (`paymentRef` input). */
@@ -93,6 +100,8 @@ export type VerifiedPayment = {
   params: PaymentParams;
   address: string;
   derived: DerivedContract;
+  /** The contract version the payment runs on: the artifacts every spend of it is built with. */
+  version: ContractVersion;
   /** From the merchant's signed payout body. */
   displayName: string;
   /** From the arbiter's signed fee body. */
@@ -121,6 +130,7 @@ export const MISMATCH_LABELS: Record<string, string> = {
   operator: "The address is not on the Arkade operator this browser talks to",
   operatorDust: "The Arkade operator's dust limit is above the contract's (330 sats)",
   address: "The address does not match the contract parameters",
+  contractVersion: "The payment runs on a contract version this app does not know",
 };
 
 /** Same `0[23]…` key, case-insensitively. */
@@ -281,15 +291,22 @@ async function verifyTerms(input: CommonInput, rules: Rules): Promise<VerifyPaym
 
   // The address: on this browser's operator, and exactly what the parameters derive to.
   check("operator", isOnOperator(input.address, operator.signerPubkey, operator.network));
+  const version =
+    input.contractVersion === undefined
+      ? CURRENT_VERSION
+      : findContractVersion(input.contractVersion);
+  check("contractVersion", version !== null);
   let derived: DerivedContract | null = null;
-  try {
-    derived = await deriveContract(params, operator);
-  } catch {
-    derived = null;
+  if (version) {
+    try {
+      derived = await deriveContract(params, operator, version);
+    } catch {
+      derived = null;
+    }
+    check("address", derived !== null && derived.address === input.address);
   }
-  check("address", derived !== null && derived.address === input.address);
 
-  if (bad.size > 0 || !derived || !payout || !fee?.ok) {
+  if (bad.size > 0 || !derived || !version || !payout || !fee?.ok) {
     return { ok: false, mismatches: [...bad] };
   }
   return {
@@ -297,6 +314,7 @@ async function verifyTerms(input: CommonInput, rules: Rules): Promise<VerifyPaym
     params,
     address: derived.address,
     derived,
+    version,
     displayName: payout.displayName,
     feeBps: fee.body.feeBps,
   };
@@ -307,6 +325,8 @@ export type VerifyArbiterInput = {
   params: unknown;
   /** The contract address the gateway returned. */
   address: string;
+  /** The contract version the payment pinned (a label; see `VerifyPaymentInput`). */
+  contractVersion?: string | null;
   /** The arbiter key held in THIS browser (derived from the unlocked private key). */
   arbiterPubkey: string;
   /** The operator's info as this browser fetched it from the operator itself. */
@@ -319,6 +339,7 @@ export type VerifiedDispute = {
   ok: true;
   params: PaymentParams;
   derived: DerivedContract;
+  version: ContractVersion;
 };
 
 /**
@@ -338,13 +359,20 @@ export async function verifyDisputeForArbiter(
   if (!sameKey(params.arbiterPk, input.arbiterPubkey)) mismatches.push("arbiterPk");
   if (params.amount !== input.expected.amount) mismatches.push("amount");
   if (params.fee !== input.expected.fee) mismatches.push("fee");
+  const version =
+    input.contractVersion === undefined
+      ? CURRENT_VERSION
+      : findContractVersion(input.contractVersion);
+  if (!version) mismatches.push("contractVersion");
   let derived: DerivedContract | null = null;
-  try {
-    derived = await deriveContract(params, input.operator);
-  } catch {
-    mismatches.push("params");
+  if (version) {
+    try {
+      derived = await deriveContract(params, input.operator, version);
+    } catch {
+      mismatches.push("params");
+    }
+    if (derived && derived.address !== input.address) mismatches.push("address");
   }
-  if (derived && derived.address !== input.address) mismatches.push("address");
-  if (mismatches.length > 0 || !derived) return { ok: false, mismatches };
-  return { ok: true, params, derived };
+  if (mismatches.length > 0 || !derived || !version) return { ok: false, mismatches };
+  return { ok: true, params, derived, version };
 }

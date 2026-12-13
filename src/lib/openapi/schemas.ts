@@ -214,7 +214,12 @@ export const checkoutViewSchema = z
     paidAmount: sats.nullable(),
     coinOutpoint: z.string().nullable(),
     buyerRelease: z.boolean().meta({
-      description: "True once the buyer stored a signed release for the merchant to co-sign.",
+      description:
+        "Legacy: true once the buyer stored a signed release for the merchant to co-sign. Only payments on a contract version whose `release` needs the merchant (created before it became buyer-only) ever store one.",
+    }),
+    contractVersion: hex64.meta({
+      description:
+        "The contract version the payment pinned (sha256 of the artifact hashes). A label: the browser derives with the artifacts of this version from its own bundled registry.",
     }),
     disputeOpened: z.boolean(),
     refundOffer: z.object({ merchantShare: sats }).nullable().meta({

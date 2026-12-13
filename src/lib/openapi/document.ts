@@ -140,7 +140,7 @@ const WEBHOOK_WHEN: Record<(typeof PAYMENT_EVENT_TYPES)[number], string> = {
   "payment.disputed":
     "The buyer moved the coin into the dispute contract before `claimAt` (`paid` → `disputed`). Hold shipping, answer in the dispute chat.",
   "payment.released":
-    "The coin was spent by `release` (buyer + merchant) or `claim` (keyless, after `claimAt`): amount − fee is at your payout address.",
+    "The coin was spent by `release` (the buyer; payments on the first contract version: buyer + merchant) or `claim` (keyless, after `claimAt`): amount − fee is at your payout address.",
   "payment.refunded":
     "The coin went back to the buyer: your `refund`, a `bounce`, or a refund of the disputed coin.",
   "payment.resolved":
@@ -148,7 +148,7 @@ const WEBHOOK_WHEN: Record<(typeof PAYMENT_EVENT_TYPES)[number], string> = {
   "payment.expired":
     "The checkout expired unpaid (`created`/`awaiting_payment` past `expiresAt`). A late payment can still move it to `paid`.",
   "payment.release_signed":
-    "Not a status change (`data.status` stays `paid`): the buyer signed **Release now** on the receipt. Open the payment in the dashboard and **Co-sign and release** to collect now; otherwise the coin is claimed for you after `claimAt`. Sent again if the buyer re-signs (e.g. after a renewal).",
+    "Legacy, only for payments created before `release` became buyer-only (never sent for a current payment, whose release pays you with no action). Not a status change (`data.status` stays `paid`): the buyer signed **Release now** on the receipt. Open the payment in the dashboard and **Co-sign and release** to collect now; otherwise the coin is claimed for you after `claimAt`. Sent again if the buyer re-signs (e.g. after a renewal).",
 };
 
 function webhooks(): Json {

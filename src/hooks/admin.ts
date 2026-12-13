@@ -206,6 +206,7 @@ async function prepareVerdict(input: {
   const verified = await verifyDisputeForArbiter({
     params: d.contractParams,
     address: d.contractAddress,
+    contractVersion: d.contractVersion,
     arbiterPubkey: key.pubkey,
     operator,
     expected: { amount: d.amount, fee: d.fee },
@@ -231,7 +232,7 @@ async function prepareVerdict(input: {
     at,
     split: { merchantShare: split.merchant },
   });
-  return { client, spend, params: verified.params };
+  return { client, spend, params: verified.params, version: verified.version };
 }
 
 export type VerdictPreview = {
@@ -304,7 +305,7 @@ export function useSubmitVerdict(id: string) {
       if (!key) throw new Error("Unlock your key to sign the verdict");
       let txid = known;
       if (!txid) {
-        const { client, spend } = await prepareVerdict({
+        const { client, spend, version } = await prepareVerdict({
           dispute,
           buyerAmount,
           key,
@@ -317,7 +318,7 @@ export function useSubmitVerdict(id: string) {
         ) {
           throw new Error("The coin changed since the preview: review the verdict again");
         }
-        const outcome = await submitArbitrate(client, spend);
+        const outcome = await submitArbitrate(client, spend, version);
         if (outcome.kind === "duplicate") {
           throw new Error("The coin was spent in the meantime: reload the dispute");
         }

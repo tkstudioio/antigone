@@ -1,7 +1,7 @@
 # Domain `(merchant)` — Merchant dashboard
 
 The merchant area behind a session (`src/proxy.ts` redirects to `/login` otherwise): the payments
-(list, detail, refund, co-signed release, renewal), the settings (payout address, display name,
+(list, detail, refund, renewal, and the co-signed release of legacy payments), the settings (payout address, display name,
 webhook), webhooks and API keys.
 
 ## Pages
@@ -84,8 +84,9 @@ session `GET` and replaced by a signed `POST` (rotate, refused with 409 when no 
 
 Every status change of a payment (`payment.paid`, `.disputed`, `.released`, `.refunded`,
 `.resolved`, `.expired`) writes a `WebhookEvent` in the same transaction as the change (the
-outbox), and so does the buyer storing a signed release (`payment.release_signed`, status still
-`paid`: co-sign to collect now); the tick `POST`s it to the webhook URL signed with this secret
+outbox), and so does the buyer storing a signed release on a legacy contract version
+(`payment.release_signed`, status still `paid`: co-sign to collect now; the current version's buyer
+releases alone and you are paid with no action, so no such event); the tick `POST`s it to the webhook URL signed with this secret
 (`x-gateway-signature: t=…,v1=HMAC-SHA256`), retrying after at least 1 m, 5 m, 30 m, 2 h and 12 h
 (at the next tick after each wait). Events carry the payment's contract (`params`, `nonce`,
 `contractVersion`, `contractAddress`); `verifyPaymentEvent` requires the merchant's own key,
@@ -125,7 +126,7 @@ action, and the watcher runs every 15 minutes).
 status) and `search` (debounced 350 ms, matches id, reference and description, case-insensitive);
 20 per page, newest first. Each row: description, reference and id (link to the detail), status,
 "Release signed" when the buyer stored a release that parses (`parseBuyerRelease`, the detail's
-rule), every flag, amount, received (`paidAmount`), created. A hand-edited `?page` is clamped to
+rule; legacy contract versions only), every flag, amount, received (`paidAmount`), created. A hand-edited `?page` is clamped to
 1..10,000 before the request; a page past the last one shows "No payments on page N" with **Go to
 page 1** (not the empty-list hint). `GET /api/merchant/payments` (`merchantPaymentsQuerySchema`)
 answers `{ data, total, pageSize }`; 422 for a bad query.
@@ -135,7 +136,9 @@ plus what verification needs: `description`, `nonce`, `feeBps`, `buyerPubkey`,
 `buyerRefundAddress`, `contractParams`, `claimAt`, `arbitrateBy`, `coinOutpoint`,
 `vtxoExpiresAt`, the frozen fee action (`feeAddressAction`), **every** signed settings change of
 the merchant (`payoutActions`, newest first, at most 50: the contract may pay a payout address the
-merchant has changed since) and the buyer's stored release (`buyerRelease`, see
+merchant has changed since), the payment's `contractVersion` (a label for the browser's bundled registry:
+verification, refund, claim and renewal use that version's artifacts, [contract.md](contract.md#contract-versions))
+and the buyer's stored release (legacy, `buyerRelease`, see
 [checkout.md](checkout.md)).
 
 **Verification** (`useMerchantVerification` → `verifyMerchantPayment`, `src/lib/contract/verify.ts`):
@@ -160,12 +163,12 @@ indexer by outpoint (`readContractCoin`, `src/lib/contract/spend.ts`): spent (`i
 watcher's rule), swept or past its expiry, unknown, or not at the verified open or disputed script →
 refused with a message, nothing signed.
 
-| Action          | Who signs                     | How (`src/lib/contract/spend.ts`)                                                                                                                                                                                                                                                                                                                                                |
-| --------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Refund          | merchant key (`RefundDialog`) | `buildSpend("refund")` from the verified params and the fresh coin, `submitRefund` (`.send()` on a client with the merchant's identity): the whole coin to the buyer's refund script, no fee. Also how the merchant concedes a `disputed` payment: the coin is then at the `PaymentDisputed` script (read from the operator) and the refund ends the dispute without the arbiter |
-| Co-sign release | merchant key                  | `CosignReleaseCard` when the buyer stored a release and the payment is `paid`: `cosignRelease` rebuilds the release, requires the buyer's PSBTs to be that build (same txids) and signed by `buyerPk`, signs its own build, submits and finalizes (one round); a release signed over a coin since renewed is "the buyer must sign again" (`ReleaseStaleCoinError`)               |
-| Claim now       | nobody (`ClaimNowButton`)     | shown on a coin once the verified `claimAt` has passed (by this browser's clock), not for a disputed payment; `useClaimCoin` re-reads the coin (must be at the open script) and `submitUnsigned(buildSpend("claim"))`: the same keyless claim the tick submits, so collecting never depends on the scheduled jobs                                                                |
-| Renew now       | nobody (`RenewNowButton`)     | refused before `expiresAt − renewalWindow` of the fresh coin; `submitUnsigned(buildSpend("renew"))`, one intent for this coin, waits for the next batch; a fee the operator charges is shown (`RenewFeeError`: nothing spent)                                                                                                                                                    |
+| Action                                 | Who signs                     | How (`src/lib/contract/spend.ts`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| -------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Refund                                 | merchant key (`RefundDialog`) | `buildSpend("refund")` from the verified params and the fresh coin, `submitRefund` (`.send()` on a client with the merchant's identity): the whole coin to the buyer's refund script, no fee. Also how the merchant concedes a `disputed` payment: the coin is then at the `PaymentDisputed` script (read from the operator) and the refund ends the dispute without the arbiter                                                                                                                                                                                                       |
+| Co-sign release (legacy versions only) | merchant key                  | `CosignReleaseCard` when the buyer stored a release (a payment whose contract version has `release` = merchant + buyer + operator, [contract.md](contract.md#contract-versions)) and the payment is `paid`; refused for a buyer-only version, where the buyer's `release` pays you with no action: `cosignRelease` rebuilds the release, requires the buyer's PSBTs to be that build (same txids) and signed by `buyerPk`, signs its own build, submits and finalizes (one round); a release signed over a coin since renewed is "the buyer must sign again" (`ReleaseStaleCoinError`) |
+| Claim now                              | nobody (`ClaimNowButton`)     | shown on a coin once the verified `claimAt` has passed (by this browser's clock), not for a disputed payment; `useClaimCoin` re-reads the coin (must be at the open script) and `submitUnsigned(buildSpend("claim"))`: the same keyless claim the tick submits, so collecting never depends on the scheduled jobs                                                                                                                                                                                                                                                                      |
+| Renew now                              | nobody (`RenewNowButton`)     | refused before `expiresAt − renewalWindow` of the fresh coin; `submitUnsigned(buildSpend("renew"))`, one intent for this coin, waits for the next batch; a fee the operator charges is shown (`RenewFeeError`: nothing spent)                                                                                                                                                                                                                                                                                                                                                          |
 
 The browser never signs a PSBT the server (or the buyer) assembled: it signs its own build only.
 

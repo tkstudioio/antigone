@@ -15,6 +15,7 @@ import { computeFee, computeMaxRenewFee } from "./fee";
 import { OPERATOR } from "./fixtures";
 import type { PaymentParams } from "./params";
 import { computePaymentRef } from "./payment-ref";
+import { CONTRACT_VERSIONS, CURRENT_VERSION } from "./versions";
 import {
   verifyDisputeForArbiter,
   verifyMerchantPayment,
@@ -433,5 +434,68 @@ describe("verifyDisputeForArbiter", () => {
   it("flags malformed parameters without throwing", async () => {
     const result = await verifyDisputeForArbiter(arbiterInput({ params: { amount: "x" } }));
     expect(result).toEqual({ ok: false, mismatches: ["params"] });
+  });
+});
+
+// A contract change must not break the payments already registered: a payment pins the artifacts
+// it was created with, and the browser derives with THAT version's artifacts, taken from its own
+// bundled registry (never from the server). An unknown version is blocked.
+describe("contract versions", () => {
+  const v1 = CONTRACT_VERSIONS.find((v) => v.label === "v1")!;
+
+  it("verifies a payment registered on an older contract version with that version's artifacts", async () => {
+    const address = (await deriveContract(honestParams, operator, v1)).address;
+    expect(address).not.toBe(honestAddress);
+    const result = await verifyPaymentContract(input({ address, contractVersion: v1.id }));
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.version.id).toBe(v1.id);
+      expect(result.version.buyerOnlyRelease).toBe(false);
+      expect(result.derived.address).toBe(address);
+    }
+  });
+
+  it("verifies the current version, named or not", async () => {
+    for (const contractVersion of [CURRENT_VERSION.id, undefined]) {
+      const result = await verifyPaymentContract(input({ contractVersion }));
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(result.version.buyerOnlyRelease).toBe(true);
+    }
+  });
+
+  it("blocks an unknown version, whatever address the server returns", async () => {
+    expect(await mismatches({ contractVersion: "00".repeat(32) })).toEqual(["contractVersion"]);
+    expect(await mismatches({ contractVersion: null })).toEqual(["contractVersion"]);
+  });
+
+  it("blocks a server that names one version and returns another version's address", async () => {
+    // The current address under the first version's label: the browser derives with v1's artifacts.
+    expect(await mismatches({ contractVersion: v1.id })).toEqual(["address"]);
+    const old = (await deriveContract(honestParams, operator, v1)).address;
+    expect(await mismatches({ address: old, contractVersion: CURRENT_VERSION.id })).toEqual([
+      "address",
+    ]);
+  });
+
+  it("verifies an old-version payment for the merchant and the arbiter too", async () => {
+    const address = (await deriveContract(honestParams, operator, v1)).address;
+    const arbiterResult = await verifyDisputeForArbiter({
+      params: honestParams,
+      address,
+      contractVersion: v1.id,
+      arbiterPubkey: arbiter.pubkey,
+      operator,
+      expected: { amount: AMOUNT, fee: honestParams.fee },
+    });
+    expect(arbiterResult.ok).toBe(true);
+    const wrong = await verifyDisputeForArbiter({
+      params: honestParams,
+      address,
+      contractVersion: "11".repeat(32),
+      arbiterPubkey: arbiter.pubkey,
+      operator,
+      expected: { amount: AMOUNT, fee: honestParams.fee },
+    });
+    expect(wrong).toEqual({ ok: false, mismatches: ["contractVersion"] });
   });
 });
