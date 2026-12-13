@@ -48,7 +48,7 @@ const data: ReceiptPdfData = {
   arbitrateBy: new Date("2026-12-27T10:00:00Z"),
   network: "mutinynet",
   code: "0123-4567-89AB-CDEF-0123-4567-89AB-CDEF-AAAA",
-  receiptUrl: "https://example.com/receipt/pay_x",
+  receiptUrl: "https://example.com/pay/pay_x",
 };
 
 describe("receiptPdfSections", () => {
@@ -196,7 +196,7 @@ describe("receiptPdfData", () => {
       contractAddress: "tark1verifiedaddress",
       network: "mutinynet",
       code: "0123-AAAA",
-      receiptUrl: "https://pay.example/receipt/pay_x",
+      receiptUrl: "https://pay.example/pay/pay_x",
     });
     expect(data.claimAt).toEqual(new Date(1_800_604_800_000));
     expect(data.arbitrateBy).toEqual(new Date(1_800_864_000_000));

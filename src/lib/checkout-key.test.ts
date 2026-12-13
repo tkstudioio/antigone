@@ -2,14 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   addCheckoutAttempt,
   findCheckoutKey,
-  forgetCheckoutPrivateKey,
   isStorageWritable,
   MAX_CHECKOUT_ATTEMPTS,
   newBuyerKey,
-  parseReceiptKey,
   readCheckoutKeys,
   recordPrivateKey,
-  receiptLink,
+  pendingAttempt,
   receiptUrl,
   pickReceiptKey,
   type CheckoutStorage,
@@ -73,21 +71,6 @@ describe("buyer checkout key", () => {
     expect(readCheckoutKeys(ID, storage)).toEqual(all.slice(2));
   });
 
-  it("keeps only the registered attempt, without its private key, once the link is saved", () => {
-    const storage = memoryStorage();
-    const stale = attempt("tark1stale", 1);
-    const registered = attempt("tark1refund", 2);
-    addCheckoutAttempt(ID, stale, storage);
-    addCheckoutAttempt(ID, registered, storage);
-    forgetCheckoutPrivateKey(ID, registered.pubkey, storage);
-    expect(readCheckoutKeys(ID, storage)).toEqual([
-      { pubkey: registered.pubkey, refundAddress: "tark1refund", registeredAt: 2 },
-    ]);
-    const raw = storage.map.get(`pay:${ID}`)!;
-    expect(raw).not.toContain(registered.privateKey);
-    expect(raw).not.toContain(stale.privateKey);
-  });
-
   it("ignores an attempt whose private key does not match its pubkey, or garbage", () => {
     const storage = memoryStorage();
     const good = attempt("x", 1);
@@ -107,27 +90,9 @@ describe("buyer checkout key", () => {
     expect(isStorageWritable(null)).toBe(false);
   });
 
-  it("builds the receipt URL with no fragment", () => {
-    expect(receiptUrl("https://x/", "pay_1")).toBe("https://x/receipt/pay_1");
+  it("builds the payment page URL with no fragment", () => {
+    expect(receiptUrl("https://x/", "pay_1")).toBe("https://x/pay/pay_1");
     expect(receiptUrl("https://x", "pay_1")).not.toContain("#");
-  });
-
-  it("builds the receipt link with the key in the fragment only", () => {
-    const key = newBuyerKey();
-    const link = receiptLink("https://pay.example", ID, key.privateKey);
-    expect(link).toBe(`https://pay.example/receipt/${ID}#k=${key.privateKey}`);
-    expect(new URL(link).search).toBe("");
-  });
-
-  it("reads the receipt key back from the link's fragment only", () => {
-    const key = newBuyerKey();
-    const link = new URL(receiptLink("https://pay.example", ID, key.privateKey));
-    expect(parseReceiptKey(link.hash)).toEqual(key);
-    expect(parseReceiptKey(`#k=${key.privateKey.toUpperCase()}`)).toEqual(key);
-    expect(parseReceiptKey("")).toBeNull();
-    expect(parseReceiptKey("#k=")).toBeNull();
-    expect(parseReceiptKey("#k=zz")).toBeNull();
-    expect(parseReceiptKey(`#k=${"0".repeat(64)}`)).toBeNull(); // not a valid secret key
   });
 });
 
@@ -161,31 +126,12 @@ describe("buyer checkout key with a receipt code", () => {
     expect(readCheckoutKeys(ID, storage)).toEqual([]);
   });
 
-  it("forgets both the code and the private key once the link is saved", () => {
-    const storage = memoryStorage();
-    const record = codeAttempt(ID, 2);
-    addCheckoutAttempt(ID, record, storage);
-    forgetCheckoutPrivateKey(ID, record.pubkey, storage);
-    expect(readCheckoutKeys(ID, storage)).toEqual([
-      { pubkey: record.pubkey, refundAddress: "tark1own", registeredAt: 2, kind: "code" },
-    ]);
-    expect(storage.map.get(`pay:${ID}`)).not.toContain(record.code);
-  });
-
   it("marks a code record written before `kind` existed as code-born", () => {
     const storage = memoryStorage();
     const { code, pubkey, refundAddress, registeredAt } = codeAttempt(ID, 4);
     const old = { code, pubkey, refundAddress, registeredAt };
     storage.setItem(`pay:${ID}`, JSON.stringify({ keys: [old] }));
     expect(readCheckoutKeys(ID, storage)).toEqual([{ ...old, kind: "code" }]);
-  });
-
-  it("keeps a legacy record unmarked once its key is forgotten", () => {
-    const storage = memoryStorage();
-    const legacy = attempt("tark1legacy", 5);
-    addCheckoutAttempt(ID, legacy, storage);
-    forgetCheckoutPrivateKey(ID, legacy.pubkey, storage);
-    expect(readCheckoutKeys(ID, storage)[0].kind).toBeUndefined();
   });
 
   it("still parses a legacy privateKey record and returns its key", () => {
@@ -205,6 +151,25 @@ describe("buyer checkout key with a receipt code", () => {
   });
 });
 
+describe("pendingAttempt", () => {
+  const rec = (n: number, extra: object) => ({
+    pubkey: "02" + "ab".repeat(32),
+    refundAddress: "x",
+    registeredAt: n,
+    ...extra,
+  });
+  it("is null for no records, or only saved ones", () => {
+    expect(pendingAttempt([])).toBeNull();
+    expect(pendingAttempt([rec(1, { kind: "code" })])).toBeNull();
+  });
+  it("returns the newest record that still holds a code", () => {
+    const older = rec(1, { code: "a".repeat(32) });
+    const newer = rec(2, { code: "b".repeat(32) });
+    expect(pendingAttempt([older, newer])).toBe(newer);
+    expect(pendingAttempt([older, newer, rec(3, {})])).toBe(newer);
+  });
+});
+
 describe("pickReceiptKey", () => {
   const code = newReceiptCode();
   const mine = receiptKeyFromCode(code, ID);
@@ -221,22 +186,9 @@ describe("pickReceiptKey", () => {
       paymentId: ID,
       records: [stale],
       buyerPubkey: mine.pubkey,
-      legacy: null,
       typed: mine,
     });
     expect(picked).toEqual({ key: mine, source: "code" });
-  });
-
-  it("lets a legacy link win over a stale local attempt", () => {
-    const legacy = newBuyerKey();
-    const picked = pickReceiptKey({
-      paymentId: ID,
-      records: [stale],
-      buyerPubkey: legacy.pubkey,
-      legacy,
-      typed: null,
-    });
-    expect(picked?.source).toBe("legacy-link");
   });
 
   it("uses the matching local record, and the newest while the buyer is unknown", () => {
@@ -246,7 +198,6 @@ describe("pickReceiptKey", () => {
         paymentId: ID,
         records: [own, stale],
         buyerPubkey: mine.pubkey,
-        legacy: null,
         typed: null,
       })?.source
     ).toBe("local");
@@ -255,7 +206,6 @@ describe("pickReceiptKey", () => {
         paymentId: ID,
         records: [own, stale],
         buyerPubkey: null,
-        legacy: null,
         typed: null,
       })?.key.pubkey
     ).toBe(stale.pubkey);
@@ -266,7 +216,6 @@ describe("pickReceiptKey", () => {
       paymentId: ID,
       records: [stale],
       buyerPubkey: newBuyerKey().pubkey,
-      legacy: null,
       typed: mine,
     });
     expect(picked?.source).toBe("code");

@@ -13,10 +13,6 @@ import { derivePubkey } from "@/lib/utils";
  * that won, and `findCheckoutKey` returns that attempt's own values, so verification compares
  * against what was really registered (a retry cannot leave the contract blocked).
  *
- * Once the buyer confirms the receipt code (legacy: the receipt link) is saved, only the registered
- * attempt is kept, without its code or private key: a reload can still verify the contract, and
- * the key lives on only in what the buyer saved (never sent to the server).
- *
  * Client-only in practice, written against a `Storage`-like interface for tests. Every storage
  * access is wrapped: `localStorage` can throw (private mode, disabled storage, quota).
  */
@@ -180,74 +176,38 @@ export function recordPrivateKey(record: CheckoutKeyRecord, paymentId: string): 
   return code ? receiptKeyFromCode(code, paymentId).privateKey : null;
 }
 
-/**
- * The receipt link is saved: keep only the registered attempt (`pubkey`), without its private
- * key and code; the other attempts were never registered and are dropped with their keys.
- */
-export function forgetCheckoutPrivateKey(
-  paymentId: string,
-  pubkey: string,
-  storage: CheckoutStorage | null = defaultCheckoutStorage()
-): boolean {
-  const record = findCheckoutKey(readCheckoutKeys(paymentId, storage), pubkey);
-  if (!record) return false;
-  const { refundAddress, registeredAt, kind } = record;
-  const saved: CheckoutKeyRecord = { pubkey, refundAddress, registeredAt };
-  if (kind) saved.kind = kind;
-  return writeKeys(paymentId, [saved], storage);
-}
-
-/** `<origin>/receipt/<id>`: the receipt page, with no secret in it. */
+/** `<origin>/pay/<id>`: the payment page, with no secret in it. */
 export function receiptUrl(origin: string, paymentId: string): string {
-  return `${origin.replace(/\/+$/, "")}/receipt/${paymentId}`;
+  return `${origin.replace(/\/+$/, "")}/pay/${paymentId}`;
 }
 
-/** Legacy: `<origin>/receipt/<id>#k=<hex private key>`; only for records that hold a private key. */
-export function receiptLink(origin: string, paymentId: string, privateKey: string): string {
-  return `${origin.replace(/\/+$/, "")}/receipt/${paymentId}#k=${privateKey}`;
-}
-
-/** The buyer key in a receipt link's fragment (`location.hash`, `#k=<hex>`), or null. */
-export function parseReceiptKey(hash: string): { privateKey: string; pubkey: string } | null {
-  const match = /^#k=([0-9a-fA-F]{64})$/.exec(hash);
-  if (!match) return null;
-  const privateKey = match[1].toLowerCase();
-  try {
-    return { privateKey, pubkey: derivePubkey(privateKey) };
-  } catch {
-    return null;
+/**
+ * The newest attempt that still holds a `code` or `privateKey`: a key this browser can sign a
+ * retry with. Null when there is none (nothing was registered, or every code was saved and dropped).
+ */
+export function pendingAttempt(records: CheckoutKeyRecord[]): CheckoutKeyRecord | null {
+  for (let i = records.length - 1; i >= 0; i--) {
+    if (records[i].code || records[i].privateKey) return records[i];
   }
+  return null;
 }
 
-export type ReceiptKeySource = "local" | "code" | "legacy-link";
+export type ReceiptKeySource = "local" | "code";
 type ReceiptKey = { privateKey: string; pubkey: string };
 
 /**
- * The legacy fragment state after one read of `location.hash` (`parsed`: what it held, null when
- * empty or malformed). Idempotent: StrictMode runs the read twice, and the second one sees the
- * fragment already removed, so a null read never forgets a key the first read found.
- */
-export function nextLegacyRead(
-  current: { read: boolean; key: ReceiptKey | null },
-  parsed: ReceiptKey | null
-): { read: true; key: ReceiptKey | null } {
-  return { read: true, key: parsed ?? current.key };
-}
-
-/**
- * Which key the receipt page uses. With the contract's `buyerPubkey` known, the first of local
- * record, legacy link, typed code that MATCHES it wins (a stale local attempt never blocks the
- * others); if none matches, the typed code (else the legacy link) is returned so the page can say
- * it is not this payment's. Without a `buyerPubkey` yet: local (newest), legacy, typed.
+ * Which key the pay page uses. With the contract's `buyerPubkey` known, the first of local
+ * record, typed code that MATCHES it wins (a stale local attempt never blocks a typed code); if
+ * none matches, the typed code is returned so the page can say it is not this payment's. Without
+ * a `buyerPubkey` yet: local (newest), then typed.
  */
 export function pickReceiptKey(input: {
   paymentId: string;
   records: CheckoutKeyRecord[];
   buyerPubkey: string | null | undefined;
-  legacy: ReceiptKey | null;
   typed: ReceiptKey | null;
 }): { key: ReceiptKey; source: ReceiptKeySource } | null {
-  const { paymentId, records, buyerPubkey, legacy, typed } = input;
+  const { paymentId, records, buyerPubkey, typed } = input;
   const candidates = records.filter((r) => r.privateKey || r.code);
   const asLocal = (record: CheckoutKeyRecord | undefined) => {
     const privateKey = record ? recordPrivateKey(record, paymentId) : null;
@@ -256,17 +216,11 @@ export function pickReceiptKey(input: {
   if (!buyerPubkey) {
     const local = asLocal(candidates[candidates.length - 1]);
     if (local) return { key: local, source: "local" };
-    if (legacy) return { key: legacy, source: "legacy-link" };
     return typed ? { key: typed, source: "code" } : null;
   }
-  const matches = (k: ReceiptKey | null) =>
-    k && k.pubkey.toLowerCase() === buyerPubkey.toLowerCase();
   const local = asLocal(
     candidates.find((r) => r.pubkey.toLowerCase() === buyerPubkey.toLowerCase())
   );
   if (local) return { key: local, source: "local" };
-  if (matches(legacy)) return { key: legacy!, source: "legacy-link" };
-  if (matches(typed)) return { key: typed!, source: "code" };
-  if (typed) return { key: typed, source: "code" };
-  return legacy ? { key: legacy, source: "legacy-link" } : null;
+  return typed ? { key: typed, source: "code" } : null;
 }

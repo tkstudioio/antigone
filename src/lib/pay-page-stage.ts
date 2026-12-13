@@ -1,0 +1,123 @@
+import type { ReceiptKeySource } from "@/lib/checkout-key";
+import { CLAIM_AT_TOLERANCE_SEC } from "@/lib/contract/verify";
+import type { PaymentStatus } from "@/lib/payment-status";
+
+/** Where the browser's own verification of the contract stands. */
+export type VerificationState =
+  | { kind: "idle" } // not started (no key or no contract)
+  | { kind: "pending" }
+  | { kind: "ok" }
+  | { kind: "mismatch"; mismatches: string[] }
+  | { kind: "error" }; // threw, or ok:false with no mismatches
+
+/** What the single pay page (`/pay/<id>`) shows. */
+export type PayPageStage =
+  | { kind: "loading" }
+  | { kind: "error"; reason: "not-found" | "unreachable" | "cannot-verify" }
+  | { kind: "storage" } // fresh payment, storage not writable: never register
+  | { kind: "arbiter" }
+  | { kind: "registering" } // created, no contract, not expired
+  | { kind: "register-failed" } // the automatic registration failed: offer "Try again"
+  | { kind: "expired" }
+  | { kind: "locked"; unpaid: boolean } // contract exists, no key of this payment here
+  | { kind: "wrong-key" } // a typed code that is not this payment's
+  | { kind: "verifying" }
+  | { kind: "blocked"; mismatches: string[] }
+  | { kind: "unverifiable" }
+  | { kind: "pay"; remainingMs: number } // verified, unpaid: QR + expiry bar
+  | { kind: "pay-blocked" } // no local record and a stale claimAt
+  | { kind: "underpaid" } // no QR; management section below if verified
+  | { kind: "manage" }; // verified, a coin exists or the payment moved on
+
+export function payPageStage(input: {
+  viewError: "not-found" | "unreachable" | null;
+  /** Gateway config or operator info failed. */
+  depsError: boolean;
+  /** View, gateway, operator and local storage all at hand. */
+  loaded: boolean;
+  status: PaymentStatus;
+  paidAmount: number | null;
+  expiresAtMs: number;
+  nowMs: number;
+  hasContract: boolean;
+  storageWritable: boolean;
+  arbiterTrusted: boolean;
+  registerFailed: boolean;
+  key: { source: ReceiptKeySource; ours: boolean } | null;
+  /** A `pay:<id>` record exists for the key in use. */
+  hasLocalRecord: boolean;
+  verification: VerificationState;
+  /** The VERIFIED params' `claimAt` when verified, else the view's. Unix seconds. */
+  claimAtSec: number | null;
+  disputeWindowSec: number;
+  checkoutTtlSec: number;
+}): PayPageStage {
+  if (input.viewError) return { kind: "error", reason: input.viewError };
+  if (input.depsError) return { kind: "error", reason: "cannot-verify" };
+  if (!input.loaded) return { kind: "loading" };
+  if (!input.arbiterTrusted) return { kind: "arbiter" };
+
+  const pastExpiry = input.nowMs >= input.expiresAtMs;
+
+  if (!input.hasContract) {
+    if (input.status === "expired" || pastExpiry) return { kind: "expired" };
+    if (!input.storageWritable) return { kind: "storage" };
+    if (input.registerFailed) return { kind: "register-failed" };
+    return { kind: "registering" };
+  }
+
+  if (!input.key || !input.key.ours) {
+    if (input.key?.source === "code") return { kind: "wrong-key" };
+    return {
+      kind: "locked",
+      unpaid: input.status === "awaiting_payment" && input.paidAmount === null,
+    };
+  }
+
+  const v = input.verification;
+  if (v.kind === "pending" || v.kind === "idle") return { kind: "verifying" };
+  if (v.kind === "mismatch") return { kind: "blocked", mismatches: v.mismatches };
+  if (v.kind === "error") return { kind: "unverifiable" };
+
+  const resting = input.status === "awaiting_payment" || input.status === "expired";
+  if (input.paidAmount !== null && resting) return { kind: "underpaid" };
+
+  if (input.status === "awaiting_payment" && input.paidAmount === null) {
+    if (pastExpiry) return { kind: "expired" };
+    if (!input.hasLocalRecord) {
+      // Without this browser's own record `claimAt` is only the gateway's word: a buyer registers
+      // within the checkout TTL, so an older start means a shorter dispute window than published.
+      const { claimAtSec, disputeWindowSec, checkoutTtlSec } = input;
+      const earliest = input.nowMs / 1000 - checkoutTtlSec - CLAIM_AT_TOLERANCE_SEC;
+      if (
+        claimAtSec === null ||
+        !Number.isFinite(claimAtSec) ||
+        !Number.isFinite(disputeWindowSec) ||
+        !Number.isFinite(checkoutTtlSec) ||
+        claimAtSec - disputeWindowSec < earliest
+      ) {
+        return { kind: "pay-blocked" };
+      }
+    }
+    return { kind: "pay", remainingMs: input.expiresAtMs - input.nowMs };
+  }
+
+  if (input.status === "expired") return { kind: "expired" };
+  return { kind: "manage" };
+}
+
+/** Time left of the checkout TTL: `fraction` (0..1) for a progress bar and a `m:ss` / `h:mm:ss` label. */
+export function expiryProgress(
+  expiresAtMs: number,
+  ttlSec: number,
+  nowMs: number
+): { fraction: number; label: string } {
+  const remainingSec = Math.max(0, Math.ceil((expiresAtMs - nowMs) / 1000));
+  const fraction =
+    Number.isFinite(ttlSec) && ttlSec > 0 ? Math.min(1, Math.max(0, remainingSec / ttlSec)) : 0;
+  const h = Math.floor(remainingSec / 3600);
+  const m = Math.floor((remainingSec % 3600) / 60);
+  const ss = String(remainingSec % 60).padStart(2, "0");
+  const label = h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+  return { fraction, label };
+}

@@ -114,7 +114,7 @@ export function receiptPdfSections(data: ReceiptPdfData): ReceiptPdfSection[] {
       title: "Receipt code",
       rows: [
         ["Code", s(data.code)],
-        ["Receipt page", s(data.receiptUrl)],
+        ["Payment page", s(data.receiptUrl)],
         ["Warning", RECEIPT_CODE_WARNING],
       ],
     },
@@ -211,7 +211,7 @@ export async function buildReceiptPdf(
       const strong = label === "Total to pay" || isWarning;
       const valueFont = strong ? bold : label === "Code" ? mono : font;
       const size =
-        label === "Code" || label === "Receipt page" || /key|address/i.test(label) ? 9 : 10;
+        label === "Code" || label === "Payment page" || /key|address/i.test(label) ? 9 : 10;
       const valueW = isWarning ? fullW - QR_SIZE - 12 : fullW;
       const lines = wrap(value, valueFont, size, valueW);
       const labelLines = wrap(label, font, 10, LABEL_W - 10);
@@ -280,7 +280,7 @@ export function receiptPdfData(
     arbitrateBy: new Date(params.arbitrateBy * 1000),
     network: view.network,
     code,
-    receiptUrl: `${origin}/receipt/${view.id}`,
+    receiptUrl: `${origin}/pay/${view.id}`,
   };
 }
 
@@ -290,7 +290,7 @@ export function receiptPdfData(
  * when the stored code cannot yield the record's key or the payout record does not verify. Pure
  * apart from `issuedAt`; callers memoise it on its inputs (it re-verifies a Schnorr signature).
  */
-export function receiptCodeStepData(
+export function receiptCodeCardData(
   view: CheckoutView,
   verified: VerifiedPayment,
   record: CheckoutKeyRecord,

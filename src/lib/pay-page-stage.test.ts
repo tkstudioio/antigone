@@ -1,0 +1,152 @@
+import { describe, expect, it } from "vitest";
+import { expiryProgress, payPageStage } from "@/lib/pay-page-stage";
+
+const nowMs = 1_800_000_000_000;
+const nowSec = nowMs / 1000;
+const DISPUTE_WINDOW = 7 * 24 * 3600;
+
+const base: Parameters<typeof payPageStage>[0] = {
+  viewError: null,
+  depsError: false,
+  loaded: true,
+  status: "awaiting_payment",
+  paidAmount: null,
+  expiresAtMs: nowMs + 600_000,
+  nowMs,
+  hasContract: true,
+  storageWritable: true,
+  arbiterTrusted: true,
+  registerFailed: false,
+  key: { source: "local", ours: true },
+  hasLocalRecord: true,
+  verification: { kind: "ok" },
+  claimAtSec: nowSec + DISPUTE_WINDOW,
+  disputeWindowSec: DISPUTE_WINDOW,
+  checkoutTtlSec: 900,
+};
+
+const stage = (o: Partial<typeof base>) => payPageStage({ ...base, ...o });
+const fresh = { status: "created", hasContract: false, key: null } as const;
+
+describe("payPageStage", () => {
+  it("404", () => {
+    expect(stage({ viewError: "not-found" })).toEqual({ kind: "error", reason: "not-found" });
+  });
+  it("deps down", () => {
+    expect(stage({ depsError: true })).toEqual({ kind: "error", reason: "cannot-verify" });
+  });
+  it("not loaded", () => {
+    expect(stage({ loaded: false })).toEqual({ kind: "loading" });
+  });
+  it("fresh payment", () => {
+    expect(stage(fresh)).toEqual({ kind: "registering" });
+  });
+  it("fresh, private mode", () => {
+    expect(stage({ ...fresh, storageWritable: false })).toEqual({ kind: "storage" });
+  });
+  it("fresh, failed", () => {
+    expect(stage({ ...fresh, registerFailed: true })).toEqual({ kind: "register-failed" });
+  });
+  it("fresh, past expiry", () => {
+    expect(stage({ ...fresh, nowMs: base.expiresAtMs })).toEqual({ kind: "expired" });
+  });
+  it("lost response, reload (RF2)", () => {
+    expect(stage({})).toMatchObject({ kind: "pay" });
+  });
+  it("started elsewhere", () => {
+    expect(stage({ key: null, hasLocalRecord: false })).toEqual({ kind: "locked", unpaid: true });
+  });
+  it("paid, no key (RF4)", () => {
+    expect(stage({ status: "paid", paidAmount: 5000, key: null })).toEqual({
+      kind: "locked",
+      unpaid: false,
+    });
+  });
+  it("typed wrong code", () => {
+    expect(stage({ key: { source: "code", ours: false } })).toEqual({ kind: "wrong-key" });
+  });
+  it("arbiter changed", () => {
+    expect(stage({ arbiterTrusted: false })).toEqual({ kind: "arbiter" });
+  });
+  it("verifying", () => {
+    expect(stage({ verification: { kind: "pending" } })).toEqual({ kind: "verifying" });
+  });
+  it("mismatch", () => {
+    expect(stage({ verification: { kind: "mismatch", mismatches: ["amount"] } })).toEqual({
+      kind: "blocked",
+      mismatches: ["amount"],
+    });
+  });
+  it("no verdict", () => {
+    expect(stage({ verification: { kind: "error" } })).toEqual({ kind: "unverifiable" });
+  });
+  it("pay", () => {
+    expect(stage({})).toEqual({ kind: "pay", remainingMs: 600_000 });
+  });
+  it("countdown at 0 (RF3)", () => {
+    expect(stage({ nowMs: base.expiresAtMs })).toEqual({ kind: "expired" });
+  });
+  it("underpaid", () => {
+    expect(stage({ paidAmount: 4990 })).toEqual({ kind: "underpaid" });
+  });
+  it("underpaid after expiry", () => {
+    expect(stage({ status: "expired", paidAmount: 4990 })).toEqual({ kind: "underpaid" });
+  });
+  it("typed code, stale claimAt", () => {
+    expect(
+      stage({
+        key: { source: "code", ours: true },
+        hasLocalRecord: false,
+        claimAtSec: nowSec - 7200 + DISPUTE_WINDOW,
+      })
+    ).toEqual({ kind: "pay-blocked" });
+  });
+  it("typed code, fresh claimAt", () => {
+    expect(stage({ key: { source: "code", ours: true }, hasLocalRecord: false })).toMatchObject({
+      kind: "pay",
+    });
+  });
+  it("typed code, non-finite TTL", () => {
+    expect(
+      stage({
+        key: { source: "code", ours: true },
+        hasLocalRecord: false,
+        checkoutTtlSec: NaN,
+      })
+    ).toEqual({ kind: "pay-blocked" });
+  });
+  it("typed code, unknown claimAt", () => {
+    expect(
+      stage({ key: { source: "code", ours: true }, hasLocalRecord: false, claimAtSec: null })
+    ).toEqual({ kind: "pay-blocked" });
+  });
+  it("paid", () => {
+    expect(stage({ status: "paid", paidAmount: 5000 })).toEqual({ kind: "manage" });
+  });
+  it("released", () => {
+    expect(stage({ status: "released", paidAmount: 5000 })).toEqual({ kind: "manage" });
+  });
+  it("expired without a coin", () => {
+    expect(stage({ status: "expired" })).toEqual({ kind: "expired" });
+  });
+});
+
+describe("expiryProgress", () => {
+  it("shows half of the TTL left as 7:30", () => {
+    expect(expiryProgress(nowMs + 450_000, 900, nowMs)).toEqual({ fraction: 0.5, label: "7:30" });
+  });
+  it("uses h:mm:ss from one hour", () => {
+    expect(expiryProgress(nowMs + 3_723_000, 7200, nowMs).label).toBe("1:02:03");
+  });
+  it("is 0 and 0:00 once expired", () => {
+    expect(expiryProgress(nowMs - 5_000, 900, nowMs)).toEqual({ fraction: 0, label: "0:00" });
+    expect(expiryProgress(nowMs, 900, nowMs)).toEqual({ fraction: 0, label: "0:00" });
+  });
+  it("is 0 for a TTL that is not a positive finite number", () => {
+    expect(expiryProgress(nowMs + 450_000, 0, nowMs).fraction).toBe(0);
+    expect(expiryProgress(nowMs + 450_000, NaN, nowMs).fraction).toBe(0);
+  });
+  it("clamps to 1", () => {
+    expect(expiryProgress(nowMs + 2_000_000, 900, nowMs).fraction).toBe(1);
+  });
+});
