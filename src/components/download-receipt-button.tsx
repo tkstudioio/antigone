@@ -1,0 +1,62 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { QRCodeCanvas } from "qrcode.react";
+import { Download } from "lucide-react";
+import { toast } from "react-toastify";
+
+import { Button } from "@/components/ui/button";
+import { buildReceiptPdf, type ReceiptPdfData } from "@/lib/receipt-pdf";
+
+type Props = { data: ReceiptPdfData };
+
+function dataUrlToBytes(dataUrl: string): Uint8Array {
+  const binary = atob(dataUrl.slice(dataUrl.indexOf(",") + 1));
+  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+}
+
+/**
+ * Builds the receipt PDF in this browser and saves it. The code, its QR and the PDF never leave
+ * the page: nothing is uploaded, only a blob URL is used for the download.
+ */
+export function DownloadReceiptButton({ data }: Props) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [building, setBuilding] = useState(false);
+
+  async function download() {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    setBuilding(true);
+    try {
+      const qrPng = dataUrlToBytes(canvas.toDataURL("image/png"));
+      const bytes = await buildReceiptPdf(data, qrPng);
+      const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/pdf" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `antigone-receipt-${data.paymentId}.pdf`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      toast.error("Could not build the PDF receipt");
+    } finally {
+      setBuilding(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="hidden" aria-hidden>
+        <QRCodeCanvas
+          ref={canvasRef}
+          value={data.code.replace(/-/g, "")}
+          size={256}
+          marginSize={2}
+        />
+      </div>
+      <Button type="button" variant="outline" onClick={download} disabled={building}>
+        <Download />
+        {building ? "Building PDF..." : "Download PDF receipt"}
+      </Button>
+    </>
+  );
+}
