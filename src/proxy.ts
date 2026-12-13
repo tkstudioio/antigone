@@ -5,7 +5,7 @@ import { NONCE_HEADER, SIGNATURE_HEADER, TIMESTAMP_HEADER } from "@/lib/auth/sig
 
 // Two gates, both cheap and fail-closed:
 //  1. Pages: merchant pages need any session, `/admin` needs an admin session; otherwise redirect
-//     to `/login`. Everything else (`/`, `/login`, `/create`, `/restore`, `/pay/*`, `/receipt/*`)
+//     to `/login`. Everything else (`/`, `/login`, `/create`, `/restore`, `/pay/*`)
 //     is public.
 //  2. API: any data-mutating request on /api/* must carry the three signature headers, otherwise it
 //     is rejected before the route runs. This does NOT read bodies nor verify signatures: full

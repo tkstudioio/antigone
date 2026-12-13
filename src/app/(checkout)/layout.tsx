@@ -1,6 +1,6 @@
 import { Logo } from "@/components/ui/logo";
 
-/** Hosted checkout and receipt pages: public (no session), one narrow column. */
+/** The single hosted pay page: public (no session), one narrow column. */
 export default function CheckoutLayout({ children }: { children: React.ReactNode }) {
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-lg flex-col gap-8 px-4 py-8">
