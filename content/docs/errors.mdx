@@ -63,11 +63,10 @@ found a contract that does not match the signed evidence: do not pay. A common l
 merchant settings saved before the payout/webhook split; sign your settings again.
 
 **The checkout says "This checkout was started in another browser".** The buyer's key lives in the
-browser that first opened the checkout. Only that browser (or the receipt link) can continue; create
+browser that first opened the checkout. Only that browser, or the receipt page unlocked with the buyer's receipt code, can continue; create
 a new payment for a fresh checkout.
 
-**The refund address is refused.** It must be an Arkade address (`tark1…`) on the same operator as
-the gateway, not an on-chain address.
+**The checkout cannot register the buyer.** The buyer's refund goes to the Arkade address of their own key, so there is no refund address to get wrong; if registration is refused, the operator the browser sees differs from the gateway's, or the payment is no longer open. Reload, or create a new payment.
 
 **No webhooks arrive.**
 

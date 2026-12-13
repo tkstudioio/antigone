@@ -54,12 +54,13 @@ same payment with `200`, never a second one.
 
 Open `checkoutUrl` in a browser (a private window is closest to a real buyer):
 
-1. **Where should a refund go?** Enter an Arkade address (`tark1…`) on the same operator. A buyer
-   signed in to the gateway gets their own wallet address pre-filled.
-2. The browser generates a key, registers it, and **verifies the contract** (payout address signed
+1. Press **Continue**. There is no refund address to enter: refunds go to the Arkade address of the
+   buyer's own key.
+2. The browser derives a key from a new receipt code, registers it, and **verifies the contract** (payout address signed
    by you, fee signed by the arbiter, amounts, timing, re-derived address).
-3. **Save the receipt link** (`/receipt/<id>#k=…`): copy or download it, tick "I saved the receipt
-   link somewhere safe", continue. It is the buyer's only way to release or dispute.
+3. **Save the receipt code** (nine groups, `XXXX-…-XXXX-CCCC`): copy it or download the PDF receipt,
+   then type the 8th group back to continue. It is the buyer's only way to release, dispute or
+   collect a refund.
 4. Pay the QR code (an Arkade address, or `bitcoin:?ark=…&amount=…`) from any Arkade wallet on
    mutinynet, for example the **Send** dialog of a second account's `/wallet`.
 

@@ -38,7 +38,7 @@ Every other route of the gateway (dashboard, admin, login, jobs) is internal: se
 `POST /api/v1/payments` · API key · optional `Idempotency-Key`
 
 Creates the payment in status `created` and returns its `checkoutUrl`. **No contract exists yet**:
-the contract needs the buyer's key and refund address, which the buyer's browser registers on the
+the contract needs the buyer's key and refund address (the address of that key), which the buyer's browser registers on the
 checkout. So `contractAddress` is `null` until then.
 
 | Field         | Type                 | Rules                                                                                    |
@@ -122,12 +122,12 @@ them; your shop may too.
 
 ## Hosted pages
 
-| Page                    | Who       | What it does                                                                                                               |
-| ----------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `/pay/{id}`             | the buyer | Refund address → contract verified in the browser → receipt link saved → QR code. Polls every 10 s while awaiting payment. |
-| `/receipt/{id}#k=<key>` | the buyer | Follows the payment; **Release now**, **Open a dispute** (before `claimAt`), **Renew now**, the dispute chat.              |
-| `successUrl`            | your shop | Linked as **Return to the merchant** (with `?payment_id=pay_…`) once the payment is received. No automatic redirect.       |
-| `cancelUrl`             | your shop | Linked as **Cancel and return to the merchant** while the payment is `created` or `awaiting_payment`. Nothing is recorded. |
+| Page            | Who       | What it does                                                                                                                                                     |
+| --------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/pay/{id}`     | the buyer | Continue → contract verified in the browser → receipt code saved → QR code. Polls every 10 s while awaiting payment.                                             |
+| `/receipt/{id}` | the buyer | Unlocked with the receipt code; follows the payment; **Release now**, **Open a dispute** (before `claimAt`), **Renew now**, the refund wallet, the dispute chat. |
+| `successUrl`    | your shop | Linked as **Return to the merchant** (with `?payment_id=pay_…`) once the payment is received. No automatic redirect.                                             |
+| `cancelUrl`     | your shop | Linked as **Cancel and return to the merchant** while the payment is `created` or `awaiting_payment`. Nothing is recorded.                                       |
 
 ## Regenerating this reference
 

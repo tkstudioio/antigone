@@ -86,12 +86,12 @@ Mutinynet coins are free and worthless.
 ## Pay a test checkout
 
 1. Create a payment ([Quickstart](/docs/quickstart)) and open `checkoutUrl` in a private window.
-2. Enter the buyer wallet's Arkade address as the refund address, save the receipt link.
+2. Press Continue and save the receipt code (the refund goes to the buyer key's own wallet, shown on the receipt page).
 3. In the buyer account's wallet, **Send**: paste the checkout's address or its `bitcoin:?ark=…`
    URI (the amount comes from the URI).
 4. The checkout shows **Payment received** within seconds; `GET /api/v1/payments/{id}` says
    `paid`; run the tick to deliver `payment.paid`.
-5. Release: open the receipt link and click **Release now** (no merchant action needed). Or shorten `DISPUTE_WINDOW_DAYS` and run the tick after `claimAt` to see the
+5. Release: open `/receipt/<id>`, enter the receipt code and click **Release now** (no merchant action needed). Or shorten `DISPUTE_WINDOW_DAYS` and run the tick after `claimAt` to see the
    automatic `claim`. Either way: `released`, and `payment.released`.
 
 ## Receive webhooks on localhost

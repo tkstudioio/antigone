@@ -1,10 +1,13 @@
 # Domain `(checkout)` — Hosted checkout
 
 The buyer's side of a payment (spec 7.3). Public: no account, no session. The buyer opens the
-`checkoutUrl` a merchant got from `POST /api/v1/payments`, enters a refund address, and the browser
-generates a key, registers it, **verifies the contract the server built**, has the buyer save the
-receipt link, and only then shows the payment QR. The receipt page `/receipt/[id]#k=<key>` (spec
-7.5, [below](#receipt-page)) follows the payment, lets the buyer pay from it (the receipt link also works to pay later), release it or renew its coin.
+`checkoutUrl` a merchant got from `POST /api/v1/payments` and presses Continue: the browser derives a
+key from a fresh **receipt code** and registers it (refunds go to that key's own wallet address, so
+there is no refund address to enter), **verifies the contract the server built**, has the buyer save
+the receipt code (and type one group of it back), and only then shows the payment QR. The receipt
+page `/receipt/[id]` (spec 7.5, [below](#receipt-page)) carries no secret: the buyer unlocks it by
+typing or scanning the code. It follows the payment, lets the buyer pay from it (also later), release
+it, renew its coin and collect refunds from the refund wallet.
 
 The rule: the browser never trusts the server for anything about funds. A malicious server can
 refuse service (404, 409, 503, a wrong contract), but any contract that would pay someone else,
@@ -15,10 +18,10 @@ another amount, under another arbiter or on another operator is **blocked**: no 
 `src/app/(checkout)/layout.tsx` is a public, single-column layout (`src/proxy.ts` does not gate
 `/pay/*` or `/receipt/*`).
 
-| Route           | Page                    | Component                                                                        |
-| --------------- | ----------------------- | -------------------------------------------------------------------------------- |
-| `/pay/[id]`     | `pay/[id]/page.tsx`     | `Checkout` (`src/components/checkout.tsx`), behind `Suspense` (`use(params)`)    |
-| `/receipt/[id]` | `receipt/[id]/page.tsx` | `Receipt` (`src/components/receipt.tsx`), behind `Suspense`; key from `#k=` only |
+| Route           | Page                    | Component                                                                                              |
+| --------------- | ----------------------- | ------------------------------------------------------------------------------------------------------ |
+| `/pay/[id]`     | `pay/[id]/page.tsx`     | `Checkout` (`src/components/checkout.tsx`), behind `Suspense` (`use(params)`)                          |
+| `/receipt/[id]` | `receipt/[id]/page.tsx` | `Receipt` (`src/components/receipt.tsx`), behind `Suspense`; unlocked by the code (`useReceiptUnlock`) |
 
 `Checkout` computes one stage and renders it with `match()`; every stage except `pay` is blocking:
 
@@ -36,9 +39,9 @@ another amount, under another arbiter or on another operator is **blocked**: no 
 | `verifying`    | `verifyPaymentContract` running                                                                                       | spinner                                                                                                              |
 | `blocked`      | verification returned mismatches                                                                                      | error listing each mismatch (`MISMATCH_LABELS`)                                                                      |
 | `unverifiable` | verification threw or returned no verdict                                                                             | error "could not be verified", reload to retry                                                                       |
-| `receipt`      | verified, private key still in this browser                                                                           | `ReceiptLinkStep`                                                                                                    |
+| `receipt`      | verified, a legacy record (before receipt codes) still holds a private key                                            | `ReceiptLinkStep`                                                                                                    |
 | `receipt-code` | verified, the stored record holds a receipt code (a code that cannot be read or built into the PDF is `unverifiable`) | `ReceiptCodeStep`: the code, Copy, PDF receipt (`receiptPdfData`), warning; Continue only after typing the 8th group |
-| `pay`          | verified, receipt link confirmed saved                                                                                | `CheckoutPayStep` (QR)                                                                                               |
+| `pay`          | verified, receipt code (or legacy link) confirmed saved                                                               | `CheckoutPayStep` (QR)                                                                                               |
 
 `CheckoutSummary` shows the merchant (identicon of its pubkey, name), the description, the amount,
 the fee policy and the dispute window. Before verification the name and amounts are marked "not yet
@@ -52,25 +55,36 @@ signed payout body.
    pinned TOFU **in the query function, before it is used for anything**, `trustedArbiter` is null
    on a mismatch), `useOperatorInfo` (`getOperatorInfo()` called **from the browser straight to the
    operator**, never through the gateway), `useCheckoutKeys` (the `pay:<id>` attempts).
-2. **Start** (`CheckoutStartStep`): no input. There is no refund-address field: the refund goes to the buyer key's own wallet address on this operator (`walletAddressForKey`, `src/lib/refund-wallet.ts`).
-3. **Register** (`useRegisterBuyer`): a **fresh receipt code per attempt** (`newReceiptCode`; the key derives from it with the payment id); the attempt
-   `{ pubkey, code, refundAddress, registeredAt }` is **appended to `pay:<id>` before anything
-   is sent and never rewritten**, then `postSigned("/pay/<id>/contract", { pubkey,
-buyerRefundAddress })` is signed with that key. The view is refetched. If the request fails (for
-   example a 409 because an earlier attempt committed and its response was lost) but the view's
-   contract names one of this browser's keys, the registration is ours: the mutation resolves and
-   the page goes on to verify it.
+2. **Start** (`CheckoutStartStep`): no input. There is no refund-address field: the refund goes to
+   the buyer key's own wallet address on this operator (`walletAddressForKey`,
+   `src/lib/refund-wallet.ts`).
+3. **Register** (`useRegisterBuyer`): a **fresh receipt code per attempt** (`newReceiptCode`, 128
+   random bits; the key derives from it and the payment id with HKDF, `receiptKeyFromCode`); the
+   attempt `{ pubkey, code, refundAddress, registeredAt }` is **appended to `pay:<id>` before
+   anything is sent and never rewritten**, then `postSigned("/pay/<id>/contract", { pubkey,
+buyerRefundAddress })` is signed with that key (`buyerRefundAddress` is the derived wallet address;
+   the server still takes any address on the operator, so older clients and scripts keep working).
+   The view is refetched. If the request fails (for example a 409 because an earlier attempt
+   committed and its response was lost) but the view's contract names one of this browser's keys,
+   the registration is ours: the mutation resolves and the page goes on to verify it.
 4. **Verify** (`useContractVerification` → `verifyPaymentContract`, see
    [contract.md](contract.md#how-the-buyers-browser-verifies-a-contract)): only for a contract whose
-   `buyerPubkey` is one of this browser's keys, against **the values that very attempt sent**, and with `refundToBuyerKey` for a code record: the contract's refund script must be the buyer key's own address (`refundsToBuyerKey`)
+   `buyerPubkey` is one of this browser's keys, against **the values that very attempt sent**
    (`findCheckoutKey`), so a retry can never leave the contract blocked on `claimAt` or
-   `buyerRefundScript`. The view's `contractVersion` picks the artifacts from the app's own registry (an
+   `buyerRefundScript`. For a code record it also passes `refundToBuyerKey`: the contract's refund
+   script must be the buyer key's own wallet address (`refundsToBuyerKey`), or the contract is
+   blocked. The view's `contractVersion` picks the artifacts from the app's own registry (an
    unknown version is a mismatch). Any mismatch is the `blocked` stage.
-5. **Receipt link** (`ReceiptLinkStep`): `/receipt/<id>#k=<hex private key>` (`receiptLink`), copy
-   or download as a `.txt`. The key is in the fragment, so it never reaches a server. "I saved the
-   receipt link" gates the Continue button; continuing calls `confirmReceiptSaved`, which keeps
-   only the registered attempt **without its private key** (`{ pubkey, refundAddress,
-registeredAt }`) and drops the other attempts with their keys.
+5. **Receipt code** (`ReceiptCodeStep`): the code `XXXX-…-XXXX-CCCC` (`formatReceiptCode`: 8 groups
+   of the 128-bit code, then a 16-bit check group), shown with Copy and a **PDF receipt** built in
+   the browser (`receiptPdfData`, `buildReceiptPdf`, `src/lib/receipt-pdf.ts`: payment, merchant,
+   amount, the code and a QR of it; nothing is uploaded). The code is the buyer's only copy of the
+   key and of the refunds, so Continue stays disabled until the buyer **types group 8 back**
+   (`codeGroup`). Continuing calls `confirmReceiptSaved`, which keeps only the registered attempt
+   **without its code and private key** (`{ pubkey, refundAddress, registeredAt }`) and drops the
+   other attempts with their keys. A record from before receipt codes (a stored private key) shows
+   the legacy `ReceiptLinkStep` instead: `/receipt/<id>#k=<hex private key>` (`receiptLink`), copy
+   or download, "I saved the receipt link" gates Continue, same `confirmReceiptSaved`.
 6. **Pay** (`CheckoutPayStep`): QR of the Arkade address or of a BIP21 URI
    `bitcoin:?ark=<address>&amount=<BTC>` (`satsToBtc`, integer arithmetic), both built **only from
    the verified result** (re-derived address, verified amount), never from the server's raw values.
@@ -81,9 +95,9 @@ registeredAt }`) and drops the other attempts with their keys.
    waiting for the tick.
 
 **Reload mid-checkout** (Review Focus 1): the attempts in `pay:<id>` survive, so the page restores
-the key, re-verifies the same contract and shows the same address. After the link is saved, the
-non-secret part of the record is enough to verify again (the QR comes back; the receipt link does
-not, it is the buyer's copy). Without any record (another browser), the page is the `foreign` stage:
+the key, re-verifies the same contract and shows the same code and address. After the code is saved,
+the non-secret part of the record is enough to verify again (the QR comes back; the code does not,
+it is the buyer's copy). Without any record (another browser), the page is the `foreign` stage:
 no address is ever shown for a contract this browser did not register.
 
 ## Receipt page
@@ -93,8 +107,13 @@ no address is ever shown for a contract this browser did not register.
 record of this browser that still holds a code or private key, no prompt; (2) a legacy `#k=<hex>`
 fragment (`parseReceiptKey`), read once and removed from the address bar; (3) a receipt code typed,
 pasted or scanned (QR, only where `BarcodeDetector` exists) in `ReceiptCodeForm`. "Lock receipt"
-forgets 2 and 3. A code of another payment shows "This code is not this payment's"; verification
-passes `refundToBuyerKey` for a code-derived key. The page loads the same public view, config and
+forgets 2 and 3. The form checks the format and the check group (`parseReceiptCode`): a mistyped code
+is reported as "Check the code for a typo" and never stored; the 16-bit check catches all but about 1
+in 65,536 wrong codes, so a mistyped code that passes it simply derives another key, which the page
+refuses as below. A code of another payment shows "This code is not this payment's"; verification
+passes `refundToBuyerKey` for a code-derived key. Which key wins when several exist: `pickReceiptKey`
+(the one that matches the contract's `buyerPubkey`, local record first, so a stale local attempt never
+blocks a typed code or a legacy link). The page loads the same public view, config and
 operator info as the checkout.
 
 - **Read-only** without a key (or with a malformed one): merchant, description, amount, status,
@@ -112,7 +131,7 @@ operator info as the checkout.
   verified in this browser and the status is `awaiting_payment` with no `paidAmount`, the page renders
   `CheckoutPayStep` (the same QR and BIP21 as the checkout, built only from the verified result:
   re-derived address and verified amount), so the buyer can pay later or from another device with the
-  receipt link. It never renders for an unverified contract or a foreign key. The page uses
+  receipt code. It never renders for an unverified contract or a foreign key. The page uses
   `useCheckoutView`, so the 10 s poll and `/sync` apply: it moves to the paid state by itself. For
   `expired` without a coin, or `created` past `expiresAt`, it shows "This checkout has expired ... Do not
   pay" instead (also before any contract exists). The pay step replaces the release card while no coin
@@ -160,6 +179,7 @@ operator info as the checkout.
   (`ReleaseMismatchError`: "does not match the refund shown"; `ReleaseStaleCoinError`: "the merchant must sign
   again"); nothing is signed. After a dispute the same offer settles it without the arbiter. Once settled,
   the summary shows what went back to the buyer (`refundedAmount`).
+- **Refund wallet** (`ReceiptRefundWalletCard`, `useRefundWallet`, [wallet.md](wallet.md#refund-wallet-on-the-receipt)): shown only for a verified contract whose refund script is the key's own wallet address; the balance, **Send to my wallet** and **Renew** for coins close to expiry.
 - **Dispute chat**: once a dispute is opened (`CheckoutView.disputeOpened`) and the contract is
   verified, `DisputeChatThread` shows the E2E chat with the merchant and the arbiter, keyed by the
   receipt key and the verified contract's merchant and buyer keys ([crypto/chat.md](crypto/chat.md)).
@@ -232,17 +252,23 @@ merchant's browser refuses anything that is not exactly the release it builds.
 ## Buyer key storage (`src/lib/checkout-key.ts`)
 
 `pay:<id>` = `{ keys: CheckoutKeyRecord[] }`, one entry per registration attempt, oldest first, at
-most `MAX_CHECKOUT_ATTEMPTS` (5).
+most `MAX_CHECKOUT_ATTEMPTS` (5). A record holds `pubkey`, `refundAddress`, `registeredAt` and, until
+the code is saved, the 32-hex `code` (or, legacy, a `privateKey`). The code module is
+`src/lib/receipt-code.ts` (`newReceiptCode`, `formatReceiptCode`, `parseReceiptCode`,
+`receiptKeyFromCode`, `codeGroup`).
 
 | Function                               | Does                                                                           |
 | -------------------------------------- | ------------------------------------------------------------------------------ |
-| `newBuyerKey()`                        | random secp256k1 key, `{ privateKey, pubkey }` (compressed)                    |
+| `newBuyerKey()`                        | random secp256k1 key, `{ privateKey, pubkey }` (legacy attempts only)          |
 | `addCheckoutAttempt(id, r)`            | append an attempt; false when storage is unavailable                           |
 | `readCheckoutKeys(id)`                 | the valid attempts (an entry whose private key is not its pubkey's is ignored) |
 | `findCheckoutKey(records, pubkey)`     | the attempt that used `pubkey`, or null                                        |
-| `forgetCheckoutPrivateKey(id, pubkey)` | keep only that attempt, without `privateKey` (receipt link saved)              |
-| `receiptLink(origin, id, k)`           | `<origin>/receipt/<id>#k=<k>`                                                  |
-| `parseReceiptKey(hash)`                | `#k=<hex>` → `{ privateKey, pubkey }`, or null (malformed, invalid key)        |
+| `recordPrivateKey(record, id)`         | the attempt's key: stored (legacy), derived from its `code`, or null           |
+| `forgetCheckoutPrivateKey(id, pubkey)` | keep only that attempt, without `privateKey` and `code` (code saved)           |
+| `pickReceiptKey({ … })`                | which key the receipt page uses: local, legacy link or typed code              |
+| `receiptUrl(origin, id)`               | `<origin>/receipt/<id>` (no secret)                                            |
+| `receiptLink(origin, id, k)`           | legacy `<origin>/receipt/<id>#k=<k>`                                           |
+| `parseReceiptKey(hash)`                | legacy `#k=<hex>` → `{ privateKey, pubkey }`, or null (malformed, invalid key) |
 | `isStorageWritable()`                  | write-then-remove probe; leaves nothing behind                                 |
 
 Every storage access is wrapped in try/catch; the page treats unwritable storage as blocking.

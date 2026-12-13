@@ -11,13 +11,13 @@ fixes every way the coin can move:
 
 - to **your payout address** (minus the gateway fee), when the buyer releases it or after the
   dispute window;
-- back to the **buyer's refund address**, when you refund it;
+- back to the **buyer's refund wallet** (the Arkade address of the buyer's own key), when you refund it;
 - as the **arbiter** splits it, only if the buyer opened a dispute.
 
 The Arkade operator checks that script before it co-signs any spend, so the gateway server cannot
 send the coin anywhere else, even if it is compromised. The gateway stores no private key that can
-move funds: your key lives encrypted in your browser, the buyer's key lives in the buyer's browser
-and in their receipt link.
+move funds: your key lives encrypted in your browser, the buyer's key is derived in the buyer's browser
+from their receipt code.
 
 The rule behind every design choice: **the server never trusts the client, and the client never
 trusts the server for anything about funds.** Your dashboard re-derives and verifies each payment's
@@ -26,11 +26,11 @@ shows a QR code.
 
 ## The three actors
 
-| Actor        | Who                                        | Holds                                              | Can                                                                                |
-| ------------ | ------------------------------------------ | -------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| **Merchant** | You: a shop with an account on the gateway | A key derived from a 12-word seed and passphrase   | Create payments (API key), refund, renew, read the dispute chat |
-| **Buyer**    | Your customer; no account needed           | A fresh key per checkout, kept in the receipt link | Pay, release early, open a dispute before the window ends                          |
-| **Arbiter**  | The gateway owner (admin), `ADMIN_PUBKEY`  | The admin key                                      | Earn the fee; split a disputed payment before its deadline. Nothing else           |
+| Actor        | Who                                        | Holds                                                   | Can                                                                      |
+| ------------ | ------------------------------------------ | ------------------------------------------------------- | ------------------------------------------------------------------------ |
+| **Merchant** | You: a shop with an account on the gateway | A key derived from a 12-word seed and passphrase        | Create payments (API key), refund, renew, read the dispute chat          |
+| **Buyer**    | Your customer; no account needed           | A fresh key per checkout, derived from the receipt code | Pay, release early, open a dispute before the window ends                |
+| **Arbiter**  | The gateway owner (admin), `ADMIN_PUBKEY`  | The admin key                                           | Earn the fee; split a disputed payment before its deadline. Nothing else |
 
 The arbiter key is baked into every contract and signs the fee settings. Browsers pin it on first
 sight (trust on first use), so a server that swaps it is detected.
@@ -81,18 +81,19 @@ flowchart TD
 | Renewal window     | 24 hours (`RENEW_WINDOW_HOURS`)               | A contract coin can be renewed only in the last 24 h before its batch expires.                      |
 | Batch lifetime     | 7 days (mutinynet)                            | Every Arkade coin must be renewed (re-batched) before its batch expires, or the operator sweeps it. |
 
-"Registration" is the moment the buyer opens the checkout and submits a refund address: that is
+"Registration" is the moment the buyer opens the checkout and presses Continue: that is
 when the contract (and `claimAt`) is fixed. `GET /api/public/config` publishes the instance's
 timing in seconds.
 
 ## Glossary
 
-| Term               | Meaning                                                                                                    |
-| ------------------ | ---------------------------------------------------------------------------------------------------------- |
-| Operator           | The Arkade server: co-signs spends after checking the contract script, runs batches, indexes coins.        |
-| Coin (VTXO)        | An off-chain output at a script, with a value and a batch expiry.                                          |
-| Arkade transaction | An off-chain spend of coins, co-signed by the operator; final in seconds.                                  |
-| Batch, renewal     | An on-chain commitment that settles many coins; renewing moves a coin into a new batch, with a new expiry. |
-| Keyless spend      | `claim`, `bounce`, `fallback`, `renew`: anyone may submit them; the script fixes the outputs.              |
-| Tick               | The gateway's 15-minute job: reads coins, moves statuses, sends webhooks, submits keyless spends.          |
-| Receipt link       | `/receipt/<id>#k=<buyer key>`: the buyer's only copy of its key, used to pay, release or dispute.          |
+| Term               | Meaning                                                                                                                                     |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Operator           | The Arkade server: co-signs spends after checking the contract script, runs batches, indexes coins.                                         |
+| Coin (VTXO)        | An off-chain output at a script, with a value and a batch expiry.                                                                           |
+| Arkade transaction | An off-chain spend of coins, co-signed by the operator; final in seconds.                                                                   |
+| Batch, renewal     | An on-chain commitment that settles many coins; renewing moves a coin into a new batch, with a new expiry.                                  |
+| Keyless spend      | `claim`, `bounce`, `fallback`, `renew`: anyone may submit them; the script fixes the outputs.                                               |
+| Tick               | The gateway's 15-minute job: reads coins, moves statuses, sends webhooks, submits keyless spends.                                           |
+| Receipt code       | `XXXX-…-XXXX-CCCC`: 128 random bits plus a check group; the buyer's key derives from it. It unlocks the receipt page and the refund wallet. |
+| Receipt link       | `/receipt/<id>`: the buyer's receipt page. It holds no secret; the buyer unlocks it with the receipt code.                                  |

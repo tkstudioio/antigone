@@ -59,7 +59,7 @@ Statuses and transitions: [lifecycle.md](lifecycle.md#statuses-and-transitions).
 `AT_REST_KEY` (32 bytes, base64) encrypts webhook secrets (`src/lib/crypto/symmetric.ts`,
 AES-256-GCM). API keys are stored as sha256 only. No private key of any party is ever stored
 server-side: merchant keys live encrypted in the merchant's browser, buyer keys in the buyer's
-browser (`pay:<id>`, dropped after the receipt link is saved) and in the receipt link's fragment.
+browser (`pay:<id>`, dropped once the receipt code is saved); the buyer's only copy is the receipt code, from which the key is derived (a legacy `#k=` link fragment still works).
 
 ## Migrations
 

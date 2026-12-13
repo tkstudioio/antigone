@@ -5,16 +5,16 @@ description: Every status, every path from created to a terminal state, and what
 
 ## Statuses
 
-| Status             | Meaning                                                                                       | Webhook            | Terminal |
-| ------------------ | --------------------------------------------------------------------------------------------- | ------------------ | -------- |
-| `created`          | Created with the API. No contract yet: the buyer has not opened the checkout.                 | none               | no       |
-| `awaiting_payment` | The buyer registered a key and refund address; the contract address exists; nothing paid yet. | none               | no       |
-| `paid`             | A coin carrying the whole `amount` sits at the contract address.                              | `payment.paid`     | no       |
-| `disputed`         | The buyer moved the coin into the dispute contract before `claimAt`.                          | `payment.disputed` | no       |
-| `released`         | The coin was paid out: `amount − fee` to you, the fee to the gateway.                         | `payment.released` | yes      |
-| `refunded`         | The coin went back to the buyer.                                                              | `payment.refunded` | yes      |
-| `resolved`         | A dispute ended (arbiter split, or keyless fallback to the buyer).                            | `payment.resolved` | yes      |
-| `expired`          | The checkout TTL passed without a payment. Not final: a late payment moves it to `paid`.      | `payment.expired`  | no       |
+| Status             | Meaning                                                                                             | Webhook            | Terminal |
+| ------------------ | --------------------------------------------------------------------------------------------------- | ------------------ | -------- |
+| `created`          | Created with the API. No contract yet: the buyer has not opened the checkout.                       | none               | no       |
+| `awaiting_payment` | The buyer registered a key (and its refund address); the contract address exists; nothing paid yet. | none               | no       |
+| `paid`             | A coin carrying the whole `amount` sits at the contract address.                                    | `payment.paid`     | no       |
+| `disputed`         | The buyer moved the coin into the dispute contract before `claimAt`.                                | `payment.disputed` | no       |
+| `released`         | The coin was paid out: `amount − fee` to you, the fee to the gateway.                               | `payment.released` | yes      |
+| `refunded`         | The coin went back to the buyer.                                                                    | `payment.refunded` | yes      |
+| `resolved`         | A dispute ended (arbiter split, or keyless fallback to the buyer).                                  | `payment.resolved` | yes      |
+| `expired`          | The checkout TTL passed without a payment. Not final: a late payment moves it to `paid`.            | `payment.expired`  | no       |
 
 The gateway never signs anything to move a status. A **watcher** reads the coins at the payment's
 contract addresses from the Arkade indexer and records what it sees: the 15-minute **tick**, the
@@ -49,16 +49,16 @@ stateDiagram-v2
 Each move of the coin is one function of the contract. Who must sign is fixed by the script; the
 Arkade operator co-signs every spend after checking it.
 
-| Spend       | Who signs         | When                             | Outputs                                                                                                  | Submitted by                                                  |
-| ----------- | ----------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `release`   | buyer             | any time while `paid`            | you: `amount − fee`; gateway: `fee`; buyer: an overpayment above 330 sats (a smaller one stays with you) | the buyer's browser, from the receipt page                    |
-| `claim`     | nobody            | after `claimAt`                  | same as `release`                                                                                        | the gateway's tick                                            |
-| `refund`    | you               | any time (open or disputed coin) | buyer: the whole coin, no fee                                                                            | you, from the payment page                                    |
-| `dispute`   | buyer             | before `claimAt`                 | the whole coin into the dispute contract                                                                 | buyer, from the receipt page                                  |
-| `arbitrate` | arbiter           | before `arbitrateBy`             | you: the arbiter's share; buyer: the rest minus the fee; gateway: `fee`                                  | the arbiter, from the admin area                              |
-| `fallback`  | nobody            | after `arbitrateBy`              | buyer: `value − fee`; gateway: `fee`                                                                     | the gateway's tick                                            |
-| `bounce`    | nobody            | any time                         | buyer: the whole coin (only for a coin too small to be a payment)                                        | the gateway's tick                                            |
-| `renew`     | nobody            | last 24 h before batch expiry    | the same contract, a fresh batch expiry                                                                  | the renewal job, or **Renew now**                             |
+| Spend       | Who signs | When                             | Outputs                                                                                                  | Submitted by                               |
+| ----------- | --------- | -------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `release`   | buyer     | any time while `paid`            | you: `amount − fee`; gateway: `fee`; buyer: an overpayment above 330 sats (a smaller one stays with you) | the buyer's browser, from the receipt page |
+| `claim`     | nobody    | after `claimAt`                  | same as `release`                                                                                        | the gateway's tick                         |
+| `refund`    | you       | any time (open or disputed coin) | buyer: the whole coin, no fee                                                                            | you, from the payment page                 |
+| `dispute`   | buyer     | before `claimAt`                 | the whole coin into the dispute contract                                                                 | buyer, from the receipt page               |
+| `arbitrate` | arbiter   | before `arbitrateBy`             | you: the arbiter's share; buyer: the rest minus the fee; gateway: `fee`                                  | the arbiter, from the admin area           |
+| `fallback`  | nobody    | after `arbitrateBy`              | buyer: `value − fee`; gateway: `fee`                                                                     | the gateway's tick                         |
+| `bounce`    | nobody    | any time                         | buyer: the whole coin (only for a coin too small to be a payment)                                        | the gateway's tick                         |
+| `renew`     | nobody    | last 24 h before batch expiry    | the same contract, a fresh batch expiry                                                                  | the renewal job, or **Renew now**          |
 
 ## Path 1: release (the happy path)
 
@@ -89,7 +89,7 @@ sequenceDiagram
 ## Path 2: refund
 
 You refund from the payment page (**Refund**, "Sign and refund"). The whole coin goes back to the
-buyer's refund address, without a fee. Works while the payment is `awaiting_payment` with an
+buyer's refund wallet, without a fee. Works while the payment is `awaiting_payment` with an
 underpaid coin, `expired` with a coin, `paid`, or `disputed`.
 
 ```mermaid

@@ -45,8 +45,9 @@ collaborative exit settled in the next batch.
 - **Merchant settings** (first setup, no stored merchant): the payout address is the wallet's address
   and the display name is the username; saving is one signed click. Never over something the merchant
   typed, and a stored merchant keeps its signed values.
-- **Checkout refund address**: a buyer who is signed in has their wallet address filled in; an
-  anonymous buyer (no account) still enters one.
+- **Checkout refund address**: there is none to enter. The checkout registers the buyer key's own
+  wallet address as the refund script (`walletAddressForKey`); the browser checks that the contract
+  uses exactly it ([checkout.md](checkout.md)).
 
 ## Coin expiry
 
@@ -74,3 +75,17 @@ card shows the balance ("No refunds on this receipt" at 0), an expiry alert with
 coin is within 3 days of expiry, and **Send to my wallet** (destination parsed by `parseDestination`,
 amount defaulting to the whole balance, confirmation listing destination and amount). The send logic
 is `sendFromWallet(wallet, …)` (`src/lib/ark/send.ts`), shared with `useSendPayment`.
+
+## Refund wallet on the receipt
+
+The buyer's key derives from the receipt code, and refunds go to that key's default Arkade address, so
+the code is also the key to the refunded money. `ReceiptRefundWalletCard` (`useRefundWallet`,
+`src/hooks/refund-wallet.ts`) shows it on the receipt page, only for a **verified** contract whose
+refund script is that address (`refundsToBuyerKey`). It is not the global wallet store: an SDK
+`Wallet` created from the unlocked key with in-memory repositories (nothing in IndexedDB or
+localStorage), disposed when the key goes, the page closes or the key changes. The card shows the
+balance (30 s refresh), **Send to my wallet** (an Arkade or on-chain address or BIP21 URI, with a
+confirmation; the same `sendFromWallet` as the main wallet) and, when coins are within 3 days of
+expiry, an alert with **Renew** (`renewVtxos`). While the receipt is open the SDK's own background
+auto-renew (`VtxoManager`) also renews them; both stop when the page closes, so coins left in the
+wallet can expire. After a send the card keeps a "Sent." line even when the balance reaches 0.

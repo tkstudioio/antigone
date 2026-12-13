@@ -9,28 +9,28 @@ you have to do (usually nothing).
 
 ## Where each party's money lands
 
-| Party   | Address                                                                                     | Wallet                              |
-| ------- | ------------------------------------------------------------------------------------------- | ----------------------------------- |
-| You     | The **payout address** you signed in Settings (by default your own wallet's Arkade address) | `/wallet` of your merchant account  |
-| Buyer   | The **refund address** the buyer entered on the checkout                                    | The buyer's own Arkade wallet       |
-| Gateway | The **fee address** the admin signed (frozen with each payment at creation)                 | Usually the admin's `/admin/wallet` |
+| Party   | Address                                                                                         | Wallet                                             |
+| ------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| You     | The **payout address** you signed in Settings (by default your own wallet's Arkade address)     | `/wallet` of your merchant account                 |
+| Buyer   | The **refund wallet**: the Arkade address of the buyer's own key, derived from the receipt code | The refund wallet card on the buyer's receipt page |
+| Gateway | The **fee address** the admin signed (frozen with each payment at creation)                     | Usually the admin's `/admin/wallet`                |
 
 All outputs are ordinary Arkade coins at those addresses: they are spendable as soon as the Arkade
 transaction is accepted by the operator (seconds), with no on-chain confirmation to wait for.
 
 ## Path by path
 
-| Path                         | Who must act, and when                                                                                             | You receive                        | Buyer receives             | Gateway | Status / webhook                  |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------- | -------------------------- | ------- | --------------------------------- |
-| Buyer releases early         | Buyer: **Release now** on the receipt, any time before `claimAt`. **You: nothing**                                  | `amount − fee` at once             | overpayment above 330 sats | `fee`   | `released` / `payment.released`   |
-| Nobody acts                  | Nobody. The **tick** submits `claim` at its first run after `claimAt` (7 days after registration)                  | `amount − fee` after `claimAt`     | overpayment above 330 sats | `fee`   | `released` / `payment.released`   |
-| You refund                   | You: **Refund** on the payment page                                                                                | nothing                            | the whole coin, no fee     | nothing | `refunded` / `payment.refunded`   |
-| Partial refund (agreed)      | You: **Partial refund** on the payment page. Buyer: **Accept partial refund** on the receipt                       | your share `m`                     | `value − fee − m`          | `fee`   | `refunded` / `payment.refunded`   |
-| Dispute, arbiter decides     | Buyer: dispute before `claimAt`. Arbiter: split before `arbitrateBy`                                               | the arbiter's share                | `value − fee − your share` | `fee`   | `resolved` / `payment.resolved`   |
-| Dispute, you concede         | You: **Refund** the disputed coin                                                                                  | nothing                            | the whole coin, no fee     | nothing | `refunded` / `payment.refunded`   |
-| Dispute, arbiter silent      | Nobody. The tick submits `fallback` after `arbitrateBy`                                                            | nothing                            | `value − fee`              | `fee`   | `resolved` / `payment.resolved`   |
-| Underpaid coin, not refunded | Nobody. The tick claims it after `claimAt`                                                                         | `value − fee` (less than expected) | nothing                    | `fee`   | `released` / `payment.released`   |
-| Coin too small (not funded)  | Nobody. The tick bounces it                                                                                        | nothing                            | the whole coin             | nothing | no status change for another coin |
+| Path                         | Who must act, and when                                                                            | You receive                        | Buyer receives             | Gateway | Status / webhook                  |
+| ---------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------- | -------------------------- | ------- | --------------------------------- |
+| Buyer releases early         | Buyer: **Release now** on the receipt, any time before `claimAt`. **You: nothing**                | `amount − fee` at once             | overpayment above 330 sats | `fee`   | `released` / `payment.released`   |
+| Nobody acts                  | Nobody. The **tick** submits `claim` at its first run after `claimAt` (7 days after registration) | `amount − fee` after `claimAt`     | overpayment above 330 sats | `fee`   | `released` / `payment.released`   |
+| You refund                   | You: **Refund** on the payment page                                                               | nothing                            | the whole coin, no fee     | nothing | `refunded` / `payment.refunded`   |
+| Partial refund (agreed)      | You: **Partial refund** on the payment page. Buyer: **Accept partial refund** on the receipt      | your share `m`                     | `value − fee − m`          | `fee`   | `refunded` / `payment.refunded`   |
+| Dispute, arbiter decides     | Buyer: dispute before `claimAt`. Arbiter: split before `arbitrateBy`                              | the arbiter's share                | `value − fee − your share` | `fee`   | `resolved` / `payment.resolved`   |
+| Dispute, you concede         | You: **Refund** the disputed coin                                                                 | nothing                            | the whole coin, no fee     | nothing | `refunded` / `payment.refunded`   |
+| Dispute, arbiter silent      | Nobody. The tick submits `fallback` after `arbitrateBy`                                           | nothing                            | `value − fee`              | `fee`   | `resolved` / `payment.resolved`   |
+| Underpaid coin, not refunded | Nobody. The tick claims it after `claimAt`                                                        | `value − fee` (less than expected) | nothing                    | `fee`   | `released` / `payment.released`   |
+| Coin too small (not funded)  | Nobody. The tick bounces it                                                                       | nothing                            | the whole coin             | nothing | no status change for another coin |
 
 `payment.released` is the moment the money is **yours**: treat it as "funds collected". Until then
 a `paid` payment can still be disputed (before `claimAt`) or refunded.
@@ -132,12 +132,12 @@ What this means for you:
 
 ## What can go wrong
 
-| Situation                                  | Effect                                                  | What to do                                                                                                                            |
-| ------------------------------------------ | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| The tick does not run                      | No automatic claim, fallback, bounce, expiry or webhook | Schedule `/api/internal/tick` and `/api/internal/renew` with a valid `CRON_SECRET`; meanwhile **Claim now** on the payment page.      |
+| Situation                                               | Effect                                                  | What to do                                                                                                                            |
+| ------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| The tick does not run                                   | No automatic claim, fallback, bounce, expiry or webhook | Schedule `/api/internal/tick` and `/api/internal/renew` with a valid `CRON_SECRET`; meanwhile **Claim now** on the payment page.      |
 | Old payment: the buyer released but you did not co-sign | You are paid at `claimAt` instead of now                | React to `payment.release_signed`: co-sign from the payment page to get paid early. New payments need nothing.                        |
-| Contract verification fails on your page   | Co-sign, refund and renew are disabled                  | The page lists each mismatch. Do not sign; contact the gateway operator. If the payout does not match, the contract does not pay you. |
-| `renew_fee` / `renew_overdue`              | A contract coin was not renewed and is near its expiry  | **Renew now** on the payment page, in its last 24 hours.                                                                              |
-| `swept`                                    | The contract coin's batch was swept                     | Contact the gateway operator (recovery is not automated for contract coins).                                                          |
-| Wallet coins near expiry                   | Swept if no wallet tab runs before expiry               | **Renew now** on the Wallet page, open the app regularly, or send the funds on.                                                       |
-| A dispute                                  | Funds move only by arbitrate, your refund, or fallback  | Answer in the dispute chat; refund if the buyer is right.                                                                             |
+| Contract verification fails on your page                | Co-sign, refund and renew are disabled                  | The page lists each mismatch. Do not sign; contact the gateway operator. If the payout does not match, the contract does not pay you. |
+| `renew_fee` / `renew_overdue`                           | A contract coin was not renewed and is near its expiry  | **Renew now** on the payment page, in its last 24 hours.                                                                              |
+| `swept`                                                 | The contract coin's batch was swept                     | Contact the gateway operator (recovery is not automated for contract coins).                                                          |
+| Wallet coins near expiry                                | Swept if no wallet tab runs before expiry               | **Renew now** on the Wallet page, open the app regularly, or send the funds on.                                                       |
+| A dispute                                               | Funds move only by arbitrate, your refund, or fallback  | Answer in the dispute chat; refund if the buyer is right.                                                                             |

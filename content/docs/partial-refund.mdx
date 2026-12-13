@@ -15,11 +15,11 @@ merchant take the coin before the buyer could dispute it.
 
 For a coin of value `V`, with gateway fee `F` and your share `m` (what you keep):
 
-| Output | Goes to                    | Value       |
-| ------ | -------------------------- | ----------- |
-| You    | your payout address        | `m`         |
-| Buyer  | the buyer's refund address | `V − F − m` |
-| Fee    | the gateway's fee address  | `F`         |
+| Output | Goes to                   | Value       |
+| ------ | ------------------------- | ----------- |
+| You    | your payout address       | `m`         |
+| Buyer  | the buyer's refund wallet | `V − F − m` |
+| Fee    | the gateway's fee address | `F`         |
 
 Rules, enforced by the contract itself: each share is either 0 (its output is left out) or above 330
 sats (dust), and your share is at most `amount − fee` (what a normal release would pay you). The
@@ -35,7 +35,7 @@ release.
    preview (to you, back to the buyer, fee), **Review**, then **Sign and offer**. Your browser
    builds and signs the transaction from the verified contract; the gateway only stores your
    signatures.
-3. **The buyer**: opens their receipt link (`/receipt/<id>#k=…`). The page shows "The merchant
+3. **The buyer**: opens the receipt page (`/receipt/<id>`) and unlocks it with their receipt code. The page shows "The merchant
    offered a partial refund" with the exact outputs. **Accept partial refund**, then **Sign and
    accept**: the buyer's browser rebuilds the transaction itself, checks it is exactly the one you
    signed, co-signs and submits it to the Arkade operator.

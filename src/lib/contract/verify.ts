@@ -89,7 +89,7 @@ export type VerifyPaymentInput = {
     merchantPk: string;
     /** The key this browser generated. */
     buyerPk: string;
-    /** The refund address the buyer entered in this browser. */
+    /** The refund address this browser registered (entered by the buyer, or derived from the buyer key's own wallet). */
     buyerRefundAddress: string;
     /**
      * The refund must also be the buyer key's own wallet address on this operator (checkouts
