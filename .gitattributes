@@ -3,3 +3,5 @@
 contracts/*.ark text eol=lf
 contracts/*.artifact.json text eol=lf
 contracts/artifacts.generated.ts text eol=lf
+contracts/archive/**/*.artifact.json text eol=lf
+contracts/archive.generated.ts text eol=lf
