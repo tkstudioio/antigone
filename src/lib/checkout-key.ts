@@ -161,6 +161,26 @@ export function addCheckoutAttempt(
   return writeKeys(paymentId, keys, storage);
 }
 
+/**
+ * Set the time of the attempt that used `pubkey` (same key, code and refund address; only
+ * `registeredAt` changes). For an attempt the server never accepted: its `claimAt` is set at the
+ * retry, so the browser's check needs the retry's time. Returns false when nothing was written.
+ */
+export function touchAttempt(
+  paymentId: string,
+  pubkey: string,
+  registeredAt: number,
+  storage: CheckoutStorage | null = defaultCheckoutStorage()
+): boolean {
+  const keys = readCheckoutKeys(paymentId, storage);
+  if (!findCheckoutKey(keys, pubkey)) return false;
+  return writeKeys(
+    paymentId,
+    keys.map((record) => (record.pubkey === pubkey ? { ...record, registeredAt } : record)),
+    storage
+  );
+}
+
 /** The attempt that used `pubkey`, or null. */
 export function findCheckoutKey(
   records: CheckoutKeyRecord[],

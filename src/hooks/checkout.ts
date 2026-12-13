@@ -21,6 +21,7 @@ import {
   defaultCheckoutStorage,
   findCheckoutKey,
   pendingAttempt,
+  touchAttempt,
   recordPrivateKey,
   isStorageWritable,
   parseCheckoutKeys,
@@ -194,6 +195,16 @@ function useRegisterBuyer(id: string) {
       let privateKey: string;
       let refundAddress: string;
       if (pending && pendingKey) {
+        // The earlier request may have committed (lost response): then the view names our key.
+        const view = await queryClient
+          .fetchQuery({ queryKey: viewKey(id), queryFn: () => fetchView(id), staleTime: 0 })
+          .catch(() => null);
+        if (findCheckoutKey(readCheckoutKeys(id), view?.contract?.buyerPubkey)) return;
+        // Never accepted: the server sets claimAt at this retry, so the record's time moves with it.
+        if (!view?.contract) {
+          touchAttempt(id, pending.pubkey, Math.floor(Date.now() / 1000));
+          notify();
+        }
         pubkey = pending.pubkey;
         privateKey = pendingKey;
         refundAddress = pending.refundAddress;

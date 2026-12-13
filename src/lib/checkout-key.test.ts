@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addCheckoutAttempt,
+  touchAttempt,
   findCheckoutKey,
   isStorageWritable,
   MAX_CHECKOUT_ATTEMPTS,
@@ -47,6 +48,17 @@ describe("buyer checkout key", () => {
     expect(addCheckoutAttempt(ID, first, storage)).toBe(true);
     expect([...storage.map.keys()]).toEqual([`pay:${ID}`]);
     expect(readCheckoutKeys(ID, storage)).toEqual([first]);
+  });
+
+  it("touchAttempt rewrites only that record's registeredAt", () => {
+    const storage = memoryStorage();
+    const a = attempt("tark1a", 1_800_000_000);
+    const b = attempt("tark1b", 1_800_000_100);
+    addCheckoutAttempt(ID, a, storage);
+    addCheckoutAttempt(ID, b, storage);
+    expect(touchAttempt(ID, a.pubkey, 1_800_009_999, storage)).toBe(true);
+    expect(readCheckoutKeys(ID, storage)).toEqual([{ ...a, registeredAt: 1_800_009_999 }, b]);
+    expect(touchAttempt(ID, newBuyerKey().pubkey, 5, storage)).toBe(false);
   });
 
   // R-P2-23b: a retry must never rewrite what an earlier attempt sent with its key.
