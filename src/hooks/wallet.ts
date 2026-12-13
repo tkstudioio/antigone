@@ -2,11 +2,11 @@
 
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ramps, type ArkTransaction } from "@arkade-os/sdk";
+import { type ArkTransaction } from "@arkade-os/sdk";
 import { toast } from "react-toastify";
 
 import { useMerchantKey } from "@/hooks/accounts";
-import { parseDestination } from "@/lib/ark/payment-uri";
+import { sendFromWallet } from "@/lib/ark/send";
 import { useWalletStore } from "@/stores/wallet";
 
 const walletKey = (pubkey: string | undefined, part: string) => ["wallet", pubkey, part] as const;
@@ -144,19 +144,9 @@ export function useSendPayment() {
 
   return useMutation({
     mutationKey: ["wallet", "send"],
-    mutationFn: async ({ destination, amount }: { destination: string; amount: number }) => {
+    mutationFn: async (input: { destination: string; amount: number }) => {
       if (!wallet) throw new Error("The wallet is not ready yet");
-      const parsed = parseDestination(destination);
-      if (!parsed) throw new Error("Address not recognized");
-      const sats = parsed.amount ?? amount;
-      if (!Number.isSafeInteger(sats) || sats <= 0) throw new Error("Enter an amount in sats");
-
-      if (parsed.arkAddress) {
-        await wallet.send({ address: parsed.arkAddress, amount: sats });
-        return;
-      }
-      const info = await wallet.getOperatorInfo();
-      await new Ramps(wallet).offboard(parsed.onchainAddress!, info.fees, BigInt(sats));
+      await sendFromWallet(wallet, input);
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["wallet"] }),
   });

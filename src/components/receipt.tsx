@@ -19,6 +19,7 @@ import { Identicon } from "@/components/identicon";
 import { PaymentStatusBadge, STATUS_LABELS } from "@/components/payment-status-badge";
 import { ReceiptCodeForm } from "@/components/receipt-code-form";
 import { ReceiptRefundOfferCard } from "@/components/receipt-refund-offer-card";
+import { ReceiptRefundWalletCard } from "@/components/receipt-refund-wallet-card";
 import { ReceiptReleaseCard } from "@/components/receipt-release-card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -253,6 +254,13 @@ export function Receipt({ params }: { params: Promise<{ id: string }> }) {
                   This payment is {STATUS_LABELS[v.status as PaymentStatus].toLowerCase()}: there is
                   nothing to sign with this receipt.
                 </p>
+              )}
+              {operator.data && (
+                <ReceiptRefundWalletCard
+                  verified={verified}
+                  operator={operator.data}
+                  privateKey={key!.privateKey}
+                />
               )}
               {v.disputeOpened && (
                 <DisputeChatThread

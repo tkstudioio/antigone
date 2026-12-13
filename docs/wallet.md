@@ -60,3 +60,17 @@ next batch).
 
 Known limits: the wallet needs the operator reachable; the on-chain balance shows as "Onboarding"
 until the next batch settles it; a lost key is a lost wallet (the seed phrase is the backup).
+
+## Refund wallet on the receipt (buyer)
+
+A payment whose refund script is the default Arkade address of the buyer's own key
+(`refundsToBuyerKey`, `src/lib/refund-wallet.ts`) refunds into that wallet, so the receipt code is
+also its key. `ReceiptRefundWalletCard` (`src/components/receipt-refund-wallet-card.tsx`, mounted by
+`Receipt` once the contract is verified) shows it only when that holds, and only then does
+`useRefundWallet` (`src/hooks/refund-wallet.ts`) start: an SDK `Wallet` of the unlocked key with
+**in-memory repositories only** (nothing in IndexedDB or localStorage), separate from the global
+wallet store, and disposed when the key is locked, the card unmounts or the payment changes. The
+card shows the balance ("No refunds on this receipt" at 0), an expiry alert with **Renew** when a
+coin is within 3 days of expiry, and **Send to my wallet** (destination parsed by `parseDestination`,
+amount defaulting to the whole balance, confirmation listing destination and amount). The send logic
+is `sendFromWallet(wallet, …)` (`src/lib/ark/send.ts`), shared with `useSendPayment`.
