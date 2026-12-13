@@ -345,7 +345,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
             stored?.code && !codeCard ? (
               <Alert action="negative">
                 <ShieldAlert />
-                <AlertTitle>The receipt code could not be prepared</AlertTitle>
+                <AlertTitle>Your receipt code could not be shown</AlertTitle>
                 <AlertDescription>
                   Your receipt code could not be read in this browser, so the payment address is not
                   shown. Use the receipt code you saved, or ask the merchant for a new payment link.
@@ -395,6 +395,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
                 </p>
               </AlertDescription>
             </Alert>
+            {codeCard && <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />}
             {v && verified && key && operator.data && contract && (
               <ManageCards
                 view={v}
@@ -414,6 +415,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
                 <a href={withPaymentId(v.successUrl, v.id)}>Return to {merchantName}</a>
               </Button>
             )}
+            {codeCard && <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />}
             {v && verified && key && operator.data && contract && (
               <ManageCards
                 view={v}

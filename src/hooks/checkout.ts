@@ -76,6 +76,16 @@ async function fetchView(id: string) {
   return { ...view, pastExpiry: Date.parse(view.expiresAt) <= Date.now() };
 }
 
+/**
+ * Whether a view still waits for funds: `awaiting_payment`, or `expired` with a contract (the
+ * contract accepts a late payment, `expired → paid`).
+ */
+function watchesFunds(view: CheckoutView | undefined): boolean {
+  return (
+    view?.status === "awaiting_payment" || (view?.status === "expired" && view.contract !== null)
+  );
+}
+
 export function useCheckoutView(id: string) {
   const queryClient = useQueryClient();
   return useQuery({
@@ -84,12 +94,12 @@ export function useCheckoutView(id: string) {
       // While it waits for funds, ask the server to read the indexer now (rate-limited, errors
       // ignored) so the buyer sees "paid" without waiting for the tick.
       const cached = queryClient.getQueryData<CheckoutView>(viewKey(id));
-      if (cached?.status === "awaiting_payment") {
+      if (watchesFunds(cached)) {
         await backend.post(`/pay/${id}/sync`).catch(() => null);
       }
       return fetchView(id);
     },
-    refetchInterval: (query) => (query.state.data?.status === "awaiting_payment" ? 10_000 : false),
+    refetchInterval: (query) => (watchesFunds(query.state.data) ? 10_000 : false),
   });
 }
 
