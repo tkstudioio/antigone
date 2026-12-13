@@ -4,7 +4,7 @@ import { SingleKey, type VirtualCoin } from "@arkade-os/sdk";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "react-toastify";
 import { z } from "zod";
@@ -20,11 +20,10 @@ import {
   checkoutStorageKey,
   defaultCheckoutStorage,
   findCheckoutKey,
-  forgetCheckoutPrivateKey,
+  pendingAttempt,
+  recordPrivateKey,
   isStorageWritable,
-  nextLegacyRead,
   parseCheckoutKeys,
-  parseReceiptKey,
   readCheckoutKeys,
   pickReceiptKey,
   type ReceiptKeySource,
@@ -32,7 +31,6 @@ import {
 } from "@/lib/checkout-key";
 import { codeHex, newReceiptCode, parseReceiptCode, receiptKeyFromCode } from "@/lib/receipt-code";
 import { walletAddressForKey } from "@/lib/refund-wallet";
-import { derivePubkey } from "@/lib/utils";
 import type { PaymentParams } from "@/lib/contract/params";
 import {
   buildSpend,
@@ -169,49 +167,61 @@ export function useCheckoutKeys(id: string): {
   );
 }
 
-/** The buyer confirmed the receipt link is saved: drop the private key(s) from this browser. */
-export function confirmReceiptSaved(id: string, pubkey: string) {
-  forgetCheckoutPrivateKey(id, pubkey);
-  notify();
-}
-
 type RegisterResponse = { params: PaymentParams; address: string; nonce: string };
 
+/** Payment ids whose registration is in flight in this tab (StrictMode re-mounts, re-renders). */
+const registering = new Set<string>();
+
 /**
- * Register a FRESH buyer key per attempt (derived from a new receipt code): the attempt (code, refund address, time) is stored under
- * `pay:<id>` BEFORE anything is sent and never rewritten, then the signed registration is posted.
- * The contract is read back from the view and verified against the attempt whose key it names.
+ * Register the buyer. A pending attempt of this browser (it still holds its code) is reused: its
+ * key signs and its stored refund address is sent, so a reload never mints a second key. Only
+ * without one is a FRESH receipt code drawn, and the attempt (code, refund address, time) is
+ * stored under `pay:<id>` BEFORE anything is sent and never rewritten. The contract is read back
+ * from the view and verified against the attempt whose key it names.
  *
  * When the request fails but the server already holds a contract for one of THIS browser's keys
  * (an earlier attempt committed and its response was lost, the retry got 409), the registration
  * is ours: the mutation resolves and the page moves on to verification instead of dead-ending.
  */
-export function useRegisterBuyer(id: string) {
+function useRegisterBuyer(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: ["checkout", id, "register"],
     mutationFn: async ({ operator }: { operator: OperatorInfo }) => {
-      // A fresh receipt code per attempt; the key and the refund address (the key's own wallet)
-      // derive from it, so the buyer enters nothing.
-      const code = newReceiptCode();
-      const key = receiptKeyFromCode(code, id);
-      const refundAddress = walletAddressForKey(key.pubkey, operator);
-      const record = {
-        pubkey: key.pubkey,
-        code: codeHex(code),
-        kind: "code" as const,
-        refundAddress,
-        registeredAt: Math.floor(Date.now() / 1000),
-      };
-      if (!addCheckoutAttempt(id, record)) {
-        throw new Error("This browser does not let the checkout save your key");
+      const pending = pendingAttempt(readCheckoutKeys(id));
+      const pendingKey = pending ? recordPrivateKey(pending, id) : null;
+      let pubkey: string;
+      let privateKey: string;
+      let refundAddress: string;
+      if (pending && pendingKey) {
+        pubkey = pending.pubkey;
+        privateKey = pendingKey;
+        refundAddress = pending.refundAddress;
+      } else {
+        // A fresh receipt code; the key and the refund address (the key's own wallet) derive
+        // from it, so the buyer enters nothing.
+        const code = newReceiptCode();
+        const key = receiptKeyFromCode(code, id);
+        pubkey = key.pubkey;
+        privateKey = key.privateKey;
+        refundAddress = walletAddressForKey(key.pubkey, operator);
+        const record = {
+          pubkey,
+          code: codeHex(code),
+          kind: "code" as const,
+          refundAddress,
+          registeredAt: Math.floor(Date.now() / 1000),
+        };
+        if (!addCheckoutAttempt(id, record)) {
+          throw new Error("This browser does not let the checkout save your key");
+        }
+        notify();
       }
-      notify();
       try {
         await postSigned<RegisterResponse>(
           `/pay/${id}/contract`,
-          { pubkey: key.pubkey, buyerRefundAddress: refundAddress },
-          key.privateKey
+          { pubkey, buyerRefundAddress: refundAddress },
+          privateKey
         );
       } catch (error) {
         const view = await queryClient
@@ -220,10 +230,49 @@ export function useRegisterBuyer(id: string) {
         if (!findCheckoutKey(readCheckoutKeys(id), view?.contract?.buyerPubkey)) throw error;
       }
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: viewKey(id) }),
-    onError: (err) =>
-      toast.error(err instanceof Error ? err.message : "Could not start the payment"),
+    onSettled: () => {
+      registering.delete(id);
+      queryClient.invalidateQueries({ queryKey: viewKey(id) });
+    },
   });
+}
+
+/**
+ * Registers the buyer once, by itself, when `enabled` (page stage `registering`) and the
+ * operator's info is loaded. Single-flight per payment id across re-renders and StrictMode
+ * re-mounts. `failed` mirrors the mutation's error; `retry()` resets it and fires again.
+ */
+export function useAutoRegister(
+  id: string,
+  input: { enabled: boolean; operator: OperatorInfo | undefined }
+): { failed: boolean; retry(): void } {
+  const { mutate, reset, isError } = useRegisterBuyer(id);
+  const { enabled, operator } = input;
+  const operatorRef = useRef(operator);
+  const failedRef = useRef(isError);
+  useEffect(() => {
+    operatorRef.current = operator;
+    failedRef.current = isError;
+  });
+
+  const fire = useCallback(() => {
+    const op = operatorRef.current;
+    if (!op || registering.has(id)) return;
+    registering.add(id);
+    mutate({ operator: op });
+  }, [id, mutate]);
+
+  const hasOperator = Boolean(operator);
+  useEffect(() => {
+    // A failed run waits for `retry()`: only a fresh attempt may fire again.
+    if (enabled && hasOperator && !failedRef.current) fire();
+  }, [enabled, hasOperator, fire]);
+
+  const retry = useCallback(() => {
+    reset();
+    fire();
+  }, [reset, fire]);
+  return { failed: isError, retry };
 }
 
 /**
@@ -289,19 +338,18 @@ export function useContractVerification(params: {
   });
 }
 
-// --- Receipt (`/receipt/<id>#k=<hex>`) ----------------------------------------------------------
+// --- Receipt unlock ---------------------------------------------------------------------------
 
 type ReceiptKey = { privateKey: string; pubkey: string };
 export type { ReceiptKeySource };
 
 /**
- * The buyer key behind the receipt page, by precedence:
- * 1. a `pay:<id>` record of this browser that still holds a code or a private key (checkout not
- *    finished): no prompt; with several, the one naming `buyerPubkey`, else the newest;
- * 2. a legacy `#k=<hex>` fragment, read once and then removed from the address bar;
- * 3. a code typed by the buyer (`unlockWithCode`).
- * The key lives in React state only: never in storage, a URL or a log. `lock()` forgets the keys
- * of 2 and 3. `loaded` is false during server rendering.
+ * The buyer key behind the pay page, by precedence:
+ * 1. a `pay:<id>` record of this browser that still holds a code or a private key: no prompt;
+ *    with several, the one naming `buyerPubkey`, else the newest;
+ * 2. a code typed by the buyer (`unlockWithCode`).
+ * The key lives in React state only: never in storage, a URL or a log. `lock()` forgets the typed
+ * key. `loaded` is false during server rendering.
  */
 export function useReceiptUnlock(
   id: string,
@@ -311,27 +359,10 @@ export function useReceiptUnlock(
   key: ReceiptKey | null;
   source: ReceiptKeySource | null;
   unlockWithCode(input: string): "ok" | "format" | "typo";
-  /** Keep a legacy key in memory (the receipt confirmed a local record saved: it drops the key). */
-  keepLegacyKey(privateKey: string): void;
   lock(): void;
 } {
   const local = useCheckoutKeys(id);
-  const [legacy, setLegacy] = useState<{ read: boolean; key: ReceiptKey | null }>({
-    read: false,
-    key: null,
-  });
   const [typed, setTyped] = useState<ReceiptKey | null>(null);
-
-  useEffect(() => {
-    // Read the legacy fragment once, then drop it from the address bar (Review Focus 5).
-    const key = parseReceiptKey(window.location.hash);
-    if (window.location.hash) {
-      window.history.replaceState(null, "", window.location.pathname + window.location.search);
-    }
-    // Idempotent: StrictMode runs this twice and the second read sees no hash.
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-off read of the URL fragment
-    setLegacy((current) => nextLegacyRead(current, key));
-  }, []);
 
   const unlockWithCode = useCallback(
     (input: string): "ok" | "format" | "typo" => {
@@ -342,29 +373,15 @@ export function useReceiptUnlock(
     },
     [id]
   );
-  const keepLegacyKey = useCallback((privateKey: string) => {
-    setLegacy({ read: true, key: { privateKey, pubkey: derivePubkey(privateKey) } });
-  }, []);
-  const lock = useCallback(() => {
-    setTyped(null);
-    setLegacy((current) => ({ ...current, key: null }));
-  }, []);
+  const lock = useCallback(() => setTyped(null), []);
 
-  const loaded = local.loaded && legacy.read;
   const picked = useMemo(
-    () =>
-      pickReceiptKey({
-        paymentId: id,
-        records: local.records,
-        buyerPubkey,
-        legacy: legacy.key,
-        typed,
-      }),
-    [id, local.records, buyerPubkey, legacy.key, typed]
+    () => pickReceiptKey({ paymentId: id, records: local.records, buyerPubkey, typed }),
+    [id, local.records, buyerPubkey, typed]
   );
   const key = picked?.key ?? null;
   const source = picked?.source ?? null;
-  return { loaded, key, source, unlockWithCode, keepLegacyKey, lock };
+  return { loaded: local.loaded, key, source, unlockWithCode, lock };
 }
 
 /**
