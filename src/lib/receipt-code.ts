@@ -18,7 +18,17 @@ export function newReceiptCode(): ReceiptCode {
 
 /** The storage form: 32 lowercase hex characters. */
 export function codeHex(code: ReceiptCode): string {
+  assertCode(code);
   return bytesToHex(code);
+}
+
+/** The inverse of `codeHex`: exactly 32 hex characters, else null. */
+export function codeFromHex(hex: string): ReceiptCode | null {
+  return /^[0-9a-fA-F]{32}$/.test(hex) ? hexToBytes(hex) : null;
+}
+
+function assertCode(code: ReceiptCode): void {
+  if (code.length !== CODE_BYTES) throw new Error(`receipt code must be ${CODE_BYTES} bytes`);
 }
 
 /** First 2 bytes of sha256(domain || code), as 4 uppercase hex characters. */
@@ -40,7 +50,7 @@ export type ParsedReceiptCode =
 
 /** Lenient: case, spaces, newlines and dashes are ignored. */
 export function parseReceiptCode(input: string): ParsedReceiptCode {
-  const clean = input.replace(/[\s-]/g, "").toUpperCase();
+  const clean = input.replace(/[\s\-‐-―−]/g, "").toUpperCase();
   if (!/^[0-9A-F]{36}$/.test(clean)) return { ok: false, error: "format" };
   const code = hexToBytes(clean.slice(0, 32));
   if (checkGroup(code) !== clean.slice(32)) return { ok: false, error: "typo" };
@@ -52,6 +62,7 @@ export function receiptKeyFromCode(
   code: ReceiptCode,
   paymentId: string
 ): { privateKey: string; pubkey: string } {
+  assertCode(code);
   const okm = hkdf(sha256, code, new TextEncoder().encode(paymentId), KEY_INFO, 48);
   const privateKey = bytesToHex(mapHashToField(okm, secp256k1.Point.Fn.ORDER));
   return { privateKey, pubkey: derivePubkey(privateKey) };

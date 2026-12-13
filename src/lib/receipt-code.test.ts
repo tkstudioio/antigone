@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  codeFromHex,
   codeHex,
   formatReceiptCode,
   newReceiptCode,
@@ -62,6 +63,31 @@ describe("receipt code", () => {
     expect(a.pubkey).not.toBe(b.pubkey);
     expect(receiptKeyFromCode(sample, "pay_a")).toEqual(a);
     expect(derivePubkey(a.privateKey)).toBe(a.pubkey);
+  });
+
+  it("pins a formatted vector", () => {
+    expect(formatReceiptCode(sample)).toBe("0001-0203-0405-0607-0809-0A0B-0C0D-0E0F-39AD");
+  });
+
+  it("reads the storage form back, or null", () => {
+    expect(codeFromHex(codeHex(sample))).toEqual(sample);
+    expect(codeFromHex("00")).toBeNull();
+    expect(codeFromHex("g".repeat(32))).toBeNull();
+    expect(codeFromHex(`${codeHex(sample)}00`)).toBeNull();
+  });
+
+  it("refuses a code that is not 16 bytes", () => {
+    const short = new Uint8Array(15);
+    expect(() => formatReceiptCode(short)).toThrow();
+    expect(() => codeHex(short)).toThrow();
+    expect(() => receiptKeyFromCode(short, "pay_a")).toThrow();
+  });
+
+  it("strips Unicode dash look-alikes", () => {
+    const formatted = formatReceiptCode(sample);
+    for (const dash of ["‐", "‑", "‒", "–", "—", "―", "−"]) {
+      expect(parseReceiptCode(formatted.replaceAll("-", dash))).toEqual({ ok: true, code: sample });
+    }
   });
 
   it("pins the derivation vector", () => {
