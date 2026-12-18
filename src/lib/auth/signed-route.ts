@@ -39,9 +39,25 @@ import { pubkeySchema } from "@/validators";
  *  - `chat-party`   the `pubkey` field inside the JSON body, which must be the payment's merchant,
  *                   buyer or the arbiter (`ADMIN_PUBKEY`) of the route's `id`: 404 for an unknown
  *                   payment, 403 for any other key, then the signature must verify (401).
+ *  - `merchant`     a merchant, with or without a browser session: the session's pubkey when the
+ *                   request carries no `x-request-pubkey` header (the dashboard, same as `session`);
+ *                   otherwise the header's key, which must be a registered merchant (403), with a
+ *                   pre-storage rate limit (`MERCHANT_KEY_RATE_LIMIT`). The mobile POS signs with
+ *                   the account key the same mnemonic derives, and holds no session cookie.
  */
 
-export type SignedSigner = "session" | "admin" | "body-pubkey" | "payment-buyer" | "chat-party";
+export type SignedSigner =
+  "session" | "admin" | "body-pubkey" | "payment-buyer" | "chat-party" | "merchant";
+
+/** Header naming the signer's key for `merchant` requests made without a session (the app). */
+export const SIGNER_PUBKEY_HEADER = "x-request-pubkey";
+
+/** Budget of `merchant` requests signed by a header key (no session), per client IP or key. */
+export const MERCHANT_KEY_RATE_LIMIT: SignedRateLimit = {
+  name: "merchant-key",
+  limit: 60,
+  windowMs: 60_000,
+};
 
 /** Signers without a session: anyone may call, so a pre-storage rate limit applies by default. */
 type PublicSigner = "body-pubkey" | "payment-buyer" | "chat-party";
@@ -72,7 +88,11 @@ export const DEFAULT_PUBLIC_RATE_LIMIT: SignedRateLimit = {
   windowMs: 60_000,
 };
 
-type SessionFor<TSigner extends SignedSigner> = TSigner extends PublicSigner ? null : Session;
+type SessionFor<TSigner extends SignedSigner> = TSigner extends PublicSigner
+  ? null
+  : TSigner extends "merchant"
+    ? Session | null
+    : Session;
 
 /** Dynamic route segments (always strings), e.g. `{ id: "12" }`. */
 type RouteParams = Record<string, string>;
@@ -164,7 +184,9 @@ async function verifySignedRequest(
 
   // 1. Auth gating (before any verification work).
   let session: Session | null = null;
-  if (signer === "session") {
+  // `merchant` without a session: the key named by the header signs (resolved in step 5b).
+  const merchantKey = signer === "merchant" ? req.headers.get(SIGNER_PUBKEY_HEADER) : null;
+  if (signer === "session" || (signer === "merchant" && merchantKey === null)) {
     const auth = await requireSessionRoute();
     if (!auth.ok) return { ok: false, response: auth.response };
     session = auth.session;
@@ -261,6 +283,33 @@ async function verifySignedRequest(
     if (!parties) return { ok: false, response: fail(404, "Payment not found") };
     if (!parties.includes(candidate.data)) {
       return { ok: false, response: fail(403, "Not a party of this payment") };
+    }
+    pubkey = candidate.data;
+  } else if (merchantKey !== null) {
+    const candidate = pubkeySchema.safeParse(merchantKey);
+    if (!candidate.success) {
+      return { ok: false, response: fail(400, "Invalid signer pubkey") };
+    }
+    const keyLimit = opts.rateLimit ?? MERCHANT_KEY_RATE_LIMIT;
+    const ip = clientIp(req);
+    if (
+      !rateLimit(
+        `signed:${keyLimit.name}:${ip ? `ip:${ip}` : `pk:${candidate.data}`}`,
+        keyLimit.limit,
+        keyLimit.windowMs
+      )
+    ) {
+      return tooMany();
+    }
+    const merchant = await db.merchant.findUnique({
+      where: { pubkey: candidate.data },
+      select: { pubkey: true },
+    });
+    if (!merchant) {
+      return {
+        ok: false,
+        response: fail(403, "Not a merchant: set up the merchant profile on the dashboard first"),
+      };
     }
     pubkey = candidate.data;
   } else {

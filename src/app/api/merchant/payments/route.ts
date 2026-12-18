@@ -25,11 +25,12 @@ export async function GET(request: Request) {
   return Response.json(result, { headers: { "Cache-Control": "no-store" } });
 }
 
-// POST /api/merchant/payments — create a payment from the dashboard (signer `session`): the API's
-// fields without metadata, return URLs optional. Answers the same PaymentDto as /api/v1.
+// POST /api/merchant/payments — create a payment from the dashboard or the mobile POS (signer
+// `merchant`): the API's fields without metadata, return URLs optional. Answers the same PaymentDto
+// as /api/v1.
 export const POST = signedRoute({
   schema: merchantCreatePaymentSchema,
-  signer: "session",
+  signer: "merchant",
   handler: async ({ pubkey, payload }) => {
     // Per merchant, not per IP: a session script cannot flood the table with open links.
     if (!rateLimit(`create-payment:${pubkey}`, 30, 60_000)) {

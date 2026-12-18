@@ -13,9 +13,11 @@ export async function GET() {
 
 // The signed body is the evidence of the whole public settings state, so every save sends all
 // fields. The webhook URL is NOT part of it (see `PUT /api/merchant/webhook`).
+// Signer `merchant`: the dashboard (session) or the mobile app, which picks the wallet POS payments
+// go to and signs with the merchant key itself (`x-request-pubkey`, a registered merchant only).
 export const PUT = signedRoute({
   schema: merchantSettingsSchema,
-  signer: "session",
+  signer: "merchant",
   handler: async ({ pubkey, payload, action }) => {
     await saveMerchantSettings(pubkey, payload, action.id);
     return Response.json(await getMerchantSettings(pubkey));

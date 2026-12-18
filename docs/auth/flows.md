@@ -28,7 +28,12 @@ Every mutation is signed by the client (`postSigned`) and verified by `signedRou
    `chat-party` (JSON only: the `pubkey` field of the body, which must be the merchant, the buyer or
    `ADMIN_PUBKEY` of the payment named by the route's `id`; unknown payment → 404, any other key →
    403, then the signature check → 401; used by `POST /api/chat/[id]/messages` and `/read`,
-   [crypto/chat.md](../crypto/chat.md)).
+   [crypto/chat.md](../crypto/chat.md)), `merchant` (a merchant with or without a session: without
+   an `x-request-pubkey` header it is `session`; with one, the header's key signs, after a per-IP
+   rate limit (`MERCHANT_KEY_RATE_LIMIT`, 60/min), and must be a registered merchant → else 403; used
+   by `POST /api/merchant/payments`, `/[id]/cancel` and `PUT /api/merchant/settings`, so the mobile
+   POS creates and cancels payments, and picks the wallet its payments go to (the payout address),
+   with the account key and no session cookie).
 2. Missing headers, a nonce that does not match `NONCE_PATTERN` (`^[A-Za-z0-9_-]{8,64}$`; the client
    sends `crypto.randomUUID()`) or a non-integer timestamp → 401.
 3. Body size cap: JSON bodies default to 32 KiB (`DEFAULT_JSON_MAX_BYTES`, overridable per route with
