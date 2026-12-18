@@ -38,6 +38,11 @@ Domains are route groups under `src/app/`, each paired with its API routes and b
 - **`(merchant)`** — merchant dashboard: payments, payout address, webhook, API keys.
 - **`(admin)`** — owner area: disputes with E2E chat and verdict, fee percentage, merchants.
 
+The public landing page `/` (`src/app/page.tsx`, sections in `src/components/landing/`: header with
+the in-page links, Docs, Sign in and Create account; hero, buyers, safety, point of sale, integrate,
+footer) is the English port of the TKStudio website's `/antigone` page (`../website`), in this
+app's theme; keep their content in step.
+
 Request path (same as Antigone): thin server-component **page** → client **table/component**
 (`src/components/`) → **hook** (`src/hooks/`) using the `backend` axios client → **API route**
 (`src/app/api/`) → **backend module** (`src/lib/backend/query-*.ts` reads, `mutations-*.ts` writes)
