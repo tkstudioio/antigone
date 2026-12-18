@@ -1,5 +1,9 @@
-import "dotenv/config";
+import { config as loadEnv } from "dotenv";
 import { defineConfig } from "prisma/config";
+
+// Same precedence as Next: .env.local wins over .env (dotenv never overrides a variable already set).
+loadEnv({ path: ".env.local", quiet: true });
+loadEnv({ quiet: true });
 
 export default defineConfig({
   schema: "prisma/schema.prisma",

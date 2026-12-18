@@ -66,4 +66,6 @@ browser (`pay:<id>`, the receipt code stays in the record); the buyer's only oth
 Created with `prisma migrate diff --from-schema <previous schema> --to-schema prisma/schema.prisma
 --script` and proven by `pnpm test:db` (a throwaway embedded Postgres on :5434 applies every
 migration). The local development database (`pnpm db:start`, :5433) is never migrated by tooling;
-`pnpm build` runs `prisma migrate deploy` against `DATABASE_URL`.
+`pnpm build` runs `prisma migrate deploy` against `DATABASE_URL`. The Prisma CLI (`prisma.config.ts`)
+reads `.env.local` then `.env` (like Next) and prefers `DATABASE_URL_UNPOOLED`, so `pnpm db:migrate`
+works against the database `next dev` uses; a variable already exported in the shell wins.
