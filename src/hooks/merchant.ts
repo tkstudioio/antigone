@@ -147,6 +147,48 @@ export function useSaveCheckoutSettings() {
 }
 
 /**
+ * The whole settings page behind one button: the business settings and/or the default link
+ * lifetime are two signed endpoints, saved one after the other (settings first: the lifetime needs
+ * the merchant row), with one toast. Each step updates the cache as soon as it succeeds, so a
+ * failure on the second step does not hide the first. Pass `settings: null` to skip a step.
+ */
+export function useSaveSettingsPage() {
+  const key = useMerchantKey();
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationKey: ["merchant", "save-settings-page"],
+    mutationFn: async (values: {
+      settings: MerchantSettings | null;
+      checkout: MerchantCheckoutSettings | null;
+    }) => {
+      let last: MerchantSettingsResponse | null = null;
+      if (values.settings) {
+        last = await requestSigned<MerchantSettingsResponse>(
+          "PUT",
+          "/merchant/settings",
+          values.settings,
+          signingKey(key)
+        );
+        queryClient.setQueryData(SETTINGS_KEY, last);
+      }
+      if (values.checkout) {
+        last = await requestSigned<MerchantSettingsResponse>(
+          "PUT",
+          "/merchant/checkout-settings",
+          values.checkout,
+          signingKey(key)
+        );
+        queryClient.setQueryData(SETTINGS_KEY, last);
+      }
+      return last;
+    },
+    onSuccess: () => toast.success("Settings saved"),
+    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not save"),
+  });
+}
+
+/**
  * The Arkade address of the key unlocked in this browser: the default payout suggestion for a
  * merchant without settings. Derived locally from the key and the operator's info, never read from
  * the server. Null while no key is unlocked; the query fails quietly (the form stays empty).

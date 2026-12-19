@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   Alert,
   AlertDescription,
-  AlertTitle,
   Amount,
   Button,
   Collapsible,
@@ -13,7 +12,6 @@ import {
   CollapsibleTrigger,
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -32,38 +30,46 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Skeleton,
+  Spinner,
 } from "@tkstudio/design-system";
-import { ChevronDown, Plus, TriangleAlert } from "lucide-react";
+import { ChevronDown, CircleCheck, Link2Off, Plus } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { Controller } from "react-hook-form";
 
 import { CancelPaymentLinkButton } from "@/components/cancel-payment-link-button";
 import { CopyButton } from "@/components/common/copy-button";
-import { formatDateTime } from "@/components/common/format";
+import { StatusHero } from "@/components/common/status-hero";
+import { QuickSetupFields } from "@/components/quick-setup";
 import { useMerchantSettingsQuery } from "@/hooks/merchant";
 import {
+  errorText,
   useCreatePayment,
   useCreatePaymentForm,
+  useMerchantPayment,
+  useQuickSetup,
+  wasCancelled,
   type CreatePaymentFormValues,
   type PaymentDto,
 } from "@/hooks/payments";
 import { LINK_TTL_PRESETS, linkTtlLabel } from "@/lib/payment-link";
 import { formatPrice } from "@/lib/utils";
 
-/** Text inputs bound to one form field each; the dialog's fields share this shape. */
+/** How often the open dialog asks whether the customer has paid. */
+const LIVE_POLL_MS = 2_500;
+
+/** Text inputs bound to one form field each; the dialog's secondary fields share this shape. */
 function TextField({
   form,
   name,
   label,
   placeholder,
-  description,
   inputMode,
 }: {
   form: ReturnType<typeof useCreatePaymentForm>;
   name: "description" | "reference" | "successUrl" | "cancelUrl";
   label: string;
   placeholder?: string;
-  description?: string;
   inputMode?: "url";
 }) {
   return (
@@ -74,7 +80,6 @@ function TextField({
         <Field invalid={fieldState.invalid}>
           <FieldLabel>{label}</FieldLabel>
           <Input {...field} placeholder={placeholder} inputMode={inputMode} autoComplete="off" />
-          {description && <FieldDescription>{description}</FieldDescription>}
           {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
         </Field>
       )}
@@ -82,8 +87,12 @@ function TextField({
   );
 }
 
-/** The created payment: the link as a QR for the customer to scan at the counter. */
-function CreatedPayment({
+/**
+ * The created payment, live. While the customer has not paid it shows the QR to scan and what the
+ * customer is doing; the moment the payment lands it flips to an unmistakable "Paid" with the
+ * way to the payment. The dialog polls the payment for as long as it is open.
+ */
+function LivePayment({
   payment,
   onDone,
   onCreateAnother,
@@ -92,58 +101,120 @@ function CreatedPayment({
   onDone: () => void;
   onCreateAnother: () => void;
 }) {
-  return (
-    <div className="flex flex-col gap-4">
-      <DialogHeader>
-        <DialogTitle>Payment link ready</DialogTitle>
-        <DialogDescription>
-          Valid until {formatDateTime(payment.expiresAt)}. The customer scans it and pays from their
-          phone.
-        </DialogDescription>
-      </DialogHeader>
-      <div className="flex flex-col items-center gap-3 rounded-lg border border-border bg-muted p-4">
-        <Amount>{formatPrice(payment.amount)}</Amount>
-        <div className="rounded-md bg-white p-3">
-          <QRCodeSVG value={payment.checkoutUrl} size={208} marginSize={1} />
-        </div>
+  const live = useMerchantPayment(payment.id, { pollMs: LIVE_POLL_MS });
+  const status = live.data?.status ?? payment.status;
+  const cancelled = live.data ? wasCancelled(live.data) : false;
+  const amount = formatPrice(payment.amount);
+
+  if (status === "paid" || status === "released") {
+    return (
+      <div className="flex flex-col gap-4">
+        <DialogHeader>
+          <DialogTitle className="sr-only">Payment received</DialogTitle>
+        </DialogHeader>
+        <StatusHero
+          tone="positive"
+          icon={<CircleCheck />}
+          title="Paid"
+          description="The customer paid. It reaches your wallet automatically."
+          amount={amount}
+          actions={
+            <>
+              <Button asChild>
+                <Link href={`/payments/${payment.id}`}>View payment</Link>
+              </Button>
+              <Button variant="outline" action="muted" onClick={onCreateAnother}>
+                New payment
+              </Button>
+            </>
+          }
+        />
       </div>
-      <Alert action="warning" icon={<TriangleAlert />}>
-        <AlertTitle>Let the customer scan it</AlertTitle>
-        <AlertDescription>
-          Do not open the link on this device: it would make this browser the payer.
-        </AlertDescription>
-      </Alert>
+    );
+  }
+
+  if (status !== "created" && status !== "awaiting_payment") {
+    // Cancelled, expired, or moved on (refunded, under review): say so and offer the way on.
+    const ended = status === "expired";
+    return (
+      <div className="flex flex-col gap-4">
+        <DialogHeader>
+          <DialogTitle className="sr-only">Payment link closed</DialogTitle>
+        </DialogHeader>
+        <StatusHero
+          tone="muted"
+          icon={<Link2Off />}
+          title={cancelled ? "Link cancelled" : ended ? "Link expired" : "This payment moved on"}
+          description={
+            ended ? "Nobody can pay this link anymore." : "Open the payment to see what happened."
+          }
+          amount={amount}
+          actions={
+            <>
+              <Button onClick={onCreateAnother}>New payment</Button>
+              {!ended && (
+                <Button variant="outline" action="muted" asChild>
+                  <Link href={`/payments/${payment.id}`}>View payment</Link>
+                </Button>
+              )}
+              <Button variant="ghost" action="muted" onClick={onDone}>
+                Done
+              </Button>
+            </>
+          }
+        />
+      </div>
+    );
+  }
+
+  const paying = status === "awaiting_payment";
+  return (
+    <div className="flex flex-col gap-5">
+      <DialogHeader>
+        <DialogTitle className="flex items-center gap-2.5 text-base">
+          <Spinner className="size-4 text-muted-foreground" />
+          {paying ? "Customer is paying…" : "Waiting for the customer…"}
+        </DialogTitle>
+      </DialogHeader>
+      <div className="flex flex-col items-center gap-4 rounded-lg border border-border bg-muted p-5">
+        <Amount>{amount}</Amount>
+        {/* Black on white with a quiet zone, so it scans in both themes. */}
+        <div className="rounded-md bg-white p-3">
+          <QRCodeSVG
+            value={payment.checkoutUrl}
+            size={208}
+            marginSize={1}
+            title="QR code of the payment link"
+          />
+        </div>
+        <p className="text-center text-xs text-muted-foreground">
+          Let the customer scan it. Opening the link here would make this browser the payer.
+        </p>
+      </div>
       <InputGroup>
         <InputGroupInput readOnly mono aria-label="Payment link" value={payment.checkoutUrl} />
         <InputGroupAddon>
           <CopyButton value={payment.checkoutUrl} label="Copy link" successText="Link copied" />
         </InputGroupAddon>
       </InputGroup>
-      <DialogFooter className="flex-col gap-3 sm:flex-row sm:justify-between">
-        <CancelPaymentLinkButton id={payment.id} onCancelled={onDone} />
-        <div className="flex flex-col-reverse gap-2 sm:flex-row [&>*]:w-full sm:[&>*]:w-auto">
-          <Button variant="outline" action="muted" onClick={onCreateAnother}>
-            Create another
-          </Button>
-          <Button variant="outline" action="muted" asChild>
-            <Link href={`/payments/${payment.id}`}>Payment details</Link>
-          </Button>
-          <Button onClick={onDone}>Done</Button>
-        </div>
+      <DialogFooter className="flex-row items-center justify-between sm:justify-between">
+        {paying ? <span /> : <CancelPaymentLinkButton id={payment.id} />}
+        <Button onClick={onDone}>Done</Button>
       </DialogFooter>
     </div>
   );
 }
 
-/** Create a payment from the dashboard (taking a payment at the counter) and show its link. */
-export function CreatePaymentDialog() {
+/** The counter flow: amount first, one button, then the live payment. */
+function CounterFlow({ onClose }: { onClose: () => void }) {
   const settings = useMerchantSettingsQuery();
+  const setup = useQuickSetup();
   const defaultTtl =
     settings.data?.merchant?.defaultLinkTtlMinutes ??
     settings.data?.gatewayDefaultLinkTtlMinutes ??
     30;
-  const [open, setOpen] = useState(false);
   const [created, setCreated] = useState<PaymentDto | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
   const form = useCreatePaymentForm(defaultTtl);
   const create = useCreatePayment();
   // The merchant's default may be outside the presets (set through the API).
@@ -151,7 +222,7 @@ export function CreatePaymentDialog() {
     ? LINK_TTL_PRESETS
     : [...LINK_TTL_PRESETS, { minutes: defaultTtl, label: linkTtlLabel(defaultTtl) }];
 
-  function resetForm() {
+  function createAnother() {
     // Each new payment starts empty, with the merchant's current default lifetime.
     form.reset({
       amount: "",
@@ -161,17 +232,8 @@ export function CreatePaymentDialog() {
       successUrl: "",
       cancelUrl: "",
     });
-  }
-
-  function onOpenChange(next: boolean) {
-    setOpen(next);
+    setMoreOpen(false);
     setCreated(null);
-    if (next) resetForm();
-  }
-
-  function createAnother() {
-    setCreated(null);
-    resetForm();
   }
 
   async function onSubmit(values: CreatePaymentFormValues) {
@@ -179,67 +241,94 @@ export function CreatePaymentDialog() {
     if (payment) setCreated(payment);
   }
 
+  if (settings.isPending || setup.settingsLoading) {
+    return (
+      <div className="flex flex-col gap-4" aria-hidden>
+        <DialogHeader>
+          <DialogTitle>New payment</DialogTitle>
+        </DialogHeader>
+        <Skeleton className="h-16 w-full" />
+        <Skeleton className="h-10 w-full" />
+      </div>
+    );
+  }
+
+  // No settings yet: the one missing step happens right here, never as an error.
+  if (setup.needsSetup) {
+    return (
+      <div className="flex flex-col gap-6">
+        <DialogHeader>
+          <DialogTitle>Start accepting payments</DialogTitle>
+        </DialogHeader>
+        <QuickSetupFields setup={setup} />
+        <DialogFooter>
+          <Button
+            size="lg"
+            className="w-full"
+            loading={setup.saving}
+            disabled={!setup.canSave}
+            onClick={() => void setup.submit()}
+          >
+            Continue
+          </Button>
+        </DialogFooter>
+      </div>
+    );
+  }
+
+  if (created) {
+    return <LivePayment payment={created} onDone={onClose} onCreateAnother={createAnother} />;
+  }
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogTrigger asChild>
-        <Button>
-          <Plus /> New payment
-        </Button>
-      </DialogTrigger>
-      <DialogContent>
-        {created ? (
-          <CreatedPayment
-            payment={created}
-            onDone={() => onOpenChange(false)}
-            onCreateAnother={createAnother}
-          />
-        ) : (
-          <form onSubmit={form.handleSubmit(onSubmit)} noValidate className="flex flex-col gap-6">
-            <DialogHeader>
-              <DialogTitle>New payment</DialogTitle>
-              <DialogDescription>
-                The customer scans the link and pays from their phone.
-              </DialogDescription>
-            </DialogHeader>
-            <FieldGroup>
-              <Controller
-                control={form.control}
-                name="amount"
-                render={({ field, fieldState }) => (
-                  <Field invalid={fieldState.invalid}>
-                    <FieldLabel>Amount</FieldLabel>
-                    <InputGroup>
-                      <InputGroupInput
-                        {...field}
-                        inputMode="numeric"
-                        placeholder="21000"
-                        autoComplete="off"
-                        className="tabular-nums"
-                      />
-                      <InputGroupAddon>sats</InputGroupAddon>
-                    </InputGroup>
-                    {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
-                  </Field>
-                )}
-              />
-              <TextField
-                form={form}
-                name="description"
-                label="Description"
-                placeholder="Two coffees"
-              />
-              <TextField
-                form={form}
-                name="reference"
-                label="Reference (optional)"
-                placeholder="table-7"
-              />
+    <form onSubmit={form.handleSubmit(onSubmit)} noValidate className="flex flex-col gap-6">
+      <DialogHeader>
+        <DialogTitle>New payment</DialogTitle>
+      </DialogHeader>
+      <FieldGroup>
+        <Controller
+          control={form.control}
+          name="amount"
+          render={({ field, fieldState }) => (
+            <Field invalid={fieldState.invalid}>
+              <FieldLabel className="sr-only">Amount</FieldLabel>
+              <InputGroup className="h-16 px-4">
+                <InputGroupInput
+                  {...field}
+                  autoFocus
+                  inputMode="numeric"
+                  placeholder="0"
+                  autoComplete="off"
+                  aria-label="Amount in sats"
+                  className="text-3xl tabular-nums"
+                />
+                <InputGroupAddon>sats</InputGroupAddon>
+              </InputGroup>
+              {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+            </Field>
+          )}
+        />
+        <TextField
+          form={form}
+          name="description"
+          label="What is it for? (optional)"
+          placeholder="Payment"
+        />
+        <Collapsible open={moreOpen} onOpenChange={setMoreOpen}>
+          <CollapsibleTrigger asChild>
+            <Button type="button" variant="ghost" action="muted" size="sm" className="-ml-3">
+              More options <ChevronDown className={moreOpen ? "rotate-180" : undefined} />
+            </Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <div className="flex flex-col gap-4 pt-2">
+              <TextField form={form} name="reference" label="Reference" placeholder="table-7" />
               <Controller
                 control={form.control}
                 name="linkTtlMinutes"
                 render={({ field }) => (
                   <Field>
-                    <FieldLabel>Link lifetime</FieldLabel>
+                    <FieldLabel>Link valid for</FieldLabel>
                     <Select value={field.value} onValueChange={field.onChange}>
                       <SelectTrigger className="w-full">
                         <SelectValue />
@@ -253,45 +342,78 @@ export function CreatePaymentDialog() {
                       </SelectContent>
                     </Select>
                     <FieldDescription>
-                      How long the link can be opened. Once the customer starts paying they have a
-                      few minutes to pay.
+                      How long the customer can open the link. Once they start paying they have a
+                      few minutes to finish.
                     </FieldDescription>
                   </Field>
                 )}
               />
-              <Collapsible>
-                <CollapsibleTrigger asChild>
-                  <Button type="button" variant="ghost" action="muted" size="sm" className="-ml-3">
-                    Advanced: return URLs <ChevronDown />
-                  </Button>
-                </CollapsibleTrigger>
-                <CollapsibleContent>
-                  <div className="flex flex-col gap-4 pt-2">
-                    <TextField
-                      form={form}
-                      name="successUrl"
-                      label="After payment (optional)"
-                      placeholder="https://shop.example/thanks"
-                      inputMode="url"
-                    />
-                    <TextField
-                      form={form}
-                      name="cancelUrl"
-                      label="Back link (optional)"
-                      placeholder="https://shop.example"
-                      inputMode="url"
-                    />
-                  </div>
-                </CollapsibleContent>
-              </Collapsible>
-            </FieldGroup>
-            <DialogFooter className="flex-col-reverse sm:flex-row">
-              <Button type="submit" loading={create.isPending}>
-                Sign and create
-              </Button>
-            </DialogFooter>
-          </form>
-        )}
+              <TextField
+                form={form}
+                name="successUrl"
+                label="After payment, send the customer to"
+                placeholder="https://shop.example/thanks"
+                inputMode="url"
+              />
+              <TextField
+                form={form}
+                name="cancelUrl"
+                label="If they go back, send them to"
+                placeholder="https://shop.example"
+                inputMode="url"
+              />
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
+      </FieldGroup>
+      {create.isError && (
+        <Alert action="negative">
+          <AlertDescription>
+            {errorText(create.error, "Could not create the payment.")}
+          </AlertDescription>
+        </Alert>
+      )}
+      <DialogFooter>
+        <Button type="submit" size="lg" className="w-full" loading={create.isPending}>
+          Create payment link
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+/**
+ * Take a payment at the counter: amount, one button, QR, and a live "Paid". Controlled when the
+ * parent passes `open` (the dashboard's first-run card opens it after setting the shop up);
+ * otherwise it brings its own "New payment" button. The content mounts fresh on every open.
+ */
+export function CreatePaymentDialog({
+  open: openProp,
+  onOpenChange,
+  hideTrigger = false,
+}: {
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
+}) {
+  const [inner, setInner] = useState(false);
+  const open = openProp ?? inner;
+  const setOpen = (next: boolean) => {
+    setInner(next);
+    onOpenChange?.(next);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      {!hideTrigger && (
+        <DialogTrigger asChild>
+          <Button>
+            <Plus /> New payment
+          </Button>
+        </DialogTrigger>
+      )}
+      <DialogContent aria-describedby={undefined}>
+        <CounterFlow onClose={() => setOpen(false)} />
       </DialogContent>
     </Dialog>
   );

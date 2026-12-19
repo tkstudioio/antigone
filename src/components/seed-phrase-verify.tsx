@@ -105,6 +105,7 @@ export function SeedPhraseVerify({
                       spellCheck={false}
                       enterKeyHint={i === positions.length - 1 ? "done" : "next"}
                       mono
+                      autoFocus={i === 0}
                       className="min-w-0 flex-1 px-2"
                     />
                   </label>
@@ -128,21 +129,28 @@ export function SeedPhraseVerify({
         </Alert>
       )}
 
-      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <Button type="button" variant="ghost" action="muted" onClick={onShowWords}>
-          <Eye />
-          Show the words again
-        </Button>
-        <div className="flex flex-col-reverse items-stretch gap-2 sm:flex-row sm:items-center">
-          {onSkip && (
-            <Button type="button" variant="link" action="muted" onClick={onSkip}>
-              Skip verification
-            </Button>
-          )}
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <Button type="button" variant="ghost" action="muted" size="lg" onClick={onShowWords}>
+            <Eye />
+            Show the words again
+          </Button>
           <Button type="submit" size="lg" loading={form.formState.isSubmitting}>
-            Check words
+            Continue
           </Button>
         </div>
+        {onSkip && (
+          <Button
+            type="button"
+            variant="link"
+            action="muted"
+            size="sm"
+            className="self-center"
+            onClick={onSkip}
+          >
+            Skip for now
+          </Button>
+        )}
       </div>
     </form>
   );

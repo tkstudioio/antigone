@@ -1,11 +1,13 @@
 "use client";
 
 import { Suspense } from "react";
+import Link from "next/link";
 import {
   Alert,
   AlertDescription,
   AlertTitle,
   Badge,
+  Button,
   Card,
   CardDescription,
   CardHeader,
@@ -66,10 +68,10 @@ export function WebhookDeliveriesTable() {
       <CardHeader className="pb-4">
         <CardTitle>Deliveries</CardTitle>
         <CardDescription>
-          Every payment event, with its delivery attempts. Events are sent by a job that runs every
-          15 minutes; a failed event is tried up to 6 times, waiting at least 1 minute, 5 minutes,
-          30 minutes, 2 hours and 12 hours between attempts (each attempt goes out at the next run
-          after its wait).
+          Failed events are retried up to 6 times.{" "}
+          <Link href="/docs/webhooks#delivery-and-retries" className="underline underline-offset-4">
+            How retries work
+          </Link>
         </CardDescription>
       </CardHeader>
       {/* The page is prerendered: the `?page` reader must sit under a Suspense boundary. */}
@@ -90,7 +92,17 @@ function DeliveriesContent() {
       <div className="p-4">
         <Alert action="negative">
           <AlertTitle>Could not load the webhook deliveries</AlertTitle>
-          <AlertDescription>Check your connection and reload the page.</AlertDescription>
+          <AlertDescription>
+            <Button
+              size="sm"
+              variant="outline"
+              action="negative"
+              className="mt-2"
+              onClick={() => void deliveries.refetch()}
+            >
+              Try again
+            </Button>
+          </AlertDescription>
         </Alert>
       </div>
     ))
@@ -135,7 +147,12 @@ function DeliveriesContent() {
                     </div>
                   </TableCell>
                   <TableCell className="font-mono text-xs whitespace-nowrap">
-                    {row.paymentId}
+                    <Link
+                      href={`/payments/${row.paymentId}`}
+                      className="underline-offset-4 hover:underline"
+                    >
+                      {row.paymentId}
+                    </Link>
                   </TableCell>
                   <TableCell>
                     <Badge variant="soft" action={STATUS[row.status].action}>

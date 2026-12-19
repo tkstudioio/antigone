@@ -3,7 +3,7 @@ title: Webhooks
 description: Events, payload, signature, retries, and how to verify an event without trusting the gateway.
 ---
 
-The gateway POSTs an event to your **Endpoint URL** (Webhooks page) every time one of your payments
+The gateway POSTs an event to your **Endpoint URL** (Developers → Webhooks in the dashboard, where the signing secret is revealed and rotated) every time one of your payments
 changes status (and, for payments from before `release` became buyer-only, when the buyer signs a release you must co-sign). Each event is written in the
 same database transaction as the change, so a change never happens without its event.
 
@@ -92,6 +92,8 @@ The schema of every event is in the [API reference](/docs/reference) (Webhooks s
 - Events recorded while you had no URL are **No endpoint** and are never sent later.
 
 Answer fast (under 10 s) with a 2xx and do slow work afterwards.
+
+The Webhooks page lists every event with its status (**Pending**, **Delivered**, **Failed**, **No endpoint**), its attempts and the last response, and links each event to its payment.
 
 ## Verify the signature
 

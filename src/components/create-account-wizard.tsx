@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { Controller } from "react-hook-form";
-import { Check, Copy, Eye, EyeOff, ShieldCheck, TriangleAlert } from "lucide-react";
+import { Check, Eye, EyeOff, TriangleAlert } from "lucide-react";
 
 import {
   Alert,
@@ -11,7 +11,6 @@ import {
   AlertTitle,
   Button,
   Field,
-  FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
@@ -20,9 +19,7 @@ import {
   InputGroupAddon,
   InputGroupInput,
   Muted,
-  Eyebrow,
   Typography,
-  toast,
 } from "@tkstudio/design-system";
 
 import {
@@ -36,22 +33,21 @@ import { SeedPhraseVerify } from "@/components/seed-phrase-verify";
 
 type Step = "username" | "backup" | "verify" | "passphrase";
 
-const STEP_LABELS = ["Username", "Back up", "Verify", "Passphrase"] as const;
+const STEP_LABELS = ["Username", "Seed phrase", "Check", "Passphrase"] as const;
 
 /** Number of seed words the user re-types to prove the backup. */
 const VERIFY_WORD_COUNT = 3;
 
 /**
- * Account creation wizard: username → seed phrase backup → optional backup check → passphrase.
- * The mnemonic is generated here and only lives in memory; the account is registered and stored
- * (encrypted vault) at the last step, since the key is derived from mnemonic + passphrase.
+ * Account creation wizard: username → seed phrase backup → backup check → passphrase → signed in.
+ * The mnemonic is generated here and only lives in memory; the account is registered, stored
+ * (encrypted vault) and signed in at the last step, since the key depends on the passphrase.
  */
 export function CreateAccountWizard() {
   const [step, setStep] = useState<Step>("username");
   const [username, setUsername] = useState("");
   const [mnemonic, setMnemonic] = useState("");
   const [positions, setPositions] = useState<number[]>([]);
-  const [verified, setVerified] = useState(false);
 
   const words = mnemonic.split(" ");
 
@@ -73,28 +69,20 @@ export function CreateAccountWizard() {
         <BackupStep
           words={words}
           onBack={() => setStep("username")}
-          onVerify={() => {
+          onContinue={() => {
             // Fresh random positions on every attempt, so a retry is not a lookup of the last one.
             setPositions(pickPositions(words.length, VERIFY_WORD_COUNT));
             setStep("verify");
           }}
-          onSkip={() => setStep("passphrase")}
         />
       );
     case "verify":
       return (
-        <StepFrame
-          current={3}
-          title="Verify your backup"
-          description="Type the highlighted words from your written copy. Case does not matter."
-        >
+        <StepFrame current={3} title="Check your copy" description="Type the highlighted words.">
           <SeedPhraseVerify
             words={words}
             positions={positions}
-            onVerified={() => {
-              setVerified(true);
-              setStep("passphrase");
-            }}
+            onVerified={() => setStep("passphrase")}
             onShowWords={() => setStep("backup")}
             onSkip={() => setStep("passphrase")}
           />
@@ -102,12 +90,7 @@ export function CreateAccountWizard() {
       );
     case "passphrase":
       return (
-        <PassphraseStep
-          username={username}
-          mnemonic={mnemonic}
-          verified={verified}
-          onBack={() => setStep("backup")}
-        />
+        <PassphraseStep username={username} mnemonic={mnemonic} onBack={() => setStep("verify")} />
       );
   }
 }
@@ -119,18 +102,13 @@ function UsernameStep({
   initial: string;
   onSubmit: (username: string) => void;
 }) {
-  const form = useCreateUsernameForm();
-
-  // Back from the next step: restore what was typed.
-  useEffect(() => {
-    if (initial) form.setValue("username", initial);
-  }, [initial, form]);
+  const form = useCreateUsernameForm(initial);
 
   return (
     <StepFrame
       current={1}
-      title="Create your key"
-      description="Pick a username. Your key is generated right here, in this browser."
+      title="Choose a username"
+      description="It is shown in your merchant dashboard."
     >
       <form
         className="flex w-full flex-col gap-8"
@@ -143,14 +121,8 @@ function UsernameStep({
             render={({ field, fieldState }) => (
               <Field invalid={fieldState.invalid}>
                 <FieldLabel>Username</FieldLabel>
-                <Input {...field} placeholder="Your username" autoComplete="off" autoFocus />
-                {fieldState.invalid ? (
-                  <FieldError errors={[fieldState.error]} />
-                ) : (
-                  <FieldDescription>
-                    2 to 32 characters. Shown in your merchant dashboard.
-                  </FieldDescription>
-                )}
+                <Input {...field} placeholder="Username" autoComplete="off" autoFocus />
+                <FieldError errors={[fieldState.error]} />
               </Field>
             )}
           />
@@ -176,84 +148,54 @@ function UsernameStep({
 function BackupStep({
   words,
   onBack,
-  onVerify,
-  onSkip,
+  onContinue,
 }: {
   words: string[];
   onBack: () => void;
-  onVerify: () => void;
-  onSkip: () => void;
+  onContinue: () => void;
 }) {
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(words.join(" "));
-      toast.success("Seed phrase copied");
-    } catch {
-      toast.error("Could not copy: write the words down instead");
-    }
-  };
-
   return (
     <StepFrame
       current={2}
-      title="Save your seed phrase"
-      description="Write these 12 words down, in order, on paper. Keep them offline: no screenshots, no cloud notes."
+      title="Write down your seed phrase"
+      description="These 12 words, in order, on paper."
     >
-      <div className="flex flex-col gap-3">
-        <ol className="grid grid-cols-2 gap-2 rounded-lg bg-muted p-3 sm:grid-cols-3">
-          {words.map((word, i) => (
-            <li
-              key={i}
-              className="flex items-baseline gap-2 rounded-md bg-card px-3 py-2 font-mono text-sm"
-            >
-              <span className="w-5 text-right text-xs text-muted-foreground tabular-nums select-none">
-                {i + 1}
-              </span>
-              <span className="font-medium">{word}</span>
-            </li>
-          ))}
-        </ol>
-        <Button
-          type="button"
-          variant="outline"
-          action="muted"
-          size="sm"
-          className="self-end"
-          onClick={() => void copy()}
-        >
-          <Copy />
-          Copy
-        </Button>
-      </div>
+      <ol className="grid grid-cols-2 gap-2 rounded-lg bg-muted p-3 sm:grid-cols-3">
+        {words.map((word, i) => (
+          <li
+            key={i}
+            className="flex items-baseline gap-2 rounded-md bg-card px-3 py-2 font-mono text-sm"
+          >
+            <span className="w-5 text-right text-xs text-muted-foreground tabular-nums select-none">
+              {i + 1}
+            </span>
+            <span className="font-medium">{word}</span>
+          </li>
+        ))}
+      </ol>
 
       <Alert action="warning" icon={<TriangleAlert />}>
-        <AlertTitle>There is no recovery</AlertTitle>
         <AlertDescription>
-          Anyone with these words <strong>and</strong> your passphrase controls the account. To
-          restore it you will need <strong>both</strong>: lose either one and the account and its
-          funds are gone for good. These words will not be shown again once you set the passphrase.
+          Keep them offline. They are shown only once and there is no recovery.
         </AlertDescription>
       </Alert>
 
-      <div className="flex flex-col gap-3">
-        <Muted className="text-pretty">
-          Check your copy now? We will ask for {VERIFY_WORD_COUNT} of the words. It takes a few
-          seconds and catches a typo before it costs you the account.
-        </Muted>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          onContinue();
+        }}
+      >
         <StepFooter>
           <Button type="button" variant="ghost" action="muted" size="lg" onClick={onBack}>
             Back
           </Button>
-          <div className="flex flex-col-reverse items-stretch gap-2 sm:flex-row sm:items-center">
-            <Button type="button" variant="link" action="muted" onClick={onSkip}>
-              Skip verification
-            </Button>
-            <Button type="button" size="lg" onClick={onVerify}>
-              Verify my backup
-            </Button>
-          </div>
+          {/* Focused so that Enter confirms. */}
+          <Button type="submit" size="lg" autoFocus>
+            I wrote them down
+          </Button>
         </StepFooter>
-      </div>
+      </form>
     </StepFrame>
   );
 }
@@ -261,12 +203,10 @@ function BackupStep({
 function PassphraseStep({
   username,
   mnemonic,
-  verified,
   onBack,
 }: {
   username: string;
   mnemonic: string;
-  verified: boolean;
   onBack: () => void;
 }) {
   const form = useCreatePassphraseForm();
@@ -292,16 +232,9 @@ function PassphraseStep({
   return (
     <StepFrame
       current={4}
-      title="Set your passphrase"
-      description="It works as the 13th word of your seed phrase and unlocks your key on this device."
+      title="Set a passphrase"
+      description="You will enter it every time you sign in. It cannot be reset."
     >
-      {verified && (
-        <Alert action="positive" icon={<ShieldCheck />}>
-          <AlertTitle>Your backup is valid</AlertTitle>
-          <AlertDescription>The words you typed match your seed phrase.</AlertDescription>
-        </Alert>
-      )}
-
       <form
         className="flex w-full flex-col gap-8"
         onSubmit={form.handleSubmit(({ passphrase }) =>
@@ -325,14 +258,7 @@ function PassphraseStep({
                   />
                   {toggle}
                 </InputGroup>
-                {fieldState.invalid ? (
-                  <FieldError errors={[fieldState.error]} />
-                ) : (
-                  <FieldDescription>
-                    Required at every sign-in and it cannot be reset. Store it apart from the seed
-                    phrase.
-                  </FieldDescription>
-                )}
+                <FieldError errors={[fieldState.error]} />
               </Field>
             )}
           />
@@ -452,11 +378,7 @@ function Stepper({ current }: { current: number }) {
   );
 }
 
-/**
- * Same frame for every step: stepper, title and explanation, then the body. Focus moves to the
- * heading when a step replaces the previous one, so keyboard and screen reader users land on the
- * new content.
- */
+/** Same frame for every step: progress, a one-line title and hint, then the body. */
 function StepFrame({
   current,
   title,
@@ -468,32 +390,22 @@ function StepFrame({
   description: string;
   children: React.ReactNode;
 }) {
-  const headingRef = useRef<HTMLHeadingElement>(null);
-
-  useEffect(() => {
-    // The username step keeps the focus on its autofocused input.
-    if (current > 1) headingRef.current?.focus();
-  }, [current]);
-
   return (
     <div className="flex w-full flex-col gap-8">
       <Stepper current={current} />
-      <div className="flex flex-col gap-2">
-        <Eyebrow>
-          Step {current} of {STEP_LABELS.length}
-        </Eyebrow>
-        <Typography
-          as="h1"
-          variant="h2"
-          ref={headingRef}
-          tabIndex={-1}
-          className="text-balance outline-none"
-        >
-          {title}
-        </Typography>
-        <Muted className="text-pretty">{description}</Muted>
+      {/* Keyed by step: each one eases in. */}
+      <div
+        key={current}
+        className="flex flex-col gap-8 duration-300 animate-in fade-in-0 slide-in-from-bottom-2 motion-reduce:animate-none"
+      >
+        <div className="flex flex-col gap-2">
+          <Typography as="h1" variant="h2" className="text-balance">
+            {title}
+          </Typography>
+          <Muted className="text-pretty">{description}</Muted>
+        </div>
+        {children}
       </div>
-      {children}
     </div>
   );
 }

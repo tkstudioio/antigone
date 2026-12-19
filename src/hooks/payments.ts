@@ -4,12 +4,19 @@ import { SingleKey } from "@arkade-os/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSession } from "next-auth/react";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "@tkstudio/design-system";
+import { isAxiosError } from "axios";
 import { z } from "zod";
 import { signingKey, useMerchantKey } from "@/hooks/accounts";
 import { useGatewayConfig, useOperatorInfo } from "@/hooks/checkout";
+import {
+  useMerchantSettingsQuery,
+  useOwnArkadeAddress,
+  useSaveMerchantSettings,
+} from "@/hooks/merchant";
+import useProfileStore from "@/stores/profile";
 import { postSigned } from "@/lib/auth/signed-request";
 import { backend } from "@/lib/backend";
 import type {
@@ -46,9 +53,16 @@ type PaymentsResponse = { data: MerchantPaymentRow[]; total: number; pageSize: n
 const LIST_KEY = ["merchant", "payments"] as const;
 const detailKey = (id: string) => ["merchant", "payment", id] as const;
 
+/** Statuses that move on their own within minutes: a list showing one keeps refreshing. */
+const IN_MOTION: readonly string[] = ["created", "awaiting_payment"];
+const LIST_POLL_MS = 10_000;
+
 export function useMerchantPayments(query: MerchantPaymentsQuery) {
   return useQuery({
     queryKey: [...LIST_KEY, query],
+    // A link nobody has paid yet, or a customer mid-payment: the table follows it without a reload.
+    refetchInterval: (q) =>
+      q.state.data?.data.some((row) => IN_MOTION.includes(row.status)) ? LIST_POLL_MS : false,
     queryFn: async () =>
       (
         await backend.get<PaymentsResponse>("/merchant/payments", {
@@ -62,14 +76,34 @@ export function useMerchantPayments(query: MerchantPaymentsQuery) {
   });
 }
 
-export function useMerchantPayment(id: string) {
+/**
+ * One payment of this merchant. Statuses move with the watcher (every 15 minutes, or a sync after
+ * an action here), so the page refreshes every 30 s; `pollMs` is a faster pace for a surface that
+ * is waiting for the customer right now (the New payment dialog).
+ */
+export function useMerchantPayment(id: string, options: { pollMs?: number } = {}) {
   return useQuery({
     queryKey: detailKey(id),
     queryFn: async () =>
       (await backend.get<MerchantPaymentDetail>(`/merchant/payments/${id}`)).data,
-    // Statuses move with the watcher (every 15 minutes, or a sync after an action here).
-    refetchInterval: 30_000,
+    refetchInterval: options.pollMs ?? 30_000,
   });
+}
+
+/**
+ * A merchant-cancelled link: `expired` without a contract, while its checkout window had not
+ * passed. (A link that merely timed out expires at `expiresAt`, so it is already in the past.)
+ */
+export function wasCancelled(payment: {
+  status: string;
+  contractAddress: string | null;
+  expiresAt: string;
+}): boolean {
+  return (
+    payment.status === "expired" &&
+    payment.contractAddress === null &&
+    Date.parse(payment.expiresAt) > Date.now()
+  );
 }
 
 /**
@@ -181,8 +215,15 @@ function useAfterSpend(id: string) {
   };
 }
 
-const errorText = (err: unknown, fallback: string) =>
-  err instanceof Error ? err.message : fallback;
+/** The server's own message when the API answered with one, never axios' "status code 503". */
+export const errorText = (err: unknown, fallback: string) => {
+  if (isAxiosError<{ error?: string }>(err)) {
+    if (err.response?.status === 503)
+      return "Payments are not available right now. Try again later.";
+    return err.response?.data?.error ?? fallback;
+  }
+  return err instanceof Error ? err.message : fallback;
+};
 
 /**
  * Refund one coin of the payment (the payment's coin or an extra coin) to the buyer: built in this
@@ -195,14 +236,14 @@ export function useRefundCoin(id: string) {
   return useMutation({
     mutationKey: ["merchant", "payment", id, "refund"],
     mutationFn: async ({ verified, outpoint }: { verified: VerifiedPayment; outpoint: string }) => {
-      if (!key) throw new Error("Unlock your key to refund");
+      if (!key) throw new Error("Unlock your account to refund");
       const client = await connectSpendClient({ identity: SingleKey.fromHex(key.privateKey) });
       const { coin, at } = await freshCoin(client, verified, outpoint);
       const spend = buildSpend("refund", { params: verified.params, vtxo: coin, at });
       return submitRefund(client, spend, verified.version);
     },
     onSuccess: async () => {
-      toast.success("Refund sent to the buyer");
+      toast.success("Refund sent to the customer");
       await after();
     },
     onError: (err) => toast.error(errorText(err, "Could not refund")),
@@ -228,9 +269,11 @@ export function useCosignRelease(id: string) {
       outpoint: string;
       buyerRelease: StoredBuyerRelease;
     }) => {
-      if (!key) throw new Error("Unlock your key to release");
+      if (!key) throw new Error("Unlock your account to be paid out");
       if (verified.version.buyerOnlyRelease) {
-        throw new Error("This payment needs no co-signature: the buyer releases it alone");
+        throw new Error(
+          "This payment needs no confirmation from you: the customer releases it alone"
+        );
       }
       const client = await connectSpendClient();
       const { coin, at } = await freshCoin(client, verified, outpoint);
@@ -245,10 +288,10 @@ export function useCosignRelease(id: string) {
       );
     },
     onSuccess: async () => {
-      toast.success("Payment released to your payout address");
+      toast.success("Paid out to your wallet");
       await after();
     },
-    onError: (err) => toast.error(errorText(err, "Could not release")),
+    onError: (err) => toast.error(errorText(err, "Could not pay out")),
   });
 }
 
@@ -321,7 +364,7 @@ export function useOfferPartialRefund(id: string) {
       /** The payouts the merchant reviewed: the signed build must be exactly these. */
       expected?: Payout[];
     }) => {
-      if (!key) throw new Error("Unlock your key to offer a refund");
+      if (!key) throw new Error("Unlock your account to offer a refund");
       const client = await connectSpendClient();
       const { coin, at } = await freshCoin(client, verified, outpoint);
       const { params } = verified;
@@ -354,7 +397,7 @@ export function useOfferPartialRefund(id: string) {
       );
     },
     onSuccess: async () => {
-      toast.success("Refund offered: the buyer can accept it from their receipt");
+      toast.success("Refund offered: the customer can accept it from their receipt");
       await after();
     },
     onError: (err) => toast.error(errorText(err, "Could not offer the refund")),
@@ -380,24 +423,20 @@ export function useClaimCoin(id: string) {
     mutationFn: async ({ verified, outpoint }: { verified: VerifiedPayment; outpoint: string }) => {
       if (Date.now() < verified.params.claimAt * 1000) {
         throw new Error(
-          `Too early: the dispute window ends ${new Date(verified.params.claimAt * 1000).toLocaleString("en-US")}`
+          `Too early: the review period ends ${new Date(verified.params.claimAt * 1000).toLocaleString("en-US")}`
         );
       }
       const client = await connectSpendClient();
       const { coin, at } = await freshCoin(client, verified, outpoint);
-      if (at !== "open") throw new Error("This coin is disputed: it cannot be claimed");
+      if (at !== "open") throw new Error("This payment is under review: it cannot be paid out yet");
       const spend = buildSpend("claim", { params: verified.params, vtxo: coin, at });
       return submitUnsigned(spend, { client, artifacts: verified.version });
     },
     onSuccess: async (outcome) => {
-      toast.success(
-        outcome.kind === "submitted"
-          ? "Claimed: the payout is on its way to the merchant"
-          : "The coin was already claimed or spent"
-      );
+      toast.success(outcome.kind === "submitted" ? "Paid out to your wallet" : "Already paid out");
       await after();
     },
-    onError: (err) => toast.error(errorText(err, "Could not claim")),
+    onError: (err) => toast.error(errorText(err, "Could not pay out")),
   });
 }
 
@@ -427,9 +466,7 @@ export function useRenewCoin(id: string) {
       }
     },
     onSuccess: async (outcome) => {
-      toast.success(
-        outcome.kind === "submitted" ? "Coin renewed" : "The coin was already renewed or spent"
-      );
+      toast.success(outcome.kind === "submitted" ? "Renewed" : "Already renewed");
       await after();
     },
     onError: (err) => toast.error(errorText(err, "Could not renew")),
@@ -443,7 +480,8 @@ const createPaymentFormSchema = z.object({
     .trim()
     .regex(/^\d+$/, "Enter a whole number of sats")
     .refine((t) => Number(t) > 0 && Number(t) <= MAX_PAYMENT_AMOUNT, "Enter an amount in sats"),
-  description: z.string().trim().min(1, "Describe what is being paid").max(500),
+  // Optional at the counter: an empty one is sent as DEFAULT_DESCRIPTION.
+  description: z.string().trim().max(500),
   reference: z.string().trim().max(128),
   linkTtlMinutes: z.string(),
   successUrl: z.union([z.literal(""), z.url("Must be an absolute http(s) URL")]),
@@ -451,6 +489,9 @@ const createPaymentFormSchema = z.object({
 });
 
 export type CreatePaymentFormValues = z.infer<typeof createPaymentFormSchema>;
+
+/** What a payment is called when the merchant types nothing (the API requires a description). */
+export const DEFAULT_DESCRIPTION = "Payment";
 
 export function useCreatePaymentForm(defaultLinkTtlMinutes: number) {
   return useForm<CreatePaymentFormValues>({
@@ -470,7 +511,7 @@ export function useCreatePaymentForm(defaultLinkTtlMinutes: number) {
 export function createPaymentBody(v: CreatePaymentFormValues): MerchantCreatePaymentInput {
   return {
     amount: Number(v.amount),
-    description: v.description,
+    description: v.description || DEFAULT_DESCRIPTION,
     linkTtlMinutes: Number(v.linkTtlMinutes),
     ...(v.reference ? { reference: v.reference } : {}),
     ...(v.successUrl ? { successUrl: v.successUrl } : {}),
@@ -488,8 +529,7 @@ export function useCreatePayment() {
     mutationFn: async (values: CreatePaymentFormValues) =>
       postSigned<PaymentDto>("/merchant/payments", createPaymentBody(values), signingKey(key)),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: LIST_KEY }),
-    onError: (err) =>
-      toast.error(err instanceof Error ? err.message : "Could not create the payment"),
+    // No toast: the dialog shows the failure inline, next to the button (errorText).
   });
 }
 
@@ -507,6 +547,53 @@ export function useCancelPayment(id: string) {
       void queryClient.invalidateQueries({ queryKey: detailKey(id) });
       toast.success("Payment link cancelled");
     },
-    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not cancel"),
+    onError: (err) => toast.error(errorText(err, "Could not cancel")),
   });
+}
+
+/**
+ * The first-run step: a merchant with no settings saves the display name (the username, editable)
+ * and the payout (the built-in wallet's own address, derived in this browser) in one action. The
+ * save is the same signed `PUT /api/merchant/settings` the Settings page makes.
+ */
+export function useQuickSetup() {
+  const settings = useMerchantSettingsQuery();
+  const key = useMerchantKey();
+  const username = useProfileStore((s) => s.account?.username);
+  const address = useOwnArkadeAddress();
+  const save = useSaveMerchantSettings();
+  const [typed, setTyped] = useState<string | null>(null);
+  const displayName = typed ?? username ?? "";
+  const trimmed = displayName.trim();
+  const nameError =
+    typed !== null && trimmed.length === 0
+      ? "Enter a name"
+      : trimmed.length > 64
+        ? "At most 64 characters"
+        : null;
+
+  return {
+    /** Settings loaded and none saved yet. */
+    needsSetup: settings.isSuccess && settings.data.merchant === null,
+    settingsLoading: settings.isPending,
+    displayName,
+    setDisplayName: setTyped,
+    nameError,
+    /** The wallet address is still being derived. */
+    addressLoading: address.isPending && address.fetchStatus !== "idle",
+    addressFailed: address.isError || (address.isSuccess && !address.data),
+    retryAddress: () => void address.refetch(),
+    locked: key === null,
+    saving: save.isPending,
+    canSave: key !== null && Boolean(address.data) && trimmed.length > 0 && trimmed.length <= 64,
+    /** Save the settings; true when they are saved (the error toast comes from the mutation). */
+    submit: async (): Promise<boolean> => {
+      if (!address.data || trimmed.length === 0 || trimmed.length > 64) return false;
+      const saved = await save
+        .mutateAsync({ displayName: trimmed, payoutAddress: address.data })
+        .then(() => true)
+        .catch(() => false);
+      return saved;
+    },
+  };
 }

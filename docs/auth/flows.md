@@ -76,7 +76,10 @@ to clients through `toSignedActionRecord` and re-verified with `verifySignedActi
    trimmed, 2..32 chars, the same rule the create and restore forms use) → 422.
 4. `upsert` of the `Account` by `pubkey`; DB error → 500.
 
-Used both by account creation (generated mnemonic) and restore (provided mnemonic).
+Used by account creation (generated mnemonic) and by restore only for a key the server does not know yet
+(restore signs in first; a re-registration would overwrite the stored username). Creation then signs in
+with the same challenge → `signIn` steps as login, so the user lands on `/dashboard` without retyping
+the passphrase.
 
 ## Challenge — `POST /api/auth/challenge`
 

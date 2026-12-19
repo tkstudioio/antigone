@@ -73,7 +73,7 @@ export function ReceiptCodeForm({ onSubmit }: { onSubmit: (input: string) => voi
               placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
             />
             <FieldDescription>
-              The code from your PDF receipt. Capitals, spaces and dashes do not matter.
+              You will find it on your receipt. Capitals, spaces and dashes do not matter.
             </FieldDescription>
             <FieldError errors={[fieldState.error]} />
           </Field>
@@ -91,7 +91,7 @@ export function ReceiptCodeForm({ onSubmit }: { onSubmit: (input: string) => voi
       <div className="flex flex-wrap gap-2">
         <Button type="submit">
           <KeyRound />
-          Unlock receipt
+          Open receipt
         </Button>
         {canScan && !scanning && (
           <Button type="button" variant="outline" onClick={() => setScanning(true)}>
@@ -152,7 +152,7 @@ function QrScanner({ onValue, onStop }: { onValue: (value: string) => void; onSt
       } catch {
         stream?.getTracks().forEach((track) => track.stop());
         if (!cancelled) {
-          setError("Camera unavailable or permission denied. Type the code instead.");
+          setError("The camera is not available. Type the code instead.");
         }
       }
     }

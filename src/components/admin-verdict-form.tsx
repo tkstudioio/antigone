@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { match } from "ts-pattern";
 import { useSession } from "next-auth/react";
 import {
   Alert,
@@ -25,6 +26,8 @@ import {
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
+  RadioGroup,
+  RadioGroupItem,
   Spinner,
   AlertTitle,
 } from "@tkstudio/design-system";
@@ -34,9 +37,18 @@ import { VerdictNotRecordedError, useSubmitVerdict, useVerdictPreview } from "@/
 import type { AdminDisputeDetail } from "@/lib/backend/query-admin-disputes";
 import { CONTRACT_DUST } from "@/lib/contract/fee";
 import { computeVerdictSplit } from "@/lib/verdict";
-import { formatPrice } from "@/lib/utils";
+import { cn, formatPrice } from "@/lib/utils";
 
 const LABEL = { merchant: "Merchant", buyer: "Buyer", fee: "Gateway fee" } as const;
+
+type Preset = "refund" | "merchant" | "split" | "custom";
+
+const PRESETS: { value: Preset; title: string }[] = [
+  { value: "refund", title: "Refund buyer in full" },
+  { value: "merchant", title: "Pay merchant in full" },
+  { value: "split", title: "Split 50-50" },
+  { value: "custom", title: "Choose an amount" },
+];
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
@@ -48,32 +60,45 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 /**
- * The arbiter picks how much of a disputed coin the buyer gets and signs it. Nothing is trusted
- * from the gateway: the confirmation shows the outputs of a spend this browser built from
+ * The arbiter decides how much of a disputed coin the buyer gets and signs it. No side is
+ * preselected: the review button stays disabled until a preset (or an amount) is chosen. Nothing is
+ * trusted from the gateway: the confirmation shows the outputs of a spend this browser built from
  * re-derived parameters and a coin it read from the operator (`useVerdictPreview`).
  */
 export function AdminVerdictForm({ dispute }: { dispute: AdminDisputeDetail }) {
   const { coinValue, amount, fee } = dispute;
   const max = Math.max((coinValue ?? 0) - fee, 0);
-  const [buyerAmount, setBuyerAmount] = useState(0);
+  const [preset, setPreset] = useState<Preset | null>(null);
+  const [custom, setCustom] = useState("");
   const [open, setOpen] = useState(false);
   const key = useMerchantKey();
   const { data: session } = useSession();
   const submit = useSubmitVerdict(dispute.id);
-  const preview = useVerdictPreview({ dispute, buyerAmount, enabled: open });
+
+  // What the buyer gets: null until a choice is made.
+  const buyerAmount: number | null = match(preset)
+    .with(null, () => null)
+    .with("refund", () => max)
+    .with("merchant", () => 0)
+    .with("split", () => Math.floor(max / 2))
+    .with("custom", () => (/^\d+$/.test(custom.trim()) ? Number(custom) : null))
+    .exhaustive();
+  const preview = useVerdictPreview({ dispute, buyerAmount: buyerAmount ?? 0, enabled: open });
 
   let split: ReturnType<typeof computeVerdictSplit> | null = null;
   let error: string | null = null;
-  try {
-    split = computeVerdictSplit({
-      value: coinValue ?? 0,
-      fee,
-      dust: CONTRACT_DUST,
-      buyerAmount,
-      amount,
-    });
-  } catch (e) {
-    error = e instanceof Error ? e.message : "Invalid split";
+  if (buyerAmount !== null) {
+    try {
+      split = computeVerdictSplit({
+        value: coinValue ?? 0,
+        fee,
+        dust: CONTRACT_DUST,
+        buyerAmount,
+        amount,
+      });
+    } catch (e) {
+      error = e instanceof Error ? e.message : "Invalid split";
+    }
   }
 
   const locked = key === null;
@@ -81,48 +106,64 @@ export function AdminVerdictForm({ dispute }: { dispute: AdminDisputeDetail }) {
   const notRecorded = submit.error instanceof VerdictNotRecordedError ? submit.error : null;
 
   return (
-    <Card>
+    <Card id="verdict" className="scroll-mt-6">
       <CardHeader>
         <CardTitle>Verdict</CardTitle>
         <CardDescription>
-          Choose how much of the coin the buyer gets; the merchant gets the rest after the gateway
-          fee.
+          After the evidence above, decide how the coin is split. The merchant gets what is left
+          after the buyer&apos;s share and the gateway fee.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <Field invalid={error !== null}>
-          <FieldLabel>Buyer amount</FieldLabel>
-          <input
-            type="range"
-            aria-label="Buyer amount"
-            min={0}
-            max={max}
-            step={1}
-            value={Math.min(buyerAmount, max)}
-            onChange={(e) => setBuyerAmount(Number(e.target.value))}
-            className="h-6 w-full cursor-pointer accent-primary"
-          />
-          <InputGroup>
-            <InputGroupInput
-              type="number"
-              min={0}
-              max={max}
-              step={1}
-              value={buyerAmount}
-              className="tabular-nums"
-              onChange={(e) => setBuyerAmount(e.target.value === "" ? 0 : Number(e.target.value))}
-            />
-            <InputGroupAddon>sats</InputGroupAddon>
-          </InputGroup>
-          <FieldDescription>0 to {formatPrice(max)} (coin value minus the fee).</FieldDescription>
-          {error && <FieldError>{error}</FieldError>}
-        </Field>
+        <RadioGroup
+          aria-label="Verdict"
+          value={preset ?? ""}
+          onValueChange={(v) => setPreset(v as Preset)}
+        >
+          {PRESETS.map((p) => (
+            <label
+              key={p.value}
+              className={cn(
+                "flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3 transition-colors",
+                "hover:bg-muted/50 has-data-[state=checked]:border-primary has-data-[state=checked]:bg-primary/5"
+              )}
+            >
+              <RadioGroupItem value={p.value} />
+              <span className="font-sans-medium text-foreground">{p.title}</span>
+            </label>
+          ))}
+        </RadioGroup>
 
-        <dl className="grid grid-cols-3 gap-3" aria-label="Resulting split">
-          <Stat label="Merchant" value={split ? formatPrice(split.merchant) : "—"} />
-          <Stat label="Buyer" value={split ? formatPrice(split.buyer) : "—"} />
-          <Stat label="Gateway fee" value={formatPrice(fee)} />
-        </dl>
+        {preset === "custom" && (
+          <Field invalid={error !== null}>
+            <FieldLabel>Buyer amount</FieldLabel>
+            <InputGroup>
+              <InputGroupInput
+                inputMode="numeric"
+                value={custom}
+                placeholder="0"
+                className="tabular-nums"
+                onChange={(e) => setCustom(e.target.value)}
+              />
+              <InputGroupAddon>sats</InputGroupAddon>
+            </InputGroup>
+            <FieldDescription>Up to {formatPrice(max)} (the coin minus the fee).</FieldDescription>
+          </Field>
+        )}
+        {error && preset !== "custom" && (
+          <Alert action="warning">
+            <AlertDescription>{error}. Choose another option.</AlertDescription>
+          </Alert>
+        )}
+        {error && preset === "custom" && <FieldError>{error}</FieldError>}
+
+        {buyerAmount !== null && (
+          <dl className="grid grid-cols-3 gap-3" aria-label="Resulting split">
+            <Stat label="Merchant" value={split ? formatPrice(split.merchant) : "—"} />
+            <Stat label="Buyer" value={split ? formatPrice(split.buyer) : "—"} />
+            <Stat label="Gateway fee" value={formatPrice(fee)} />
+          </dl>
+        )}
 
         {locked && (
           <Alert action="warning">
@@ -153,7 +194,13 @@ export function AdminVerdictForm({ dispute }: { dispute: AdminDisputeDetail }) {
                   size="sm"
                   className="self-start"
                   loading={submit.isPending}
-                  onClick={() => submit.mutate({ dispute, buyerAmount, txid: notRecorded.txid })}
+                  onClick={() =>
+                    submit.mutate({
+                      dispute,
+                      buyerAmount: buyerAmount ?? 0,
+                      txid: notRecorded.txid,
+                    })
+                  }
                 >
                   Retry recording
                 </Button>
@@ -167,13 +214,13 @@ export function AdminVerdictForm({ dispute }: { dispute: AdminDisputeDetail }) {
           disabled={locked || mismatch || split === null || submit.isPending}
           onClick={() => setOpen(true)}
         >
-          Sign verdict
+          Review verdict
         </Button>
 
         <AlertDialog open={open} onOpenChange={(next) => !submit.isPending && setOpen(next)}>
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>Sign this verdict?</AlertDialogTitle>
+              <AlertDialogTitle>Send this verdict?</AlertDialogTitle>
               <AlertDialogDescription asChild>
                 <div className="flex flex-col gap-3">
                   {preview.isPending && (
@@ -224,12 +271,12 @@ export function AdminVerdictForm({ dispute }: { dispute: AdminDisputeDetail }) {
                 disabled={!preview.data}
                 onClick={() =>
                   submit.mutate(
-                    { dispute, buyerAmount, previewed: preview.data?.payouts },
+                    { dispute, buyerAmount: buyerAmount ?? 0, previewed: preview.data?.payouts },
                     { onSuccess: () => setOpen(false), onError: () => setOpen(false) }
                   )
                 }
               >
-                Sign and send
+                Send verdict
               </Button>
             </AlertDialogFooter>
           </AlertDialogContent>

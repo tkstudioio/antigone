@@ -2,7 +2,8 @@
 
 import { use } from "react";
 import { isAxiosError } from "axios";
-import { ChevronDown } from "lucide-react";
+import Link from "next/link";
+import { ChevronDown, Gavel } from "lucide-react";
 import { match } from "ts-pattern";
 import {
   Alert,
@@ -33,6 +34,11 @@ import type { AdminDisputeDetail as Dispute } from "@/lib/backend/query-admin-di
 import type { PaymentStatus } from "@/lib/payment-status";
 import { formatPrice } from "@/lib/utils";
 
+/** The verdict form is shown for a disputed payment whose coin is known and has no verdict yet. */
+function awaitingVerdict(d: Dispute): boolean {
+  return d.status === "disputed" && d.coinValue !== null && !d.verdictAction;
+}
+
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-0.5">
@@ -51,9 +57,19 @@ export function AdminDisputeDetail({ params }: { params: Promise<{ id: string }>
       <PageHeader
         back={{ href: "/admin/disputes", label: "Disputes" }}
         title={
-          <>
-            Dispute <span className="font-mono text-base break-all">{id}</span>
-          </>
+          dispute.data
+            ? `Dispute · ${dispute.data.merchantName} · ${formatPrice(dispute.data.amount)}`
+            : "Dispute"
+        }
+        actions={
+          dispute.data && awaitingVerdict(dispute.data) ? (
+            <Button asChild variant="outline" action="muted">
+              <a href="#verdict">
+                <Gavel />
+                Go to verdict
+              </a>
+            </Button>
+          ) : undefined
         }
         description={
           dispute.data ? (
@@ -134,9 +150,6 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
         </Card>
 
         {d.verdictAction ? <VerdictSigned action={d.verdictAction} /> : null}
-        {d.status === "disputed" && d.coinValue !== null && !d.verdictAction && (
-          <AdminVerdictForm dispute={d} />
-        )}
 
         {d.buyerPubkey ? (
           // The merchant and buyer keys are the gateway's claim here (the arbiter cannot verify the
@@ -153,6 +166,9 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
             <AlertDescription>No buyer registered for this payment.</AlertDescription>
           </Alert>
         )}
+
+        {/* The evidence (reason, chat) comes first; the decision follows it. */}
+        {awaitingVerdict(d) && <AdminVerdictForm dispute={d} />}
       </div>
 
       <div className="flex min-w-0 flex-col gap-6">
@@ -163,7 +179,12 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
           <CardContent>
             <dl className="flex flex-col gap-4">
               <Fact label="Merchant">
-                <span className="font-sans-medium">{d.merchantName}</span>
+                <Link
+                  href={`/admin/merchants?search=${encodeURIComponent(d.merchantPubkey)}`}
+                  className="font-sans-medium underline-offset-4 hover:underline"
+                >
+                  {d.merchantName}
+                </Link>
                 <CopyText value={d.merchantPubkey} label="merchant key" className="flex" />
               </Fact>
               <Fact label="Buyer">
@@ -219,7 +240,7 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
                   size="sm"
                   className="-ml-3 justify-between self-stretch"
                 >
-                  Contract parameters
+                  Technical details
                   <ChevronDown />
                 </Button>
               </CollapsibleTrigger>
@@ -227,12 +248,10 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
             <CollapsibleContent>
               <CardContent className="flex flex-col gap-4 pt-4">
                 <Alert action="muted">
-                  <AlertTitle>Not verified in this browser</AlertTitle>
+                  <AlertTitle>Stored by the gateway</AlertTitle>
                   <AlertDescription>
-                    These are the parameters the gateway stored. Re-checking them against the
-                    buyer&apos;s and merchant&apos;s own inputs happens in their browsers; the
-                    verdict form re-derives the contract and reads the coin from the operator before
-                    it signs.
+                    Not checked here: the verdict re-derives the contract and reads the coin from
+                    the operator before it signs.
                   </AlertDescription>
                 </Alert>
                 {d.contractAddress && (

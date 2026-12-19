@@ -8,6 +8,7 @@ import { signOut, useSession } from "next-auth/react";
 import { useTheme } from "next-themes";
 import { ChevronsUpDown, Copy, LogOut, Menu, Monitor, Moon, Sun } from "lucide-react";
 import {
+  Badge,
   Button,
   DropdownMenu,
   DropdownMenuContent,
@@ -48,9 +49,14 @@ export type AppShellLink = {
   icon: React.ComponentType;
   /** Extra path prefixes that also mark this link active (e.g. `/payments` for the dashboard). */
   match?: string[];
+  /** A small count next to the label (e.g. open disputes); hidden when 0 or undefined. */
+  badge?: number;
+  /** Open in a new tab (the public docs leave the signed-in shell). */
+  newTab?: boolean;
 };
 
-export type AppShellSection = { label: string; links: AppShellLink[] };
+/** A group of links; without a `label` the links sit under no heading. */
+export type AppShellSection = { label?: string; links: AppShellLink[] };
 
 const COOKIE_NAME = "sidebar_state";
 
@@ -85,14 +91,28 @@ function NavSections({
 }) {
   const pathname = usePathname();
   return sections.map((section) => (
-    <SidebarSection key={section.label} label={section.label}>
+    <SidebarSection key={section.label ?? section.links[0]?.href} label={section.label}>
       {section.links.map((link) => {
         const Icon = link.icon;
         return (
           <div key={link.href} className="contents">
             {wrap(
               <SidebarButton asChild icon={<Icon />} active={isActive(pathname, link)}>
-                <Link href={link.href}>{link.label}</Link>
+                <Link
+                  href={link.href}
+                  {...(link.newTab ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+                >
+                  {link.badge ? (
+                    <span className="flex w-full items-center justify-between gap-2">
+                      {link.label}
+                      <Badge variant="soft" action="negative" className="tabular-nums">
+                        {link.badge.toLocaleString("en-US")}
+                      </Badge>
+                    </span>
+                  ) : (
+                    link.label
+                  )}
+                </Link>
               </SidebarButton>
             )}
           </div>

@@ -31,7 +31,7 @@ import {
 import { MISMATCH_LABELS, verifyDisputeForArbiter } from "@/lib/contract/verify";
 import { computeVerdictSplit } from "@/lib/verdict";
 import { claimedFeeSettings, feeFormPrefill, type AdminSettings } from "@/lib/fee-address";
-import { arkadeAddressSchema, feeBpsSchema } from "@/validators";
+import { MAX_FEE_BPS, arkadeAddressSchema } from "@/validators";
 
 type AdminSettingsResponse = {
   settings: { feeBps: number } | null;
@@ -100,6 +100,33 @@ export function useAdminMerchants(page: number) {
   });
 }
 
+/** Every merchant (all pages, capped), for searching by name or key: the endpoint has no search. */
+export function useAdminMerchantSearch(search: string) {
+  const term = search.trim().toLowerCase();
+  return useQuery({
+    queryKey: [...MERCHANTS_KEY, "search"],
+    enabled: term !== "",
+    queryFn: async () => {
+      const all: AdminMerchantRow[] = [];
+      for (let page = 1; page <= MAX_SEARCH_PAGES; page++) {
+        const { data } = await backend.get<{
+          data: AdminMerchantRow[];
+          total: number;
+          pageSize: number;
+        }>("/admin/merchants", { params: { page } });
+        all.push(...data.data);
+        if (page * data.pageSize >= data.total) break;
+      }
+      return all;
+    },
+    select: (all) =>
+      all.filter((m) =>
+        [m.displayName, m.pubkey, m.payoutAddress].some((v) => v.toLowerCase().includes(term))
+      ),
+  });
+}
+const MAX_SEARCH_PAGES = 25;
+
 export function useAdminDisputes(page: number, filter: AdminDisputeFilter) {
   return useQuery({
     queryKey: ["admin", "disputes", filter, page],
@@ -111,6 +138,22 @@ export function useAdminDisputes(page: number, filter: AdminDisputeFilter) {
         )
       ).data,
   });
+}
+
+/** Open disputes for the sidebar badge: page 1 of the default list, refreshed every minute. */
+export function useOpenDisputeCount(): number | undefined {
+  const disputes = useQuery({
+    queryKey: ["admin", "disputes", "disputed", 1],
+    queryFn: async () =>
+      (
+        await backend.get<{ data: AdminDisputeRow[]; total: number; pageSize: number }>(
+          "/admin/disputes",
+          { params: { page: 1, filter: "disputed" } }
+        )
+      ).data,
+    refetchInterval: 60_000,
+  });
+  return disputes.data?.total;
 }
 
 export function useAdminDispute(id: string) {
@@ -140,25 +183,37 @@ export function useSuspendMerchant() {
   });
 }
 
-// The fee field is text in the form (a controlled number input fights partial typing) and becomes
-// an integer number of basis points only when it is signed.
-const feeFormSchema = z.object({
-  feeBps: z
-    .string()
-    .trim()
-    .regex(/^\d+$/, "Enter a whole number of basis points")
-    .transform(Number)
-    .pipe(feeBpsSchema),
-  feeAddress: arkadeAddressSchema,
-});
+// The fee field is text in the form (a controlled number input fights partial typing): the admin
+// types a percentage ("2.5"), which becomes an integer number of basis points only when it is
+// signed (the API and the signed body keep basis points).
+function percentToBps(percent: string): number {
+  const [whole, fraction = ""] = percent.split(".");
+  return Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+}
+const feeFormSchema = z
+  .object({
+    feePercent: z
+      .string()
+      .trim()
+      .regex(/^\d+(\.\d{1,2})?$/, "Enter a percentage such as 1 or 2.5")
+      .transform(percentToBps)
+      .pipe(z.number().int().min(0).max(MAX_FEE_BPS, "The fee is at most 10%")),
+    feeAddress: arkadeAddressSchema,
+  })
+  .transform(({ feePercent, feeAddress }) => ({ feeBps: feePercent, feeAddress }));
 export type FeeFormInput = z.input<typeof feeFormSchema>;
 export type FeeFormOutput = z.output<typeof feeFormSchema>;
 
+/** Basis points as the percentage text the form shows: 250 -> "2.5", 100 -> "1". */
+export function bpsToPercent(feeBps: number): string {
+  return String(feeBps / 100);
+}
+
 export function useFeeForm(current: AdminSettings | null) {
   return useForm<FeeFormInput, unknown, FeeFormOutput>({
-    defaultValues: { feeBps: "", feeAddress: "" },
+    defaultValues: { feePercent: "", feeAddress: "" },
     values: current
-      ? { feeBps: String(current.feeBps), feeAddress: current.feeAddress }
+      ? { feePercent: bpsToPercent(current.feeBps), feeAddress: current.feeAddress }
       : undefined,
     resolver: zodResolver(feeFormSchema),
   });

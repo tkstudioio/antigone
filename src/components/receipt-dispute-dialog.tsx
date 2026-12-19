@@ -34,9 +34,10 @@ import type { VerifiedPayment } from "@/lib/contract/verify";
 import { formatPrice } from "@/lib/utils";
 
 /**
- * Open a dispute from the receipt: the buyer's browser moves the whole coin into the arbiter's
- * contract (signed with the receipt key) and sends the reason to the gateway. Offered only for a
- * verified contract, a `paid` payment and before `claimAt` (the caller checks all three).
+ * "Report a problem" from the receipt: the buyer's browser moves the whole coin into the
+ * arbiter's contract (signed with the receipt key) and sends the reason to the gateway. Offered
+ * only for a verified contract, a `paid` payment and before `claimAt` (the caller checks all
+ * three).
  */
 export function ReceiptDisputeDialog({
   paymentId,
@@ -44,7 +45,9 @@ export function ReceiptDisputeDialog({
   coin,
   outpoint,
   privateKey,
+  merchant,
 }: {
+  merchant: string;
   paymentId: string;
   verified: VerifiedPayment;
   coin: VirtualCoin;
@@ -72,39 +75,36 @@ export function ReceiptDisputeDialog({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button action="negative" variant="outline">
-          <Scale /> Open a dispute
+        <Button action="muted" variant="ghost" className="w-full sm:w-auto">
+          <Scale /> Report a problem
         </Button>
       </DialogTrigger>
       <DialogContent>
         <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
           <DialogHeader>
-            <DialogTitle>Open a dispute?</DialogTitle>
+            <DialogTitle>Report a problem</DialogTitle>
             <DialogDescription>
-              Tell the arbiter what went wrong. Your browser signs the dispute with your receipt
-              key.
+              Tell an independent reviewer what went wrong with your order.
             </DialogDescription>
           </DialogHeader>
           <Alert action="negative" icon={<TriangleAlert />}>
             <AlertTitle>This cannot be undone</AlertTitle>
             <AlertDescription>
-              The whole payment ({formatPrice(coin.value)}) moves to a contract the arbiter
-              controls. Neither you nor the merchant can release it any more: the arbiter decides
-              how it is split, or, if nobody decides in time, it is refunded to you minus the
-              gateway fee.
+              The whole payment ({formatPrice(coin.value)}) is put on hold: neither you nor{" "}
+              {merchant} can touch it until the reviewer decides. If nobody decides in time, it
+              comes back to you minus the service fee.
             </AlertDescription>
           </Alert>
           <DisputeOutputs verified={verified} coin={coin} />
           {unsent && (
             <Alert action="negative">
-              <AlertTitle>Your dispute is open</AlertTitle>
+              <AlertTitle>Your report is in</AlertTitle>
               <AlertDescription>
                 <p>
-                  The payment is already in the disputed contract, but the gateway did not receive
-                  your reason: {unsent.message.replace(/^[^:]*: /, "")}. Send the reason again; do
-                  not open another dispute.
+                  The payment is already on hold, but your message did not reach us:{" "}
+                  {unsent.message.replace(/^[^:]*: /, "")}. Send it again; do not report twice.
                 </p>
-                <p className="font-mono text-xs break-all">Transaction {unsent.txid}</p>
+                <p className="font-mono text-xs break-all">Reference {unsent.txid}</p>
               </AlertDescription>
             </Alert>
           )}
@@ -113,21 +113,21 @@ export function ReceiptDisputeDialog({
             name="reason"
             render={({ field, fieldState }) => (
               <Field invalid={fieldState.invalid}>
-                <FieldLabel>Reason</FieldLabel>
+                <FieldLabel>What went wrong?</FieldLabel>
                 <Textarea
                   {...field}
                   rows={5}
                   maxLength={2000}
                   placeholder="What did you order, and what happened?"
                 />
-                <FieldDescription>Up to 2,000 characters. The arbiter reads it.</FieldDescription>
+                <FieldDescription>Up to 2,000 characters. The reviewer reads it.</FieldDescription>
                 <FieldError errors={[fieldState.error]} />
               </Field>
             )}
           />
           <DialogFooter>
             <Button type="submit" action="negative" loading={dispute.isPending}>
-              {unsent ? "Send the reason again" : "Sign and open the dispute"}
+              {unsent ? "Send the message again" : "Report the problem"}
             </Button>
           </DialogFooter>
         </form>
@@ -151,7 +151,7 @@ function DisputeOutputs({ verified, coin }: { verified: VerifiedPayment; coin: V
   if (!outputs) {
     return (
       <p className="text-sm text-negative-text">
-        This coin cannot be disputed (it is not funded): nothing will be signed.
+        This payment cannot be put on hold right now: nothing was changed.
       </p>
     );
   }
@@ -159,7 +159,7 @@ function DisputeOutputs({ verified, coin }: { verified: VerifiedPayment; coin: V
     <dl className="space-y-1 text-sm">
       {outputs.map((out, i) => (
         <div key={i} className="flex justify-between gap-4">
-          <dt className="text-muted-foreground">To the disputed contract (arbiter-controlled)</dt>
+          <dt className="text-muted-foreground">Put on hold for review</dt>
           <dd className="font-medium">{formatPrice(out.amount)}</dd>
         </div>
       ))}

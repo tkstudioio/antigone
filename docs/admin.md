@@ -13,16 +13,18 @@ The disputes list and detail (read-only, Task 3.3) are built; the verdict form a
 (`AdminShell`, `src/components/admin-shell.tsx`, on the shared `AppShell`, see [merchant.md](merchant.md#pages)) and is the second gate:
 `src/proxy.ts` redirects non-admin sessions to `/login`, and `AdminGate` (inside `Suspense`, around
 the page content only) calls `notFound()` unless the session has `isAdmin`. `AdminShell`
-(`src/components/admin-sidebar.tsx`) lists the pages from its `links` array (add one entry per new
-page) and signs out like the merchant sidebar.
+(`src/components/admin-shell.tsx`) lists the pages in its `sections` (add one entry per new page)
+and signs out like the merchant sidebar. The **Disputes** entry carries a red count badge of open
+disputes (`useOpenDisputeCount`: page 1 of `GET /api/admin/disputes`, its `total`, refreshed every
+minute).
 
-| Route                  | Page                           | Component                                                                                           |
-| ---------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------- |
-| `/admin/wallet`        | `admin/wallet/page.tsx`        | `WalletOverview`: the arbiter's wallet, where fees and verdict shares land ([wallet.md](wallet.md)) |
-| `/admin/settings`      | `admin/settings/page.tsx`      | `AdminSettingsForm`: fee in basis points + fee address (signed)                                     |
-| `/admin/merchants`     | `admin/merchants/page.tsx`     | `AdminMerchantsTable` (`?page`): merchants, suspend/restore via `AlertDialog` (signed)              |
-| `/admin/disputes`      | `admin/disputes/page.tsx`      | `AdminDisputesTable` (`?page`, `?filter=disputed\|attention`): by arbitration deadline              |
-| `/admin/disputes/[id]` | `admin/disputes/[id]/page.tsx` | `AdminDisputeDetail` behind `Suspense` (`use(params)`): verdict form, or the signed verdict         |
+| Route                  | Page                           | Component                                                                                                           |
+| ---------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `/admin/wallet`        | `admin/wallet/page.tsx`        | `WalletOverview`: the arbiter's wallet, where fees and verdict shares land ([wallet.md](wallet.md))                 |
+| `/admin/settings`      | `admin/settings/page.tsx`      | `AdminSettingsForm`: fee as a percentage + fee address (signed)                                                     |
+| `/admin/merchants`     | `admin/merchants/page.tsx`     | `AdminMerchantsTable` (`?page`, `?search`): merchants, search, suspend/restore via `AlertDialog`                    |
+| `/admin/disputes`      | `admin/disputes/page.tsx`      | `AdminDisputesTable` (`?page`, `?filter=disputed\|attention`): by arbitration deadline                              |
+| `/admin/disputes/[id]` | `admin/disputes/[id]/page.tsx` | `AdminDisputeDetail` behind `Suspense` (`use(params)`): evidence first, then the verdict form or the signed verdict |
 
 ## Disputes (read-only)
 
@@ -41,6 +43,10 @@ needs the buyer's own inputs (key, refund address, registration time) and
 merchant ([crypto/chat.md](crypto/chat.md)) is mounted below it (`DisputeChatThread`, the admin's unlocked key; the merchant and buyer keys are the gateway's claim here, the arbiter is the pinned key). `pnpm db:seed:dispute` seeds a disputed and a swept payment into the
 `DATABASE_URL` database (explicit run only).
 
+## Dispute detail layout
+
+The title is `Dispute · {merchant} · {amount}` (never the raw id); the header has a "Go to verdict" anchor while a verdict is pending. The left column reads in decision order: flags, the buyer's reason (with who signed it), the signed verdict if any, the E2E chat, and **then** the verdict form (`#verdict`). The right column holds the payment facts (the merchant name links to `/admin/merchants?search={pubkey}`) and a collapsed "Technical details" card (contract address and the raw stored parameters, marked as stored by the gateway and not verified here).
+
 ## Merchants and suspension
 
 `Merchant.suspendedAt` is set (or cleared) by `POST /api/admin/merchants/[pubkey]/suspend`
@@ -51,15 +57,16 @@ unaffected. The list (`GET /api/admin/merchants?page=N`, admin session, 20 per p
 returns `{ data, total, pageSize }` with `pubkey`, `displayName`, `payoutAddress`, `suspendedAt`,
 `createdAt`, `paymentCount`.
 
+The table has a search box (`?search`, name, public key or payout address). The endpoint has **no** search parameter, so a non-empty search reads every page (`useAdminMerchantSearch`, up to 25 pages = 500 merchants) and filters in the browser; without a search the table pages as before. The suspend dialog's confirm buttons read "Suspend merchant" / "Restore merchant" (the action is still signed).
+
 ## Verdict (split, signed in the browser)
 
 The whole dispute path (who signs what, the three outcomes, timing): [contract/dispute.md](contract/dispute.md).
 
 `AdminVerdictForm` (`src/components/admin-verdict-form.tsx`), shown on the dispute detail while the
 payment is `disputed`, has a coin value and no verdict is recorded yet (afterwards the page shows
-"Verdict signed: buyer X, transaction …"): a range input (the design system has no slider) and number input for the buyer amount, with the
-merchant, buyer and fee amounts previewed live, and "Sign verdict" behind a confirmation
-`AlertDialog`. States: key locked ("Unlock your key to sign"), identity mismatch (the unlocked key
+"Verdict signed: buyer X, transaction …"): four choices as a radio list, none selected at first (**no side is favoured**: "Review verdict" stays disabled until one is chosen): _Refund buyer in full_ (buyer gets coin − fee), _Pay merchant in full_ (buyer 0), _Split 50-50_ (buyer gets half of coin − fee, rounded down) and _Choose an amount_ (a number input in sats). The merchant, buyer and fee amounts are previewed once a choice exists, and a choice that breaks the split rules (dust, caps) shows the reason. "Review verdict" opens a confirmation
+`AlertDialog` ("Send this verdict?", confirm "Send verdict"). States: key locked ("Unlock your key to sign"), identity mismatch (the unlocked key
 is not the session's), verifying, not verified (each mismatch listed), could not be checked.
 
 **What the arbiter's browser checks before signing** (`prepareVerdict`, `useVerdictPreview` /
@@ -114,6 +121,8 @@ the body of the signed action the row points at, so there is nothing that can dr
 evidence.
 
 ## Signed fee settings and the integrity check
+
+The form takes the fee as a **percentage** (`0`–`10`, up to two decimals, e.g. `2.5`) and converts it to basis points only when saving (`percentToBps` in `src/hooks/admin.ts`; the API and the signed body keep basis points). On first setup the fee address is prefilled with the admin's own wallet address (`useOwnArkadeAddress`, like the merchant payout); there is no "not configured" warning. The integrity banner is the same quiet one as on the merchant pages.
 
 `PUT /api/admin/settings` is a signed action (`signedRoute`, signer `admin`) with body
 `{ feeBps, feeAddress }` (`adminSettingsSchema`: `feeBps` an integer 0..1000, `feeAddress` an Arkade

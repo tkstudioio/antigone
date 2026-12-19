@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
 import type { VirtualCoin } from "@arkade-os/sdk";
-import { Coins, HandCoins, Scale } from "lucide-react";
+import { ChevronDown, CircleCheck, Coins, RefreshCw } from "lucide-react";
 
-import { ReceiptDisputeDialog } from "@/components/receipt-dispute-dialog";
 import { ClaimNowButton } from "@/components/claim-now-button";
+import { CopyButton } from "@/components/common/copy-button";
+import { ReceiptDisputeDialog } from "@/components/receipt-dispute-dialog";
 import { RenewNowButton } from "@/components/renew-now-button";
+import { formatWhen } from "@/components/receipt-presentation";
 import {
   Alert,
   AlertDescription,
@@ -26,6 +27,9 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
   Skeleton,
 } from "@tkstudio/design-system";
 import { useBuyerRelease, useReceiptCoin, type CheckoutView } from "@/hooks/checkout";
@@ -34,58 +38,61 @@ import { buildSpend } from "@/lib/contract/spend";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import { formatPrice } from "@/lib/utils";
 
-const formatDate = (ms: number) => new Date(ms).toLocaleString("en-US");
 const outpointOf = (coin: { txid: string; vout: number }) => `${coin.txid}:${coin.vout}`;
 
 /**
- * What the buyer can do with the receipt key, for a VERIFIED contract only: release the payment to
- * the merchant now (this browser submits it to the operator; on a legacy contract version, whose
- * `release` also needs the merchant, it is signed once and the merchant co-signs), and renew the
- * coin when it is close to its batch expiry (no key needed, the renewal job does it too).
+ * What the buyer can do while the payment is protected, for a VERIFIED contract only: two plain
+ * choices, "Confirm the order" (pays the merchant now: this browser submits it to the operator; on
+ * a legacy contract version, whose `release` also needs the merchant, it is signed once and the
+ * merchant co-signs) and "Report a problem". System upkeep (paying the merchant after the
+ * protection period, renewing the coin) hides under a collapsed "Advanced" and shows only when it
+ * is actually available.
  */
 export function ReceiptReleaseCard({
   view,
   verified,
   privateKey,
+  merchant,
+  nowMs,
 }: {
   view: CheckoutView;
   verified: VerifiedPayment;
   privateKey: string;
+  merchant: string;
+  nowMs: number;
 }) {
   const coins = useReceiptCoin(verified, view.coinOutpoint);
   const release = useBuyerRelease(view.id);
-  // The page's clock at mount: good enough to show the renewal button (the hook re-checks it).
-  const [now] = useState(() => Date.now());
   const claimAt = verified.params.claimAt * 1000;
   // Legacy: the payment's contract version needs the merchant's signature on `release`.
   const legacy = !verified.version.buyerOnlyRelease;
 
-  if (view.disputeOpened) {
-    return (
-      <Alert action="muted" icon={<Scale />}>
-        <AlertTitle>Dispute opened</AlertTitle>
-        <AlertDescription>
-          The payment is in the arbiter&apos;s contract. If nobody decides before{" "}
-          {formatDate(verified.params.arbitrateBy * 1000)}, it is refunded to you minus the gateway
-          fee.
-        </AlertDescription>
-      </Alert>
-    );
-  }
+  if (view.disputeOpened) return null;
   if (coins.isPending) return <Skeleton className="h-32 w-full" />;
   const coin = coins.data?.coin ?? null;
   const funded = coins.data?.funded ?? [];
   const paidTwice = funded.length > 1 && (
-    <PaidMoreThanOnce funded={funded} current={coin} claimAt={claimAt} />
+    <PaidMoreThanOnce funded={funded} current={coin} claimAt={claimAt} merchant={merchant} />
   );
   if (coins.isError || !coin) {
     return (
-      <Alert action="muted">
-        <AlertTitle>No coin to act on</AlertTitle>
-        <AlertDescription>
-          {coins.isError
-            ? "The Arkade operator could not be reached from this browser. Try again later."
-            : "The Arkade operator reports no unspent coin this receipt can identify as the payment's. If you paid, contact the merchant."}
+      <Alert action="muted" icon={<RefreshCw />}>
+        <AlertTitle>We can&apos;t check this payment right now</AlertTitle>
+        <AlertDescription className="space-y-2">
+          <p>
+            {coins.isError
+              ? "The network could not be reached from this browser."
+              : `Nothing could be matched to this payment yet. If you paid, contact ${merchant}.`}
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            action="muted"
+            size="sm"
+            onClick={() => coins.refetch()}
+          >
+            Check again
+          </Button>
           {paidTwice}
         </AlertDescription>
       </Alert>
@@ -95,65 +102,66 @@ export function ReceiptReleaseCard({
   const outpoint = outpointOf(coin);
   const expiresAt = coin.expiresAt?.getTime() ?? null;
   const renewOpens = expiresAt === null ? null : expiresAt - verified.params.renewalWindow * 1000;
-  const renewable = renewOpens !== null && renewOpens <= now;
+  const protectedNow = view.status === "paid" && claimAt > nowMs;
+  const canSettle = view.status === "paid" && claimAt <= nowMs;
+  const canRenew = renewOpens !== null && renewOpens <= nowMs;
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <HandCoins />
-          Your payment
-        </CardTitle>
-        <CardDescription>
-          {formatPrice(coin.value)} in the contract
-          {expiresAt !== null && `, batch expiry ${formatDate(expiresAt)}`}.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {paidTwice}
-        {view.status === "paid" &&
-          (legacy && view.buyerRelease ? (
-            <div className="space-y-2">
-              <p className="text-sm">
-                You released this payment. The merchant collects it when they co-sign; otherwise it
-                is released to them automatically on {formatDate(claimAt)}.
-              </p>
-              <Button
-                size="sm"
-                variant="outline"
-                action="muted"
-                loading={release.isPending}
-                onClick={() => release.mutate({ verified, outpoint, privateKey })}
-              >
-                Sign the release again
-              </Button>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <p className="text-sm">
-                Received what you ordered? Release the payment to the merchant now instead of on{" "}
-                {formatDate(claimAt)}. After that you can no longer open a dispute.
-              </p>
+    <div className="space-y-4">
+      {paidTwice}
+      {protectedNow && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Everything OK with your order?</CardTitle>
+            <CardDescription>
+              You can report a problem until {formatWhen(claimAt)}. After that {merchant} is paid
+              automatically.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-2">
+            {legacy && view.buyerRelease ? (
+              <div className="space-y-2">
+                <p className="flex items-center gap-2 text-sm text-positive-text">
+                  <CircleCheck className="size-4" />
+                  You confirmed this order. {merchant} collects the payment when they confirm too.
+                </p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  action="muted"
+                  loading={release.isPending}
+                  onClick={() => release.mutate({ verified, outpoint, privateKey })}
+                >
+                  Confirm again
+                </Button>
+              </div>
+            ) : (
               <AlertDialog>
                 <AlertDialogTrigger asChild>
-                  <Button action="positive" loading={release.isPending}>
-                    Release now
+                  <Button
+                    variant="outline"
+                    action="positive"
+                    className="w-full sm:w-auto"
+                    loading={release.isPending}
+                  >
+                    <CircleCheck />
+                    Confirm the order
                   </Button>
                 </AlertDialogTrigger>
                 <AlertDialogContent>
                   <AlertDialogHeader>
-                    <AlertDialogTitle>Release the payment to the merchant?</AlertDialogTitle>
+                    <AlertDialogTitle>Confirm the order?</AlertDialogTitle>
                     <AlertDialogDescription>
                       {legacy
-                        ? `Your browser signs this release of the contract (${formatPrice(coin.value)}). Once the merchant co-signs, it cannot be undone.`
-                        : `Your browser signs this release of the contract (${formatPrice(coin.value)}) and sends it to the Arkade operator. The merchant is paid at once and it cannot be undone.`}
+                        ? `${merchant} can collect ${formatPrice(coin.value)} as soon as they confirm too. After that you can no longer report a problem, and it cannot be undone.`
+                        : `${merchant} is paid ${formatPrice(verified.params.amount - verified.params.fee)} right now instead of on ${formatWhen(claimAt)}. You can no longer report a problem, and it cannot be undone.`}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
-                  <ReleaseOutputs params={verified.params} coin={coin} />
-                  <AlertDialogFooter>
+                  <Breakdown params={verified.params} coin={coin} merchant={merchant} />
+                  <AlertDialogFooter className="flex-col-reverse sm:flex-row">
                     <AlertDialogCancel asChild>
                       <Button variant="outline" action="muted">
-                        Cancel
+                        Not yet
                       </Button>
                     </AlertDialogCancel>
                     <AlertDialogAction asChild>
@@ -161,89 +169,105 @@ export function ReceiptReleaseCard({
                         action="positive"
                         onClick={() => release.mutate({ verified, outpoint, privateKey })}
                       >
-                        {legacy ? "Sign the release" : "Release now"}
+                        Confirm the order
                       </Button>
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>
               </AlertDialog>
-            </div>
-          ))}
-        {view.status === "paid" &&
-          (claimAt > now ? (
-            <div className="space-y-2">
-              <p className="text-sm">
-                Something wrong with your order? You can open a dispute until {formatDate(claimAt)}.
-              </p>
-              <ReceiptDisputeDialog
-                paymentId={view.id}
-                verified={verified}
-                coin={coin}
-                outpoint={outpoint}
-                privateKey={privateKey}
-              />
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <p className="text-sm text-muted-foreground">
-                The dispute window ended on {formatDate(claimAt)}: the payment is released to the
-                merchant automatically. You can also settle it now (no key needed).
-              </p>
-              <ClaimNowButton
-                paymentId={view.id}
-                verified={verified}
-                outpoint={outpoint}
-                label="Settle now"
-              />
-            </div>
-          ))}
-        {renewable ? (
-          <div className="space-y-2">
-            <p className="text-sm">
-              The coin is close to its batch expiry. It is renewed automatically; you can also renew
-              it now (no key needed, it waits for the operator&apos;s next batch).
-            </p>
-            <RenewNowButton paymentId={view.id} verified={verified} outpoint={outpoint} />
-          </div>
-        ) : (
-          renewOpens !== null && (
-            <p className="text-xs text-muted-foreground">Renewal opens {formatDate(renewOpens)}.</p>
-          )
-        )}
-      </CardContent>
-    </Card>
+            )}
+            <ReceiptDisputeDialog
+              paymentId={view.id}
+              verified={verified}
+              coin={coin}
+              outpoint={outpoint}
+              privateKey={privateKey}
+              merchant={merchant}
+            />
+          </CardContent>
+        </Card>
+      )}
+      {(canSettle || canRenew) && (
+        <Collapsible>
+          <CollapsibleTrigger className="group flex items-center gap-1.5 text-sm text-muted-foreground">
+            Advanced
+            <ChevronDown className="size-4 transition-transform group-aria-expanded:rotate-180 motion-reduce:transition-none" />
+          </CollapsibleTrigger>
+          <CollapsibleContent className="space-y-3 pt-3">
+            {canSettle && (
+              <div className="space-y-2">
+                <p className="text-sm text-muted-foreground">
+                  The protection period is over. {merchant} is paid automatically; you can also
+                  trigger it now.
+                </p>
+                <ClaimNowButton
+                  paymentId={view.id}
+                  verified={verified}
+                  outpoint={outpoint}
+                  label="Pay the merchant now"
+                />
+              </div>
+            )}
+            {canRenew && (
+              <div className="space-y-2">
+                <p className="text-sm text-muted-foreground">
+                  Your payment is refreshed automatically. You can also refresh it now.
+                </p>
+                <RenewNowButton paymentId={view.id} verified={verified} outpoint={outpoint} />
+              </div>
+            )}
+          </CollapsibleContent>
+        </Collapsible>
+      )}
+    </div>
   );
 }
 
-/** The outputs of the release this browser will sign, from the verified contract and this coin. */
-function ReleaseOutputs({ params, coin }: { params: PaymentParams; coin: VirtualCoin }) {
+/** Who gets what when the order is confirmed (collapsed): from the verified contract and this coin. */
+function Breakdown({
+  params,
+  coin,
+  merchant,
+}: {
+  params: PaymentParams;
+  coin: VirtualCoin;
+  merchant: string;
+}) {
   let outputs: { script: string; amount: number }[];
   try {
     outputs = buildSpend("release", { params, vtxo: coin }).outputs;
   } catch {
     return (
       <p className="text-sm text-negative-text">
-        This coin cannot be released (it is not funded): nothing will be signed.
+        This order cannot be confirmed right now: nothing will be changed.
       </p>
     );
   }
   const label = (script: string) =>
     script === params.merchantScript
-      ? "To the merchant"
+      ? `To ${merchant}`
       : script === params.feeScript
-        ? "Gateway fee"
+        ? "Service fee"
         : script === params.buyerRefundScript
-          ? "Back to your refund address (overpayment)"
+          ? "Back to you (extra amount)"
           : "Other";
   return (
-    <dl className="space-y-1 text-sm">
-      {outputs.map((out, i) => (
-        <div key={i} className="flex justify-between gap-4">
-          <dt className="text-muted-foreground">{label(out.script)}</dt>
-          <dd className="font-medium">{formatPrice(out.amount)}</dd>
-        </div>
-      ))}
-    </dl>
+    <Collapsible>
+      <CollapsibleTrigger className="group flex items-center gap-1.5 text-sm text-muted-foreground">
+        Show the breakdown
+        <ChevronDown className="size-4 transition-transform group-aria-expanded:rotate-180 motion-reduce:transition-none" />
+      </CollapsibleTrigger>
+      <CollapsibleContent className="pt-2">
+        <dl className="space-y-1 text-sm">
+          {outputs.map((out, i) => (
+            <div key={i} className="flex justify-between gap-4">
+              <dt className="text-muted-foreground">{label(out.script)}</dt>
+              <dd className="font-medium">{formatPrice(out.amount)}</dd>
+            </div>
+          ))}
+        </dl>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -252,25 +276,27 @@ function PaidMoreThanOnce({
   funded,
   current,
   claimAt,
+  merchant,
 }: {
   funded: VirtualCoin[];
   current: VirtualCoin | null;
   claimAt: number;
+  merchant: string;
 }) {
   return (
-    <Alert action="negative" className="mt-2" icon={<Coins />}>
+    <Alert action="negative" icon={<Coins />}>
       <AlertTitle>You paid more than once</AlertTitle>
       <AlertDescription>
         <p>
-          The contract holds {funded.length} payments. Ask the merchant to refund the others before{" "}
-          {formatDate(claimAt)}: after that they are released to the merchant with this one.
+          Ask {merchant} to refund the extra payments before {formatWhen(claimAt)}: after that they
+          are paid to the merchant with this one.
         </p>
         <ul className="space-y-1">
           {funded.map((c) => (
-            <li key={outpointOf(c)}>
-              {formatPrice(c.value)}{" "}
-              <span className="font-mono text-xs break-all">{outpointOf(c)}</span>
-              {current && outpointOf(c) === outpointOf(current) && " (this payment's)"}
+            <li key={outpointOf(c)} className="flex items-center gap-1">
+              {formatPrice(c.value)}
+              {current && outpointOf(c) === outpointOf(current) && " (this payment)"}
+              <CopyButton value={outpointOf(c)} label="Copy transfer reference" />
             </li>
           ))}
         </ul>

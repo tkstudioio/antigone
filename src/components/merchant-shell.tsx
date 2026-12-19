@@ -1,14 +1,13 @@
 "use client";
 
-import { KeyRound, LayoutDashboard, Settings, Wallet, Webhook } from "lucide-react";
+import { BookOpen, KeyRound, ReceiptText, Settings, Wallet, Webhook } from "lucide-react";
 
 import { AppShell, type AppShellSection } from "@/components/app-shell";
 
 const sections: AppShellSection[] = [
   {
-    label: "Payments",
     links: [
-      { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard, match: ["/payments"] },
+      { label: "Payments", href: "/dashboard", icon: ReceiptText, match: ["/payments"] },
       { label: "Wallet", href: "/wallet", icon: Wallet },
     ],
   },
@@ -17,9 +16,10 @@ const sections: AppShellSection[] = [
     links: [
       { label: "Webhooks", href: "/webhooks", icon: Webhook },
       { label: "API keys", href: "/api-keys", icon: KeyRound },
+      { label: "Docs", href: "/docs", icon: BookOpen, newTab: true },
     ],
   },
-  { label: "Account", links: [{ label: "Settings", href: "/settings", icon: Settings }] },
+  { links: [{ label: "Settings", href: "/settings", icon: Settings }] },
 ];
 
 /** The merchant area's shell: sidebar, top bar and the page column around `children`. */

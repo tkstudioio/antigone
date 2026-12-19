@@ -203,6 +203,13 @@ export const ROUTES: readonly RouteEntry[] = [
     summary: "Create a payment from the dashboard (return URLs optional)",
   },
   {
+    path: "/api/merchant/wallet/payments",
+    method: "GET",
+    audience: "merchant-dashboard",
+    auth: "session",
+    summary: "Which of the given transaction ids belong to one of your payments (wallet labels)",
+  },
+  {
     path: "/api/merchant/payments/{id}/cancel",
     method: "POST",
     audience: "merchant-dashboard",

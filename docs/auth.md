@@ -6,13 +6,22 @@ in the browser from a BIP39 mnemonic + passphrase and **never leaves the client*
 
 ## Pages
 
-| Route      | Page (`src/app/(auth)/…`) | Component                                                                      |
-| ---------- | ------------------------- | ------------------------------------------------------------------------------ |
-| `/create`  | `create/page.tsx`         | `CreateAccountWizard`: username → seed backup → verify (optional) → passphrase |
-| `/login`   | `login/page.tsx`          | `AccountListItem` (per local account) + `LoginActions`                         |
-| `/restore` | `restore/page.tsx`        | inline form (seed phrase, passphrase, username)                                |
+| Route      | Page (`src/app/(auth)/…`) | Component                                                                                                                                     |
+| ---------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/create`  | `create/page.tsx`         | `CreateAccountWizard`: username → seed phrase → check (3 words, skippable) → passphrase → signed in                                           |
+| `/login`   | `login/page.tsx`          | no account: `LoginActions` (Create / Restore); one: `AccountSignIn` (inline passphrase); several: `AccountListItem` rows + `PassphraseDialog` |
+| `/restore` | `restore/page.tsx`        | one form (seed phrase, passphrase); "No account found" state: Check my words / Create it anyway (asks username)                               |
 
-`(auth)/layout.tsx` redirects signed-in users to `/dashboard`. After login the user lands on
+Create and restore **end signed in on `/dashboard`**: the mutation already holds the derived key, so it runs
+the same challenge → `signIn` → `setAccount` path as login (`signInWithKey` in `hooks/accounts.ts`) instead of
+sending the user to retype the passphrase. Errors show once, inline (no success or error toasts on login).
+The seed phrase is validated on restore (`src/lib/auth/seed-phrase.ts`: word count, BIP39 wordlist and
+checksum). Restore signs in first: when the server knows the key, the account and its username come back and
+nothing is registered or overwritten; only an unknown key (`AccountNotFoundError`, NextAuth error
+"Account not found") offers "Create it anyway", which asks for a username and registers. The brand panel of
+`(auth)/layout.tsx` is a headline plus three short benefits.
+
+`(auth)/layout.tsx` also redirects signed-in users to `/dashboard`. After login the user lands on
 `/dashboard` (`(merchant)/dashboard`: `DashboardWelcome` (the page header) with `AccountPubkeyCard`, the key unlocked
 in this browser, then the merchant's `PaymentsTable`, see [merchant.md](./merchant.md); sign out
 lives in the user menu of the `AppShell`). `UnlockDialog` (global, in `AppProviders`) restores the in-memory key after a
@@ -20,12 +29,12 @@ reload; see [auth/keys-vault.md](./auth/keys-vault.md).
 
 ### Client to API
 
-| Action          | Hook (`src/hooks/accounts.ts`)               | Endpoint                                                             |
-| --------------- | -------------------------------------------- | -------------------------------------------------------------------- |
-| Create account  | `useCreateAccountMutation`                   | `POST /api/auth/register` (`postSigned`)                             |
-| Restore account | `useRestoreAccountMutation`                  | `POST /api/auth/register` (`postSigned`; idempotent re-registration) |
-| Login           | `useLoginMutation`                           | `POST /api/auth/challenge`, then NextAuth `signIn("credentials")`    |
-| Sign out        | `AppShell` user menu (`clear()` + `signOut`) | NextAuth `signout`                                                   |
+| Action          | Hook (`src/hooks/accounts.ts`)               | Endpoint                                                                     |
+| --------------- | -------------------------------------------- | ---------------------------------------------------------------------------- |
+| Create account  | `useCreateAccountMutation`                   | `POST /api/auth/register` (`postSigned`), then challenge + `signIn`          |
+| Restore account | `useRestoreAccountMutation`                  | challenge + `signIn` first; `POST /api/auth/register` only for a new account |
+| Login           | `useLoginMutation`                           | `POST /api/auth/challenge`, then NextAuth `signIn("credentials")`            |
+| Sign out        | `AppShell` user menu (`clear()` + `signOut`) | NextAuth `signout`                                                           |
 
 Local accounts (`useAccountsList`, `useRemoveAccount`) only touch `localStorage`. Login signs
 `loginChallengeMessage(nonce, pubkey)` (domain-tagged).

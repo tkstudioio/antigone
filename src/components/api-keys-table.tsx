@@ -62,7 +62,7 @@ function RevokeButton({ apiKey }: { apiKey: ApiKeyRow }) {
           </AlertDialogCancel>
           <AlertDialogAction asChild>
             <Button action="negative" onClick={() => revoke.mutate(apiKey.id)}>
-              Sign and revoke
+              Revoke key
             </Button>
           </AlertDialogAction>
         </AlertDialogFooter>
@@ -97,7 +97,17 @@ export function ApiKeysTable() {
           <div className="p-4">
             <Alert action="negative">
               <AlertTitle>Could not load your API keys</AlertTitle>
-              <AlertDescription>Check your connection and reload the page.</AlertDescription>
+              <AlertDescription>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  action="negative"
+                  className="mt-2"
+                  onClick={() => void query.refetch()}
+                >
+                  Try again
+                </Button>
+              </AlertDescription>
             </Alert>
           </div>
         ))
@@ -105,7 +115,7 @@ export function ApiKeysTable() {
           <EmptyState
             icon={<KeyRound aria-hidden />}
             title="No API keys yet"
-            description="An API key lets your server create payments and read their status through the API, as a Bearer token. Create one per server or shop."
+            description="Create a key to let your server take payments."
             action={<CreateApiKeyDialog />}
           />
         ))

@@ -2,6 +2,7 @@
 
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Alert,
   AlertDescription,
@@ -34,12 +35,22 @@ import { CreatePaymentDialog } from "@/components/create-payment-dialog";
 import { DataPagination } from "@/components/common/data-pagination";
 import { EmptyState } from "@/components/common/empty-state";
 import { formatDateTime } from "@/components/common/format";
-import { FLAG_TEXT, PaymentStatusBadge, STATUS_LABELS } from "@/components/payment-status-badge";
+import {
+  FLAG_TEXT,
+  PaymentStatusBadge,
+  actionableFlags,
+  paymentStatusLabel,
+  rowNeedsAttention,
+} from "@/components/payment-status-badge";
 import { useMerchantPayments } from "@/hooks/payments";
 import { PAYMENT_STATUSES } from "@/lib/payment-status";
 import { formatPrice } from "@/lib/utils";
 
-const STATUS_FILTERS = ["all", ...PAYMENT_STATUSES] as const;
+/**
+ * `attention` is not a status: the API filters by status only, so it is applied here, to the rows
+ * of the page on screen (flags the merchant can act on, a customer who confirmed, a review).
+ */
+const STATUS_FILTERS = ["all", "attention", ...PAYMENT_STATUSES] as const;
 
 /** The API's page range (`merchantPaymentsQuerySchema`): a hand-edited `?page` is clamped to it. */
 const MAX_PAGE = 10_000;
@@ -87,8 +98,11 @@ function PaymentsContent() {
     setQuery({ search: debouncedInput, page: 1 });
   }, [debouncedInput]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const router = useRouter();
   const page = Math.min(MAX_PAGE, Math.max(1, query.page));
-  const payments = useMerchantPayments({ ...query, page });
+  const attentionOnly = query.status === "attention";
+  const serverStatus = query.status === "attention" ? "all" : query.status;
+  const payments = useMerchantPayments({ ...query, status: serverStatus, page });
   const filtered = query.search !== "" || query.status !== "all";
 
   function clearFilters() {
@@ -122,7 +136,11 @@ function PaymentsContent() {
           <SelectContent>
             {STATUS_FILTERS.map((status) => (
               <SelectItem key={status} value={status}>
-                {status === "all" ? "All statuses" : STATUS_LABELS[status]}
+                {status === "all"
+                  ? "All payments"
+                  : status === "attention"
+                    ? "Needs attention"
+                    : paymentStatusLabel(status, "merchant")}
               </SelectItem>
             ))}
           </SelectContent>
@@ -135,15 +153,27 @@ function PaymentsContent() {
           <div className="p-4">
             <Alert action="negative">
               <AlertTitle>Could not load the payments</AlertTitle>
-              <AlertDescription>Check your connection and reload the page.</AlertDescription>
+              <AlertDescription className="flex flex-wrap items-center gap-3">
+                Check your connection and try again.
+                <Button
+                  variant="outline"
+                  action="muted"
+                  size="sm"
+                  loading={payments.isRefetching}
+                  onClick={() => void payments.refetch()}
+                >
+                  Try again
+                </Button>
+              </AlertDescription>
             </Alert>
           </div>
         ))
         .with({ isSuccess: true }, ({ data }) => {
-          const { data: rows, total, pageSize } = data;
+          const { data: allRows, total, pageSize } = data;
           const totalPages = Math.ceil(total / pageSize);
+          const rows = attentionOnly ? allRows.filter(rowNeedsAttention) : allRows;
 
-          if (rows.length === 0 && total > 0) {
+          if (allRows.length === 0 && total > 0) {
             return (
               <EmptyState
                 icon={<Inbox aria-hidden />}
@@ -157,6 +187,25 @@ function PaymentsContent() {
                     onClick={() => setQuery({ page: 1 })}
                   >
                     Go to page 1
+                  </Button>
+                }
+              />
+            );
+          }
+
+          if (attentionOnly && rows.length === 0 && allRows.length > 0) {
+            return (
+              <EmptyState
+                icon={<Inbox aria-hidden />}
+                title="Nothing needs your attention here"
+                description={
+                  totalPages > 1
+                    ? "This page is all clear. Other pages may have something: this filter looks at one page at a time."
+                    : "Every payment is on track."
+                }
+                action={
+                  <Button variant="outline" action="muted" size="sm" onClick={clearFilters}>
+                    Show all payments
                   </Button>
                 }
               />
@@ -183,7 +232,7 @@ function PaymentsContent() {
               <EmptyState
                 icon={<Inbox aria-hidden />}
                 title="No payments yet"
-                description="Create one for a customer at the counter, or from your server with POST /api/v1/payments. It shows up here."
+                description="Create a payment link: the customer scans it and pays. Payments from your website show up here too."
                 action={<CreatePaymentDialog />}
               />
             );
@@ -191,19 +240,31 @@ function PaymentsContent() {
 
           return (
             <>
-              <Table aria-label="Payments" className="min-w-176">
+              {attentionOnly && (
+                <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground">
+                  Showing what needs your attention on this page.
+                </p>
+              )}
+              <Table aria-label="Payments" className="min-w-160">
                 <TableHeader>
                   <TableRow>
                     <TableHead className="pl-4">Payment</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead align="right">Amount</TableHead>
-                    <TableHead align="right">Received</TableHead>
                     <TableHead className="pr-4">Created</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {rows.map((row) => (
-                    <TableRow key={row.id}>
+                    <TableRow
+                      key={row.id}
+                      className="cursor-pointer"
+                      onClick={(e) => {
+                        // The link inside handles its own clicks (new tab, modified clicks).
+                        if ((e.target as HTMLElement).closest("a")) return;
+                        router.push(`/payments/${row.id}`);
+                      }}
+                    >
                       <TableCell className="max-w-72 pl-4">
                         <Link
                           href={`/payments/${row.id}`}
@@ -212,21 +273,22 @@ function PaymentsContent() {
                           <span className="truncate font-sans-medium text-foreground underline-offset-4 hover:underline">
                             {row.description}
                           </span>
-                          <span className="truncate font-mono text-xs text-muted-foreground">
-                            {row.reference ? `${row.reference} · ` : ""}
-                            {row.id}
-                          </span>
+                          {row.reference && (
+                            <span className="truncate font-mono text-xs text-muted-foreground">
+                              {row.reference}
+                            </span>
+                          )}
                         </Link>
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-wrap gap-1">
-                          <PaymentStatusBadge status={row.status} />
+                          <PaymentStatusBadge status={row.status} audience="merchant" />
                           {row.buyerRelease && row.status === "paid" && (
                             <Badge variant="soft" action="positive">
-                              Release signed
+                              Customer confirmed
                             </Badge>
                           )}
-                          {row.flags.map((flag) => (
+                          {actionableFlags(row.flags).map((flag) => (
                             <Badge key={flag} variant="soft" action="warning">
                               {FLAG_TEXT[flag].label}
                             </Badge>
@@ -235,12 +297,11 @@ function PaymentsContent() {
                       </TableCell>
                       <TableCell align="right" className="whitespace-nowrap tabular-nums">
                         {formatPrice(row.amount)}
-                      </TableCell>
-                      <TableCell
-                        align="right"
-                        className="whitespace-nowrap text-muted-foreground tabular-nums"
-                      >
-                        {row.paidAmount === null ? "—" : formatPrice(row.paidAmount)}
+                        {row.paidAmount !== null && row.paidAmount !== row.amount && (
+                          <span className="block text-xs text-muted-foreground">
+                            received {formatPrice(row.paidAmount)}
+                          </span>
+                        )}
                       </TableCell>
                       <TableCell className="pr-4 whitespace-nowrap text-muted-foreground">
                         {formatDateTime(row.createdAt)}

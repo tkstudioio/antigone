@@ -16,13 +16,63 @@ import {
   Spinner,
 } from "@tkstudio/design-system";
 import { Identicon } from "@/components/identicon";
-import { PassphraseDialog } from "@/components/passphrase-dialog";
+import { PassphraseDialog, PassphraseField } from "@/components/passphrase-dialog";
 import { useLoginMutation, useRemoveAccount } from "@/hooks/accounts";
 import { StoredAccount } from "@/types/account";
 
+function shortKey(pubkey: string) {
+  return `${pubkey.slice(0, 10)}…${pubkey.slice(-6)}`;
+}
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : null;
+}
+
+/** Forgets an account on this device (the account itself is untouched). */
+export function RemoveAccountButton({ account }: { account: StoredAccount }) {
+  const removeAccount = useRemoveAccount();
+
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          action="muted"
+          size="icon-sm"
+          aria-label={`Remove ${account.username} from this device`}
+          disabled={removeAccount.isPending}
+        >
+          <Trash2 />
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Remove {account.username} from this device?</AlertDialogTitle>
+          <AlertDialogDescription>
+            The account is not deleted. You can restore it with your seed phrase and passphrase.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel asChild>
+            <Button variant="ghost" action="muted">
+              Cancel
+            </Button>
+          </AlertDialogCancel>
+          <AlertDialogAction asChild>
+            <Button action="negative" onClick={() => removeAccount.mutate(account.pubkey)}>
+              Remove
+            </Button>
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/** One of several accounts: a row that opens the passphrase dialog. */
 export function AccountListItem({ account }: { account: StoredAccount }) {
   const loginMutation = useLoginMutation();
-  const removeAccount = useRemoveAccount();
   const [open, setOpen] = useState(false);
   const isPending = loginMutation.isPending;
 
@@ -39,7 +89,7 @@ export function AccountListItem({ account }: { account: StoredAccount }) {
           <div className="flex min-w-0 flex-1 flex-col">
             <span className="truncate font-semibold text-heading">{account.username}</span>
             <span className="truncate font-mono text-xs text-muted-foreground">
-              {account.pubkey.slice(0, 10)}…{account.pubkey.slice(-6)}
+              {shortKey(account.pubkey)}
             </span>
           </div>
           {isPending ? (
@@ -51,42 +101,7 @@ export function AccountListItem({ account }: { account: StoredAccount }) {
             />
           )}
         </button>
-
-        <AlertDialog>
-          <AlertDialogTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              action="muted"
-              size="icon-sm"
-              aria-label={`Remove ${account.username} from this device`}
-              disabled={removeAccount.isPending}
-            >
-              <Trash2 />
-            </Button>
-          </AlertDialogTrigger>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Remove {account.username} from this device?</AlertDialogTitle>
-              <AlertDialogDescription>
-                This only forgets the account on this device: the account itself is not deleted. You
-                will need your 12-word seed phrase and passphrase to restore it.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel asChild>
-                <Button variant="ghost" action="muted">
-                  Cancel
-                </Button>
-              </AlertDialogCancel>
-              <AlertDialogAction asChild>
-                <Button action="negative" onClick={() => removeAccount.mutate(account.pubkey)}>
-                  Remove from this device
-                </Button>
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        <RemoveAccountButton account={account} />
       </div>
 
       <PassphraseDialog
@@ -96,12 +111,58 @@ export function AccountListItem({ account }: { account: StoredAccount }) {
           if (!next) loginMutation.reset();
         }}
         title={`Sign in as ${account.username}`}
-        description="Enter the passphrase to unlock the account."
         submitLabel="Sign in"
         pending={isPending}
-        error={loginMutation.error instanceof Error ? loginMutation.error.message : null}
+        error={errorMessage(loginMutation.error)}
         onSubmit={(passphrase) => loginMutation.mutate({ account, passphrase })}
       />
     </>
+  );
+}
+
+/** The only account on this device: its passphrase prompt sits right on the page. */
+export function AccountSignIn({ account }: { account: StoredAccount }) {
+  const loginMutation = useLoginMutation();
+  const [passphrase, setPassphrase] = useState("");
+
+  return (
+    <form
+      className="flex flex-col gap-6"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (passphrase && !loginMutation.isPending) loginMutation.mutate({ account, passphrase });
+      }}
+    >
+      <div className="flex items-center gap-4 rounded-lg bg-muted p-4">
+        <Identicon value={account.pubkey} />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate font-semibold text-heading">{account.username}</span>
+          <span className="truncate font-mono text-xs text-muted-foreground">
+            {shortKey(account.pubkey)}
+          </span>
+        </div>
+        <RemoveAccountButton account={account} />
+      </div>
+
+      <PassphraseField
+        value={passphrase}
+        onChange={(value) => {
+          setPassphrase(value);
+          if (loginMutation.isError) loginMutation.reset();
+        }}
+        error={errorMessage(loginMutation.error)}
+        autoFocus
+      />
+
+      <Button
+        type="submit"
+        size="lg"
+        className="w-full"
+        loading={loginMutation.isPending}
+        disabled={passphrase.length === 0}
+      >
+        Sign in
+      </Button>
+    </form>
   );
 }

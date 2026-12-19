@@ -1,14 +1,6 @@
 "use client";
 
-import { useState } from "react";
 import {
-  Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
   Field,
   FieldDescription,
   FieldLabel,
@@ -19,80 +11,66 @@ import {
   SelectValue,
 } from "@tkstudio/design-system";
 
-import { useMerchantSettings, useSaveCheckoutSettings } from "@/hooks/merchant";
 import { LINK_TTL_PRESETS, linkTtlLabel } from "@/lib/payment-link";
 
-const GATEWAY_DEFAULT = "default";
+/** The select value meaning "no lifetime of my own": new links use the standard one. */
+export const STANDARD_LINK_TTL = "default";
 
-/** The default lifetime of new payment links: a preset, or the gateway's default. Signed. */
-export function PaymentLinkSettingsCard() {
-  const { query, merchant, settings: view } = useMerchantSettings();
-  const save = useSaveCheckoutSettings();
-  const stored = merchant?.defaultLinkTtlMinutes ?? null;
-  // ponytail: one select, plain state instead of a react-hook-form form.
-  const [choice, setChoice] = useState<string | null>(null);
-  const value = choice ?? (stored === null ? GATEWAY_DEFAULT : String(stored));
+/** The select value for a stored lifetime (`null`: the standard one). */
+export function linkTtlValue(minutes: number | null): string {
+  return minutes === null ? STANDARD_LINK_TTL : String(minutes);
+}
 
-  if (!query.data) return null;
-  const gatewayDefault = query.data.gatewayDefaultLinkTtlMinutes;
-  // Like the business settings: nothing to sign without a row, an unlocked key or the right one.
-  const blocked = !merchant || view?.status === "locked" || view?.status === "identity-mismatch";
-  // A stored value that is not a preset still shows (set through an older client or the API).
+/** The lifetime a select value stands for (`null`: the standard one). */
+export function linkTtlFromValue(value: string): number | null {
+  return value === STANDARD_LINK_TTL ? null : Number(value);
+}
+
+/**
+ * How long a new payment link can be opened: a preset or the standard lifetime. A field of the
+ * settings form (saved with it), not a card of its own.
+ */
+export function LinkLifetimeField({
+  value,
+  onChange,
+  stored,
+  standardMinutes,
+  disabled,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  /** The saved lifetime: a value that is not a preset still shows (set through the API). */
+  stored: number | null;
+  /** The lifetime links get when none is chosen. */
+  standardMinutes: number;
+  disabled?: boolean;
+}) {
   const options =
-    LINK_TTL_PRESETS.some((p) => p.minutes === stored) || stored === null
+    stored === null || LINK_TTL_PRESETS.some((p) => p.minutes === stored)
       ? LINK_TTL_PRESETS
       : [...LINK_TTL_PRESETS, { minutes: stored, label: linkTtlLabel(stored) }];
 
-  const onSave = () =>
-    save.mutate(
-      { defaultLinkTtlMinutes: value === GATEWAY_DEFAULT ? null : Number(value) },
-      { onSuccess: () => setChoice(null) }
-    );
-
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Payment links</CardTitle>
-        <CardDescription>
-          How long a new payment link can be opened. Once the customer starts paying they have a few
-          minutes to pay, whatever the link&apos;s lifetime.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <Field disabled={blocked}>
-          <FieldLabel>Default link lifetime</FieldLabel>
-          <Select value={value} onValueChange={setChoice} disabled={blocked}>
-            <SelectTrigger className="w-full sm:w-72">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={GATEWAY_DEFAULT}>
-                Gateway default ({linkTtlLabel(gatewayDefault)})
-              </SelectItem>
-              {options.map((p) => (
-                <SelectItem key={p.minutes} value={String(p.minutes)}>
-                  {p.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <FieldDescription>
-            {merchant
-              ? "Each new payment can still choose its own lifetime."
-              : "Save your business settings first."}
-          </FieldDescription>
-        </Field>
-      </CardContent>
-      <CardFooter className="justify-end">
-        <Button
-          type="button"
-          onClick={onSave}
-          loading={save.isPending}
-          disabled={blocked || choice === null}
-        >
-          Sign and save
-        </Button>
-      </CardFooter>
-    </Card>
+    <Field disabled={disabled}>
+      <FieldLabel>Payment link lifetime</FieldLabel>
+      <Select value={value} onValueChange={onChange} disabled={disabled}>
+        <SelectTrigger className="w-full sm:w-72">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={STANDARD_LINK_TTL}>
+            Standard ({linkTtlLabel(standardMinutes)})
+          </SelectItem>
+          {options.map((p) => (
+            <SelectItem key={p.minutes} value={String(p.minutes)}>
+              {p.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <FieldDescription>
+        How long a new link can be opened. Each payment can still pick its own.
+      </FieldDescription>
+    </Field>
   );
 }

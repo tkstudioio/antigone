@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import {
   Alert,
   AlertDescription,
@@ -29,9 +30,10 @@ import {
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
+  Separator,
   Skeleton,
 } from "@tkstudio/design-system";
-import { Eye, EyeOff, RefreshCw } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, KeyRound, RefreshCw } from "lucide-react";
 import { Controller } from "react-hook-form";
 
 import { CopyButton } from "@/components/common/copy-button";
@@ -46,7 +48,8 @@ import {
 } from "@/hooks/merchant";
 import { WEBHOOK_FIELD_LABELS } from "@/lib/merchant/settings";
 
-function WebhookSecretCard() {
+/** The signing secret inside the endpoint block: hidden until revealed, rotatable. */
+function SecretRow() {
   const [secret, setSecret] = useState<string | null>(null);
   const reveal = useRevealWebhookSecret();
   const rotate = useRotateWebhookSecret();
@@ -57,94 +60,80 @@ function WebhookSecretCard() {
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Signing secret</CardTitle>
-        <CardDescription>
-          Every webhook is signed with it. Use it on your server to check that a delivery really
-          comes from the gateway.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <Field>
-          <FieldLabel>Secret</FieldLabel>
-          <InputGroup>
-            <InputGroupInput
-              readOnly
-              mono
-              type={secret ? "text" : "password"}
-              value={secret ?? "whsec_••••••••••••••••"}
-            />
-            <InputGroupAddon>
-              {secret && (
-                <CopyButton value={secret} label="Copy secret" successText="Secret copied" />
-              )}
-              <Button
-                type="button"
-                variant="ghost"
-                action="muted"
-                size="icon-sm"
-                loading={reveal.isPending}
-                aria-label={secret ? "Hide secret" : "Reveal secret"}
-                onClick={toggle}
-              >
-                {secret ? <EyeOff /> : <Eye />}
+    <Field>
+      <FieldLabel>Signing secret</FieldLabel>
+      <InputGroup>
+        <InputGroupInput
+          readOnly
+          mono
+          type={secret ? "text" : "password"}
+          value={secret ?? "whsec_••••••••••••••••"}
+        />
+        <InputGroupAddon>
+          {secret && <CopyButton value={secret} label="Copy secret" successText="Secret copied" />}
+          <Button
+            type="button"
+            variant="ghost"
+            action="muted"
+            size="icon-sm"
+            loading={reveal.isPending}
+            aria-label={secret ? "Hide secret" : "Reveal secret"}
+            onClick={toggle}
+          >
+            {secret ? <EyeOff /> : <Eye />}
+          </Button>
+        </InputGroupAddon>
+      </InputGroup>
+      <FieldDescription>
+        Every call is signed with it, so your server can check it really comes from Antigone Pay.
+      </FieldDescription>
+      <AlertDialog>
+        <AlertDialogTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            action="muted"
+            size="sm"
+            className="-ml-3 self-start"
+            loading={rotate.isPending}
+          >
+            {!rotate.isPending && <RefreshCw />}
+            Rotate secret
+          </Button>
+        </AlertDialogTrigger>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Rotate the signing secret?</AlertDialogTitle>
+            <AlertDialogDescription>
+              A new secret replaces the current one. Calls are signed with the new one from now on,
+              so update your server or it will reject them.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="flex-col-reverse sm:flex-row">
+            <AlertDialogCancel asChild>
+              <Button variant="outline" action="muted">
+                Keep the current one
               </Button>
-            </InputGroupAddon>
-          </InputGroup>
-          <FieldDescription>
-            Hidden until you reveal it; it stays on this page only.
-          </FieldDescription>
-        </Field>
-      </CardContent>
-      <CardFooter>
-        <AlertDialog>
-          <AlertDialogTrigger asChild>
-            <Button
-              type="button"
-              variant="outline"
-              action="negative"
-              size="sm"
-              loading={rotate.isPending}
-            >
-              {!rotate.isPending && <RefreshCw />}
-              Rotate secret
-            </Button>
-          </AlertDialogTrigger>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Rotate the signing secret?</AlertDialogTitle>
-              <AlertDialogDescription>
-                A new secret replaces the current one. Deliveries are signed with the new one from
-                now on, so update your server or it will reject them.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter className="flex-col-reverse sm:flex-row">
-              <AlertDialogCancel asChild>
-                <Button variant="outline" action="muted">
-                  Keep the current one
-                </Button>
-              </AlertDialogCancel>
-              <AlertDialogAction asChild>
-                <Button
-                  action="negative"
-                  onClick={async () => {
-                    await rotate.mutateAsync().catch(() => undefined);
-                    setSecret(null);
-                  }}
-                >
-                  Sign and rotate
-                </Button>
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-      </CardFooter>
-    </Card>
+            </AlertDialogCancel>
+            <AlertDialogAction asChild>
+              <Button
+                action="negative"
+                onClick={async () => {
+                  await rotate.mutateAsync().catch(() => undefined);
+                  setSecret(null);
+                }}
+              >
+                Rotate secret
+              </Button>
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </Field>
   );
 }
 
-/** Webhook URL editing plus the signing secret (reveal and rotate). */
+/** The webhook endpoint and its signing secret, as one block with one Save. */
 export function WebhookSettingsCard() {
   const { query, merchant, webhook: view } = useMerchantSettings();
   const form = useWebhookForm(view?.prefill ?? null);
@@ -157,17 +146,33 @@ export function WebhookSettingsCard() {
     return (
       <Alert action="negative">
         <AlertTitle>Could not load your settings</AlertTitle>
-        <AlertDescription>Check your connection and reload the page.</AlertDescription>
+        <AlertDescription>
+          <Button
+            size="sm"
+            variant="outline"
+            action="negative"
+            className="mt-2"
+            onClick={() => void query.refetch()}
+          >
+            <RefreshCw />
+            Try again
+          </Button>
+        </AlertDescription>
       </Alert>
     );
   }
 
   if (!merchant) {
     return (
-      <Alert action="warning">
-        <AlertTitle>Set a payout address first</AlertTitle>
-        <AlertDescription>
-          Add your payout address in Settings, then come back here to set the webhook.
+      <Alert action="muted" icon={<KeyRound />}>
+        <AlertDescription className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          Finish setting up your account to add a webhook.
+          <Button asChild size="sm" variant="outline" action="muted">
+            <Link href="/dashboard">
+              Go to setup
+              <ArrowRight />
+            </Link>
+          </Button>
         </AlertDescription>
       </Alert>
     );
@@ -175,25 +180,33 @@ export function WebhookSettingsCard() {
 
   const onSubmit = ({ webhookUrl }: WebhookFormValues) =>
     save.mutate({ webhookUrl: webhookUrl === "" ? null : webhookUrl });
+  const submit = form.handleSubmit(onSubmit);
 
   return (
     <>
-      <SettingsIntegrityBanner view={view} labels={WEBHOOK_FIELD_LABELS} />
+      <SettingsIntegrityBanner
+        view={view}
+        labels={WEBHOOK_FIELD_LABELS}
+        action={{ label: "Save to confirm", onClick: () => void submit(), loading: save.isPending }}
+      />
       <Card>
         <CardHeader>
           <CardTitle>Endpoint</CardTitle>
           <CardDescription>
-            We call this URL when a payment changes state. Leave it empty to turn webhooks off.
+            We call this URL whenever a payment changes. Leave it empty to turn webhooks off.{" "}
+            <Link href="/docs/webhooks" className="underline underline-offset-4">
+              How webhooks work
+            </Link>
           </CardDescription>
         </CardHeader>
-        <CardContent>
-          <form id="webhook-settings" noValidate onSubmit={form.handleSubmit(onSubmit)}>
+        <CardContent className="flex flex-col gap-6">
+          <form id="webhook-settings" noValidate onSubmit={submit}>
             <Controller
               control={form.control}
               name="webhookUrl"
               render={({ field, fieldState }) => (
                 <Field invalid={fieldState.invalid}>
-                  <FieldLabel>Endpoint URL</FieldLabel>
+                  <FieldLabel>URL</FieldLabel>
                   <Input
                     {...field}
                     mono
@@ -206,21 +219,29 @@ export function WebhookSettingsCard() {
               )}
             />
           </form>
+          <Separator />
+          {merchant.hasWebhookSecret ? (
+            <SecretRow />
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Saving creates a signing secret. Your server uses it to check that each call really
+              comes from Antigone Pay.
+            </p>
+          )}
         </CardContent>
-        <CardFooter className="justify-end gap-4">
+        <CardFooter className="items-center justify-end gap-4">
           {blocked && (
             <p className="mr-auto text-xs text-muted-foreground">
               {view?.status === "locked"
-                ? "Unlock your key to sign changes."
-                : "Signing is off: this session is for another account."}
+                ? "Unlock your key to save changes."
+                : "This browser is signed in to another account."}
             </p>
           )}
           <Button type="submit" form="webhook-settings" loading={save.isPending} disabled={blocked}>
-            Sign and save
+            Save
           </Button>
         </CardFooter>
       </Card>
-      {merchant.hasWebhookSecret && <WebhookSecretCard />}
     </>
   );
 }

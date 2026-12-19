@@ -2,13 +2,23 @@
 
 The buyer's side of a payment (spec 7.3, 7.5). Public: no account, no session. The buyer has **one
 address for the whole life of a payment: `/pay/<id>`**, the `checkoutUrl` a merchant got from
-`POST /api/v1/payments` (or created in the dashboard). Opening it shows the payment and a **Pay now**
-button: the click derives a key from a fresh **receipt code**, registers it (refunds go to that key's own wallet address, so there is no refund address to
-enter), **verifies the contract the server built** and shows the payment QR with an expiry bar and
-the receipt code next to it (Copy, PDF). After payment the same page follows the payment and lets the
-buyer release it, dispute it, accept a partial refund, renew its coin and collect refunds from the
-refund wallet. The receipt code carries the key: this browser keeps it in `pay:<id>`, and any other
-device unlocks the page by typing it.
+`POST /api/v1/payments` (or created in the dashboard). The page is built as **three moments, each
+with one obvious thing to do**:
+
+1. **Pay.** The order on top, one big **Pay {amount}** button; its click derives a key from a fresh
+   **receipt code**, registers it (refunds go to that key's own wallet address, so there is no refund
+   address to enter), **verifies the contract the server built** and shows the payment QR (the
+   request _with_ the amount), **Open in wallet** and a slim countdown.
+2. **Paid.** When the status flips to `paid` the page shows a success hero ("Payment received",
+   amount, merchant, date) with **Download receipt** (PDF) and **Return to {merchant}** right in it,
+   and a compact **Keep your receipt** block with the code.
+3. **Receipt.** The same page afterwards, and what a returning buyer sees: a status hero by state,
+   the receipt facts, and exactly two plain choices while the payment is protected: **Confirm the
+   order** (pays the merchant now) and **Report a problem**. A refund offer, the chat and the refund
+   wallet appear only when they matter.
+
+The receipt code carries the key: this browser keeps it in `pay:<id>`, and any other device opens
+the page by typing it.
 
 The rule: the browser never trusts the server for anything about funds. A malicious server can
 refuse service (404, 409, 503, a wrong contract), but any contract that would pay someone else,
@@ -26,37 +36,52 @@ it a gate. There is no `/receipt/<id>` any more (404, no redirect: pre-alpha).
 | ----------- | ------------------- | ----------------------------------------------------------------------------------------------- |
 | `/pay/[id]` | `pay/[id]/page.tsx` | `PaymentPage` (`src/components/payment-page.tsx`) behind `Suspense` (`use(params)`), whole life |
 
-`PaymentPage` always renders `PaymentSummary` on top (merchant identicon and name, description,
-amount, status; before verification the name is marked "not verified", the server's claim, after it
-the values come from the verified contract and the merchant's signed payout body), then **one stage**
-computed by `payPageStage` (`src/lib/pay-page-stage.ts`, pure and tested) and rendered with
-`match()`. The page has one 1-second clock (`nowMs`), shared by the stage and the `ExpiryBar`.
+`PaymentPage` renders `CheckoutOrderSummary` on top of every stage before the receipt (merchant,
+description, amount; neutral until the contract is verified, then a small "Checked on this device"
+mark, never a warning-coloured "not verified"), then **one stage** computed by `payPageStage`
+(`src/lib/pay-page-stage.ts`, pure and tested) and rendered with `match()`. From the `manage` stage
+on, the summary is replaced by the receipt hero. The page has one 1-second clock (`nowMs`), shared by
+the stage, the `ExpiryBar` and the receipt's deadlines.
 
-| Stage             | When                                                                                                                                                                                                                                   | Shows                                                                                                                                           |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `loading`         | view, config, operator info, the unlocked key or the local record not loaded yet                                                                                                                                                       | skeleton                                                                                                                                        |
-| `error`           | 404 ("Payment not found"), another failure to load the view ("could not load"), or the config / operator info failed                                                                                                                   | error, nothing to pay                                                                                                                           |
-| `arbiter`         | the arbiter key differs from this browser's pin (or none can be trusted)                                                                                                                                                               | error with pinned and reported keys                                                                                                             |
-| `expired`         | no contract and status `expired` or past `expiresAt` (this browser's clock); with a contract, only once it is verified with this browser's key (no key here: `locked`) and status `expired` without a coin, or unpaid past `expiresAt` | "expired, do not pay", ask the merchant for a new link                                                                                          |
-| `storage`         | no contract yet and `localStorage` not writable (private mode)                                                                                                                                                                         | error: the key cannot be kept, nothing is registered                                                                                            |
-| `start`           | no contract, link not expired (status `created`)                                                                                                                                                                                       | **Pay now** and "You will have N minutes to pay" (`payWindowSec`)                                                                               |
-| `registering`     | the customer clicked **Pay now**, no contract yet                                                                                                                                                                                      | "Preparing your payment…" while `useStartPayment` registers                                                                                     |
-| `register-failed` | the registration failed (`final`: refused with 409)                                                                                                                                                                                    | error and **Try again** (same key); `final`: "no longer valid", no retry                                                                        |
-| `locked`          | a contract exists but this browser holds no key of it                                                                                                                                                                                  | `ReceiptCodeForm`: unpaid, "Started on another device" (type the code to continue, or ask for a new link); after payment, "Receipt code needed" |
-| `wrong-key`       | a typed code that is not this payment's                                                                                                                                                                                                | error and the code form again                                                                                                                   |
-| `verifying`       | `verifyPaymentContract` running                                                                                                                                                                                                        | spinner                                                                                                                                         |
-| `blocked`         | verification returned mismatches                                                                                                                                                                                                       | error listing each mismatch (`MISMATCH_LABELS`)                                                                                                 |
-| `unverifiable`    | verification threw or returned no verdict                                                                                                                                                                                              | error "could not be verified", reload to retry                                                                                                  |
-| `pay`             | verified, status `awaiting_payment`, no coin, not past `expiresAt`                                                                                                                                                                     | `ExpiryBar` + `CheckoutPayStep` (QR, address, amount, BIP21) + `ReceiptCodeCard` (the code, Copy, PDF)                                          |
-| `pay-blocked`     | `pay` with no local record and a stale `claimAt` ([below](#pay-from-another-device))                                                                                                                                                   | error with the `claimAt` mismatch                                                                                                               |
-| `underpaid`       | verified, `awaiting_payment` or `expired` with a `paidAmount` (a coin short of the amount, flag `underpaid`)                                                                                                                           | "received X of Y, do not pay again, contact the merchant"; **no QR**; the management cards below it                                             |
-| `manage`          | verified, a coin exists or the payment moved on (`paid`, `released`, `refunded`, `disputed`, `resolved`)                                                                                                                               | "Return to <merchant>" (`successUrl?payment_id=`) and the management cards ([After payment](#after-payment))                                    |
+Components: `checkout-order-summary.tsx`, `checkout-pay-step.tsx` (QR, Open in wallet, copy rows),
+`expiry-bar.tsx`, `checkout-stage-notices.tsx` (every non-happy stage, each with a next action),
+`receipt-hero.tsx` (the status hero and the CSS-only success moment), `receipt-presentation.ts`
+(pure copy and date helpers, unit-tested: `receiptHeroText`, `timeLeftLabel`, `canActOnOrder`),
+`receipt-code-card.tsx` ("Keep your receipt"), `receipt-facts.tsx`, `receipt-release-card.tsx` (the
+two choices and "Advanced"), `receipt-dispute-dialog.tsx`, `receipt-refund-offer-card.tsx`,
+`receipt-refund-wallet-card.tsx`, `download-receipt-button.tsx`.
+
+| Stage             | When                                                                                                                                                                                                                                   | Shows                                                                                                                                                                                                                             |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `loading`         | view, config, operator info, the unlocked key or the local record not loaded yet                                                                                                                                                       | skeleton                                                                                                                                                                                                                          |
+| `error`           | 404 ("Payment not found"), another failure to load the view ("could not load"), or the config / operator info failed                                                                                                                   | plain error with a next action: reload for a failed load, a new link from the merchant for a missing payment                                                                                                                      |
+| `arbiter`         | the arbiter key differs from this browser's pin (or none can be trusted)                                                                                                                                                               | one plain headline, "Don't pay — this payment didn't pass our safety check"; the pinned and reported keys are folded under "Technical details"                                                                                    |
+| `expired`         | no contract and status `expired` or past `expiresAt` (this browser's clock); with a contract, only once it is verified with this browser's key (no key here: `locked`) and status `expired` without a coin, or unpaid past `expiresAt` | "This payment link has expired", ask the merchant for a new link                                                                                                                                                                  |
+| `storage`         | no contract yet and `localStorage` not writable (private mode)                                                                                                                                                                         | "Open this link in a regular window" and **Reload**; nothing is registered                                                                                                                                                        |
+| `start`           | no contract, link not expired (status `created`)                                                                                                                                                                                       | one big **Pay {amount}** button and "You will have N minutes to pay" (`payWindowSec`)                                                                                                                                             |
+| `registering`     | the customer clicked **Pay {amount}**, no contract yet                                                                                                                                                                                 | "Preparing your payment…" while `useStartPayment` registers                                                                                                                                                                       |
+| `register-failed` | the registration failed (`final`: refused with 409)                                                                                                                                                                                    | **Try again** (same key); `final`: "This payment link is no longer valid", ask the merchant for a new one                                                                                                                         |
+| `locked`          | a contract exists but this browser holds no key of it                                                                                                                                                                                  | `CheckoutLocked` + `ReceiptCodeForm`: unpaid, "started on another device" (type the code to continue, or ask for a new link); after payment, "Enter your receipt code"                                                            |
+| `wrong-key`       | a typed code that is not this payment's                                                                                                                                                                                                | "That code belongs to a different payment" and the code form again                                                                                                                                                                |
+| `verifying`       | `verifyPaymentContract` running                                                                                                                                                                                                        | "Checking this payment is safe…"                                                                                                                                                                                                  |
+| `blocked`         | verification returned mismatches                                                                                                                                                                                                       | the same plain headline as `arbiter`; the mismatch list (`MISMATCH_LABELS`) is folded under "Technical details"                                                                                                                   |
+| `unverifiable`    | verification threw or returned no verdict                                                                                                                                                                                              | the same headline with **Try again** (reload); nothing is shown to pay                                                                                                                                                            |
+| `pay`             | verified, status `awaiting_payment`, no coin, not past `expiresAt`                                                                                                                                                                     | `ExpiryBar` + `CheckoutPayStep` (QR of the request with the amount, **Open in wallet**, copy rows, one "Protected until … · service fee included" line with the details folded) and a one-line receipt note; no receipt code card |
+| `pay-blocked`     | `pay` with no local record and a stale `claimAt` ([below](#pay-from-another-device))                                                                                                                                                   | the plain safety-check headline with the `claimAt` mismatch folded                                                                                                                                                                |
+| `underpaid`       | verified, `awaiting_payment` or `expired` with a `paidAmount` (a coin short of the amount, flag `underpaid`)                                                                                                                           | "We received X of Y", do not pay again, contact the merchant; **no QR**; the refund and coin sections and "Keep your receipt" below it                                                                                            |
+| `manage`          | verified, a coin exists or the payment moved on (`paid`, `released`, `refunded`, `disputed`, `resolved`)                                                                                                                               | the receipt: hero with **Download receipt** and **Return to <merchant>** (`successUrl?payment_id=`), then the sections of [After payment](#after-payment)                                                                         |
 
 "Back to <merchant>" (`cancelUrl`, when the payment has one) shows below the `start`, `registering`, `pay`,
-`expired` and unpaid `locked` stages; "Return to <merchant>" likewise needs a `successUrl`. Fail closed: a non-finite `expiresAt` or clock counts as expired. A stored code that cannot be
-built into the card makes `pay` an alert ("Your receipt code could not be read in this browser, so
-the payment address is not shown. Use the receipt code you saved, or ask the merchant for a new
-payment link."): no QR.
+`expired` and unpaid `locked` stages; "Return to <merchant>" lives in the receipt hero and needs a
+`successUrl`. Fail closed: a non-finite `expiresAt` or clock counts as expired. A stored code that
+cannot be built into the card makes `pay` the safety-check headline (its folded details say the
+saved receipt code could not be read, so no payment details are shown): no QR.
+
+**Copy rule:** the page speaks plainly. No "Sign and …" labels, and no gateway, contract, arbiter,
+coin, batch, operator, release, settle, renew, BIP21 or dispute window in the visible text (they
+become "Antigone Pay", "held safely", "independent reviewer", "Confirm the order", "protected until
+{date}", "report a problem", "service fee"). Every error stage ends in a next action (reload, or ask
+the merchant for a new link).
 
 ## Flow
 
@@ -66,7 +91,7 @@ payment link."): no QR.
    on a mismatch), `useOperatorInfo` (`getOperatorInfo()` called **from the browser straight to the
    operator**, never through the gateway), `useCheckoutKeys` (the `pay:<id>` attempts) and
    `useReceiptUnlock` (the key in use, [below](#after-payment)).
-2. **Register on "Pay now"** (`useStartPayment` → `useRegisterBuyer`): only from the `start` stage
+2. **Register on "Pay {amount}"** (`useStartPayment` → `useRegisterBuyer`): only from the `start` stage
    (status `created`, no contract, link not expired, storage writable) once the operator info is
    loaded, and only on the click: a link scanner that opens the page registers nothing. The click
    starts the pay window (`PAY_WINDOW_MINUTES`, default 10: `registerBuyer` moves `expiresAt`). A
@@ -94,25 +119,33 @@ payment link."): no QR.
    script must be the buyer key's own wallet address (`refundsToBuyerKey`), or the contract is
    blocked. The view's `contractVersion` picks the artifacts from the app's own registry (an
    unknown version is a mismatch). Any mismatch is the `blocked` stage.
-4. **Pay** (`pay` stage): while the payment is unpaid, verified and not expired, the page always
-   shows the QR of the Arkade address or of a BIP21 URI `bitcoin:?ark=<address>&amount=<BTC>`
-   (`satsToBtc`, integer arithmetic), both built **only from the verified result** (re-derived
-   address, verified amount), never from the server's raw values, with the address and amount as
-   text. Above it the **expiry bar** (`ExpiryBar`, `expiryProgress`): remaining = `expiresAt − now`
-   (this browser's clock), total = `timing.payWindowSec` from `GET /api/public/config`, bar =
-   remaining / total clamped to 0..1, countdown `m:ss` (`h:mm:ss`), ticking every second. At 0 the
-   stage becomes `expired` and the QR goes. The countdown is advisory: `expiresAt` is the server's
-   word, and a lie only misstates the time left, it cannot move funds; a late coin is still
-   detected and the page moves to paid.
-5. **Receipt code** (`ReceiptCodeCard`, next to the QR): the code `XXXX-…-XXXX-CCCC`
-   (`formatReceiptCode`: 8 groups of the 128-bit code, then a 16-bit check group, in 4-character
-   groups that only wrap after a dash), **Copy**, and the **PDF receipt** built in the browser
-   (`receiptCodeCardData`, `buildReceiptPdf`, `src/lib/receipt-pdf.ts`: payment, merchant, amount,
-   the code, a QR of it and the payment page `/pay/<id>` as "Payment page"; nothing is uploaded; text
-   is WinAnsi-safe, `winAnsiSafe`, so Latin-1 names such as "Caffè" print as they are and anything
-   else becomes "?"; the card data is memoised as it re-verifies the payout signature). It is never
+4. **Pay** (`pay` stage): while the payment is unpaid, verified and not expired, the page shows the
+   QR of the **payment request** `bitcoin:?ark=<address>&amount=<BTC>` (`satsToBtc`, integer
+   arithmetic) **by default**, built **only from the verified result** (re-derived address, verified
+   amount), never from the server's raw values. **Open in wallet** is a link with the same URI (for
+   phones); "Payment request" and "Address" each have a copy button; "Show the address only" is a
+   small secondary toggle that swaps the QR for the bare address. One line, "Protected until {date}
+   · service fee included", opens the details (the merchant receives, the service fee, the date
+   until which a problem can be reported, the refund address). Above it the **expiry bar**
+   (`ExpiryBar`, `expiryProgress`): a slim bar and a quiet countdown, remaining = `expiresAt − now`
+   (this browser's clock), total = `timing.payWindowSec` from `GET /api/public/config`; it turns
+   warning-coloured only in the last minute. At 0 the stage becomes `expired` and the QR goes. The
+   countdown is advisory: `expiresAt` is the server's word, and a lie only misstates the time left,
+   it cannot move funds; a late coin is still detected and the page moves to paid.
+5. **Receipt code** while paying: only a one-line note ("Your receipt code is saved in this browser.
+   You can download your receipt right after you pay."), so it never competes with the countdown. The
+   code `XXXX-…-XXXX-CCCC` (`formatReceiptCode`: 8 groups of the 128-bit code, then a 16-bit check
+   group, in 4-character groups that only wrap after a dash) is presented at the paid moment in
+   **Keep your receipt** (`ReceiptCodeCard`: the code with the common copy button and **Download
+   receipt (PDF)**). The PDF is built in the browser (`receiptCodeCardData`, `buildReceiptPdf`,
+   `src/lib/receipt-pdf.ts`: payment, merchant, amount, the code, a QR of it and the payment page
+   `/pay/<id>` as "Payment page"; nothing is uploaded; text is WinAnsi-safe, `winAnsiSafe`, so
+   Latin-1 names such as "Caffè" print as they are and anything else becomes "?"; the card data is
+   memoised as it re-verifies the payout signature). The code comes from this browser's `pay:<id>`
+   record **or from the code the buyer typed on this device** (`useReceiptUnlock().typedCode`, held in
+   memory only), so a buyer who opened the receipt on another device can download it too. It is never
    a gate: no Continue, nothing to retype. The code is the buyer's only copy of the key and of the
-   refunds, so the card says so; whether to save it is the buyer's call.
+   refunds, so the block says so in one sentence; whether to save it is the buyer's call.
 6. **Detection** is the watcher's job (`awaiting_payment → paid`, [lifecycle.md](lifecycle.md)): the
    tick, or `GET`/`POST /api/pay/[id]/sync` for this payment now. While the status is
    `awaiting_payment`, or `expired` with a contract (the contract ignores the pay window, so a
@@ -139,91 +172,118 @@ unchanged.
 
 ## After payment
 
-Once a coin exists (stage `manage`, or the management cards under `underpaid`), the same page
-(`ManageCards`) shows what the buyer can do. The key comes from `useReceiptUnlock`
-(`src/hooks/checkout.ts`), held in React state only (never storage, a URL or a log): (1) a `pay:<id>`
-record of this browser that still holds a code or private key, no prompt; (2) a receipt code typed,
-pasted or scanned (QR, only where `BarcodeDetector` exists) in `ReceiptCodeForm`. Without a key the
-stage is `locked`: the read-only summary and the code field. "Lock receipt" shows only for a typed
-code and forgets only what was typed; the local record stays. The form checks the format and the
-check group (`parseReceiptCode`): a mistyped code is reported as "Check the code for a typo" and never
-stored; the 16-bit check catches all but about 1 in 65,536 wrong codes, so a mistyped code that passes
-it simply derives another key, which the page refuses (`wrong-key`: "This code is not this payment's").
-Which key wins when several exist: `pickReceiptKey` (the one that matches the contract's
+Once a coin exists (stage `manage`, or the sections under `underpaid`) the same page is the buyer's
+**receipt**. The key comes from `useReceiptUnlock` (`src/hooks/checkout.ts`), held in React state only
+(never storage, a URL or a log): (1) a `pay:<id>` record of this browser that still holds a code or
+private key, no prompt; (2) a receipt code typed, pasted or scanned (QR, only where
+`BarcodeDetector` exists) in `ReceiptCodeForm` ("Open receipt"). Without a key the stage is
+`locked`: the summary and the code field. The form checks the format and the check group
+(`parseReceiptCode`): a mistyped code is reported as "Check the code for a typo" and never stored; the
+16-bit check catches all but about 1 in 65,536 wrong codes, so a mistyped code that passes it simply
+derives another key, which the page refuses (`wrong-key`: "That code belongs to a different
+payment"). Which key wins when several exist: `pickReceiptKey` (the one that matches the contract's
 `buyerPubkey`, local record first, so a stale local attempt never blocks a typed code). Records from
 before receipt codes (a stored private key) still unlock; legacy `#k=<key>` links are gone with
 `/receipt/<id>`.
 
-- **Read-only** without a key: merchant, description, amount, status, an underpaid note, and the time
-  left to `claimAt` ("released automatically in …"). A key whose pubkey is not the contract's
-  `buyerPubkey` is refused.
-- **Verified** the same way as before payment (`useContractVerification` → `verifyPaymentContract`)
-  against the key in use and, when this browser has the checkout record for that key (`pay:<id>`),
-  its refund address and registration time ("Verified in this browser"); otherwise against the key
-  alone, with the refund address and `claimAt` as the gateway reports them ("Contract verified
-  against your receipt key": the page says this browser did not verify those, shows the refund
-  address and the badge reads "key verified"). Pin mismatch, mismatches or no verdict block
-  everything below. Nothing is signed for an unverified contract.
-- **The release card** is shown only while the coin can still move (`receiptActsOnCoin`,
-  `src/lib/payment-status.ts`: `awaiting_payment`, `expired` with an underpaid coin, `paid`);
-  otherwise one neutral line ("This payment is released: there is nothing to sign with this
-  receipt").
+**The receipt, top to bottom** (`ReceiptHero`, then `ReceiptBody` in `payment-page.tsx`):
+
+1. **Status hero** (`receiptHeroText`, `src/components/receipt-presentation.ts`): a mark, the title,
+   the amount, "{merchant} · {date}", one plain sentence and a relative hint, then the receipt
+   actions. By state: `paid` "Payment received" the moment this page watched it arrive (a check mark
+   that scales in with a one-off ring, CSS transitions only, off under `prefers-reduced-motion`),
+   "Paid" afterwards, both with "Protected until {date}" and "6 days left"; `released` "Completed,
+   {merchant} has been paid"; `disputed` "Under review, an independent reviewer decides by {date}";
+   `refunded` "{amount} is back with you"; `resolved` the outcome with the refunded amount. The
+   actions are **Return to {merchant}** (`successUrl?payment_id=`, when set) and **Download
+   receipt** (the PDF, see Flow step 5). What the buyer just did gets an **inline confirmation in the
+   hero** ("You confirmed this order. {merchant} is being paid."), read from the page's mutations
+   (`useBuyerActionNotice`), in addition to the toast.
+2. **Refund offer**, when present, is the top card; **the chat** (`DisputeChatThread`) comes directly
+   under the hero once a problem is reported.
+3. **Keep your receipt** (`ReceiptCodeCard`): the code, copy, **Download receipt (PDF)**, and one
+   sentence on why.
+4. **Receipt facts** (`ReceiptFacts`): merchant, what, amount, service fee, date (the registration
+   time, from this browser's record or `claimAt − disputeWindowSec`), reference, payment id (copyable).
+   A quiet "Checked on this device" line folds the detail: when this browser has the checkout record
+   for the key (`pay:<id>`), the terms were checked against the refund address and time it saved;
+   otherwise against the key alone, and the protection date and refund address are said to be as
+   Antigone Pay reports them. Pin mismatch, mismatches or no verdict block everything below.
+   Nothing is signed for an unverified contract.
+5. **The two choices** (`ReceiptReleaseCard`, only while the payment is `paid` and protected,
+   `canActOnOrder`): **Confirm the order** and **Report a problem**.
+6. **Refund wallet** (`ReceiptRefundWalletCard`), only when its balance is above 0 or the payment is
+   `refunded`, `resolved` or `disputed` (and a failed load only then): the card is not drawn at a
+   zero balance on a happy payment.
+7. **Lock this receipt**, only for a receipt opened with a typed code: a labelled secondary action
+   with its explanation (it forgets the typed code on this device; the local record stays).
+
+- **Read-only** without a key: merchant, description, amount, status, an underpaid note. A key whose
+  pubkey is not the contract's `buyerPubkey` is refused.
+- **The two choices are shown** only while the coin can still move and the protection period runs
+  (`receiptActsOnCoin`, `src/lib/payment-status.ts`: `awaiting_payment`, `expired` with an underpaid
+  coin, `paid`, and `claimAt` in the future); in any other state there is nothing to sign and the
+  hero says what happened.
 - **The coin** (`useReceiptCoin` → `receiptCoins`, `src/lib/contract/spend.ts`): the unspent coins
   at the **verified** open script, read from the operator's indexer; the one acted on is the
-  watcher's `coinOutpoint` when it is among them, else the only funded one; none or several → "no
-  coin to act on, contact the merchant". More than one funded coin: "You paid more than once",
-  every funded coin listed (value, outpoint, which is this payment's), ask the merchant to refund
-  the others before `claimAt` (after it they are claimed with this one).
-- **Release now** (status `paid`, confirmation dialog listing the exact outputs of the release
-  built from the verified params and the coin: to the merchant, the gateway fee, any overpayment
-  back to the refund address; `useBuyerRelease`). `release` needs the buyer and the operator only
+  watcher's `coinOutpoint` when it is among them, else the only funded one; none or several → "We
+  can't check this payment right now" with **Check again**, or "You paid more than once" (amounts
+  only, ask the merchant to refund the extra payments before the protection date; after it they are
+  claimed with this one).
+- **Confirm the order** (status `paid`; a confirmation dialog in plain words: the merchant is paid
+  `amount − fee` now instead of on {date}, a problem can no longer be reported, it cannot be undone;
+  the outputs breakdown, built from the verified params and the coin, is collapsed under "Show the
+  breakdown"; `useBuyerRelease`). `release` needs the buyer and the operator only
   ([contract.md](contract.md#spend-builders)), so on the current contract version this browser
   submits it itself: the coin is re-read by outpoint (`readContractCoin`, must be at the verified open
   script), `buildSpend("release")` from the verified params, `submitRelease` (`.send()` with the
   buyer key) to the operator, then `POST /api/pay/<id>/sync` so the page reads it now. The merchant
-  does nothing and is paid at once. The confirmation is final ("cannot be undone"); a coin the operator
-  reports spent in the meantime is refused ("reload the page").
+  does nothing and is paid at once. The confirmation is final; a coin the operator reports spent in
+  the meantime is refused ("reload the page").
   **Legacy contract versions** (payments created before `release` became buyer-only,
   `verified.version.buyerOnlyRelease` false, [contract.md](contract.md#contract-versions)): one round
   (R-P2-32) as before: `presignRelease` signs input 0 of the Arkade transaction and of every checkpoint
   with the buyer key, and `POST /api/pay/<id>/release` stores them, signed by the same key; the
   merchant's dashboard co-signs, submits and finalizes ([merchant.md](merchant.md#payments-dashboard)).
-  Once stored the card says so ("Sign the release again" re-signs); a renewal (or a dispute) moves the
-  coin: the watcher drops the stored release, and the card offers "Release now" again.
-- **Renew now** when the coin is within `renewalWindow` of its batch expiry (otherwise "renewal opens
-  …"): the keyless `useRenewCoin` (the renewal job does the same every 15 minutes).
-- **Settle now** once `claimAt` has passed on a `paid` payment (`ClaimNowButton`, the keyless
-  `useClaimCoin`): submits the `claim` the tick would, paying the merchant without waiting for it.
-- **Dispute path overview**: [contract/dispute.md](contract/dispute.md).
+  Once stored the card says so ("You confirmed this order…", **Confirm again** re-signs); a renewal
+  (or a problem report) moves the coin: the watcher drops the stored release.
+- **Advanced** (collapsed, and drawn only when something is actually available): "Pay the merchant
+  now" (`ClaimNowButton`, the keyless `useClaimCoin`) once `claimAt` has passed on a `paid` payment,
+  and a refresh of the payment (`RenewNowButton`, the keyless `useRenewCoin`) once its renewal
+  window is open. System upkeep never sits in the main view: the renewal job and the tick do both
+  anyway. Dispute path overview: [contract/dispute.md](contract/dispute.md).
 - **Partial refund offered by the merchant** (`ReceiptRefundOfferCard`, `useRefundOffer`, `useOfferCoin`,
   `useAcceptPartialRefund`): when the view's `refundOffer` is set (status `paid` or `disputed`) and the
-  contract is verified, the card lists the **exact outputs** of the refund this browser builds itself
-  (`buildSpend("partialRefund")` from the verified parameters, the offer's `merchantShare` and the coin read from
-  the operator's indexer by `coinOutpoint`, at the open or the disputed script). "Accept partial refund" opens a
-  confirmation; on "Sign and accept" the coin is re-read, the build must equal the reviewed outputs, and
-  `cosignPartialRefund` requires the merchant's transaction and checkpoints to have this build's txids and the
-  merchant's signature, signs its own build with the buyer key, submits and finalizes (one round, the merchant
-  signed first, [merchant.md](merchant.md#partial-refund)); then `POST /api/pay/<id>/sync`. A mismatch is shown
-  (`ReleaseMismatchError`: "does not match the refund shown"; `ReleaseStaleCoinError`: "the merchant must sign
-  again"); nothing is signed. After a dispute the same offer settles it without the arbiter. Once settled,
-  the summary shows what went back to the buyer (`refundedAmount`).
-- **Refund wallet** (`ReceiptRefundWalletCard`, `useRefundWallet`, [wallet.md](wallet.md#refund-wallet-on-the-pay-page)): shown only for a verified contract whose refund script is the key's own wallet address; the balance, **Send to my wallet** and **Renew** for coins close to expiry.
-- **Dispute chat**: once a dispute is opened (`CheckoutView.disputeOpened`) and the contract is
-  verified, `DisputeChatThread` shows the E2E chat with the merchant and the arbiter, keyed by the
-  buyer key and the verified contract's merchant and buyer keys ([crypto/chat.md](crypto/chat.md)).
-- **Open a dispute** (`ReceiptDisputeDialog`, `useOpenDispute`): offered only while the status is
-  `paid`, the contract is verified, the key is the buyer's and this browser's clock is
-  before `claimAt` (afterwards a neutral line says the window ended). The dialog warns that the
-  whole coin moves to the arbiter-controlled `PaymentDisputed` contract and cannot be undone, lists
-  the one output, and takes a reason (1..2,000 characters). The browser re-reads the coin by
-  outpoint (`readContractCoin`, must be at the open script), builds `buildSpend("dispute")` from the
-  verified params and the `disputeScript` it **derived itself** (`verified.derived`, never the
-  server's), and `submitDispute` (`.send()` on a client with the buyer key; the leaf needs buyer
-  and operator) submits it. Only then is the reason posted (below). If the operator accepted but
-  the post failed, `DisputeReasonNotSentError` carries the txid: the dialog says the dispute is
-  open on-chain and retries only the reason. The status moves only when the watcher sees the
-  transaction (`paid` → `disputed`, `payment.disputed` webhook); the hook asks `/sync` to read it now.
-  Once the reason is stored the view's `disputeOpened` is true and the card shows "Dispute opened".
+  contract is verified, the card shows the split as simple numbers ("{amount} back to you",
+  "{merchant} keeps …", the service fee) from the **exact outputs** of the refund this browser builds
+  itself (`buildSpend("partialRefund")` from the verified parameters, the offer's `merchantShare` and
+  the coin read from the operator's indexer by `coinOutpoint`, at the open or the disputed script).
+  **Accept refund** opens a confirmation; on confirm the coin is re-read, the build must equal the
+  reviewed outputs, and `cosignPartialRefund` requires the merchant's transaction and checkpoints to
+  have this build's txids and the merchant's signature, signs its own build with the buyer key,
+  submits and finalizes (one round, the merchant signed first,
+  [merchant.md](merchant.md#partial-refund)); then `POST /api/pay/<id>/sync`. The card says what
+  happens if the buyer does nothing (the offer stays open, the payment stays protected; under
+  review, the reviewer still decides). A mismatch is shown (`ReleaseMismatchError`: "does not match
+  what is shown"; `ReleaseStaleCoinError`: "needs to send the offer again"); nothing is signed. After a
+  problem report the same offer settles it without the reviewer. Once settled, the hero shows what
+  went back to the buyer (`refundedAmount`).
+- **Refund wallet** (`ReceiptRefundWalletCard`, `useRefundWallet`, [wallet.md](wallet.md#refund-wallet-on-the-pay-page)): shown only for a verified contract whose refund script is the key's own wallet address, and only when it holds money or a refund is expected; **Send to my wallet** and **Refresh now** for coins close to expiry.
+- **Report a problem** (`ReceiptDisputeDialog`, `useOpenDispute`): offered only while the status is
+  `paid`, the contract is verified, the key is the buyer's and this browser's clock is before
+  `claimAt`. The dialog says in one sentence that it cannot be undone (the whole payment is put on
+  hold and nobody can touch it until the independent reviewer decides; if nobody decides in time it
+  comes back minus the service fee), shows the one output ("Put on hold for review") and takes a
+  reason (1..2,000 characters). The browser re-reads the coin by outpoint (`readContractCoin`, must
+  be at the open script), builds `buildSpend("dispute")` from the verified params and the
+  `disputeScript` it **derived itself** (`verified.derived`, never the server's), and
+  `submitDispute` (`.send()` on a client with the buyer key; the leaf needs buyer and operator)
+  submits it. Only then is the reason posted (below). If the operator accepted but the post failed,
+  `DisputeReasonNotSentError` carries the txid: the dialog says the report is in and retries only the
+  message ("Send the message again"). The status moves only when the watcher sees the transaction
+  (`paid` → `disputed`, `payment.disputed` webhook); the hook asks `/sync` to read it now. Once the
+  reason is stored the view's `disputeOpened` is true, the hero reads "Under review" and the chat is
+  the first thing under it.
 
 **`POST /api/pay/[id]/dispute`** (`src/app/api/pay/[id]/dispute/route.ts`): `signedRoute`, signer
 `payment-buyer`, body `{ reason, txid }` (`disputeSchema`: reason trimmed, 1..2,000 characters;
@@ -356,7 +416,7 @@ Response `{ params, address, nonce }`.
 | 503         | Gateway not configured (no `ADMIN_PUBKEY`, no valid signed fee address, fee address on another operator)                                                                                                                     |
 
 Anyone holding the payment link can register first (the link is the capability, and the page now
-registers on **Pay now**). The legitimate buyer then sees the `locked` stage ("Started on another
+registers on **Pay {amount}**). The legitimate buyer then sees the `locked` stage ("Started on another
 device") and pays nothing; the merchant can issue a new link. A link is single-use: once a buyer
 started paying and the pay window lapsed, the payment is `expired` and the merchant creates a new one.
 
@@ -421,7 +481,7 @@ old operator until the app is rebuilt (the page would then block every contract 
 ## Known limits
 
 - **Link scanners** (email safe-link checkers that execute JavaScript) only open the page: the
-  registration needs the **Pay now** click, so they cannot burn a link. One that clicks buttons would
+  registration needs the **Pay {amount}** click, so they cannot burn a link. One that clicks buttons would
   still register a key nobody holds; the buyer then asks the merchant for a new link.
 - **The code rests in this browser's `localStorage`.** A script on the origin can read it; the
   alternatives (IndexedDB with a non-extractable key, a passkey lock) were rejected for now. A buyer

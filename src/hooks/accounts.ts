@@ -4,6 +4,7 @@ import { signMessage } from "@/lib/auth/signature";
 import { loginChallengeMessage } from "@/lib/auth/signed-envelope";
 import { postSigned } from "@/lib/auth/signed-request";
 import { decryptMnemonic, encryptMnemonic } from "@/lib/auth/vault";
+import { normalizeMnemonic, seedPhraseProblem } from "@/lib/auth/seed-phrase";
 import { backend } from "@/lib/backend";
 import { derivePubkey, mnemonicToPrivateKey } from "@/lib/utils";
 import useProfileStore from "@/stores/profile";
@@ -11,11 +12,10 @@ import { StoredAccount } from "@/types/account";
 import { passphraseSchema, usernameSchema } from "@/validators";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation } from "@tanstack/react-query";
-import { signIn } from "next-auth/react";
+import { getSession, signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { useMemo } from "react";
 import { useForm } from "react-hook-form";
-import { toast } from "@tkstudio/design-system";
 import { useLocalStorage } from "usehooks-ts";
 import * as z from "zod";
 
@@ -78,59 +78,66 @@ export type LoginInput = {
   passphrase: string;
 };
 
+/** The server has no account for this key (the sign-in itself was otherwise well formed). */
+export class AccountNotFoundError extends Error {
+  constructor() {
+    super("No account found for these words and passphrase");
+    this.name = "AccountNotFoundError";
+  }
+}
+
+/**
+ * Challenge → sign → create the session. The single sign-in path shared by login, create and
+ * restore: the key never leaves the browser, only the signature does.
+ */
+async function signInWithKey(privateKey: string): Promise<string> {
+  const pubkey = derivePubkey(privateKey);
+  const { data } = await backend.post<{ nonce: string; pubkey: string; expiry: string }>(
+    "/auth/challenge",
+    { pubkey }
+  );
+  const signature = signMessage(loginChallengeMessage(data.nonce, pubkey), privateKey);
+  const result = await signIn("credentials", {
+    redirect: false,
+    pubkey,
+    signature,
+    nonce: data.nonce,
+  });
+  if (result?.error) {
+    if (result.error === "Account not found") throw new AccountNotFoundError();
+    throw new Error("Could not sign in. Try again.");
+  }
+  return pubkey;
+}
+
 export function useLoginMutation() {
-  const profileStore = useProfileStore();
+  const setAccount = useProfileStore((s) => s.setAccount);
   const router = useRouter();
 
   return useMutation({
     mutationKey: ["login"],
     mutationFn: async ({ account, passphrase }: LoginInput) => {
-      // Decrypt the mnemonic (the auth tag verifies the passphrase) and derive the privkey
-      // using the passphrase also as the 13th BIP39 word.
+      // Decrypt the mnemonic (the auth tag verifies the passphrase: a wrong one throws "Wrong
+      // passphrase") and derive the privkey using the passphrase also as the 13th BIP39 word.
       const mnemonic = await decryptMnemonic(account.vault, passphrase);
       const privateKey = mnemonicToPrivateKey(mnemonic, passphrase);
-      const pubkey = derivePubkey(privateKey);
-
-      const { data } = await backend.post<{
-        nonce: string;
-        pubkey: string;
-        expiry: string;
-      }>("/auth/challenge", { pubkey });
-
-      const signature = signMessage(loginChallengeMessage(data.nonce, pubkey), privateKey);
-
-      const result = await signIn("credentials", {
-        redirect: false,
-        pubkey,
-        signature,
-        nonce: data.nonce,
-      });
-
-      if (result?.error) throw new Error("Unable to login");
-
-      profileStore.setAccount({ username: account.username, pubkey, privateKey });
+      const pubkey = await signInWithKey(privateKey);
+      setAccount({ username: account.username, pubkey, privateKey });
     },
-
-    onSuccess: () => {
-      toast.success("Login successful");
-      router.push("/dashboard");
-    },
-
-    onError: (err) => {
-      toast.error(err instanceof Error ? err.message : "Login failed");
-    },
+    // The error is shown once, under the field: no toasts either way.
+    onSuccess: () => router.push("/dashboard"),
   });
 }
 
-// Account creation is a wizard: username → seed phrase backup (+ optional check) → passphrase.
+// Account creation is a wizard: username → seed phrase backup → check → passphrase → signed in.
 // Nothing is registered or stored until the last step, because the key depends on the passphrase.
 const createUsernameSchema = z.object({ username: usernameSchema });
 
 type CreateUsernameSchema = z.infer<typeof createUsernameSchema>;
 
-export function useCreateUsernameForm() {
+export function useCreateUsernameForm(initial = "") {
   return useForm<CreateUsernameSchema>({
-    defaultValues: { username: "" },
+    defaultValues: { username: initial },
     resolver: zodResolver(createUsernameSchema),
   });
 }
@@ -163,6 +170,7 @@ export type CreateAccountInput = {
 
 export function useCreateAccountMutation() {
   const router = useRouter();
+  const setAccount = useProfileStore((s) => s.setAccount);
   const [accounts, setAccounts] = useLocalStorage<StoredAccount[]>(ACCOUNTS_STORAGE_KEY, []);
 
   return useMutation({
@@ -177,16 +185,17 @@ export function useCreateAccountMutation() {
 
       // The mnemonic is never stored in plaintext: only encrypted with the passphrase.
       const vault = await encryptMnemonic(mnemonic, passphrase);
-      const newAccountsList = accounts.some((a) => a.pubkey === pubkey)
-        ? accounts
-        : [...accounts, { username, pubkey, vault }];
-      setAccounts(newAccountsList);
-    },
+      setAccounts(
+        accounts.some((a) => a.pubkey === pubkey)
+          ? accounts
+          : [...accounts, { username, pubkey, vault }]
+      );
 
-    onSuccess: () => {
-      toast.success("Account created. Sign in with your passphrase.");
-      router.push("/login");
+      // Same sign-in as the login page, with the key already in hand: no passphrase retyping.
+      await signInWithKey(privateKey);
+      setAccount({ username, pubkey, privateKey });
     },
+    onSuccess: () => router.push("/dashboard"),
   });
 }
 
@@ -205,54 +214,64 @@ export function useSeedVerifyForm(count: number) {
   });
 }
 
-const restoreAccountSchema = z
-  .object({
-    username: usernameSchema,
-    mnemonic: z.string().min(1, "Mnemonic required"),
-    passphrase: passphraseSchema,
-    confirmPassphrase: z.string(),
-  })
-  .refine((data) => data.passphrase === data.confirmPassphrase, {
-    message: "The passphrases do not match",
-    path: ["confirmPassphrase"],
-  });
+const restoreAccountSchema = z.object({
+  mnemonic: z.string().superRefine((value, ctx) => {
+    const problem = seedPhraseProblem(value);
+    if (problem) ctx.addIssue({ code: "custom", message: problem });
+  }),
+  // A wrong passphrase simply derives another account: no confirmation field.
+  passphrase: z.string().min(1, "Enter your passphrase"),
+});
 
 type RestoreAccountSchema = z.infer<typeof restoreAccountSchema>;
 
+export type RestoreAccountInput = RestoreAccountSchema & {
+  /** Only for an account the server does not know yet ("Create it anyway"). */
+  username?: string;
+};
+
+/**
+ * Rebuilds an account on this device. The server is asked first (a normal sign-in): when it knows
+ * the key, the account and its username come back and nothing is registered or overwritten. When
+ * it does not, the mutation fails with `AccountNotFoundError` and the UI offers to check the words
+ * or to create the account anyway (called again with a `username`).
+ */
 export function useRestoreAccountMutation() {
   const router = useRouter();
-
+  const setAccount = useProfileStore((s) => s.setAccount);
   const [accounts, setAccounts] = useLocalStorage<StoredAccount[]>(ACCOUNTS_STORAGE_KEY, []);
 
   return useMutation({
     mutationKey: ["restore-account"],
-    mutationFn: async (values: RestoreAccountSchema) => {
+    mutationFn: async ({ mnemonic: typed, passphrase, username }: RestoreAccountInput) => {
+      const mnemonic = normalizeMnemonic(typed);
       // The passphrase is the 13th word: distinct accounts for different passphrases.
-      const privateKey = mnemonicToPrivateKey(values.mnemonic, values.passphrase);
+      const privateKey = mnemonicToPrivateKey(mnemonic, passphrase);
       const pubkey = derivePubkey(privateKey);
 
-      // Registration is signed with the standard envelope; the signer is the body `pubkey`.
-      await postSigned("/auth/register", { pubkey, username: values.username }, privateKey);
+      let name: string;
+      if (username) {
+        // Confirmed new account: register it (signed with its own key), then sign in.
+        await postSigned("/auth/register", { pubkey, username }, privateKey);
+        await signInWithKey(privateKey);
+        name = username;
+      } else {
+        await signInWithKey(privateKey); // throws AccountNotFoundError for an unknown key
+        name = (await getSession())?.user.username ?? "";
+      }
 
-      const vault = await encryptMnemonic(values.mnemonic, values.passphrase);
-      const newAccountsList = accounts.some((a) => a.pubkey === pubkey)
-        ? accounts
-        : [...accounts, { username: values.username, pubkey, vault }];
-
-      return setAccounts(newAccountsList);
+      const vault = await encryptMnemonic(mnemonic, passphrase);
+      const stored = { username: name, pubkey, vault };
+      setAccounts([...accounts.filter((a) => a.pubkey !== pubkey), stored]);
+      setAccount({ username: name, pubkey, privateKey });
     },
-    onSuccess: () => router.push("/login"),
+    onSuccess: () => router.push("/dashboard"),
   });
 }
 
 export function useRestoreAccountForm() {
   return useForm<RestoreAccountSchema>({
-    defaultValues: {
-      username: "",
-      mnemonic: "",
-      passphrase: "",
-      confirmPassphrase: "",
-    },
+    defaultValues: { mnemonic: "", passphrase: "" },
     resolver: zodResolver(restoreAccountSchema),
   });
 }

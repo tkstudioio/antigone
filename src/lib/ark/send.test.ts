@@ -10,8 +10,9 @@ const fake = () => {
 describe("sendFromWallet", () => {
   it("sends to an Arkade address off-chain", async () => {
     const { wallet, send } = fake();
-    await sendFromWallet(wallet, { destination: " tark1abc ", amount: 500 });
+    const txid = await sendFromWallet(wallet, { destination: " tark1abc ", amount: 500 });
     expect(send).toHaveBeenCalledWith({ address: "tark1abc", amount: 500 });
+    expect(txid).toBe("txid");
   });
 
   it("prefers the amount carried by a BIP21 URI", async () => {

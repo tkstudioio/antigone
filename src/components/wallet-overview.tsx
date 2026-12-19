@@ -1,126 +1,42 @@
 "use client";
 
-import {
-  ArrowDownLeft,
-  ArrowUpRight,
-  CloudOff,
-  ExternalLink,
-  KeyRound,
-  RefreshCw,
-  TimerReset,
-  WalletCards,
-} from "lucide-react";
-import type { ArkTransaction } from "@arkade-os/sdk";
+import { useState } from "react";
+import { CloudOff, KeyRound, RefreshCw, TimerReset } from "lucide-react";
+import { parseAsString, useQueryStates } from "nuqs";
 import {
   Alert,
   AlertDescription,
   AlertTitle,
   Amount,
-  Badge,
   Button,
   Card,
   CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
+  Muted,
   Skeleton,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
 } from "@tkstudio/design-system";
 
-import { EmptyState } from "@/components/common/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { ReceiveDialog } from "@/components/receive-dialog";
 import { SendDialog } from "@/components/send-dialog";
+import { WalletActivity } from "@/components/wallet-activity";
 import { useMerchantKey } from "@/hooks/accounts";
 import {
   useRenewWalletCoins,
+  useWalletActivity,
   useWalletBalance,
   useWalletExpiringCoins,
-  useWalletTransactions,
 } from "@/hooks/wallet";
-import { cn, formatPrice } from "@/lib/utils";
+import { formatPrice } from "@/lib/utils";
 import { useWalletStore } from "@/stores/wallet";
 
-function txId(tx: ArkTransaction): { id: string; kind: "ark" | "commitment" | "boarding" } | null {
-  if (tx.key.arkTxid) return { id: tx.key.arkTxid, kind: "ark" };
-  if (tx.key.commitmentTxid) return { id: tx.key.commitmentTxid, kind: "commitment" };
-  if (tx.key.boardingTxid) return { id: tx.key.boardingTxid, kind: "boarding" };
-  return null;
-}
-
-function TxRow({ tx }: { tx: ArkTransaction }) {
-  const received = (tx.type as string) === "RECEIVED";
-  const id = txId(tx);
-  // Boarding transactions are on the Bitcoin chain; the others live on the Arkade explorer.
-  const href = id
-    ? id.kind === "boarding"
-      ? `https://mutinynet.com/tx/${id.id}`
-      : `https://explorer.mutinynet.arkade.sh/tx/${id.id}`
-    : null;
-
-  return (
-    <TableRow>
-      <TableCell className="pl-5">
-        <div className="flex items-center gap-3">
-          <span
-            aria-hidden
-            className={cn(
-              "flex size-8 shrink-0 items-center justify-center rounded-md [&_svg]:size-4",
-              received ? "bg-positive/10 text-positive-text" : "bg-muted text-muted-foreground"
-            )}
-          >
-            {received ? <ArrowDownLeft /> : <ArrowUpRight />}
-          </span>
-          <span className="font-sans-medium text-foreground">{received ? "Received" : "Sent"}</span>
-          {id && (
-            <Badge variant="outline" action="muted">
-              {id.kind}
-            </Badge>
-          )}
-        </div>
-      </TableCell>
-      <TableCell className="max-w-48">
-        {id && href && (
-          <a
-            target="_blank"
-            rel="noopener noreferrer"
-            href={href}
-            className="flex min-w-0 items-center gap-1 font-mono text-xs text-muted-foreground hover:text-foreground hover:underline"
-          >
-            <span className="truncate">{id.id}</span>
-            <ExternalLink className="size-3 shrink-0" aria-hidden />
-            <span className="sr-only">(opens the explorer in a new tab)</span>
-          </a>
-        )}
-      </TableCell>
-      <TableCell className="whitespace-nowrap text-muted-foreground tabular-nums">
-        {new Date(tx.createdAt).toLocaleString("en-GB", {
-          dateStyle: "short",
-          timeStyle: "short",
-        })}
-      </TableCell>
-      <TableCell
-        align="right"
-        className={cn(
-          "pr-5 font-sans-medium whitespace-nowrap tabular-nums",
-          received ? "text-positive-text" : "text-foreground"
-        )}
-      >
-        {received ? "+" : "−"}
-        {formatPrice(tx.amount)}
-      </TableCell>
-    </TableRow>
-  );
-}
+const DESCRIPTION: Record<"merchant" | "admin", string> = {
+  merchant: "Your Bitcoin balance, and everything that came in or went out.",
+  admin: "Gateway fees land here, and you can move them out.",
+};
 
 /**
- * Warns about wallet coins close to their batch expiry: a coin the operator sweeps at expiry needs a
- * batch swap to recover. The SDK renews them in the background while this app is open with the key
+ * Warns about wallet funds close to their batch expiry: the operator sweeps a coin at expiry, so it
+ * has to be refreshed. The SDK does it in the background while the app is open with the key
  * unlocked; the button does it now.
  */
 function ExpiringCoinsAlert() {
@@ -130,18 +46,12 @@ function ExpiringCoinsAlert() {
   if (!data || data.count === 0) return null;
   return (
     <Alert action="warning" icon={<TimerReset />}>
-      <AlertTitle>
-        {formatPrice(data.value)} in {data.count} {data.count === 1 ? "coin" : "coins"} close to
-        expiry
-      </AlertTitle>
+      <AlertTitle>Part of your balance needs refreshing</AlertTitle>
       <AlertDescription>
         <div className="flex flex-col gap-3">
           <p>
-            {data.earliest
-              ? `The first expires ${data.earliest.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}. `
-              : ""}
-            Coins are renewed automatically while this app is open with your key unlocked; renew
-            them now if you will not be back before then.
+            {formatPrice(data.value)} will stop being spendable soon. Refreshing it keeps all of it
+            available.
           </p>
           <Button
             size="sm"
@@ -151,8 +61,8 @@ function ExpiringCoinsAlert() {
             loading={renew.isPending}
             onClick={() => renew.mutate()}
           >
-            {!renew.isPending && <RefreshCw />}
-            {renew.isPending ? "Waiting for the next batch…" : "Renew now"}
+            <RefreshCw />
+            Refresh balance
           </Button>
         </div>
       </AlertDescription>
@@ -160,48 +70,69 @@ function ExpiringCoinsAlert() {
   );
 }
 
-function StatRow({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  children: React.ReactNode;
-}) {
+function BalanceCard() {
+  const balance = useWalletBalance();
+  const incoming = balance.data?.boarding.total ?? 0;
   return (
-    <div className="flex items-baseline justify-between gap-4 py-3 first:pt-0 last:pb-0">
-      <div className="flex min-w-0 flex-col">
-        <dt className="text-sm text-foreground">{label}</dt>
-        {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
-      </div>
-      <dd className="font-sans-medium whitespace-nowrap text-foreground tabular-nums">
-        {children}
-      </dd>
-    </div>
+    <Card>
+      <CardContent className="flex flex-col gap-1">
+        <Muted>Balance</Muted>
+        {balance.isLoading ? (
+          <Skeleton className="h-9 w-56" />
+        ) : balance.isError ? (
+          <div className="flex flex-col items-start gap-3">
+            <p className="text-sm text-muted-foreground">
+              We could not load your balance. It refreshes by itself, or you can try now.
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              action="muted"
+              onClick={() => void balance.refetch()}
+            >
+              Try again
+            </Button>
+          </div>
+        ) : (
+          <>
+            <Amount>{formatPrice(balance.data?.available ?? 0)}</Amount>
+            {incoming > 0 && (
+              <Muted>
+                + {formatPrice(incoming)}{" "}
+                <span className="text-warning-text">Incoming · confirming</span>
+              </Muted>
+            )}
+          </>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
-const DESCRIPTION = "Your own Bitcoin wallet on Arkade: payouts and refunds land here.";
-
 /**
- * Balance, Send / Receive and the transaction history of the wallet of the unlocked key. The same
- * key signs in, receives payouts and refunds, and owns this wallet; it works for merchants and the
- * admin alike.
+ * Balance, Send / Receive and the activity of the wallet of the unlocked key. The same key signs
+ * in, receives payouts and refunds, and owns this wallet; it works for merchants and the admin
+ * alike (`area`: the admin has no payments to link activity to).
  */
-export function WalletOverview() {
+export function WalletOverview({ area = "merchant" }: { area?: "merchant" | "admin" }) {
   const key = useMerchantKey();
   const wallet = useWalletStore((s) => s.wallet);
-  const balance = useWalletBalance();
-  const txs = useWalletTransactions();
+  const init = useWalletStore((s) => s.init);
+  const activity = useWalletActivity({ lookupPayments: area === "merchant" });
+  const [{ tx }, setQuery] = useQueryStates({ tx: parseAsString });
+  const [retrying, setRetrying] = useState(false);
+
+  const header = <PageHeader title="Wallet" description={DESCRIPTION[area]} />;
 
   if (!key) {
     return (
       <>
-        <PageHeader title="Wallet" description={DESCRIPTION} />
+        {header}
         <Alert action="warning" icon={<KeyRound />}>
-          <AlertTitle>Unlock your key</AlertTitle>
-          <AlertDescription>Enter your passphrase to open your wallet.</AlertDescription>
+          <AlertTitle>Your wallet is locked</AlertTitle>
+          <AlertDescription>
+            Enter your passphrase in the unlock window to see your balance and activity.
+          </AlertDescription>
         </Alert>
       </>
     );
@@ -209,11 +140,25 @@ export function WalletOverview() {
   if (!wallet) {
     return (
       <>
-        <PageHeader title="Wallet" description={DESCRIPTION} />
+        {header}
         <Alert action="muted" icon={<CloudOff />}>
-          <AlertTitle>Connecting to the Arkade operator…</AlertTitle>
+          <AlertTitle>Connecting to your wallet…</AlertTitle>
           <AlertDescription>
-            If this does not clear, the operator is unreachable; the wallet retries by itself.
+            <div className="flex flex-col items-start gap-3">
+              <p>This takes a moment. If it does not clear, the network is not reachable yet.</p>
+              <Button
+                size="sm"
+                variant="outline"
+                action="muted"
+                loading={retrying}
+                onClick={() => {
+                  setRetrying(true);
+                  void init(key.privateKey, key.pubkey).finally(() => setRetrying(false));
+                }}
+              >
+                Try now
+              </Button>
+            </div>
           </AlertDescription>
         </Alert>
         <Skeleton className="h-48 w-full" />
@@ -221,91 +166,31 @@ export function WalletOverview() {
     );
   }
 
+  const viewTransaction = (txid: string) => void setQuery({ tx: txid });
+
   return (
     <>
       <PageHeader
         title="Wallet"
-        description={DESCRIPTION}
+        description={DESCRIPTION[area]}
         actions={
           <>
-            <ReceiveDialog />
-            <SendDialog />
+            <ReceiveDialog onViewTransaction={viewTransaction} />
+            <SendDialog onViewTransaction={viewTransaction} />
           </>
         }
       />
       <ExpiringCoinsAlert />
-
-      <Card>
-        <CardHeader>
-          <CardDescription>Total balance</CardDescription>
-          {balance.isLoading ? (
-            <Skeleton className="h-9 w-56" />
-          ) : (
-            <Amount>{formatPrice(balance.data?.total ?? 0)}</Amount>
-          )}
-        </CardHeader>
-        <CardContent>
-          {balance.isError ? (
-            <Alert action="negative">
-              <AlertTitle>Unable to load the balance</AlertTitle>
-              <AlertDescription>It refreshes by itself; reload if it does not.</AlertDescription>
-            </Alert>
-          ) : (
-            <dl className="flex flex-col divide-y divide-border">
-              <StatRow label="Available" hint="Ready to send">
-                {balance.isLoading ? "…" : formatPrice(balance.data?.available ?? 0)}
-              </StatRow>
-              <StatRow label="Onboarding" hint="On-chain, not yet usable">
-                {balance.isLoading ? "…" : formatPrice(balance.data?.boarding.total ?? 0)}
-              </StatRow>
-            </dl>
-          )}
-        </CardContent>
-      </Card>
-
-      <Card size="sm" className="gap-0 py-0">
-        <CardHeader className="border-b border-border py-4">
-          <CardTitle>Transactions</CardTitle>
-        </CardHeader>
-        {txs.isLoading ? (
-          <div className="flex flex-col gap-3 p-5" aria-hidden>
-            {Array.from({ length: 4 }).map((_, i) => (
-              <Skeleton key={i} className="h-10 w-full" />
-            ))}
-          </div>
-        ) : txs.isError ? (
-          <div className="p-5">
-            <Alert action="negative">
-              <AlertTitle>Unable to load transactions</AlertTitle>
-              <AlertDescription>It refreshes by itself; reload if it does not.</AlertDescription>
-            </Alert>
-          </div>
-        ) : !txs.data?.length ? (
-          <EmptyState
-            icon={<WalletCards />}
-            title="No transactions yet"
-            description="Use Receive to fund your wallet; payouts and refunds land here too."
-          />
-        ) : (
-          <Table aria-label="Transactions">
-            <TableHeader>
-              <TableRow>
-                <TableHead className="pl-5">Type</TableHead>
-                <TableHead>Transaction</TableHead>
-                <TableHead>Date</TableHead>
-                <TableHead align="right" className="pr-5">
-                  Amount
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {txs.data.map((tx, i) => (
-                <TxRow key={txId(tx)?.id ?? i} tx={tx} />
-              ))}
-            </TableBody>
-          </Table>
-        )}
-      </Card>
+      <BalanceCard />
+      <WalletActivity
+        activities={activity.activities}
+        isLoading={activity.isLoading}
+        isError={activity.isError}
+        onRetry={() => void activity.refetch()}
+        selectedTx={tx}
+        onSelectTx={(txid) => void setQuery({ tx: txid })}
+        receiveAction={<ReceiveDialog onViewTransaction={viewTransaction} />}
+      />
     </>
   );
 }

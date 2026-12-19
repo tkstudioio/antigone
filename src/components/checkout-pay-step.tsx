@@ -2,22 +2,19 @@
 
 import { useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import { Check, Copy, ShieldCheck } from "lucide-react";
+import { ChevronDown, Wallet } from "lucide-react";
 
 import {
-  Badge,
   Button,
   Card,
   CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-  SegmentedControl,
-  SegmentedControlItem,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
 } from "@tkstudio/design-system";
+import { CopyButton } from "@/components/common/copy-button";
+import { DetailList, DetailRow } from "@/components/common/detail-row";
+import { formatWhen } from "@/components/receipt-presentation";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import { formatPrice, satsToBtc } from "@/lib/utils";
 
@@ -27,103 +24,104 @@ type Props = {
   refundAddress: string;
 };
 
-type Kind = "ark" | "bip21";
-
-function CopyField({ label, value }: { label: string; value: string }) {
-  const [copied, setCopied] = useState(false);
-  async function copy() {
-    await navigator.clipboard.writeText(value);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }
+/** One labelled value with its copy button (the common icon button, which toasts "Copied"). */
+function CopyRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="space-y-1">
-      <span className="text-sm font-medium">{label}</span>
-      <InputGroup>
-        <InputGroupInput readOnly mono value={value} aria-label={label} className="text-xs" />
-        <InputGroupAddon>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            action="muted"
-            onClick={copy}
-            aria-label={`Copy ${label}`}
-          >
-            {copied ? <Check className="text-positive-text" /> : <Copy />}
-            <span aria-live="polite">{copied ? "Copied" : "Copy"}</span>
-          </Button>
-        </InputGroupAddon>
-      </InputGroup>
+    <div className="flex items-center gap-2 rounded-md bg-muted px-3 py-1.5">
+      <div className="min-w-0 flex-1">
+        <p className="text-xs text-muted-foreground">{label}</p>
+        <p className="truncate font-mono text-xs text-foreground" title={value}>
+          {value}
+        </p>
+      </div>
+      <CopyButton value={value} label={`Copy ${label.toLowerCase()}`} />
     </div>
   );
 }
 
-const dateTime = (unixSec: number) =>
-  new Date(unixSec * 1000).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
-
 /**
- * Step 3: the QR, built ONLY from the verified result (address re-derived in this browser, amount
- * from the verified parameters). Never rendered from the server's raw values.
+ * The payment request, built ONLY from the verified result (address re-derived in this browser,
+ * amount from the verified parameters). Never rendered from the server's raw values. The QR and
+ * the "Open in wallet" button carry the same request, amount included; "address only" is a small
+ * secondary choice.
  */
 export function CheckoutPayStep({ verified, refundAddress }: Props) {
-  const [kind, setKind] = useState<Kind>("ark");
+  const [addressOnly, setAddressOnly] = useState(false);
   const { params, address } = verified;
-  const bip21 = `bitcoin:?ark=${address}&amount=${satsToBtc(params.amount)}`;
-  const value = kind === "ark" ? address : bip21;
+  const request = `bitcoin:?ark=${address}&amount=${satsToBtc(params.amount)}`;
+  const qrValue = addressOnly ? address : request;
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>Pay {formatPrice(params.amount)}</CardTitle>
-        <CardDescription>
-          Send exactly this amount from an Arkade wallet to the contract address below.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        <SegmentedControl
-          aria-label="Payment request format"
-          value={kind}
-          onValueChange={(next) => setKind(next as Kind)}
-        >
-          <SegmentedControlItem value="ark">Arkade address</SegmentedControlItem>
-          <SegmentedControlItem value="bip21">BIP21 (with amount)</SegmentedControlItem>
-        </SegmentedControl>
-        {/* QR codes need dark-on-light with a quiet zone to scan reliably, in both themes. */}
-        <div className="mx-auto w-full max-w-64 rounded-md bg-white p-4">
-          <QRCodeSVG
-            value={value}
-            size={256}
-            level="M"
-            marginSize={0}
-            bgColor="#ffffff"
-            fgColor="#000000"
-            title="QR code of the payment request"
-            className="block h-auto w-full"
-          />
-        </div>
-        <CopyField label="Contract address" value={address} />
-        <CopyField label="Amount" value={String(params.amount)} />
-
-        <div className="space-y-3 rounded-lg border bg-muted p-4 text-sm">
-          <div className="flex items-center gap-2 font-medium">
-            <ShieldCheck className="size-4 text-positive-text" />
-            Verified in this browser
-            <Badge action="positive" variant="outline">
-              contract
-            </Badge>
+      <CardContent className="space-y-5">
+        <div className="space-y-3">
+          {/* QR codes need dark-on-light with a quiet zone to scan reliably, in both themes. */}
+          <div className="mx-auto w-full max-w-56 rounded-lg bg-white p-3 shadow-sm ring-1 ring-border">
+            <QRCodeSVG
+              value={qrValue}
+              size={256}
+              level="M"
+              marginSize={0}
+              bgColor="#ffffff"
+              fgColor="#000000"
+              title={
+                addressOnly ? "QR code of the payment address" : "QR code of the payment request"
+              }
+              className="block h-auto w-full"
+            />
           </div>
-          <ul className="space-y-1 text-muted-foreground">
-            <li>
-              The merchant receives {formatPrice(params.amount - params.fee)} at the payout address
-              it signed; the gateway fee is {formatPrice(params.fee)}.
-            </li>
-            <li>You can open a dispute until {dateTime(params.claimAt)}.</li>
-            <li>
-              A refund can only go to <span className="font-mono break-all">{refundAddress}</span>.
-            </li>
-          </ul>
+          <p className="text-center text-sm text-muted-foreground" aria-live="polite">
+            {addressOnly
+              ? "Address only: enter the amount in your wallet"
+              : "Scan with an Arkade wallet"}
+          </p>
         </div>
+
+        <Button size="lg" className="w-full" asChild>
+          <a href={request}>
+            <Wallet />
+            Open in wallet
+          </a>
+        </Button>
+
+        <div className="space-y-2">
+          <CopyRow label="Payment request" value={request} />
+          <CopyRow label="Address" value={address} />
+          <div className="flex justify-center">
+            <Button
+              type="button"
+              variant="link"
+              action="muted"
+              size="sm"
+              onClick={() => setAddressOnly((value) => !value)}
+            >
+              {addressOnly ? "Show the request with the amount" : "Show the address only"}
+            </Button>
+          </div>
+        </div>
+
+        <Collapsible className="border-t pt-4">
+          <CollapsibleTrigger className="group flex w-full items-center justify-between gap-2 text-left text-sm">
+            <span className="font-medium">
+              Protected until {formatWhen(params.claimAt * 1000)} · service fee included
+            </span>
+            <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-aria-expanded:rotate-180 motion-reduce:transition-none" />
+          </CollapsibleTrigger>
+          <CollapsibleContent className="pt-3">
+            <DetailList>
+              <DetailRow label="The merchant receives">
+                {formatPrice(params.amount - params.fee)}
+              </DetailRow>
+              <DetailRow label="Service fee">{formatPrice(params.fee)}</DetailRow>
+              <DetailRow label="Report a problem until">
+                {formatWhen(params.claimAt * 1000)}
+              </DetailRow>
+              <DetailRow label="A refund can only go to" mono>
+                {refundAddress}
+              </DetailRow>
+            </DetailList>
+          </CollapsibleContent>
+        </Collapsible>
       </CardContent>
     </Card>
   );

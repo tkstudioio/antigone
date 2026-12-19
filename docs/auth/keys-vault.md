@@ -48,7 +48,10 @@ NextAuth session is authenticated. Every comparison uses the pubkey **derived fr
 - **No valid cache** (new tab, browser restarted, or cache of another account): the dialog asks for
   the passphrase, decrypts the vault, re-derives the key, checks that it derives the session pubkey
   and calls `setAccount`. It cannot be dismissed: the alternative is "Sign out".
-- **No local account matches the session** (account removed from this device): nothing is shown.
+- **No local account matches the session** (account removed from this device, or signed in elsewhere):
+  a non-dismissable dialog says the account is not on this device, with "Restore from seed phrase" and
+  "Sign out". Both sign out first (the `(auth)` pages redirect signed-in users), then go to `/restore` or
+  `/login`.
 - On `unauthenticated` (logout, expired session) the tab cache is cleared.
 
 Hooks read the key through `useMerchantKey()` (`src/hooks/accounts.ts`): `{ pubkey, privateKey }`

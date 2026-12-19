@@ -2,27 +2,34 @@
 
 import { useState } from "react";
 import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
   Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+  SegmentedControl,
+  SegmentedControlItem,
 } from "@tkstudio/design-system";
-import { Undo2 } from "lucide-react";
+import { CircleCheck, Undo2 } from "lucide-react";
 
 import { DetailList, DetailRow } from "@/components/common/detail-row";
+import { PartialRefundFlow } from "@/components/partial-refund-dialog";
 import { useRefundCoin } from "@/hooks/payments";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import { formatPrice } from "@/lib/utils";
 
+type Mode = "full" | "partial";
+type Step = "choose" | "sent-full" | "sent-offer";
+
 /**
- * Refund one coin to the buyer. Disabled without a verified contract. The spend is built in this
- * browser from the verified parameters and the coin as the Arkade indexer reports it when you
- * confirm: the contract pays the whole coin to the buyer's refund script and nowhere else.
+ * The one way to give money back: "Refund…" opens one dialog that offers the whole amount or part
+ * of it (part needs the customer's agreement, so it is an offer). Disabled without a verified
+ * payment. The spend is built in this browser from the verified parameters and the funds as the
+ * network reports them when you confirm: the whole amount goes to the customer's refund address
+ * and nowhere else, with no fee. Every outcome ends on a result screen inside the dialog.
  */
 export function RefundDialog({
   paymentId,
@@ -30,66 +37,148 @@ export function RefundDialog({
   outpoint,
   lastSeenValue,
   refundAddress,
+  allowPartial = false,
+  disputed = false,
+  label = "Refund…",
 }: {
   paymentId: string;
   verified: VerifiedPayment | null;
   outpoint: string;
-  /** The coin's value as the gateway last saw it (the refund is the coin's value now). */
+  /** The funds' value as the gateway last saw it (the refund is their value now). */
   lastSeenValue: number | null;
   refundAddress: string | null;
+  /** Offer "Part of it" too (the payment's own funds, paid or under review). */
+  allowPartial?: boolean;
+  /** The funds are under review: a partial offer settles it. */
+  disputed?: boolean;
+  label?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<Mode>("full");
+  const [step, setStep] = useState<Step>("choose");
   const refund = useRefundCoin(paymentId);
 
+  function onOpenChange(next: boolean) {
+    if (refund.isPending) return;
+    setOpen(next);
+    if (!next) {
+      setMode("full");
+      setStep("choose");
+    }
+  }
+
   return (
-    <AlertDialog open={open} onOpenChange={(next) => !refund.isPending && setOpen(next)}>
-      <AlertDialogTrigger asChild>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogTrigger asChild>
         <Button size="sm" variant="outline" action="negative" disabled={!verified}>
           <Undo2 />
-          Refund
+          {label}
         </Button>
-      </AlertDialogTrigger>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Refund this coin to the buyer?</AlertDialogTitle>
-          <AlertDialogDescription>
-            The whole coin goes back to the buyer&apos;s refund address, with no fee. This cannot be
-            undone.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <div className="rounded-md border border-border bg-muted p-3">
-          <DetailList className="divide-transparent">
-            <DetailRow label="Amount (last seen)">
-              <span className="tabular-nums">
-                {lastSeenValue === null ? "—" : formatPrice(lastSeenValue)}
-              </span>
-            </DetailRow>
-            <DetailRow label="To the buyer" mono>
-              {refundAddress ?? "—"}
-            </DetailRow>
-            <DetailRow label="Coin" mono>
-              {outpoint}
-            </DetailRow>
-          </DetailList>
-        </div>
-        <AlertDialogFooter className="flex-col-reverse sm:flex-row">
-          <AlertDialogCancel asChild>
-            <Button variant="outline" action="muted" disabled={refund.isPending}>
-              Cancel
-            </Button>
-          </AlertDialogCancel>
-          <Button
-            action="negative"
-            loading={refund.isPending}
-            disabled={!verified}
-            onClick={() =>
-              verified && refund.mutate({ verified, outpoint }, { onSuccess: () => setOpen(false) })
-            }
-          >
-            Sign and refund
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+      </DialogTrigger>
+      <DialogContent>
+        {step !== "choose" ? (
+          <>
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <CircleCheck className="size-5 text-positive-text" aria-hidden />
+                {step === "sent-full" ? "Refund sent" : "Refund offered"}
+              </DialogTitle>
+              <DialogDescription>
+                {step === "sent-full"
+                  ? `${lastSeenValue === null ? "The payment" : formatPrice(lastSeenValue)} is on its way back to the customer. The payment page shows it as refunded.`
+                  : "The customer can accept it from their receipt. The payment page shows the offer until they do, or until you replace it."}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button onClick={() => onOpenChange(false)}>Done</Button>
+            </DialogFooter>
+          </>
+        ) : mode === "partial" && allowPartial ? (
+          <>
+            <SegmentedControl
+              aria-label="How much to refund"
+              value={mode}
+              onValueChange={(v) => setMode(v as Mode)}
+              className="w-full"
+            >
+              <SegmentedControlItem value="full" className="flex-1">
+                Everything
+              </SegmentedControlItem>
+              <SegmentedControlItem value="partial" className="flex-1">
+                Part of it
+              </SegmentedControlItem>
+            </SegmentedControl>
+            <PartialRefundFlow
+              paymentId={paymentId}
+              verified={verified}
+              outpoint={outpoint}
+              lastSeenValue={lastSeenValue}
+              disputed={disputed}
+              onCancel={() => onOpenChange(false)}
+              onSent={() => setStep("sent-offer")}
+            />
+          </>
+        ) : (
+          <>
+            <DialogHeader>
+              <DialogTitle>Refund the customer</DialogTitle>
+              <DialogDescription>
+                Everything goes back to the customer&apos;s refund address, with no fee. This cannot
+                be undone.
+              </DialogDescription>
+            </DialogHeader>
+            {allowPartial && (
+              <SegmentedControl
+                aria-label="How much to refund"
+                value={mode}
+                onValueChange={(v) => setMode(v as Mode)}
+                className="w-full"
+              >
+                <SegmentedControlItem value="full" className="flex-1">
+                  Everything
+                </SegmentedControlItem>
+                <SegmentedControlItem value="partial" className="flex-1">
+                  Part of it
+                </SegmentedControlItem>
+              </SegmentedControl>
+            )}
+            <div className="rounded-md border border-border bg-muted p-3">
+              <DetailList className="divide-transparent">
+                <DetailRow label="Back to the customer">
+                  <span className="font-mono tabular-nums">
+                    {lastSeenValue === null ? "—" : formatPrice(lastSeenValue)}
+                  </span>
+                </DetailRow>
+                <DetailRow label="Refund address" mono>
+                  {refundAddress ?? "—"}
+                </DetailRow>
+              </DetailList>
+            </div>
+            <DialogFooter className="flex-col-reverse sm:flex-row">
+              <Button
+                type="button"
+                variant="outline"
+                action="muted"
+                disabled={refund.isPending}
+                onClick={() => onOpenChange(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                action="negative"
+                loading={refund.isPending}
+                disabled={!verified}
+                onClick={() =>
+                  verified &&
+                  refund.mutate({ verified, outpoint }, { onSuccess: () => setStep("sent-full") })
+                }
+              >
+                Refund {lastSeenValue === null ? "everything" : formatPrice(lastSeenValue)}
+              </Button>
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }

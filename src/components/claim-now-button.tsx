@@ -2,15 +2,17 @@
 
 import { useState } from "react";
 import { Button } from "@tkstudio/design-system";
-import { HandCoins } from "lucide-react";
+import { Check, HandCoins } from "lucide-react";
 
+import { formatDateTime } from "@/components/common/format";
 import { useClaimCoin } from "@/hooks/payments";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 
 /**
- * Claim one coin now, with no key, after the dispute window (the tick does the same every 15
- * minutes; this button makes collecting independent of it). Disabled without a verified contract;
- * the hook refuses before `claimAt` and for a disputed coin.
+ * Pay out one payment now, with no key, after the review period (the scheduled job does the same
+ * every 15 minutes; this button makes collecting independent of it). Disabled without a verified
+ * contract; before the period ends it is disabled with the date instead of failing. The hook still
+ * refuses a disputed coin.
  */
 export function ClaimNowButton({
   paymentId,
@@ -28,19 +30,33 @@ export function ClaimNowButton({
 }) {
   const claim = useClaimCoin(paymentId);
   const [now] = useState(() => Date.now());
-  if (hideBeforeClaimAt && (!verified || now < verified.params.claimAt * 1000)) return null;
+  const opensAt = verified ? verified.params.claimAt * 1000 : null;
+  const early = opensAt !== null && now < opensAt;
+  if (hideBeforeClaimAt && (!verified || early)) return null;
   return (
-    <Button
-      size="sm"
-      variant="outline"
-      action="positive"
-      loading={claim.isPending}
-      disabled={!verified}
-      title="The dispute window is over: pay the merchant now (amount − fee), without waiting for the scheduled job. No key needed."
-      onClick={() => verified && claim.mutate({ verified, outpoint })}
-    >
-      {!claim.isPending && <HandCoins />}
-      {label}
-    </Button>
+    <div className="flex flex-col items-start gap-1.5">
+      <Button
+        size="sm"
+        variant="outline"
+        action="positive"
+        loading={claim.isPending}
+        disabled={!verified || early}
+        onClick={() => verified && claim.mutate({ verified, outpoint })}
+      >
+        {!claim.isPending && <HandCoins />}
+        {label}
+      </Button>
+      {early && opensAt !== null && (
+        <p className="text-xs text-muted-foreground">
+          Opens {formatDateTime(new Date(opensAt).toISOString())}
+        </p>
+      )}
+      {claim.isSuccess && (
+        <p className="flex items-center gap-1 text-xs text-positive-text">
+          <Check className="size-3" aria-hidden />
+          {claim.data.kind === "submitted" ? "Paid out just now" : "Already paid out"}
+        </p>
+      )}
+    </div>
   );
 }

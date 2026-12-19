@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useIsClient } from "usehooks-ts";
 import { signOut, useSession } from "next-auth/react";
 import { PassphraseDialog } from "@/components/passphrase-dialog";
-import { TriangleAlert } from "lucide-react";
+import { SmartphoneNfc, TriangleAlert } from "lucide-react";
 import {
   Alert,
   AlertDescription,
@@ -40,6 +41,7 @@ export function UnlockDialog() {
   const clear = useProfileStore((s) => s.clear);
   const queryClient = useQueryClient();
   const accounts = useAccountsList();
+  const isClient = useIsClient();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -58,10 +60,10 @@ export function UnlockDialog() {
   if (!sessionPubkey) return null;
   const lockedAccount = accounts.find((a) => a.pubkey === sessionPubkey);
 
-  const handleSignOut = async () => {
+  const handleSignOut = async (callbackUrl = "/login") => {
     clear();
     queryClient.clear();
-    await signOut({ callbackUrl: "/login" });
+    await signOut({ callbackUrl });
   };
 
   if (account) {
@@ -72,13 +74,12 @@ export function UnlockDialog() {
           <AlertDialogHeader>
             <AlertDialogTitle>Identity mismatch</AlertDialogTitle>
             <AlertDialogDescription>
-              Nothing will be verified or signed until this is resolved.
+              Nothing is verified or saved until this is resolved.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <Alert action="negative" icon={<TriangleAlert />}>
             <AlertDescription>
-              The key unlocked in this browser is not the account the server says you are signed in
-              as.
+              The account unlocked in this browser is not the one you are signed in as.
             </AlertDescription>
           </Alert>
           <AlertDialogFooter>
@@ -90,7 +91,7 @@ export function UnlockDialog() {
               </AlertDialogAction>
             )}
             <AlertDialogAction asChild>
-              <Button action="negative" onClick={() => void handleSignOut()}>
+              <Button action="negative" onClick={() => void handleSignOut("/login")}>
                 Sign out
               </Button>
             </AlertDialogAction>
@@ -103,7 +104,43 @@ export function UnlockDialog() {
   // Matching cache: the effect above is rehydrating it, no dialog (no flash).
   const cached = readUnlockedAccount();
   if (cached && pubkeyOf(cached.privateKey) === sessionPubkey) return null;
-  if (!lockedAccount) return null;
+  if (!isClient) return null; // local accounts are only readable in the browser
+
+  // Signed in, but this device has no copy of the account: never a silent dead end.
+  if (!lockedAccount) {
+    return (
+      <AlertDialog open onOpenChange={() => {}}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <span
+              aria-hidden
+              className="flex size-10 items-center justify-center rounded-md bg-warning/10 text-warning-text [&_svg]:size-5"
+            >
+              <SmartphoneNfc />
+            </span>
+            <AlertDialogTitle>
+              {session?.user.username ?? "Your account"} is not on this device
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Restore it from your seed phrase to keep going, or sign out.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogAction asChild>
+              <Button variant="ghost" action="muted" onClick={() => void handleSignOut("/login")}>
+                Sign out
+              </Button>
+            </AlertDialogAction>
+            <AlertDialogAction asChild>
+              <Button onClick={() => void handleSignOut("/restore")}>
+                Restore from seed phrase
+              </Button>
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    );
+  }
 
   const handleSubmit = async (passphrase: string) => {
     setPending(true);
@@ -112,8 +149,7 @@ export function UnlockDialog() {
       const mnemonic = await decryptMnemonic(lockedAccount.vault, passphrase);
       const privateKey = mnemonicToPrivateKey(mnemonic, passphrase);
       const pubkey = pubkeyOf(privateKey);
-      if (pubkey !== sessionPubkey)
-        throw new Error("This unlocks a different key than your account");
+      if (pubkey !== sessionPubkey) throw new Error("This passphrase unlocks a different account");
       setAccount({ username: lockedAccount.username, pubkey, privateKey });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Wrong passphrase");
@@ -129,7 +165,7 @@ export function UnlockDialog() {
       dismissable={false}
       onOpenChange={() => {}}
       title={`Unlock ${lockedAccount.username}`}
-      description="Your session is still active, but the key is locked in this browser. Enter the passphrase to unlock it."
+      description="Enter your passphrase to continue."
       header={
         <div className="flex items-center gap-3 rounded-lg bg-muted p-3">
           <Identicon value={lockedAccount.pubkey} size={32} />
@@ -145,8 +181,8 @@ export function UnlockDialog() {
       pending={pending}
       error={error}
       onSubmit={handleSubmit}
-      secondaryLabel="Sign out instead"
-      onSecondary={() => void handleSignOut()}
+      secondaryLabel="Sign out"
+      onSecondary={() => void handleSignOut("/login")}
     />
   );
 }

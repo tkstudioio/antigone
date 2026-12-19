@@ -38,25 +38,32 @@ import { formatPrice } from "@/lib/utils";
 const errorMessage = (err: unknown, fallback: string) =>
   err instanceof Error && err.message ? err.message : fallback;
 
+/** Statuses in which a refund is expected here even while the balance is still 0. */
+const REFUND_EXPECTED = new Set(["refunded", "resolved", "disputed"]);
+
 /**
  * The buyer's refund wallet: refunds of this payment arrive at the default Arkade address of the
  * receipt key, so the receipt code is also the key to that money. Shown only for a VERIFIED
  * contract whose refund script is that address; the wallet starts only then and lives in memory.
+ * It stays out of the way (renders nothing) until it holds money, or the payment is refunded,
+ * resolved or under review.
  */
 export function ReceiptRefundWalletCard({
   verified,
   operator,
   privateKey,
+  status,
 }: {
   verified: VerifiedPayment;
   operator: OperatorInfo;
   privateKey: string;
+  status: string;
 }) {
   if (!refundsToBuyerKey(verified.params, operator)) return null;
-  return <RefundWalletBody privateKey={privateKey} />;
+  return <RefundWalletBody privateKey={privateKey} expected={REFUND_EXPECTED.has(status)} />;
 }
 
-function RefundWalletBody({ privateKey }: { privateKey: string }) {
+function RefundWalletBody({ privateKey, expected }: { privateKey: string; expected: boolean }) {
   const wallet = useRefundWallet(privateKey);
   const [destination, setDestination] = useState("");
   const [amount, setAmount] = useState("");
@@ -68,6 +75,12 @@ function RefundWalletBody({ privateKey }: { privateKey: string }) {
   const valid = !!parsed && Number.isSafeInteger(sats) && sats > 0 && sats <= balance;
   const expiring = wallet.expiring.data;
 
+  // Nothing to show until there is money, a refund is expected, or something just went out.
+  const hidden = wallet.failed
+    ? !expected
+    : !wallet.sendState.isSuccess &&
+      !(wallet.ready && wallet.balance.isSuccess && (balance > 0 || expected));
+
   async function confirmSend() {
     try {
       await wallet.send({ destination: destination.trim(), amount: sats });
@@ -78,24 +91,34 @@ function RefundWalletBody({ privateKey }: { privateKey: string }) {
     }
   }
 
+  if (hidden) return null;
+
   return (
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Wallet className="size-4" />
-          Refund wallet
+          Your refund
         </CardTitle>
         <CardDescription>
-          Refunds of this payment arrive at the wallet of your receipt code. You can send them to
-          your own wallet from here.
+          Refunds of this payment arrive here. Send them to your own wallet whenever you like.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {wallet.failed ? (
           <Alert action="negative">
-            <AlertTitle>The refund wallet could not be opened</AlertTitle>
-            <AlertDescription>
-              The Arkade operator could not be reached from this browser. Reload to try again.
+            <AlertTitle>Your refund could not be loaded</AlertTitle>
+            <AlertDescription className="space-y-2">
+              <p>The network could not be reached from this browser.</p>
+              <Button
+                type="button"
+                variant="outline"
+                action="muted"
+                size="sm"
+                onClick={() => window.location.reload()}
+              >
+                Reload the page
+              </Button>
             </AlertDescription>
           </Alert>
         ) : !wallet.ready || wallet.balance.isPending ? (
@@ -105,8 +128,8 @@ function RefundWalletBody({ privateKey }: { privateKey: string }) {
         ) : balance === 0 ? (
           <p className="text-sm text-muted-foreground">
             {wallet.sendState.isSuccess
-              ? "Sent. Nothing is left in this wallet (0 sats)."
-              : "Balance: 0 sats. Refunds of this payment will show up here."}
+              ? "Sent. Nothing is left to collect."
+              : "Nothing to collect yet. Your refund will show up here."}
           </p>
         ) : (
           <>
@@ -114,17 +137,13 @@ function RefundWalletBody({ privateKey }: { privateKey: string }) {
 
             {expiring && expiring.count > 0 && (
               <Alert action="negative" icon={<TimerReset />}>
-                <AlertTitle>
-                  {formatPrice(expiring.value)} in {expiring.count}{" "}
-                  {expiring.count === 1 ? "coin" : "coins"} close to expiry
-                </AlertTitle>
+                <AlertTitle>{formatPrice(expiring.value)} needs refreshing soon</AlertTitle>
                 <AlertDescription className="space-y-3">
                   <p>
                     {expiring.earliest
-                      ? `The first expires ${expiring.earliest.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}. `
+                      ? `Part of it must be refreshed before ${expiring.earliest.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}. `
                       : ""}
-                    Renew them now, or send them to your own wallet, before the Arkade operator
-                    sweeps them.
+                    Refresh it now, or send it to your own wallet.
                   </p>
                   <Button
                     size="sm"
@@ -134,11 +153,11 @@ function RefundWalletBody({ privateKey }: { privateKey: string }) {
                     onClick={() => wallet.renew().catch(() => {})}
                   >
                     {!wallet.renewState.isPending && <RefreshCw />}
-                    {wallet.renewState.isPending ? "Waiting for the next batch…" : "Renew"}
+                    Refresh now
                   </Button>
                   {wallet.renewState.isError && (
                     <p className="text-sm text-negative-text">
-                      {errorMessage(wallet.renewState.error, "Could not renew the coins")}
+                      {errorMessage(wallet.renewState.error, "Could not refresh it")}
                     </p>
                   )}
                 </AlertDescription>
@@ -148,7 +167,7 @@ function RefundWalletBody({ privateKey }: { privateKey: string }) {
             <Field invalid={!parsed && !!destination.trim()}>
               <FieldLabel>Send to my wallet</FieldLabel>
               <Input
-                placeholder="tark1… or tb1… or a BIP21 URI"
+                placeholder="Paste your wallet address or payment request"
                 value={destination}
                 onChange={(e) => setDestination(e.target.value)}
                 autoComplete="off"
@@ -200,10 +219,7 @@ function RefundWalletBody({ privateKey }: { privateKey: string }) {
                       <p>This cannot be undone. It goes to:</p>
                       <p className="font-mono text-xs break-all">{destination.trim()}</p>
                       {parsed && !parsed.arkAddress && (
-                        <p>
-                          This leaves Arkade through a collaborative exit, settled in the next
-                          batch.
-                        </p>
+                        <p>This address is outside Arkade: it can take a few minutes to arrive.</p>
                       )}
                     </div>
                   </AlertDialogDescription>

@@ -12,7 +12,6 @@ import {
   DialogHeader,
   DialogTitle,
   Field,
-  FieldDescription,
   FieldError,
   FieldLabel,
   InputGroup,
@@ -39,6 +38,51 @@ type PassphraseDialogProps = {
   header?: React.ReactNode;
 };
 
+/** Passphrase input with a show toggle; the error (e.g. "Wrong passphrase") shows once, under it. */
+export function PassphraseField({
+  value,
+  onChange,
+  error,
+  autoFocus,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  error?: string | null;
+  autoFocus?: boolean;
+}) {
+  const [shown, setShown] = useState(false);
+
+  return (
+    <Field invalid={Boolean(error)}>
+      <FieldLabel>Passphrase</FieldLabel>
+      <InputGroup>
+        <InputGroupInput
+          type={shown ? "text" : "password"}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder="Your passphrase"
+          autoComplete="off"
+          autoFocus={autoFocus}
+        />
+        <InputGroupAddon>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            action="muted"
+            aria-label={shown ? "Hide passphrase" : "Show passphrase"}
+            aria-pressed={shown}
+            onClick={() => setShown((v) => !v)}
+          >
+            {shown ? <EyeOff /> : <Eye />}
+          </Button>
+        </InputGroupAddon>
+      </InputGroup>
+      {error && <FieldError errors={[{ message: error }]} />}
+    </Field>
+  );
+}
+
 /**
  * Internal form: holds the passphrase state. It lives only while the dialog is
  * open (Radix unmounts the content on close), so the passphrase does not stay in
@@ -57,7 +101,6 @@ function PassphraseForm({
   dismissable,
 }: Omit<PassphraseDialogProps, "open" | "onOpenChange">) {
   const [passphrase, setPassphrase] = useState("");
-  const [shown, setShown] = useState(false);
 
   return (
     <form
@@ -81,37 +124,7 @@ function PassphraseForm({
 
       {header}
 
-      <Field invalid={Boolean(error)}>
-        <FieldLabel>Passphrase</FieldLabel>
-        <InputGroup>
-          <InputGroupInput
-            type={shown ? "text" : "password"}
-            value={passphrase}
-            onChange={(e) => setPassphrase(e.target.value)}
-            placeholder="Your passphrase"
-            autoComplete="off"
-            autoFocus
-          />
-          <InputGroupAddon>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              action="muted"
-              aria-label={shown ? "Hide passphrase" : "Show passphrase"}
-              aria-pressed={shown}
-              onClick={() => setShown((v) => !v)}
-            >
-              {shown ? <EyeOff /> : <Eye />}
-            </Button>
-          </InputGroupAddon>
-        </InputGroup>
-        {error ? (
-          <FieldError errors={[{ message: error }]} />
-        ) : (
-          <FieldDescription>It is checked on this device and never sent anywhere.</FieldDescription>
-        )}
-      </Field>
+      <PassphraseField value={passphrase} onChange={setPassphrase} error={error} autoFocus />
 
       <DialogFooter>
         {secondaryLabel && onSecondary ? (

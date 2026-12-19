@@ -11,7 +11,7 @@ export default function WebhooksPage() {
     <>
       <PageHeader
         title="Webhooks"
-        description="Get told when a payment changes state. Each delivery is signed so your server can check it."
+        description="Get a call on your server whenever a payment changes."
       />
       <div className="flex max-w-2xl flex-col gap-6">
         <WebhookSettingsCard />

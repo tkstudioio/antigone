@@ -7,25 +7,13 @@ import { ArrowLeft, Fingerprint, KeyRound, ShieldCheck } from "lucide-react";
 
 import { authOptions } from "@/lib/auth-options";
 
-import { Button, Code, Eyebrow, Muted, Typography } from "@tkstudio/design-system";
+import { Button, Typography } from "@tkstudio/design-system";
 import { Logo } from "@/components/logo";
 
-const principles = [
-  {
-    icon: <Fingerprint />,
-    title: "No email, no password",
-    description: "Your identity is a key pair. The server only ever learns your public key.",
-  },
-  {
-    icon: <KeyRound />,
-    title: "Derived in this browser",
-    description: "Seed phrase + passphrase derive your key locally. Neither leaves this device.",
-  },
-  {
-    icon: <ShieldCheck />,
-    title: "Nothing to recover, nothing to leak",
-    description: "There is no reset link. Keep both the seed phrase and the passphrase safe.",
-  },
+const benefits = [
+  { icon: <Fingerprint />, label: "No email, no password" },
+  { icon: <KeyRound />, label: "Your keys stay with you" },
+  { icon: <ShieldCheck />, label: "Nobody can freeze your funds" },
 ];
 
 /** Redirects signed-in users away from the auth pages. Reads cookies, so it renders inside Suspense. */
@@ -56,32 +44,24 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
             <Logo />
           </Link>
           <div className="flex max-w-md flex-col gap-10">
-            <div className="flex flex-col gap-4">
-              <Eyebrow>Passwordless by design</Eyebrow>
-              <Typography as="p" variant="h2" className="text-balance">
-                Your key is your account.
-              </Typography>
-            </div>
-            <ul className="flex flex-col gap-6">
-              {principles.map((principle) => (
-                <li key={principle.title} className="flex gap-4">
+            <Typography as="p" variant="h2" className="text-balance">
+              Get paid in Bitcoin. Keep control.
+            </Typography>
+            <ul className="flex flex-col gap-4">
+              {benefits.map((benefit) => (
+                <li key={benefit.label} className="flex items-center gap-4">
                   <span
                     aria-hidden
                     className="flex size-10 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary-text [&_svg]:size-5"
                   >
-                    {principle.icon}
+                    {benefit.icon}
                   </span>
-                  <div className="flex flex-col gap-1">
-                    <p className="font-semibold text-heading">{principle.title}</p>
-                    <Muted className="text-pretty">{principle.description}</Muted>
-                  </div>
+                  <p className="font-semibold text-heading">{benefit.label}</p>
                 </li>
               ))}
             </ul>
           </div>
-          <Code className="w-fit bg-transparent p-0 text-xs text-muted-foreground">
-            Schnorr · secp256k1 · BIP39
-          </Code>
+          <span aria-hidden />
         </aside>
 
         {/* Form column */}

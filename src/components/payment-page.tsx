@@ -2,34 +2,35 @@
 
 import { use, useEffect, useMemo, useState } from "react";
 import { isAxiosError } from "axios";
-import { Clock, KeyRound, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
+import { Lock } from "lucide-react";
 import { match } from "ts-pattern";
 
+import { CheckoutOrderSummary } from "@/components/checkout-order-summary";
 import { CheckoutPayStep } from "@/components/checkout-pay-step";
+import {
+  CheckoutBlocked,
+  CheckoutExpired,
+  CheckoutLoadError,
+  CheckoutLocked,
+  CheckoutRegisterFailed,
+  CheckoutStorageError,
+  CheckoutUnderpaid,
+  CheckoutWorking,
+  MismatchList,
+} from "@/components/checkout-stage-notices";
 import { DisputeChatThread } from "@/components/dispute-chat-thread";
+import { DownloadReceiptButton } from "@/components/download-receipt-button";
 import { ExpiryBar } from "@/components/expiry-bar";
-import { Identicon } from "@/components/identicon";
-import { PaymentStatusBadge, STATUS_LABELS } from "@/components/payment-status-badge";
 import { ReceiptCodeCard } from "@/components/receipt-code-card";
-import { ReceiptCodeForm } from "@/components/receipt-code-form";
+import { ReceiptFacts } from "@/components/receipt-facts";
+import { ReceiptHero } from "@/components/receipt-hero";
+import { formatWhen, receiptHeroText } from "@/components/receipt-presentation";
 import { ReceiptRefundOfferCard } from "@/components/receipt-refund-offer-card";
 import { ReceiptRefundWalletCard } from "@/components/receipt-refund-wallet-card";
 import { ReceiptReleaseCard } from "@/components/receipt-release-card";
+import { Button, Skeleton } from "@tkstudio/design-system";
 import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-  Badge,
-  Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-  Skeleton,
-  Spinner,
-} from "@tkstudio/design-system";
-import {
+  useBuyerActionNotice,
   useStartPayment,
   useCheckoutKeys,
   useCheckoutView,
@@ -37,29 +38,19 @@ import {
   useGatewayConfig,
   useOperatorInfo,
   useReceiptUnlock,
+  type BuyerActionNotice,
   type CheckoutView,
 } from "@/hooks/checkout";
 import type { OperatorInfo } from "@/lib/ark/operator";
 import { samePubkey } from "@/lib/auth/verify-signed-action";
 import { findCheckoutKey, type CheckoutKeyRecord } from "@/lib/checkout-key";
-import { MISMATCH_LABELS, type VerifiedPayment } from "@/lib/contract/verify";
+import type { VerifiedPayment } from "@/lib/contract/verify";
 import { payPageStage, type PayPageStage, type VerificationState } from "@/lib/pay-page-stage";
 import { linkTtlLabel } from "@/lib/payment-link";
 import { receiptActsOnCoin, type PaymentStatus } from "@/lib/payment-status";
+import { codeHex } from "@/lib/receipt-code";
 import { receiptCodeCardData } from "@/lib/receipt-pdf";
 import { formatPrice } from "@/lib/utils";
-
-/** "6 days 23 hours", "45 minutes": the time left until `ms`, or null when it has passed. */
-function timeLeft(ms: number): string | null {
-  const s = Math.floor((ms - Date.now()) / 1000);
-  if (s <= 0) return null;
-  const unit = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-  const days = Math.floor(s / 86_400);
-  const hours = Math.floor((s % 86_400) / 3_600);
-  if (days > 0) return `${unit(days, "day")} ${unit(hours, "hour")}`;
-  if (hours > 0) return unit(hours, "hour");
-  return unit(Math.max(1, Math.floor(s / 60)), "minute");
-}
 
 function withPaymentId(url: string, id: string): string {
   try {
@@ -71,12 +62,18 @@ function withPaymentId(url: string, id: string): string {
   }
 }
 
+const NOTICE_TEXT = (merchant: string): Record<BuyerActionNotice, string> => ({
+  confirmed: `You confirmed this order. ${merchant} is being paid.`,
+  reported: "You reported a problem. An independent reviewer will look into it.",
+  "refund-accepted": "You accepted the refund. It is on its way to you.",
+});
+
 /**
- * The buyer's single page, from checkout to receipt (`/pay/<id>`). The buyer is registered
- * automatically; the key comes from this browser's `pay:<id>` record or a typed receipt code
- * (`useReceiptUnlock`), never from a server. Every gate fails closed: the QR is rendered only
- * from a `verifyPaymentContract` result that is `ok` for a contract registered with the buyer's
- * own key, and nothing is signed for an unverified contract.
+ * The buyer's single page, from checkout to receipt (`/pay/<id>`): pay, paid, receipt. The buyer
+ * is registered automatically; the key comes from this browser's `pay:<id>` record or a typed
+ * receipt code (`useReceiptUnlock`), never from a server. Every gate fails closed: the QR is
+ * rendered only from a `verifyPaymentContract` result that is `ok` for a contract registered with
+ * the buyer's own key, and nothing is signed for an unverified contract.
  */
 export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -163,15 +160,35 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     payWindowSec: timing?.payWindowSec ?? 0,
   });
 
+  // The success moment plays only when this page watched the payment arrive (pay → manage); a
+  // returning buyer gets the calm receipt.
+  const [paidLive, setPaidLive] = useState(false);
+  const [lastStage, setLastStage] = useState<PayPageStage["kind"]>(stage.kind);
+  if (lastStage !== stage.kind) {
+    setLastStage(stage.kind);
+    if (lastStage === "pay" && stage.kind === "manage") setPaidLive(true);
+  }
+
+  // The PDF needs the receipt code: the one this browser saved at checkout, or the one typed on
+  // this device (kept in memory by the unlock), so a buyer on another device can download it too.
+  const pdfRecord = useMemo((): CheckoutKeyRecord | null => {
+    if (stored?.code) return stored;
+    if (record && unlock.typedCode) {
+      return { ...record, kind: "code", code: codeHex(unlock.typedCode) };
+    }
+    return null;
+  }, [stored, record, unlock.typedCode]);
+
   // Building the card data re-verifies the payout signature: once per input, not per poll.
   const codeCard = useMemo(
     () =>
-      v && verified && stored?.code
-        ? receiptCodeCardData(v, verified, stored, window.location.origin)
+      v && verified && pdfRecord
+        ? receiptCodeCardData(v, verified, pdfRecord, window.location.origin)
         : null,
-    [v, verified, stored]
+    [v, verified, pdfRecord]
   );
 
+  const notice = useBuyerActionNotice(id);
   const merchantName = verified?.displayName ?? v?.merchant.displayName ?? "the merchant";
   const showBack =
     stage.kind === "start" ||
@@ -179,73 +196,43 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     stage.kind === "pay" ||
     stage.kind === "expired" ||
     (stage.kind === "locked" && stage.unpaid);
+  const summaryHidden =
+    stage.kind === "manage" || stage.kind === "loading" || stage.kind === "error";
 
   return (
-    <div className="space-y-6">
-      {v && <PaymentSummary view={v} verified={verified} local={stored !== null} />}
-      {ours && unlock.source === "code" && (
-        <Button type="button" variant="outline" size="sm" onClick={unlock.lock}>
-          Lock receipt
-        </Button>
+    <div className="flex flex-col gap-4">
+      {v && !summaryHidden && (
+        <CheckoutOrderSummary
+          merchantPubkey={v.merchant.pubkey}
+          merchant={merchantName}
+          description={v.description}
+          amount={verified?.params.amount ?? v.amount}
+          status={v.status}
+          checked={verified !== null}
+        />
       )}
       {match(stage)
         .with({ kind: "loading" }, () => <Skeleton className="h-64 w-full" />)
-        .with({ kind: "error" }, ({ reason }) => (
-          <Alert action="negative" icon={<TriangleAlert />}>
-            <AlertTitle>
-              {match(reason)
-                .with("not-found", () => "Payment not found")
-                .with("unreachable", () => "Could not load this payment")
-                .with("cannot-verify", () => "Cannot verify this payment right now")
-                .exhaustive()}
-            </AlertTitle>
-            <AlertDescription>
-              {match(reason)
-                .with("not-found", () => "Check the link the merchant gave you.")
-                .with(
-                  "unreachable",
-                  () => "The gateway did not answer. Try again later; do not pay meanwhile."
-                )
-                .with("cannot-verify", () =>
-                  operator.isError
-                    ? "The Arkade operator could not be reached from this browser. Try again later."
-                    : "The gateway configuration could not be loaded. Try again later."
-                )
-                .exhaustive()}
-            </AlertDescription>
-          </Alert>
-        ))
-        .with({ kind: "storage" }, () => (
-          <Alert action="negative" icon={<TriangleAlert />}>
-            <AlertTitle>This browser cannot keep your payment key</AlertTitle>
-            <AlertDescription>
-              The checkout stores a key for this payment in this browser. Storage is disabled
-              (private mode or browser settings): open the link in a regular window.
-            </AlertDescription>
-          </Alert>
-        ))
+        .with({ kind: "error" }, ({ reason }) => <CheckoutLoadError reason={reason} />)
+        .with({ kind: "storage" }, () => <CheckoutStorageError />)
         .with({ kind: "arbiter" }, () => (
-          <Alert action="negative" icon={<ShieldAlert />}>
-            <AlertTitle>Payment blocked: the arbiter key changed</AlertTitle>
-            <AlertDescription>
-              {gateway.data?.arbiter?.status === "mismatch" ? (
-                <>
+          <CheckoutBlocked
+            merchant={merchantName}
+            details={
+              gateway.data?.arbiter?.status === "mismatch" ? (
+                <div className="space-y-2">
                   <p>
-                    This browser trusts the arbiter key{" "}
+                    The independent reviewer&apos;s key changed. This browser trusts{" "}
                     <span className="font-mono break-all">{gateway.data.arbiter.pinned}</span>, but
-                    the gateway now reports{" "}
+                    Antigone Pay now reports{" "}
                     <span className="font-mono break-all">{gateway.data.arbiter.seen}</span>.
                   </p>
-                  <p>
-                    The arbiter decides disputes, so this payment cannot be verified. Contact the
-                    merchant before paying.
-                  </p>
-                </>
+                </div>
               ) : (
-                <p>The gateway did not report an arbiter key this browser can trust.</p>
-              )}
-            </AlertDescription>
-          </Alert>
+                <p>No reviewer key this browser can trust was reported.</p>
+              )
+            }
+          />
         ))
         .with({ kind: "start" }, () => (
           <div className="space-y-3">
@@ -256,7 +243,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
               onClick={startPayment.start}
               disabled={!operator.data}
             >
-              Pay now
+              Pay {formatPrice(v?.amount ?? 0)}
             </Button>
             <p className="text-center text-sm text-muted-foreground">
               You will have {linkTtlLabel(Math.round((timing?.payWindowSec ?? 0) / 60))} to pay.
@@ -264,114 +251,69 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           </div>
         ))
         .with({ kind: "registering" }, () => (
-          <Alert action="muted" icon={<Spinner />}>
-            <AlertTitle>Preparing your payment…</AlertTitle>
-            <AlertDescription>
-              Creating your payment key and the contract in this browser.
-            </AlertDescription>
-          </Alert>
+          <CheckoutWorking>Preparing your payment…</CheckoutWorking>
         ))
-        .with({ kind: "register-failed" }, ({ final }) =>
-          final ? (
-            <Alert action="negative" icon={<TriangleAlert />}>
-              <AlertTitle>This payment link is no longer valid</AlertTitle>
-              <AlertDescription>
-                Nothing was paid. Ask the merchant for a new payment link.
-              </AlertDescription>
-            </Alert>
-          ) : (
-            <Alert action="negative" icon={<TriangleAlert />}>
-              <AlertTitle>Could not start the payment</AlertTitle>
-              <AlertDescription>
-                <p>Nothing was paid. Try again, or ask the merchant for a new payment link.</p>
-                <Button type="button" variant="outline" size="sm" onClick={startPayment.retry}>
-                  Try again
-                </Button>
-              </AlertDescription>
-            </Alert>
-          )
-        )
-        .with({ kind: "expired" }, () => (
-          <Alert action="muted" icon={<Clock />}>
-            <AlertTitle>This payment link has expired</AlertTitle>
-            <AlertDescription>
-              Ask the merchant for a new payment link. Do not pay.
-            </AlertDescription>
-          </Alert>
+        .with({ kind: "register-failed" }, ({ final }) => (
+          <CheckoutRegisterFailed
+            final={final}
+            merchant={merchantName}
+            onRetry={startPayment.retry}
+          />
         ))
+        .with({ kind: "expired" }, () => <CheckoutExpired merchant={merchantName} />)
         .with({ kind: "locked" }, ({ unpaid }) => (
-          <div className="space-y-3">
-            <Alert action="muted" icon={<KeyRound />}>
-              <AlertTitle>
-                {unpaid ? "Started on another device" : "Receipt code needed"}
-              </AlertTitle>
-              <AlertDescription>
-                {unpaid
-                  ? "This payment was started on another device. Enter its receipt code to continue there, or ask the merchant for a new payment link."
-                  : "Enter your receipt code to manage this payment."}
-              </AlertDescription>
-            </Alert>
-            <ReceiptCodeForm onSubmit={unlock.unlockWithCode} />
-          </div>
+          <CheckoutLocked
+            unpaid={unpaid}
+            wrongKey={false}
+            merchant={merchantName}
+            onSubmit={unlock.unlockWithCode}
+          />
         ))
         .with({ kind: "wrong-key" }, () => (
-          <div className="space-y-3">
-            <Alert action="negative" icon={<KeyRound />}>
-              <AlertTitle>This code is not this payment&apos;s</AlertTitle>
-              <AlertDescription>
-                The code does not match the buyer key of this payment&apos;s contract. Check that
-                you used the receipt code saved for this payment.
-              </AlertDescription>
-            </Alert>
-            <ReceiptCodeForm onSubmit={unlock.unlockWithCode} />
-          </div>
+          <CheckoutLocked
+            unpaid={false}
+            wrongKey
+            merchant={merchantName}
+            onSubmit={unlock.unlockWithCode}
+          />
         ))
         .with({ kind: "verifying" }, () => (
-          <Alert action="muted" icon={<Spinner />}>
-            <AlertTitle>Verifying the contract in this browser…</AlertTitle>
-            <AlertDescription>
-              Re-deriving the address and checking every term against signed evidence.
-            </AlertDescription>
-          </Alert>
+          <CheckoutWorking>Checking this payment is safe…</CheckoutWorking>
         ))
         .with({ kind: "blocked" }, ({ mismatches }) => (
-          <Alert action="negative" icon={<ShieldAlert />}>
-            <AlertTitle>Payment blocked: the contract failed verification</AlertTitle>
-            <AlertDescription>
-              <p>Do not pay. The contract the gateway returned does not match the evidence:</p>
-              <ul className="list-disc pl-5">
-                {mismatches.map((name) => (
-                  <li key={name}>{MISMATCH_LABELS[name] ?? name}</li>
-                ))}
-              </ul>
-            </AlertDescription>
-          </Alert>
+          <CheckoutBlocked merchant={merchantName} details={<MismatchList names={mismatches} />} />
         ))
         .with({ kind: "unverifiable" }, () => (
-          <Alert action="negative" icon={<ShieldAlert />}>
-            <AlertTitle>Payment blocked: the contract could not be verified</AlertTitle>
-            <AlertDescription>
-              Verification in this browser did not complete, so no payment address is shown. Reload
-              the page to try again; do not pay meanwhile.
-            </AlertDescription>
-          </Alert>
+          <CheckoutBlocked
+            merchant={merchantName}
+            retry
+            details={<p>The check in this browser did not complete.</p>}
+          />
         ))
         .with({ kind: "pay" }, () =>
           // Built only from the verified result (re-derived address, verified amount).
           v && verified && contract && timing ? (
             stored?.code && !codeCard ? (
-              <Alert action="negative" icon={<ShieldAlert />}>
-                <AlertTitle>Your receipt code could not be shown</AlertTitle>
-                <AlertDescription>
-                  Your receipt code could not be read in this browser, so the payment address is not
-                  shown. Use the receipt code you saved, or ask the merchant for a new payment link.
-                </AlertDescription>
-              </Alert>
+              <CheckoutBlocked
+                merchant={merchantName}
+                details={
+                  <p>
+                    The receipt code saved in this browser could not be read, so the payment details
+                    are not shown. Use the receipt code you saved, or ask {merchantName} for a new
+                    payment link.
+                  </p>
+                }
+              />
             ) : (
-              <div className="space-y-6">
+              <div className="space-y-4">
                 <ExpiryBar expiresAt={v.expiresAt} ttlSec={timing.payWindowSec} nowMs={nowMs} />
                 <CheckoutPayStep verified={verified} refundAddress={contract.buyerRefundAddress} />
-                {codeCard && <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />}
+                {codeCard && (
+                  <p className="text-center text-xs text-muted-foreground">
+                    Your receipt code is saved in this browser. You can download your receipt right
+                    after you pay.
+                  </p>
+                )}
               </div>
             )
           ) : (
@@ -379,69 +321,92 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           )
         )
         .with({ kind: "pay-blocked" }, () => (
-          <Alert action="negative" icon={<ShieldAlert />}>
-            <AlertTitle>Payment blocked: the contract failed verification</AlertTitle>
-            <AlertDescription>
-              <p>Do not pay from this browser:</p>
-              <ul className="list-disc pl-5">
-                <li>{MISMATCH_LABELS.claimAt ?? "claimAt"}</li>
-              </ul>
-              <p>
-                This browser has no record of the checkout, and the dispute window of this contract
-                started earlier than an open checkout allows. Pay from the browser where you started
-                the checkout, or ask the merchant for a new payment link.
-              </p>
-            </AlertDescription>
-          </Alert>
+          <CheckoutBlocked
+            merchant={merchantName}
+            details={
+              <div className="space-y-2">
+                <MismatchList names={["claimAt"]} />
+                <p>
+                  This browser did not start this payment, and its protection period began earlier
+                  than a payment opened just now would allow. Pay from the device where you started
+                  it, or ask {merchantName} for a new payment link.
+                </p>
+              </div>
+            }
+          />
         ))
         .with({ kind: "underpaid" }, () => (
-          <div className="space-y-6">
-            <Alert action="negative" icon={<TriangleAlert />}>
-              <AlertTitle>Underpaid: contact the merchant</AlertTitle>
-              <AlertDescription>
-                <p>
-                  Do not pay again; contact the merchant. A second payment would not complete this
-                  one.
-                </p>
-                <p>
-                  The merchant can refund it to your refund address, or it settles to the merchant
-                  after the dispute window. Keep your receipt code.
-                </p>
-              </AlertDescription>
-            </Alert>
-            {codeCard && <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />}
-            {v && verified && key && operator.data && contract && (
-              <ManageCards
+          <div className="space-y-4">
+            <CheckoutUnderpaid
+              paid={v?.paidAmount ?? 0}
+              amount={verified?.params.amount ?? v?.amount ?? 0}
+              merchant={merchantName}
+            />
+            {v && verified && key && operator.data && (
+              <ReceiptSections
                 view={v}
                 verified={verified}
                 privateKey={key.privateKey}
                 operator={operator.data}
-                local={stored !== null}
-                refundAddress={contract.buyerRefundAddress}
+                merchant={merchantName}
+                nowMs={nowMs}
               />
             )}
+            {codeCard && <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />}
           </div>
         ))
-        .with({ kind: "manage" }, () => (
-          <div className="space-y-6">
-            {v?.successUrl && (
-              <Button asChild>
-                <a href={withPaymentId(v.successUrl, v.id)}>Return to {merchantName}</a>
-              </Button>
-            )}
-            {codeCard && <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />}
-            {v && verified && key && operator.data && contract && (
-              <ManageCards
+        .with({ kind: "manage" }, () =>
+          v && verified && contract && key && operator.data ? (
+            <div className="space-y-4">
+              <ReceiptHero
+                hero={receiptHeroText({
+                  status: v.status,
+                  amount: verified.params.amount,
+                  merchant: merchantName,
+                  claimAtMs: verified.params.claimAt * 1000,
+                  arbitrateByMs: verified.params.arbitrateBy * 1000,
+                  refundedAmount: v.refundedAmount,
+                  justPaid: paidLive,
+                  nowMs,
+                })}
+                status={v.status}
+                amount={verified.params.amount}
+                merchant={merchantName}
+                dateLabel={record ? formatWhen(record.registeredAt * 1000) : null}
+                celebrate={paidLive}
+                notice={notice ? NOTICE_TEXT(merchantName)[notice] : null}
+              >
+                {v.successUrl && (
+                  <Button asChild>
+                    <a href={withPaymentId(v.successUrl, v.id)}>Return to {merchantName}</a>
+                  </Button>
+                )}
+                {codeCard && (
+                  <DownloadReceiptButton
+                    data={codeCard.pdfData}
+                    variant={v.successUrl ? "outline" : "solid"}
+                  />
+                )}
+              </ReceiptHero>
+              <ReceiptBody
                 view={v}
                 verified={verified}
                 privateKey={key.privateKey}
                 operator={operator.data}
-                local={stored !== null}
+                merchant={merchantName}
+                nowMs={nowMs}
+                startedHere={stored !== null}
                 refundAddress={contract.buyerRefundAddress}
+                dateMs={record ? record.registeredAt * 1000 : null}
+                codeCard={codeCard}
+                typedCode={unlock.source === "code"}
+                onLock={unlock.lock}
               />
-            )}
-          </div>
-        ))
+            </div>
+          ) : (
+            <Skeleton className="h-64 w-full" />
+          )
+        )
         .exhaustive()}
       {v?.cancelUrl && showBack && (
         <Button variant="ghost" action="muted" size="sm" asChild>
@@ -452,54 +417,85 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   );
 }
 
-/** What the verified buyer can do with the coin: release, partial refund, refund wallet, chat. */
-function ManageCards({
+/** The actions on the coin and the refund wallet (shared by the receipt and the underpaid view). */
+function ReceiptSections({
   view,
   verified,
   privateKey,
   operator,
-  local,
-  refundAddress,
+  merchant,
+  nowMs,
 }: {
   view: CheckoutView;
   verified: VerifiedPayment;
   privateKey: string;
   operator: OperatorInfo;
-  local: boolean;
-  refundAddress: string;
+  merchant: string;
+  nowMs: number;
 }) {
   return (
     <>
-      {local ? (
-        <Alert action="positive" icon={<ShieldCheck />}>
-          <AlertTitle>Verified in this browser</AlertTitle>
-          <AlertDescription>
-            Checked against the key, refund address and time this browser registered at checkout.
-          </AlertDescription>
-        </Alert>
-      ) : (
-        <Alert action="positive" icon={<ShieldCheck />}>
-          <AlertTitle>Contract verified against your receipt key</AlertTitle>
-          <AlertDescription>
-            The contract is checked against the key from your receipt code. This browser has no
-            record of the checkout, so the refund address and the dispute deadline are as reported
-            by the gateway: not verified by this browser. Check that the refund address is yours:{" "}
-            <span className="font-mono text-xs break-all">{refundAddress}</span>
-          </AlertDescription>
-        </Alert>
+      {receiptActsOnCoin(view.status as PaymentStatus, view.paidAmount) && (
+        <ReceiptReleaseCard
+          view={view}
+          verified={verified}
+          privateKey={privateKey}
+          merchant={merchant}
+          nowMs={nowMs}
+        />
       )}
+      <ReceiptRefundWalletCard
+        verified={verified}
+        operator={operator}
+        privateKey={privateKey}
+        status={view.status}
+      />
+    </>
+  );
+}
+
+/**
+ * Under the hero: a refund offer (top card), the chat once a problem was reported, "Keep your
+ * receipt", the facts, the two choices while protected, the refund wallet only when it matters, and
+ * how to lock a receipt opened with a typed code.
+ */
+function ReceiptBody({
+  view,
+  verified,
+  privateKey,
+  operator,
+  merchant,
+  nowMs,
+  startedHere,
+  refundAddress,
+  dateMs,
+  codeCard,
+  typedCode,
+  onLock,
+}: {
+  view: CheckoutView;
+  verified: VerifiedPayment;
+  privateKey: string;
+  operator: OperatorInfo;
+  merchant: string;
+  nowMs: number;
+  startedHere: boolean;
+  refundAddress: string;
+  dateMs: number | null;
+  codeCard: ReturnType<typeof receiptCodeCardData>;
+  typedCode: boolean;
+  onLock: () => void;
+}) {
+  return (
+    <>
       {view.refundOffer && (view.status === "paid" || view.status === "disputed") && (
-        <ReceiptRefundOfferCard view={view} verified={verified} privateKey={privateKey} />
+        <ReceiptRefundOfferCard
+          view={view}
+          verified={verified}
+          privateKey={privateKey}
+          merchant={merchant}
+        />
       )}
-      {receiptActsOnCoin(view.status as PaymentStatus, view.paidAmount) ? (
-        <ReceiptReleaseCard view={view} verified={verified} privateKey={privateKey} />
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          This payment is {STATUS_LABELS[view.status as PaymentStatus].toLowerCase()}: there is
-          nothing to sign with this receipt.
-        </p>
-      )}
-      <ReceiptRefundWalletCard verified={verified} operator={operator} privateKey={privateKey} />
       {view.disputeOpened && (
         <DisputeChatThread
           paymentId={view.id}
@@ -508,76 +504,38 @@ function ManageCards({
           buyer={verified.params.buyerPk}
         />
       )}
+      {codeCard && <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />}
+      <ReceiptFacts
+        merchant={merchant}
+        description={view.description}
+        amount={verified.params.amount}
+        fee={verified.params.fee}
+        dateLabel={dateMs === null ? null : formatWhen(dateMs)}
+        reference={view.reference}
+        paymentId={view.id}
+        refundAddress={refundAddress}
+        startedHere={startedHere}
+      />
+      <ReceiptSections
+        view={view}
+        verified={verified}
+        privateKey={privateKey}
+        operator={operator}
+        merchant={merchant}
+        nowMs={nowMs}
+      />
+      {typedCode && (
+        <div className="flex flex-col items-center gap-1 pt-2 text-center">
+          <Button type="button" variant="ghost" action="muted" size="sm" onClick={onLock}>
+            <Lock />
+            Lock this receipt
+          </Button>
+          <p className="text-xs text-muted-foreground">
+            You opened it with your receipt code. Locking forgets the code on this device; you will
+            need it to open the receipt again.
+          </p>
+        </div>
+      )}
     </>
-  );
-}
-
-/** What was paid, to whom, and when it settles. Values are the verified contract's once verified. */
-function PaymentSummary({
-  view,
-  verified,
-  local,
-}: {
-  view: CheckoutView;
-  verified: VerifiedPayment | null;
-  /** The verification used this browser's checkout record (refund address, deadline). */
-  local: boolean;
-}) {
-  const claimAt = verified
-    ? verified.params.claimAt * 1000
-    : view.contract?.claimAt
-      ? Date.parse(view.contract.claimAt)
-      : null;
-  const amount = verified?.params.amount ?? view.amount;
-  const left = claimAt === null ? null : timeLeft(claimAt);
-  const underpaid =
-    view.paidAmount !== null && (view.status === "awaiting_payment" || view.status === "expired");
-
-  return (
-    <Card>
-      <CardHeader className="flex flex-row items-center gap-4">
-        <Identicon value={view.merchant.pubkey} size={48} />
-        <div className="min-w-0 space-y-1">
-          <CardTitle className="flex flex-wrap items-center gap-2">
-            Payment · {verified?.displayName ?? view.merchant.displayName}
-            {verified ? (
-              <Badge action="positive" variant="outline">
-                {local ? "verified" : "key verified"}
-              </Badge>
-            ) : (
-              <Badge action="muted" variant="outline">
-                not verified
-              </Badge>
-            )}
-          </CardTitle>
-          <CardDescription className="font-mono text-xs break-all">{view.id}</CardDescription>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-2">
-        <p className="text-pretty">{view.description}</p>
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="text-3xl font-semibold">{formatPrice(amount)}</p>
-          <PaymentStatusBadge status={view.status as PaymentStatus} />
-        </div>
-        {view.status === "refunded" && view.refundedAmount !== null && (
-          <p className="text-sm text-muted-foreground">
-            Refunded: {formatPrice(view.refundedAmount)} went back to your refund address.
-          </p>
-        )}
-        {underpaid && (
-          <p className="text-sm text-negative-text">
-            Received {formatPrice(view.paidAmount!)} of {formatPrice(amount)}: underpaid. Do not pay
-            again; contact the merchant, who can refund it.
-          </p>
-        )}
-        {claimAt !== null && view.status === "paid" && (
-          <p className="text-sm text-muted-foreground">
-            {left
-              ? `Released to the merchant automatically in ${left} (${new Date(claimAt).toLocaleString("en-US")}), unless you release it earlier.`
-              : "The dispute window has ended: the payment is released to the merchant."}
-          </p>
-        )}
-      </CardContent>
-    </Card>
   );
 }

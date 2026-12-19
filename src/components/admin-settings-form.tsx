@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { Controller } from "react-hook-form";
 import {
   Alert,
@@ -31,21 +32,24 @@ import {
   useSaveAdminSettings,
   type FeeFormOutput,
 } from "@/hooks/admin";
+import { useOwnArkadeAddress } from "@/hooks/merchant";
 import { FEE_FIELD_LABELS } from "@/lib/fee-address";
-
-/** Basis points as a percentage: 250 -> "2.5%". Integer math only until the final label. */
-function formatFeePercent(feeBps: number): string {
-  return `${(feeBps / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}%`;
-}
 
 /** Fee percentage + fee address: the whole signed admin settings body. */
 export function AdminSettingsForm() {
   const { query, view } = useAdminSettings();
   const form = useFeeForm(view?.prefill ?? null);
   const save = useSaveAdminSettings();
-  const typedBps = form.watch("feeBps");
+  const ownAddress = useOwnArkadeAddress();
   // Signing cannot work (locked) or would sign for the wrong identity.
   const blocked = view?.status === "locked" || view?.status === "identity-mismatch";
+
+  // First setup: the fee goes to the admin's own wallet unless another address is typed.
+  const suggestion = ownAddress.data;
+  useEffect(() => {
+    if (!query.isSuccess || view?.status !== "none") return;
+    if (suggestion && form.getValues("feeAddress") === "") form.setValue("feeAddress", suggestion);
+  }, [query.isSuccess, view?.status, suggestion, form]);
 
   if (query.isLoading) return <Skeleton className="h-96 w-full max-w-2xl" />;
   if (query.isError) {
@@ -58,54 +62,42 @@ export function AdminSettingsForm() {
   }
 
   const onSubmit = (values: FeeFormOutput) => save.mutate(values);
-  const bps = typedBps.trim() !== "" && /^\d+$/.test(typedBps.trim()) ? Number(typedBps) : null;
+  const submit = form.handleSubmit(onSubmit);
 
   return (
     <div className="flex max-w-2xl flex-col gap-6">
-      <SettingsIntegrityBanner view={view} labels={FEE_FIELD_LABELS} />
-      {view?.status === "none" && (
-        <Alert action="warning">
-          <AlertTitle>Gateway not configured</AlertTitle>
-          <AlertDescription>
-            Payments cannot be created until you sign a fee percentage and a fee address.
-          </AlertDescription>
-        </Alert>
-      )}
+      <SettingsIntegrityBanner
+        view={view}
+        labels={FEE_FIELD_LABELS}
+        action={{ label: "Save to confirm", onClick: () => void submit(), loading: save.isPending }}
+      />
       <Card>
         <CardHeader>
           <CardTitle>Gateway fee</CardTitle>
           <CardDescription>
-            Every payment contract pays this share to the fee address. Buyers verify that the
-            address was signed by your key, so the server cannot swap it. A change applies to new
-            payments only.
+            The share of every payment paid to the fee address. Changes apply to new payments only.
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <form id="admin-settings" onSubmit={form.handleSubmit(onSubmit)}>
+          <form id="admin-settings" noValidate onSubmit={submit}>
             <FieldGroup>
               <Controller
                 control={form.control}
-                name="feeBps"
+                name="feePercent"
                 render={({ field, fieldState }) => (
                   <Field invalid={fieldState.invalid}>
-                    <FieldLabel>Fee (basis points)</FieldLabel>
+                    <FieldLabel>Fee</FieldLabel>
                     <InputGroup>
                       <InputGroupInput
                         {...field}
-                        inputMode="numeric"
-                        placeholder="100"
+                        inputMode="decimal"
+                        placeholder="1"
                         autoComplete="off"
                         className="tabular-nums"
                       />
-                      <InputGroupAddon>
-                        <span aria-live="polite">
-                          {bps !== null && bps <= 1000 ? `= ${formatFeePercent(bps)}` : "bps"}
-                        </span>
-                      </InputGroupAddon>
+                      <InputGroupAddon>%</InputGroupAddon>
                     </InputGroup>
-                    <FieldDescription>
-                      A whole number from 0 to 1,000. 100 basis points is 1%.
-                    </FieldDescription>
+                    <FieldDescription>Between 0 and 10, for example 1 or 2.5.</FieldDescription>
                     <FieldError errors={[fieldState.error]} />
                   </Field>
                 )}
@@ -123,7 +115,9 @@ export function AdminSettingsForm() {
                       autoComplete="off"
                       spellCheck={false}
                     />
-                    <FieldDescription>An Arkade address that you control.</FieldDescription>
+                    <FieldDescription>
+                      Your wallet by default. Buyers check that you signed it.
+                    </FieldDescription>
                     <FieldError errors={[fieldState.error]} />
                   </Field>
                 )}
@@ -131,9 +125,16 @@ export function AdminSettingsForm() {
             </FieldGroup>
           </form>
         </CardContent>
-        <CardFooter className="justify-end">
+        <CardFooter className="items-center justify-end gap-4">
+          {blocked && (
+            <p className="mr-auto text-xs text-muted-foreground">
+              {view?.status === "locked"
+                ? "Unlock your key to save changes."
+                : "This browser is signed in to another account."}
+            </p>
+          )}
           <Button type="submit" form="admin-settings" loading={save.isPending} disabled={blocked}>
-            Sign and save
+            Save
           </Button>
         </CardFooter>
       </Card>

@@ -6,6 +6,7 @@ import {
   Alert,
   AlertDescription,
   AlertDialog,
+  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -14,6 +15,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
   AlertTitle,
+  Amount,
   Button,
   Card,
   CardContent,
@@ -22,6 +24,8 @@ import {
   CardTitle,
   Skeleton,
 } from "@tkstudio/design-system";
+import { DetailList, DetailRow } from "@/components/common/detail-row";
+import { formatWhen } from "@/components/receipt-presentation";
 import {
   useAcceptPartialRefund,
   useOfferCoin,
@@ -34,18 +38,20 @@ import { formatPrice } from "@/lib/utils";
 
 /**
  * The merchant offered a partial refund. Shown for a VERIFIED contract only. This browser reads the
- * coin from the Arkade operator, rebuilds the refund from the merchant's share, and lists its exact
- * outputs; accepting rebuilds it once more, requires the merchant's signed transactions to be
+ * coin from the Arkade operator, rebuilds the refund from the merchant's share, and shows its exact
+ * split; accepting rebuilds it once more, requires the merchant's signed transactions to be
  * exactly that build, signs its own and submits. Nothing is trusted from the gateway.
  */
 export function ReceiptRefundOfferCard({
   view,
   verified,
   privateKey,
+  merchant,
 }: {
   view: CheckoutView;
   verified: VerifiedPayment;
   privateKey: string;
+  merchant: string;
 }) {
   const offer = useRefundOffer(view.id, view.refundOffer !== null);
   const coin = useOfferCoin(verified, view.coinOutpoint);
@@ -56,10 +62,21 @@ export function ReceiptRefundOfferCard({
   if (offer.isError || !offer.data || noCoin || coin.isError || !coin.data) {
     return (
       <Alert action="muted" icon={<Scale />}>
-        <AlertTitle>The merchant offered a partial refund</AlertTitle>
-        <AlertDescription>
-          It could not be checked right now (the offer or the Arkade operator could not be reached,
-          or the coin already moved). Try again later.
+        <AlertTitle>{merchant} offered you a refund</AlertTitle>
+        <AlertDescription className="space-y-2">
+          <p>It could not be checked right now. Try again in a moment.</p>
+          <Button
+            type="button"
+            variant="outline"
+            action="muted"
+            size="sm"
+            onClick={() => {
+              void offer.refetch();
+              void coin.refetch();
+            }}
+          >
+            Check again
+          </Button>
         </AlertDescription>
       </Alert>
     );
@@ -77,44 +94,42 @@ export function ReceiptRefundOfferCard({
   } catch {
     // The contract would refuse this split: nothing can be accepted.
   }
-  const label = (script: string) =>
-    script === params.merchantScript
-      ? "To the merchant"
-      : script === params.buyerRefundScript
-        ? "Back to your refund address"
-        : "Gateway fee";
+  const sum = (script: string) =>
+    (outputs ?? []).filter((o) => o.script === script).reduce((total, o) => total + o.amount, 0);
+  const toYou = sum(params.buyerRefundScript);
+  const toMerchant = sum(params.merchantScript);
+  const fee = sum(params.feeScript);
   const outpoint = `${coin.data.coin.txid}:${coin.data.coin.vout}`;
   const mismatch = accept.error instanceof ReleaseMismatchError ? accept.error : null;
+  const underReview = coin.data.at === "disputed";
 
   return (
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <Scale />
-          The merchant offered a partial refund
+          <Scale className="size-5" />
+          {merchant} offered you a refund
         </CardTitle>
         <CardDescription>
-          {coin.data.at === "disputed"
-            ? "This settles your dispute without the arbiter. "
-            : "Accepting settles this payment now: you keep the dispute right only until you accept. "}
-          Your browser rebuilt the refund from the verified contract and the coin; these are its
-          exact outputs, and it signs only that.
+          {outputs
+            ? underReview
+              ? "Accepting settles the problem you reported without waiting for the reviewer."
+              : "Accepting settles this payment now."
+            : "This offer cannot be accepted: nothing will be changed."}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        {outputs ? (
-          <dl className="space-y-1 text-sm">
-            {outputs.map((out, i) => (
-              <div key={i} className="flex justify-between gap-4">
-                <dt className="text-muted-foreground">{label(out.script)}</dt>
-                <dd className="font-medium">{formatPrice(out.amount)}</dd>
-              </div>
-            ))}
-          </dl>
-        ) : (
-          <p className="text-sm text-negative-text">
-            This offer is not a refund the contract allows: nothing will be signed.
-          </p>
+        {outputs && (
+          <>
+            <div className="space-y-1">
+              <Amount>{formatPrice(toYou)}</Amount>
+              <p className="text-sm text-muted-foreground">back to you</p>
+            </div>
+            <DetailList>
+              <DetailRow label={`${merchant} keeps`}>{formatPrice(toMerchant)}</DetailRow>
+              {fee > 0 && <DetailRow label="Service fee">{formatPrice(fee)}</DetailRow>}
+            </DetailList>
+          </>
         )}
         {mismatch && (
           <Alert
@@ -123,64 +138,68 @@ export function ReceiptRefundOfferCard({
           >
             <AlertTitle>
               {mismatch instanceof ReleaseStaleCoinError
-                ? "The merchant must sign again"
-                : "This offer does not match the refund shown"}
+                ? `${merchant} needs to send the offer again`
+                : "This offer does not match what is shown"}
             </AlertTitle>
             <AlertDescription>
               {mismatch instanceof ReleaseStaleCoinError
-                ? "The coin changed since the merchant signed (it was renewed), so their offer no longer applies. Ask the merchant to send a new one. Nothing was signed."
-                : "The merchant's signed transaction is not the one this browser builds. Nothing was signed."}
+                ? "Your payment was refreshed since the offer was made, so it no longer applies. Ask the merchant for a new one. Nothing was changed."
+                : "Nothing was changed. Do not accept it; ask the merchant for a new offer."}
             </AlertDescription>
           </Alert>
         )}
         <AlertDialog>
           <AlertDialogTrigger asChild>
-            <Button action="positive" disabled={!outputs} loading={accept.isPending}>
-              Accept partial refund
+            <Button
+              action="positive"
+              className="w-full sm:w-auto"
+              disabled={!outputs}
+              loading={accept.isPending}
+            >
+              Accept refund
             </Button>
           </AlertDialogTrigger>
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>Accept this partial refund?</AlertDialogTitle>
+              <AlertDialogTitle>Accept this refund?</AlertDialogTitle>
               <AlertDialogDescription>
-                Your browser signs and submits these outputs together with the merchant&apos;s
-                signature. It cannot be undone, and the payment is then settled.
+                You get {formatPrice(toYou)} back and {merchant} gets {formatPrice(toMerchant)}.
+                This settles the payment and cannot be undone.
               </AlertDialogDescription>
             </AlertDialogHeader>
-            {outputs && (
-              <dl className="space-y-1 text-sm">
-                {outputs.map((out, i) => (
-                  <div key={i} className="flex justify-between gap-4">
-                    <dt className="text-muted-foreground">{label(out.script)}</dt>
-                    <dd className="font-medium">{formatPrice(out.amount)}</dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-            <AlertDialogFooter>
+            <AlertDialogFooter className="flex-col-reverse sm:flex-row">
               <AlertDialogCancel asChild>
                 <Button variant="outline" action="muted">
-                  Cancel
+                  Not now
                 </Button>
               </AlertDialogCancel>
-              <Button
-                action="positive"
-                onClick={() =>
-                  outputs &&
-                  accept.mutate({
-                    verified,
-                    outpoint,
-                    offer: offer.data,
-                    privateKey,
-                    expected: outputs,
-                  })
-                }
-              >
-                Sign and accept
-              </Button>
+              <AlertDialogAction asChild>
+                <Button
+                  action="positive"
+                  onClick={() =>
+                    outputs &&
+                    accept.mutate({
+                      verified,
+                      outpoint,
+                      offer: offer.data,
+                      privateKey,
+                      expected: outputs,
+                    })
+                  }
+                >
+                  Accept refund
+                </Button>
+              </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
+        <p className="text-sm text-muted-foreground">
+          {underReview
+            ? "If you do nothing, the independent reviewer still decides."
+            : `If you do nothing, the offer stays open: your payment is protected until ${formatWhen(
+                params.claimAt * 1000
+              )}, then ${merchant} is paid.`}
+        </p>
       </CardContent>
     </Card>
   );

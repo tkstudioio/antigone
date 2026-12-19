@@ -15,7 +15,10 @@ import {
 
 import { useCancelPayment } from "@/hooks/payments";
 
-/** Invalidate a payment link nobody opened. Only for status `created`: the caller checks. */
+/**
+ * Invalidate a payment link nobody opened. Only for status `created`: the caller checks. It is a
+ * quiet text action: cancelling is rare and never the thing to do next.
+ */
 export function CancelPaymentLinkButton({
   id,
   onCancelled,
@@ -27,7 +30,7 @@ export function CancelPaymentLinkButton({
   return (
     <AlertDialog>
       <AlertDialogTrigger asChild>
-        <Button variant="outline" action="negative" size="sm" loading={cancel.isPending}>
+        <Button variant="ghost" action="negative" size="sm" loading={cancel.isPending}>
           Cancel link
         </Button>
       </AlertDialogTrigger>
@@ -35,8 +38,8 @@ export function CancelPaymentLinkButton({
         <AlertDialogHeader>
           <AlertDialogTitle>Cancel this payment link?</AlertDialogTitle>
           <AlertDialogDescription>
-            Nobody will be able to pay it. If the customer already started paying, it cannot be
-            cancelled: it expires by itself.
+            Nobody will be able to pay it. If the customer has already started paying it cannot be
+            cancelled and simply expires.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter className="flex-col-reverse sm:flex-row">
@@ -50,7 +53,7 @@ export function CancelPaymentLinkButton({
               action="negative"
               onClick={() => cancel.mutate(undefined, { onSuccess: () => onCancelled?.() })}
             >
-              Sign and cancel
+              Cancel link
             </Button>
           </AlertDialogAction>
         </AlertDialogFooter>

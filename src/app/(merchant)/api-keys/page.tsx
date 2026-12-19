@@ -11,7 +11,7 @@ export default function ApiKeysPage() {
     <>
       <PageHeader
         title="API keys"
-        description="Let your server create payments and read their status. Keys are shown once; only a hash is stored."
+        description="Let your server create payments and read their status."
         actions={<CreateApiKeyDialog />}
       />
       <ApiKeysTable />

@@ -3,16 +3,14 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Controller } from "react-hook-form";
-import { Eye, EyeOff, TriangleAlert } from "lucide-react";
+import { Eye, EyeOff, SearchX, TriangleAlert } from "lucide-react";
 import {
   Alert,
   AlertDescription,
-  AlertTitle,
   Button,
   Field,
   FieldDescription,
   FieldError,
-  FieldGroup,
   FieldLabel,
   Input,
   InputGroup,
@@ -22,51 +20,124 @@ import {
   Textarea,
   Typography,
 } from "@tkstudio/design-system";
-import { useRestoreAccountForm, useRestoreAccountMutation } from "@/hooks/accounts";
-
-function ShowToggle({ shown, onToggle }: { shown: boolean; onToggle: () => void }) {
-  return (
-    <InputGroupAddon>
-      <Button
-        type="button"
-        size="sm"
-        variant="ghost"
-        action="muted"
-        aria-label={shown ? "Hide passphrase" : "Show passphrase"}
-        aria-pressed={shown}
-        onClick={onToggle}
-      >
-        {shown ? <EyeOff /> : <Eye />}
-      </Button>
-    </InputGroupAddon>
-  );
-}
+import {
+  AccountNotFoundError,
+  useRestoreAccountForm,
+  useRestoreAccountMutation,
+} from "@/hooks/accounts";
+import { usernameSchema } from "@/validators";
 
 export default function RestorePage() {
   const form = useRestoreAccountForm();
   const mutation = useRestoreAccountMutation();
   const [shown, setShown] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [username, setUsername] = useState("");
+  const [usernameError, setUsernameError] = useState<string | null>(null);
+
+  const notFound = mutation.error instanceof AccountNotFoundError;
+  const fatal = mutation.isError && !notFound;
+
+  const checkWords = () => {
+    mutation.reset();
+    setCreating(false);
+    setUsernameError(null);
+  };
+
+  const createAnyway = () => {
+    const parsed = usernameSchema.safeParse(username);
+    if (!parsed.success) return setUsernameError(parsed.error.issues[0]?.message ?? "Invalid");
+    setUsernameError(null);
+    mutation.mutate({ ...form.getValues(), username: parsed.data });
+  };
+
+  if (notFound || (creating && mutation.isPending)) {
+    return (
+      <div className="flex w-full flex-col gap-8">
+        <div className="flex flex-col gap-4">
+          <span
+            aria-hidden
+            className="flex size-10 items-center justify-center rounded-md bg-warning/10 text-warning-text [&_svg]:size-5"
+          >
+            <SearchX />
+          </span>
+          <div className="flex flex-col gap-2">
+            <Typography as="h1" variant="h2" className="text-balance">
+              No account found
+            </Typography>
+            <Muted className="text-pretty">
+              Nothing matches these words and this passphrase. A typo or a different passphrase
+              points to a different account.
+            </Muted>
+          </div>
+        </div>
+
+        {creating ? (
+          <form
+            className="flex flex-col gap-6"
+            onSubmit={(e) => {
+              e.preventDefault();
+              createAnyway();
+            }}
+          >
+            <Field invalid={Boolean(usernameError)}>
+              <FieldLabel>Username</FieldLabel>
+              <Input
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="Username"
+                autoComplete="off"
+                autoFocus
+              />
+              {usernameError ? (
+                <FieldError errors={[{ message: usernameError }]} />
+              ) : (
+                <FieldDescription>It is shown in your merchant dashboard.</FieldDescription>
+              )}
+            </Field>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
+              <Button type="button" variant="ghost" action="muted" size="lg" onClick={checkWords}>
+                Check my words
+              </Button>
+              <Button type="submit" size="lg" loading={mutation.isPending}>
+                Create account
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <div className="flex flex-col gap-3">
+            <Button size="lg" className="w-full" onClick={checkWords} autoFocus>
+              Check my words
+            </Button>
+            <Button
+              size="lg"
+              variant="outline"
+              action="muted"
+              className="w-full"
+              onClick={() => setCreating(true)}
+            >
+              Create it anyway
+            </Button>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="flex w-full flex-col gap-8">
       <div className="flex flex-col gap-2">
         <Typography as="h1" variant="h2" className="text-balance">
-          Restore account
+          Restore your account
         </Typography>
-        <Muted className="text-pretty">
-          Rebuild your key on this device from your 12-word seed phrase and passphrase.
-        </Muted>
+        <Muted className="text-pretty">Enter your seed phrase and passphrase.</Muted>
       </div>
 
       <form
         className="flex w-full flex-col gap-8"
-        onSubmit={form.handleSubmit((values) =>
-          mutation.mutate(values, {
-            onSuccess: () => form.reset(),
-          })
-        )}
+        onSubmit={form.handleSubmit((values) => mutation.mutate(values))}
       >
-        <FieldGroup className="gap-6">
+        <div className="flex flex-col gap-6">
           <Controller
             control={form.control}
             name="mnemonic"
@@ -77,17 +148,22 @@ export default function RestorePage() {
                   {...field}
                   mono
                   rows={3}
+                  autoFocus
                   placeholder="word1 word2 word3 …"
                   autoComplete="off"
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
+                  enterKeyHint="next"
+                  onKeyDown={(e) => {
+                    // A seed phrase has no line breaks: Enter moves on instead of adding one.
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      form.setFocus("passphrase");
+                    }
+                  }}
                 />
-                {fieldState.invalid ? (
-                  <FieldError errors={[fieldState.error]} />
-                ) : (
-                  <FieldDescription>The 12 words, in order, separated by spaces.</FieldDescription>
-                )}
+                <FieldError errors={[fieldState.error]} />
               </Field>
             )}
           />
@@ -104,58 +180,28 @@ export default function RestorePage() {
                     placeholder="Your passphrase"
                     autoComplete="off"
                   />
-                  <ShowToggle shown={shown} onToggle={() => setShown((v) => !v)} />
-                </InputGroup>
-                {fieldState.invalid ? (
-                  <FieldError errors={[fieldState.error]} />
-                ) : (
-                  <FieldDescription>
-                    The same one you chose at creation: a different passphrase derives a different
-                    key.
-                  </FieldDescription>
-                )}
-              </Field>
-            )}
-          />
-          <Controller
-            control={form.control}
-            name="confirmPassphrase"
-            render={({ field, fieldState }) => (
-              <Field invalid={fieldState.invalid}>
-                <FieldLabel>Confirm passphrase</FieldLabel>
-                <InputGroup>
-                  <InputGroupInput
-                    {...field}
-                    type={shown ? "text" : "password"}
-                    placeholder="Repeat the passphrase"
-                    autoComplete="off"
-                  />
-                  <ShowToggle shown={shown} onToggle={() => setShown((v) => !v)} />
+                  <InputGroupAddon>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      action="muted"
+                      aria-label={shown ? "Hide passphrase" : "Show passphrase"}
+                      aria-pressed={shown}
+                      onClick={() => setShown((v) => !v)}
+                    >
+                      {shown ? <EyeOff /> : <Eye />}
+                    </Button>
+                  </InputGroupAddon>
                 </InputGroup>
                 <FieldError errors={[fieldState.error]} />
               </Field>
             )}
           />
-          <Controller
-            control={form.control}
-            name="username"
-            render={({ field, fieldState }) => (
-              <Field invalid={fieldState.invalid}>
-                <FieldLabel>Username</FieldLabel>
-                <Input {...field} placeholder="Username" autoComplete="off" />
-                {fieldState.invalid ? (
-                  <FieldError errors={[fieldState.error]} />
-                ) : (
-                  <FieldDescription>Shown in your merchant dashboard.</FieldDescription>
-                )}
-              </Field>
-            )}
-          />
-        </FieldGroup>
+        </div>
 
-        {mutation.isError && (
+        {fatal && (
           <Alert action="negative" icon={<TriangleAlert />}>
-            <AlertTitle>Account not restored</AlertTitle>
             <AlertDescription>
               {mutation.error instanceof Error
                 ? mutation.error.message

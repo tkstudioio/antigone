@@ -1,0 +1,240 @@
+"use client";
+
+import { Clock, KeyRound, RefreshCw, ShieldAlert, TriangleAlert } from "lucide-react";
+import { match } from "ts-pattern";
+
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  Spinner,
+} from "@tkstudio/design-system";
+import { ReceiptCodeForm } from "@/components/receipt-code-form";
+import { MISMATCH_LABELS } from "@/lib/contract/verify";
+import { formatPrice } from "@/lib/utils";
+
+const reload = () => window.location.reload();
+
+function ReloadButton({ label = "Try again" }: { label?: string }) {
+  return (
+    <Button type="button" variant="outline" action="muted" size="sm" onClick={reload}>
+      <RefreshCw />
+      {label}
+    </Button>
+  );
+}
+
+/** The page could not load the payment or its dependencies: always something to do next. */
+export function CheckoutLoadError({
+  reason,
+}: {
+  reason: "not-found" | "unreachable" | "cannot-verify";
+}) {
+  return match(reason)
+    .with("not-found", () => (
+      <Alert action="negative" icon={<TriangleAlert />}>
+        <AlertTitle>Payment not found</AlertTitle>
+        <AlertDescription>
+          Check the link the merchant gave you, or ask them for a new one.
+        </AlertDescription>
+      </Alert>
+    ))
+    .with("unreachable", () => (
+      <Alert action="negative" icon={<TriangleAlert />}>
+        <AlertTitle>We couldn&apos;t load this payment</AlertTitle>
+        <AlertDescription className="space-y-2">
+          <p>Check your connection and try again. Do not pay until it loads.</p>
+          <ReloadButton />
+        </AlertDescription>
+      </Alert>
+    ))
+    .with("cannot-verify", () => (
+      <Alert action="negative" icon={<TriangleAlert />}>
+        <AlertTitle>We can&apos;t check this payment right now</AlertTitle>
+        <AlertDescription className="space-y-2">
+          <p>Try again in a moment. Do not pay until the check has passed.</p>
+          <ReloadButton />
+        </AlertDescription>
+      </Alert>
+    ))
+    .exhaustive();
+}
+
+export function CheckoutStorageError() {
+  return (
+    <Alert action="negative" icon={<TriangleAlert />}>
+      <AlertTitle>Open this link in a regular window</AlertTitle>
+      <AlertDescription className="space-y-2">
+        <p>
+          This browser blocks saving your payment (private browsing or strict settings), so nothing
+          was started.
+        </p>
+        <ReloadButton label="Reload" />
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/** One plain headline for everything that failed the safety check; the technical part is folded. */
+export function CheckoutBlocked({
+  merchant,
+  details,
+  retry = false,
+}: {
+  merchant: string;
+  /** The technical reasons, folded away. */
+  details: React.ReactNode;
+  /** Verification did not finish (rather than failing): reloading can help. */
+  retry?: boolean;
+}) {
+  return (
+    <Alert action="negative" icon={<ShieldAlert />}>
+      <AlertTitle>Don&apos;t pay — this payment didn&apos;t pass our safety check</AlertTitle>
+      <AlertDescription className="space-y-3">
+        <p>
+          {retry
+            ? "The check did not finish, so no payment details are shown."
+            : `Nothing was paid. Ask ${merchant} for a new payment link.`}
+        </p>
+        {retry && <ReloadButton />}
+        <Collapsible>
+          <CollapsibleTrigger className="text-sm underline underline-offset-4">
+            Technical details
+          </CollapsibleTrigger>
+          <CollapsibleContent className="pt-2 text-sm">{details}</CollapsibleContent>
+        </Collapsible>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+export function MismatchList({ names }: { names: string[] }) {
+  return (
+    <ul className="list-disc pl-5">
+      {names.map((name) => (
+        <li key={name}>{MISMATCH_LABELS[name] ?? name}</li>
+      ))}
+    </ul>
+  );
+}
+
+export function CheckoutRegisterFailed({
+  final,
+  merchant,
+  onRetry,
+}: {
+  final: boolean;
+  merchant: string;
+  onRetry: () => void;
+}) {
+  return final ? (
+    <Alert action="negative" icon={<TriangleAlert />}>
+      <AlertTitle>This payment link is no longer valid</AlertTitle>
+      <AlertDescription>Nothing was paid. Ask {merchant} for a new payment link.</AlertDescription>
+    </Alert>
+  ) : (
+    <Alert action="negative" icon={<TriangleAlert />}>
+      <AlertTitle>We couldn&apos;t start the payment</AlertTitle>
+      <AlertDescription className="space-y-2">
+        <p>Nothing was paid. Try again, or ask {merchant} for a new payment link.</p>
+        <Button type="button" variant="outline" action="muted" size="sm" onClick={onRetry}>
+          <RefreshCw />
+          Try again
+        </Button>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+export function CheckoutExpired({ merchant }: { merchant: string }) {
+  return (
+    <Alert action="muted" icon={<Clock />}>
+      <AlertTitle>This payment link has expired</AlertTitle>
+      <AlertDescription>
+        Ask {merchant} for a new payment link. Do not pay this one.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/** Preparing / checking: a quiet line with a spinner. */
+export function CheckoutWorking({ children }: { children: React.ReactNode }) {
+  return (
+    <div
+      role="status"
+      className="flex items-center justify-center gap-3 rounded-lg border bg-card px-4 py-8 text-sm text-muted-foreground"
+    >
+      <Spinner />
+      {children}
+    </div>
+  );
+}
+
+/** A contract exists but this device holds no key: the receipt code opens the page. */
+export function CheckoutLocked({
+  unpaid,
+  wrongKey,
+  merchant,
+  onSubmit,
+}: {
+  unpaid: boolean;
+  wrongKey: boolean;
+  merchant: string;
+  onSubmit: (input: string) => void;
+}) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <KeyRound className="size-5 text-muted-foreground" />
+          {wrongKey
+            ? "That code belongs to a different payment"
+            : unpaid
+              ? "This payment was started on another device"
+              : "Enter your receipt code"}
+        </CardTitle>
+        <CardDescription>
+          {wrongKey
+            ? "Check that you are using the code saved for this payment."
+            : unpaid
+              ? `Enter its receipt code to continue here, or ask ${merchant} for a new payment link.`
+              : "It opens your receipt on this device."}
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ReceiptCodeForm onSubmit={onSubmit} />
+      </CardContent>
+    </Card>
+  );
+}
+
+export function CheckoutUnderpaid({
+  paid,
+  amount,
+  merchant,
+}: {
+  paid: number;
+  amount: number;
+  merchant: string;
+}) {
+  return (
+    <Alert action="negative" icon={<TriangleAlert />}>
+      <AlertTitle>
+        We received {formatPrice(paid)} of {formatPrice(amount)}
+      </AlertTitle>
+      <AlertDescription>
+        Do not pay again: a second payment would not complete this one. Contact {merchant}, who can
+        refund it. Keep your receipt.
+      </AlertDescription>
+    </Alert>
+  );
+}

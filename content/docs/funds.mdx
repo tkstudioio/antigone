@@ -121,9 +121,12 @@ does not have your key.
 
 What this means for you:
 
-- The **Wallet** page warns you when coins are less than 3 days from expiry ("… close to expiry",
-  with the first expiry date) and has **Renew now**, which renews them into a fresh batch at once
-  (it waits for the operator's next batch, about a minute).
+- The **Wallet** page warns you when part of your balance is less than 3 days from expiry ("Part of
+  your balance needs refreshing") and has **Refresh balance**, which renews it into a fresh batch
+  at once (it waits for the operator's next batch, about a minute).
+- The **Activity** list on the Wallet page says what each movement was: a payout links to its
+  payment, a transfer between your own accounts is marked as such, and a transfer to an external
+  wallet or a Bitcoin address has no receipt (only payments have one).
 - Open the app (any page, with your key unlocked) at least every few days, or move the money out
   (**Send**) soon after it arrives.
 - If you do not, a coin can pass its batch expiry and be **swept** by the operator. It is not lost:
@@ -139,5 +142,5 @@ What this means for you:
 | Contract verification fails on your page                | Co-sign, refund and renew are disabled                  | The page lists each mismatch. Do not sign; contact the gateway operator. If the payout does not match, the contract does not pay you. |
 | `renew_fee` / `renew_overdue`                           | A contract coin was not renewed and is near its expiry  | **Renew now** on the payment page, in its last 24 hours.                                                                              |
 | `swept`                                                 | The contract coin's batch was swept                     | Contact the gateway operator (recovery is not automated for contract coins).                                                          |
-| Wallet coins near expiry                                | Swept if no wallet tab runs before expiry               | **Renew now** on the Wallet page, open the app regularly, or send the funds on.                                                       |
+| Wallet coins near expiry                                | Swept if no wallet tab runs before expiry               | **Refresh balance** on the Wallet page, open the app regularly, or send the funds on.                                                 |
 | A dispute                                               | Funds move only by arbitrate, your refund, or fallback  | Answer in the dispute chat; refund if the buyer is right.                                                                             |

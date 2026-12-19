@@ -2,7 +2,7 @@
 
 import { SingleKey, type VirtualCoin } from "@arkade-os/sdk";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useForm } from "react-hook-form";
@@ -32,7 +32,13 @@ import {
   type ReceiptKeySource,
   type CheckoutKeyRecord,
 } from "@/lib/checkout-key";
-import { codeHex, newReceiptCode, parseReceiptCode, receiptKeyFromCode } from "@/lib/receipt-code";
+import {
+  codeHex,
+  newReceiptCode,
+  parseReceiptCode,
+  receiptKeyFromCode,
+  type ReceiptCode,
+} from "@/lib/receipt-code";
 import { walletAddressForKey } from "@/lib/refund-wallet";
 import type { PaymentParams } from "@/lib/contract/params";
 import {
@@ -377,17 +383,19 @@ export function useReceiptUnlock(
   loaded: boolean;
   key: ReceiptKey | null;
   source: ReceiptKeySource | null;
+  /** The code the buyer typed (source `code` only), so this page can build the PDF receipt. */
+  typedCode: ReceiptCode | null;
   unlockWithCode(input: string): "ok" | "format" | "typo";
   lock(): void;
 } {
   const local = useCheckoutKeys(id);
-  const [typed, setTyped] = useState<ReceiptKey | null>(null);
+  const [typed, setTyped] = useState<(ReceiptKey & { code: ReceiptCode }) | null>(null);
 
   const unlockWithCode = useCallback(
     (input: string): "ok" | "format" | "typo" => {
       const parsed = parseReceiptCode(input);
       if (!parsed.ok) return parsed.error;
-      setTyped(receiptKeyFromCode(parsed.code, id));
+      setTyped({ ...receiptKeyFromCode(parsed.code, id), code: parsed.code });
       return "ok";
     },
     [id]
@@ -400,7 +408,8 @@ export function useReceiptUnlock(
   );
   const key = picked?.key ?? null;
   const source = picked?.source ?? null;
-  return { loaded: local.loaded, key, source, unlockWithCode, lock };
+  const typedCode = source === "code" ? (typed?.code ?? null) : null;
+  return { loaded: local.loaded, key, source, typedCode, unlockWithCode, lock };
 }
 
 /**
@@ -450,18 +459,20 @@ export function useBuyerRelease(id: string) {
       if (verified.version.buyerOnlyRelease) {
         const client = await connectSpendClient({ identity: SingleKey.fromHex(privateKey) });
         const { coin, at } = await readContractCoin(client, verified.derived, outpoint);
-        if (at !== "open") throw new Error("The payment is disputed: it can no longer be released");
+        if (at !== "open")
+          throw new Error("A problem was reported on this payment: it can no longer be confirmed");
         const spend = buildSpend("release", { params: verified.params, vtxo: coin });
         const outcome = await submitRelease(client, spend, verified.version);
         if (outcome.kind === "duplicate") {
-          throw new Error("The coin was spent in the meantime: reload the receipt");
+          throw new Error("This payment changed in the meantime: reload the page");
         }
         await backend.post(`/pay/${id}/sync`).catch(() => null);
         return "released" as const;
       }
       const client = await connectSpendClient();
       const { coin, at } = await readContractCoin(client, verified.derived, outpoint);
-      if (at !== "open") throw new Error("The payment is disputed: it can no longer be released");
+      if (at !== "open")
+        throw new Error("A problem was reported on this payment: it can no longer be confirmed");
       const spend = buildSpend("release", { params: verified.params, vtxo: coin });
       const signed = await presignRelease(
         client,
@@ -475,11 +486,12 @@ export function useBuyerRelease(id: string) {
     onSuccess: (result) =>
       toast.success(
         result === "released"
-          ? "Released: the merchant is being paid"
-          : "Release signed: the merchant can now collect the payment"
+          ? "Order confirmed: the merchant is being paid"
+          : "Order confirmed: the merchant can now collect the payment"
       ),
     onSettled: () => queryClient.invalidateQueries({ queryKey: viewKey(id) }),
-    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not release"),
+    onError: (err) =>
+      toast.error(err instanceof Error ? err.message : "Could not confirm the order"),
   });
 }
 
@@ -548,7 +560,7 @@ export function useAcceptPartialRefund(id: string) {
         split: { merchantShare: offer.merchantShare },
       });
       if (!sameOutputs(spend.outputs, expected)) {
-        throw new Error("The coin changed since you reviewed this refund: review it again");
+        throw new Error("The payment changed since you reviewed this refund: review it again");
       }
       await cosignPartialRefund(
         client,
@@ -560,7 +572,7 @@ export function useAcceptPartialRefund(id: string) {
       );
       await backend.post(`/pay/${id}/sync`).catch(() => null);
     },
-    onSuccess: () => toast.success("Refund accepted: it is on its way to your refund address"),
+    onSuccess: () => toast.success("Refund accepted: it is on its way to you"),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: viewKey(id) });
       queryClient.invalidateQueries({ queryKey: ["checkout", id, "refund-offer"] });
@@ -580,7 +592,7 @@ export class DisputeReasonNotSentError extends Error {
     readonly txid: string,
     detail: string
   ) {
-    super(`Your dispute is open, but the reason could not be sent: ${detail}`);
+    super(`Your report is in, but the message could not be sent: ${detail}`);
     this.name = "DisputeReasonNotSentError";
   }
 }
@@ -614,7 +626,7 @@ export function useOpenDispute(id: string) {
       if (!txid) {
         const client = await connectSpendClient({ identity: SingleKey.fromHex(privateKey) });
         const { coin, at } = await readContractCoin(client, verified.derived, outpoint);
-        if (at !== "open") throw new Error("The payment is already disputed");
+        if (at !== "open") throw new Error("A problem was already reported on this payment");
         const spend = buildSpend("dispute", {
           params: verified.params,
           vtxo: coin,
@@ -622,7 +634,7 @@ export function useOpenDispute(id: string) {
         });
         const outcome = await submitDispute(client, spend, verified.version);
         if (outcome.kind === "duplicate") {
-          throw new Error("The coin was spent in the meantime: reload the receipt");
+          throw new Error("This payment changed in the meantime: reload the page");
         }
         txid = outcome.txid;
       }
@@ -638,13 +650,13 @@ export function useOpenDispute(id: string) {
       }
       await backend.post(`/pay/${id}/sync`).catch(() => null);
     },
-    onSuccess: () => toast.success("Dispute opened: the arbiter will review it"),
+    onSuccess: () => toast.success("Problem reported: an independent reviewer will look into it"),
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: viewKey(id) });
       queryClient.invalidateQueries({ queryKey: ["receipt-coin"] });
     },
     onError: (err) =>
-      toast.error(err instanceof Error ? err.message : "Could not open the dispute"),
+      toast.error(err instanceof Error ? err.message : "Could not report the problem"),
   });
 }
 
@@ -656,4 +668,19 @@ export function useDisputeForm() {
     defaultValues: { reason: "" },
     resolver: zodResolver(disputeFormSchema),
   });
+}
+
+/** What the buyer just did in this page, from the mutations of this payment (inline confirmation). */
+export type BuyerActionNotice = "confirmed" | "reported" | "refund-accepted";
+
+export function useBuyerActionNotice(id: string): BuyerActionNotice | null {
+  const done = useMutationState({
+    filters: { status: "success" },
+    select: (mutation) => (mutation.options.mutationKey ?? []) as readonly unknown[],
+  });
+  const kinds = done.filter((key) => key[0] === "checkout" && key[1] === id).map((key) => key[2]);
+  if (kinds.includes("dispute")) return "reported";
+  if (kinds.includes("release")) return "confirmed";
+  if (kinds.includes("accept-refund")) return "refund-accepted";
+  return null;
 }

@@ -1,6 +1,6 @@
 ---
 title: Merchant setup
-description: Create your account, open your wallet, sign your payout address, set a webhook and create an API key.
+description: Create your account, open your wallet, confirm where payments go, set a webhook and create an API key.
 ---
 
 Everything here happens in the gateway's web app (for a local gateway, `http://localhost:3000`).
@@ -66,35 +66,41 @@ only while it runs with your key unlocked (see [When is the money mine?](/docs/f
 </Step>
 <Step>
 
-### Sign your payout address
+### Choose where payments go
 
-**Settings** (`/settings`), card **Business settings**:
+The first time you open the dashboard it shows **Start accepting payments**: your business name
+(your username, editable) and **Paid into your Antigone wallet**, with one button that saves both
+and opens your first payment. You only need **Settings** (`/settings`) to change them later or to
+pay out to another address:
 
-- **Display name**: shown to buyers on the checkout (pre-filled with your username).
-- **Payout address**: pre-filled with your wallet's Arkade address. Change it only to pay out
-  somewhere else; it must be an Arkade address on the same operator.
+- **Business name**: shown to buyers on the checkout (pre-filled with your username).
+- **Where payments go**: **Into your Antigone wallet** (recommended, selected for you) or
+  **Another Arkade address** to pay out somewhere else; it must be an Arkade address on the same
+  operator.
+- **Payment link lifetime**: how long a new payment link can be opened (optional).
 
-Click **Sign and save**. The values are saved as a request **signed by your key**: buyers' browsers
+Click **Save**. The values are saved as a request **signed by your key**: buyers' browsers
 check that signature before they pay, so a tampered server cannot swap your payout address. Until
-this step is done, creating a payment answers 403.
+this step is done, creating a payment answers 403 (the dashboard does it for you on first use).
 
-If the page shows **Stored values do not match what you signed** or **Signature invalid**, the
-server's copy differs from what you signed: re-check the values and sign again.
+If the page warns that **these details were changed outside your account** or that it **couldn't
+confirm they are yours**, the server's copy differs from what you saved: re-check the values and
+save again.
 
 </Step>
 <Step>
 
 ### Set your webhook
 
-**Webhooks** (`/webhooks`), card **Webhook**:
+**Webhooks** (`/webhooks`), card **Endpoint**:
 
 1. **Endpoint URL**: an `https://` URL of your shop (for example
    `https://shop.example/api/antigone/webhook`). `http://` is accepted only for `localhost` and
    `127.0.0.1`, and only a gateway running outside production will deliver to it. Leave it empty
-   to turn webhooks off. Click **Sign and save**.
-2. A **Signing secret** (`whsec_…`) appears after the first save. Use the eye button to reveal it
+   to turn webhooks off. Click **Save**.
+2. A **Signing secret** (`whsec_…`) is created by the first save and then shows in the same card. Use the eye button to reveal it
    and the copy button to copy it into your shop's environment (`ANTIGONE_WEBHOOK_SECRET`).
-3. **Rotate secret** replaces it immediately (no confirmation): update your shop at the same time,
+3. **Rotate secret** replaces it right after you confirm: update your shop at the same time,
    or deliveries signed with the new secret will fail your check.
 
 The **Deliveries** table lists every event and each attempt: **Pending**, **Delivered**, **Failed**,
@@ -107,7 +113,8 @@ The **Deliveries** table lists every event and each attempt: **Pending**, **Deli
 ### Create an API key
 
 **API keys** (`/api-keys`): **Create key**, give it a **Name** (for example "Production server"),
-**Sign and create**. The secret `sk_…` is shown **once** ("You won't see it again"): copy it into
+**Create key**. The secret `sk_…` is shown **once**, with a ready-to-paste `curl` that creates a
+test payment (closing the dialog before you copied the key asks first): copy it into
 your server's environment (`ANTIGONE_API_KEY`). The gateway stores only its hash. You can keep up
 to 10 active keys; **Revoke** stops a key immediately and cannot be undone.
 
@@ -116,20 +123,23 @@ to 10 active keys; **Revoke** stops a key immediately and cannot be undone.
 
 ## Take a payment without code
 
-After signing your payout address you can take payments from the dashboard, no API key needed (for
-example at a counter):
+Once your payout address is saved (the dashboard's first-run card does it in one click) you can take
+payments from the dashboard, no API key needed (for example at a counter):
 
-1. **Dashboard → New payment**: amount in sats, description, an optional reference, the **link
-   lifetime** and, optionally, return URLs. **Sign and create**.
+1. **Dashboard → New payment**: type the **amount in sats** and press **Create payment link**. A
+   description is optional (it defaults to "Payment"); the reference, the **link lifetime** and the
+   return URLs are under **More options**.
 2. The dialog shows a **QR code of the payment link**. Let the customer scan it with their phone.
    **Do not open the link on your own device**: its **Pay now** would make your browser the payer.
-3. The customer taps **Pay now** and has **10 minutes** to pay. The payment appears in your list.
+3. The dialog follows the payment live: **Waiting for the customer…**, then **Customer is paying…**
+   once they tap **Pay now** (they have **10 minutes** to pay), then a green **Paid**. From there
+   **View payment** opens the payment page and **New payment** starts the next one.
 
 The link lifetime is how long the link can be opened before the customer taps **Pay now** (10 minutes
 to 30 days). Set a default under **Settings → Payment links**; each payment, and the API's
 `linkTtlMinutes`, can override it. A link is single-use: if the customer taps **Pay now** and does
 not pay in time, create a new payment. **Cancel link** (in the dialog or on the payment page)
-invalidates a link nobody opened yet.
+invalidates a link nobody opened yet; the payment then shows as **Cancelled**.
 
 ## Values your shop will need
 
@@ -138,23 +148,37 @@ invalidates a link nobody opened yet.
 | Gateway URL              | The gateway's address, e.g. `http://localhost:3000`                 | Every API call                       |
 | API key `sk_…`           | API keys page (shown once)                                          | `Authorization: Bearer` on `/api/v1` |
 | Webhook secret `whsec_…` | Webhooks page, **Signing secret**                                   | Checking `x-gateway-signature`       |
-| Your public key          | Dashboard, the key card (33-byte hex `02…`/`03…`)                   | Full event verification (optional)   |
+| Your public key          | The user menu, **Copy public key** (33-byte hex `02…`/`03…`)        | Full event verification (optional)   |
 | Your payout address      | Settings (`tark1…`)                                                 | Full event verification (optional)   |
 | Arbiter key and timing   | `GET /api/public/config` (`arbiterPubkey`, `timing`), recorded once | Full event verification (optional)   |
 
 ## Your payments
 
-The **Dashboard** lists your payments (search by id, reference or description; filter by status).
-A payment's page (`/payments/<id>`) verifies its contract in your browser ("Verified"), then
-offers, depending on its state:
+The **Dashboard** starts with a summary (what needs your attention, who you are waiting for, what is on
+hold, what was paid out) and lists your payments (search by id, reference or description; filter by
+status, with **Needs attention** first). Click anywhere on a row to open the payment. Statuses read as:
+**Link not opened**, **Customer is paying**, **Paid · on hold** (paid, reaching your wallet automatically when
+the review period ends), **Paid out**, **Refunded** / **Partially refunded**, **Under review**,
+**Review closed**, **Cancelled** / **Expired** (the API values are unchanged: `created`, `awaiting_payment`,
+`paid`, `released`, `refunded`, `disputed`, `resolved`, `expired`).
 
-- **The buyer released this payment** (only payments created before `release` became buyer-only) →
-  **Co-sign and release**: receive the money now instead of after the dispute window. For current
-  payments the buyer's release pays you directly and no action exists;
-- **Refund**: the whole coin back to the buyer (also how you concede a dispute);
-- **Renew now**: renew the contract coin in its last 24 hours before batch expiry (the gateway's
-  renewal job does it too);
-- the **dispute chat** with the buyer and the arbiter, end-to-end encrypted.
+A payment's page (`/payments/<id>`) opens with one block that says whether you were paid, how much
+you receive (the amount minus the service fee), when it arrives and what to do now. Your browser checks
+the payment's contract in the background: a quiet **Verified** pill when all is well, a full warning only
+when something is wrong. Depending on its state the page offers:
+
+- **Get paid now**, when the customer confirmed the payment (only payments created before `release` became
+  buyer-only): receive the money now instead of after the review period. For current payments the
+  customer's release pays you directly and no action exists;
+- **Cancel link** for a link nobody has opened, with the QR and link to show the customer again;
+- **Refund…**: refund everything, or part of it by agreement with the customer (they accept it from their
+  receipt); this is also how you concede a review;
+- the conversation with the customer when a payment is **Under review**, end-to-end encrypted;
+- **Customer's receipt**: the link and QR of the customer's own page, to hand over (do not open it on your
+  device);
+- a collapsed **Technical details** section: the coins, **Claim now** and **Renew now** (the gateway does
+  both on its own; use them only if a payment looks stuck), the contract's deadlines and addresses and the
+  transactions, with explorer links.
 
 Every action is built and signed in your browser and sent straight to the Arkade operator, and
 refused unless the contract verified.

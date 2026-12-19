@@ -10,6 +10,10 @@ import { TriangleAlert } from "lucide-react";
 import type { PaymentFlag } from "@/lib/payment-flags";
 import type { PaymentStatus } from "@/lib/payment-status";
 
+/** Who is reading the label: the words differ because each one cares about something else. */
+export type StatusAudience = "merchant" | "buyer" | "admin";
+
+/** The neutral names (admin screens, and sentences like "This payment is paid"). */
 export const STATUS_LABELS: Record<PaymentStatus, string> = {
   created: "Created",
   awaiting_payment: "Awaiting payment",
@@ -18,6 +22,28 @@ export const STATUS_LABELS: Record<PaymentStatus, string> = {
   refunded: "Refunded",
   disputed: "Disputed",
   resolved: "Resolved",
+  expired: "Expired",
+};
+
+const MERCHANT_LABELS: Record<PaymentStatus, string> = {
+  created: "Link not opened",
+  awaiting_payment: "Customer is paying",
+  paid: "Paid · on hold",
+  released: "Paid out",
+  refunded: "Refunded",
+  disputed: "Under review",
+  resolved: "Review closed",
+  expired: "Expired",
+};
+
+const BUYER_LABELS: Record<PaymentStatus, string> = {
+  created: "Not paid yet",
+  awaiting_payment: "Not paid yet",
+  paid: "Paid · protected",
+  released: "Completed",
+  refunded: "Refunded",
+  disputed: "Under review",
+  resolved: "Review closed",
   expired: "Expired",
 };
 
@@ -32,67 +58,155 @@ const STATUS_ACTION: Record<PaymentStatus, BadgeAction> = {
   expired: "muted",
 };
 
-export function PaymentStatusBadge({ status }: { status: PaymentStatus }) {
+/** What refines a label beyond the status alone. All optional: a list row has only some of it. */
+export type StatusContext = {
+  paidAmount?: number | null;
+  refundedAmount?: number | null;
+  /** The merchant cancelled the link (an `expired` payment that never reached a contract). */
+  cancelled?: boolean;
+};
+
+/** The label of a status for an audience ("Partially refunded", "Cancelled" where it is known). */
+export function paymentStatusLabel(
+  status: PaymentStatus,
+  audience: StatusAudience = "buyer",
+  context: StatusContext = {}
+): string {
+  if (audience === "admin") return STATUS_LABELS[status];
+  if (status === "refunded") {
+    const { paidAmount, refundedAmount } = context;
+    if (
+      typeof paidAmount === "number" &&
+      typeof refundedAmount === "number" &&
+      refundedAmount < paidAmount
+    ) {
+      return "Partially refunded";
+    }
+  }
+  if (audience === "merchant") {
+    if (status === "expired" && context.cancelled) return "Cancelled";
+    return MERCHANT_LABELS[status];
+  }
+  return BUYER_LABELS[status];
+}
+
+export function PaymentStatusBadge({
+  status,
+  audience = "buyer",
+  paidAmount,
+  refundedAmount,
+  cancelled,
+}: {
+  status: PaymentStatus;
+  /** Defaults to the buyer's words, the safe public choice. */
+  audience?: StatusAudience;
+} & StatusContext) {
   return (
     <Badge variant="soft" action={STATUS_ACTION[status]}>
-      {STATUS_LABELS[status]}
+      {paymentStatusLabel(status, audience, { paidAmount, refundedAmount, cancelled })}
     </Badge>
   );
 }
 
-/** The watcher's flags (docs/lifecycle.md#flags), in the merchant's words. */
-export const FLAG_TEXT: Record<PaymentFlag, { label: string; text: string }> = {
+type FlagText = {
+  label: string;
+  /** One short sentence: what it means and what to do. */
+  text: string;
+  /** The merchant can do something about it: shown prominently; the rest sits in technical details. */
+  actionable: boolean;
+};
+
+/** The watcher's flags (docs/lifecycle.md#flags), in plain words. */
+export const FLAG_TEXT: Record<PaymentFlag, FlagText> = {
   underpaid: {
     label: "Underpaid",
-    text: "The buyer paid less than the amount (within the contract's renewal tolerance). The payment stays unpaid: refund it, or after the dispute window it is claimed for you, minus the shortfall.",
+    text: "The customer paid less than the amount. Refund them, or keep what arrived once the review period ends.",
+    actionable: true,
   },
   extra_coin: {
-    label: "Extra coin",
-    text: "More coins were paid to this payment's address (for example, the buyer paid twice). Refund them before the dispute window ends; otherwise they are claimed for you after it.",
+    label: "Paid twice",
+    text: "More than one payment arrived for this link. Refund the extra one before the review period ends, or it pays out to you.",
+    actionable: true,
   },
   bounced: {
-    label: "Bounced",
-    text: "The payment's coin fell below the contract's funded amount and went back to the buyer.",
+    label: "Returned to customer",
+    text: "The payment went back to the customer automatically.",
+    actionable: false,
   },
   swept: {
-    label: "Swept",
-    text: "The Arkade operator swept the coin's batch: recovering it needs a batch swap.",
+    label: "Recovery needed",
+    text: "The network expired these funds before they were renewed. Recovering them needs a manual step: contact support.",
+    actionable: true,
   },
   unclassified: {
-    label: "Unclassified spend",
-    text: "A spend of the payment's coin did not match a contract function that moves its status. Check the transactions.",
+    label: "Unexpected movement",
+    text: "The funds moved in a way this page does not recognise. Check the transactions.",
+    actionable: false,
   },
   no_watch_data: {
-    label: "Not watched",
-    text: "This payment was registered before watch data was stored: the gateway cannot follow it.",
+    label: "Not monitored",
+    text: "This payment was created before monitoring data was stored, so it is not followed automatically.",
+    actionable: false,
   },
   ambiguous_renewal: {
-    label: "Ambiguous renewal",
-    text: "The coin was renewed together with another coin and their renewals cannot be told apart: the watcher stopped and needs a manual check.",
+    label: "Needs a manual check",
+    text: "The automatic renewal could not be matched to one payment, so monitoring stopped.",
+    actionable: false,
   },
   renew_fee: {
-    label: "Renewal fee",
-    text: "The operator charged for a renewal, which this gateway cannot pay yet: the coin was not renewed.",
+    label: "Renewal blocked by a fee",
+    text: "A fee was charged for a renewal that cannot be paid yet, so the funds were not renewed.",
+    actionable: false,
   },
   renew_overdue: {
     label: "Renewal overdue",
-    text: "A coin is less than 12 hours from its batch expiry and was not renewed: renew it now or it will be swept.",
+    text: "These funds are close to expiring on the network. Open technical details and press Renew now.",
+    actionable: true,
   },
   unspendable: {
-    label: "Unspendable",
-    text: "An automatic spend of one of its coins is refused by the contract's rules: it will never go through on its own.",
+    label: "Automatic payout blocked",
+    text: "An automatic step on these funds is refused by the rules and will not go through on its own.",
+    actionable: false,
   },
 };
 
-/** Every flag of a payment with its explanation; nothing when there is none. */
-export function PaymentFlags({ flags }: { flags: PaymentFlag[] }) {
-  if (flags.length === 0) return null;
+/** The flags the merchant can act on (`PaymentFlags` shows them prominently). */
+export function actionableFlags(flags: PaymentFlag[]): PaymentFlag[] {
+  return flags.filter((flag) => FLAG_TEXT[flag].actionable);
+}
+
+/**
+ * Whether a payments-list row wants the merchant's attention: an actionable flag, a customer who
+ * confirmed the delivery (collect now), or a review to reply to. Computed from the row alone.
+ */
+export function rowNeedsAttention(row: {
+  status: PaymentStatus;
+  flags: PaymentFlag[];
+  buyerRelease: boolean;
+}): boolean {
+  return (
+    actionableFlags(row.flags).length > 0 ||
+    row.status === "disputed" ||
+    (row.buyerRelease && row.status === "paid")
+  );
+}
+
+/** Flags with their explanation; nothing when there is none. `only` narrows to who can act. */
+export function PaymentFlags({
+  flags,
+  only = "all",
+}: {
+  flags: PaymentFlag[];
+  only?: "all" | "actionable";
+}) {
+  const shown = only === "actionable" ? actionableFlags(flags) : flags;
+  if (shown.length === 0) return null;
   return (
     <Alert action="warning" icon={<TriangleAlert />}>
-      <AlertTitle>Needs attention</AlertTitle>
+      <AlertTitle>{only === "actionable" ? "Needs your attention" : "Needs attention"}</AlertTitle>
       <AlertDescription>
         <ul className="flex list-disc flex-col gap-1.5 pl-5">
-          {flags.map((flag) => (
+          {shown.map((flag) => (
             <li key={flag}>
               <span className="font-sans-medium text-foreground">{FLAG_TEXT[flag].label}:</span>{" "}
               {FLAG_TEXT[flag].text}
