@@ -3,7 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
-import { toast } from "react-toastify";
+import { toast } from "@tkstudio/design-system";
 import type * as z from "zod";
 import { postSigned } from "@/lib/auth/signed-request";
 import { backend } from "@/lib/backend";

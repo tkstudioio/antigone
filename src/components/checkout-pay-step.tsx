@@ -4,10 +4,20 @@ import { useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { Check, Copy, ShieldCheck } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { InputGroup, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
-import { SegmentedControl } from "@/components/ui/segmented-control";
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@tkstudio/design-system";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import { formatPrice, satsToBtc } from "@/lib/utils";
 
@@ -30,11 +40,20 @@ function CopyField({ label, value }: { label: string; value: string }) {
     <div className="space-y-1">
       <span className="text-sm font-medium">{label}</span>
       <InputGroup>
-        <InputGroupInput readOnly value={value} aria-label={label} className="font-mono text-xs" />
-        <InputGroupButton size="sm" onClick={copy} aria-label={`Copy ${label}`}>
-          {copied ? <Check className="text-positive" /> : <Copy />}
-          <span aria-live="polite">{copied ? "Copied" : "Copy"}</span>
-        </InputGroupButton>
+        <InputGroupInput readOnly mono value={value} aria-label={label} className="text-xs" />
+        <InputGroupAddon>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            action="muted"
+            onClick={copy}
+            aria-label={`Copy ${label}`}
+          >
+            {copied ? <Check className="text-positive-text" /> : <Copy />}
+            <span aria-live="polite">{copied ? "Copied" : "Copy"}</span>
+          </Button>
+        </InputGroupAddon>
       </InputGroup>
     </div>
   );
@@ -65,12 +84,11 @@ export function CheckoutPayStep({ verified, refundAddress }: Props) {
         <SegmentedControl
           aria-label="Payment request format"
           value={kind}
-          onValueChange={setKind}
-          options={[
-            { value: "ark", label: "Arkade address" },
-            { value: "bip21", label: "BIP21 (with amount)" },
-          ]}
-        />
+          onValueChange={(next) => setKind(next as Kind)}
+        >
+          <SegmentedControlItem value="ark">Arkade address</SegmentedControlItem>
+          <SegmentedControlItem value="bip21">BIP21 (with amount)</SegmentedControlItem>
+        </SegmentedControl>
         {/* QR codes need dark-on-light with a quiet zone to scan reliably, in both themes. */}
         <div className="mx-auto w-full max-w-64 rounded-md bg-white p-4">
           <QRCodeSVG
@@ -87,9 +105,9 @@ export function CheckoutPayStep({ verified, refundAddress }: Props) {
         <CopyField label="Contract address" value={address} />
         <CopyField label="Amount" value={String(params.amount)} />
 
-        <div className="space-y-3 rounded-md border p-4 text-sm">
+        <div className="space-y-3 rounded-lg border bg-muted p-4 text-sm">
           <div className="flex items-center gap-2 font-medium">
-            <ShieldCheck className="size-4 text-positive" />
+            <ShieldCheck className="size-4 text-positive-text" />
             Verified in this browser
             <Badge action="positive" variant="outline">
               contract

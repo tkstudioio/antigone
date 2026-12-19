@@ -3,11 +3,13 @@
 import { useState } from "react";
 import type { VirtualCoin } from "@arkade-os/sdk";
 import { Controller } from "react-hook-form";
-import { Loader2, Scale, TriangleAlert } from "lucide-react";
+import { Scale, TriangleAlert } from "lucide-react";
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
 import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Button,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -15,9 +17,12 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
-import { Textarea } from "@/components/ui/textarea";
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+  Textarea,
+} from "@tkstudio/design-system";
 import {
   DisputeReasonNotSentError,
   useDisputeForm,
@@ -80,8 +85,7 @@ export function ReceiptDisputeDialog({
               key.
             </DialogDescription>
           </DialogHeader>
-          <Alert action="negative">
-            <TriangleAlert />
+          <Alert action="negative" icon={<TriangleAlert />}>
             <AlertTitle>This cannot be undone</AlertTitle>
             <AlertDescription>
               The whole payment ({formatPrice(coin.value)}) moves to a contract the arbiter
@@ -108,24 +112,21 @@ export function ReceiptDisputeDialog({
             control={form.control}
             name="reason"
             render={({ field, fieldState }) => (
-              <Field data-invalid={fieldState.invalid}>
-                <FieldLabel htmlFor="dispute-reason">Reason</FieldLabel>
+              <Field invalid={fieldState.invalid}>
+                <FieldLabel>Reason</FieldLabel>
                 <Textarea
                   {...field}
-                  id="dispute-reason"
                   rows={5}
                   maxLength={2000}
-                  aria-invalid={fieldState.invalid}
                   placeholder="What did you order, and what happened?"
                 />
                 <FieldDescription>Up to 2,000 characters. The arbiter reads it.</FieldDescription>
-                {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+                <FieldError errors={[fieldState.error]} />
               </Field>
             )}
           />
           <DialogFooter>
-            <Button type="submit" action="negative" disabled={dispute.isPending}>
-              {dispute.isPending && <Loader2 className="animate-spin" />}
+            <Button type="submit" action="negative" loading={dispute.isPending}>
               {unsent ? "Send the reason again" : "Sign and open the dispute"}
             </Button>
           </DialogFooter>
@@ -149,7 +150,7 @@ function DisputeOutputs({ verified, coin }: { verified: VerifiedPayment; coin: V
   }
   if (!outputs) {
     return (
-      <p className="text-sm text-negative">
+      <p className="text-sm text-negative-text">
         This coin cannot be disputed (it is not funded): nothing will be signed.
       </p>
     );

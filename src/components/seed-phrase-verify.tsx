@@ -6,10 +6,7 @@ import { Eye, TriangleAlert } from "lucide-react";
 import { useSeedVerifyForm } from "@/hooks/accounts";
 import { cn } from "@/lib/utils";
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { Alert, AlertDescription, AlertTitle, Button, Input } from "@tkstudio/design-system";
 
 const MISMATCH = "mismatch";
 
@@ -22,11 +19,14 @@ export function SeedPhraseVerify({
   positions,
   onVerified,
   onShowWords,
+  onSkip,
 }: {
   words: string[];
   positions: number[];
   onVerified: () => void;
   onShowWords: () => void;
+  /** Optional step: continue without checking. */
+  onSkip?: () => void;
 }) {
   const form = useSeedVerifyForm(positions.length);
   const errors = form.formState.errors.words;
@@ -57,68 +57,66 @@ export function SeedPhraseVerify({
   });
 
   return (
-    <form className="flex w-full flex-col gap-8" onSubmit={onSubmit} noValidate>
-      <Card className="py-0">
-        <CardContent className="p-4">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {words.map((_, position) => {
-              const i = positions.indexOf(position);
-              if (i === -1) {
-                // Masked word: decorative for assistive tech, the inputs carry the meaning.
-                return (
-                  <div
-                    key={position}
-                    aria-hidden
-                    className="flex items-baseline gap-2 rounded-sm bg-muted px-3 py-2 font-mono text-sm"
+    <form className="flex w-full flex-col gap-6" onSubmit={onSubmit} noValidate>
+      <div className="rounded-lg bg-muted p-4">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {words.map((_, position) => {
+            const i = positions.indexOf(position);
+            if (i === -1) {
+              // Masked word: decorative for assistive tech, the inputs carry the meaning.
+              return (
+                <div
+                  key={position}
+                  aria-hidden
+                  className="flex items-baseline gap-2 rounded-md bg-card px-3 py-2 font-mono text-sm"
+                >
+                  <span className="w-5 text-right text-xs text-muted-foreground tabular-nums select-none">
+                    {position + 1}
+                  </span>
+                  <span className="tracking-widest text-muted-foreground/60 select-none">
+                    ••••••
+                  </span>
+                </div>
+              );
+            }
+            return (
+              <Controller
+                key={position}
+                control={form.control}
+                name={`words.${i}`}
+                render={({ field, fieldState }) => (
+                  <label
+                    className={cn(
+                      "flex items-center gap-2 rounded-md bg-primary/10 py-1 pr-1 pl-3 font-mono text-sm ring-1 ring-primary",
+                      fieldState.invalid && "bg-negative/10 ring-negative"
+                    )}
                   >
-                    <span className="w-5 text-right text-xs text-muted-foreground tabular-nums select-none">
+                    <span className="w-5 shrink-0 text-right text-xs font-semibold tabular-nums">
                       {position + 1}
                     </span>
-                    <span className="tracking-widest text-muted-foreground/60 select-none">
-                      ••••••
-                    </span>
-                  </div>
-                );
-              }
-              return (
-                <Controller
-                  key={position}
-                  control={form.control}
-                  name={`words.${i}`}
-                  render={({ field, fieldState }) => (
-                    <label
-                      className={cn(
-                        "flex items-center gap-2 rounded-sm bg-primary/10 py-1 pr-1 pl-3 font-mono text-sm ring-1 ring-primary",
-                        fieldState.invalid && "bg-negative/10 ring-negative"
-                      )}
-                    >
-                      <span className="w-5 shrink-0 text-right text-xs font-semibold tabular-nums">
-                        {position + 1}
-                      </span>
-                      <span className="sr-only">Word #{position + 1}</span>
-                      <Input
-                        {...field}
-                        aria-invalid={fieldState.invalid}
-                        aria-describedby={fieldState.invalid ? "seed-verify-problems" : undefined}
-                        autoComplete="off"
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        enterKeyHint={i === positions.length - 1 ? "done" : "next"}
-                        className="min-w-0 bg-background px-2 py-1 font-mono dark:bg-background"
-                      />
-                    </label>
-                  )}
-                />
-              );
-            })}
-          </div>
-        </CardContent>
-      </Card>
+                    <span className="sr-only">Word #{position + 1}</span>
+                    <Input
+                      {...field}
+                      aria-invalid={fieldState.invalid}
+                      aria-describedby={fieldState.invalid ? "seed-verify-problems" : undefined}
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      enterKeyHint={i === positions.length - 1 ? "done" : "next"}
+                      mono
+                      className="min-w-0 flex-1 px-2"
+                    />
+                  </label>
+                )}
+              />
+            );
+          })}
+        </div>
+      </div>
 
       {problems.length > 0 && (
-        <Alert action="negative" role="alert" id="seed-verify-problems">
-          <TriangleAlert />
+        <Alert action="negative" id="seed-verify-problems" icon={<TriangleAlert />}>
           <AlertTitle>Check your written copy</AlertTitle>
           <AlertDescription>
             <ul>
@@ -130,27 +128,21 @@ export function SeedPhraseVerify({
         </Alert>
       )}
 
-      <div className="flex flex-col gap-2">
-        <Button
-          type="submit"
-          size="lg"
-          variant="solid"
-          className="w-full font-semibold"
-          disabled={form.formState.isSubmitting}
-        >
-          Check words
-        </Button>
-        <Button
-          type="button"
-          size="lg"
-          variant="ghost"
-          action="muted"
-          className="w-full"
-          onClick={onShowWords}
-        >
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <Button type="button" variant="ghost" action="muted" onClick={onShowWords}>
           <Eye />
           Show the words again
         </Button>
+        <div className="flex flex-col-reverse items-stretch gap-2 sm:flex-row sm:items-center">
+          {onSkip && (
+            <Button type="button" variant="link" action="muted" onClick={onSkip}>
+              Skip verification
+            </Button>
+          )}
+          <Button type="submit" size="lg" loading={form.formState.isSubmitting}>
+            Check words
+          </Button>
+        </div>
       </div>
     </form>
   );

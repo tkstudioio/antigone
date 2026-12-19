@@ -13,3 +13,5 @@ allowBuilds:
   "@embedded-postgres/linux-ppc64": true
   "@embedded-postgres/linux-x64": true
   "@embedded-postgres/windows-x64": true
+minimumReleaseAgeExclude:
+  - "@tkstudio/design-system@0.2.0"

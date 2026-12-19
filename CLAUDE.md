@@ -130,7 +130,7 @@ under `allowBuilds`. Git hooks (husky): pre-commit runs `lint-staged`, pre-push 
 - `agents/` — `planner` (writes `.claude/tasks/<slug>.md`), `developer` (executes a task file),
   `versioner` (commit + version bump, never pushes, requires confirmation).
 - `skills/fe-patterns` — frontend conventions (rigid).
-- `skills/{shadcn-ui,tanstack-query,react-hook-form,conventional-commit-message-generator}` — domain skills.
+- `skills/{design-system,tanstack-query,react-hook-form,conventional-commit-message-generator}` — domain skills.
 - `skills/{arkade-product,writing-arkade-contracts,covenant-viz,arkade-contract,arkade-product-ui,arkade-regtest}`
   — Arkade contract workflow, in that order (from `arkade-os/skills`, SDK ≥ 0.5.8, `arkadec` 0.1.1;
   the vendored skills still say 0.1.0).

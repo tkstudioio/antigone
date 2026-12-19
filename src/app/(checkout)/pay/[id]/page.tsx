@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 
 import { PaymentPage } from "@/components/payment-page";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Skeleton } from "@tkstudio/design-system";
 
 export const metadata: Metadata = { title: "Payment", robots: { index: false, follow: false } };
 

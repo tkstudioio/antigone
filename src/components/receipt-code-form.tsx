@@ -6,9 +6,14 @@ import { Camera, KeyRound } from "lucide-react";
 import { Controller, useForm } from "react-hook-form";
 import * as z from "zod";
 
-import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import {
+  Button,
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+  Input,
+} from "@tkstudio/design-system";
 import { parseReceiptCode } from "@/lib/receipt-code";
 
 const codeFormSchema = z.object({
@@ -57,22 +62,20 @@ export function ReceiptCodeForm({ onSubmit }: { onSubmit: (input: string) => voi
         control={form.control}
         name="code"
         render={({ field, fieldState }) => (
-          <Field data-invalid={fieldState.invalid}>
-            <FieldLabel htmlFor="receipt-code">Receipt code</FieldLabel>
+          <Field invalid={fieldState.invalid}>
+            <FieldLabel>Receipt code</FieldLabel>
             <Input
               {...field}
-              id="receipt-code"
-              aria-invalid={fieldState.invalid}
               autoComplete="off"
               autoCapitalize="characters"
               spellCheck={false}
-              className="font-mono"
+              mono
               placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
             />
             <FieldDescription>
               The code from your PDF receipt. Capitals, spaces and dashes do not matter.
             </FieldDescription>
-            {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+            <FieldError errors={[fieldState.error]} />
           </Field>
         )}
       />
@@ -165,7 +168,7 @@ function QrScanner({ onValue, onStop }: { onValue: (value: string) => void; onSt
   return (
     <div className="space-y-2">
       {error ? (
-        <p className="text-sm text-negative" role="alert">
+        <p className="text-sm text-negative-text" role="alert">
           {error}
         </p>
       ) : (

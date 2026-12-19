@@ -3,9 +3,8 @@
 import { useRef, useState } from "react";
 import { QRCodeCanvas } from "qrcode.react";
 import { Download } from "lucide-react";
-import { toast } from "react-toastify";
+import { Button, toast } from "@tkstudio/design-system";
 
-import { Button } from "@/components/ui/button";
 import { buildReceiptPdf, type ReceiptPdfData } from "@/lib/receipt-pdf";
 
 type Props = { data: ReceiptPdfData };

@@ -1,8 +1,8 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
+import { Skeleton } from "@tkstudio/design-system";
 
 import { AdminDisputeDetail } from "@/components/admin-dispute-detail";
-import { Skeleton } from "@/components/ui/skeleton";
 
 export const metadata: Metadata = { title: "Dispute" };
 

@@ -1,32 +1,61 @@
 "use client";
 
+import { useState } from "react";
+import Link from "next/link";
 import { Controller } from "react-hook-form";
-import { TriangleAlert } from "lucide-react";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Eye, EyeOff, TriangleAlert } from "lucide-react";
 import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Button,
   Field,
   FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
-  FieldSeparator,
-} from "@/components/ui/field";
+  Input,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  Muted,
+  Textarea,
+  Typography,
+} from "@tkstudio/design-system";
 import { useRestoreAccountForm, useRestoreAccountMutation } from "@/hooks/accounts";
-import Link from "next/link";
-import { H1, P } from "@/components/ui/typography";
+
+function ShowToggle({ shown, onToggle }: { shown: boolean; onToggle: () => void }) {
+  return (
+    <InputGroupAddon>
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        action="muted"
+        aria-label={shown ? "Hide passphrase" : "Show passphrase"}
+        aria-pressed={shown}
+        onClick={onToggle}
+      >
+        {shown ? <EyeOff /> : <Eye />}
+      </Button>
+    </InputGroupAddon>
+  );
+}
 
 export default function RestorePage() {
   const form = useRestoreAccountForm();
   const mutation = useRestoreAccountMutation();
+  const [shown, setShown] = useState(false);
+
   return (
-    <div className="w-full space-y-8">
-      <div className="space-y-2">
-        <H1 className="text-3xl">Restore account</H1>
-        <P className="text-pretty text-muted-foreground">
+    <div className="flex w-full flex-col gap-8">
+      <div className="flex flex-col gap-2">
+        <Typography as="h1" variant="h2" className="text-balance">
+          Restore account
+        </Typography>
+        <Muted className="text-pretty">
           Rebuild your key on this device from your 12-word seed phrase and passphrase.
-        </P>
+        </Muted>
       </div>
 
       <form
@@ -42,17 +71,17 @@ export default function RestorePage() {
             control={form.control}
             name="mnemonic"
             render={({ field, fieldState }) => (
-              <Field data-invalid={fieldState.invalid}>
-                <FieldLabel htmlFor="restore-mnemonic">Seed phrase</FieldLabel>
-                <Input
+              <Field invalid={fieldState.invalid}>
+                <FieldLabel>Seed phrase</FieldLabel>
+                <Textarea
                   {...field}
-                  id="restore-mnemonic"
-                  aria-invalid={fieldState.invalid}
+                  mono
+                  rows={3}
                   placeholder="word1 word2 word3 …"
                   autoComplete="off"
                   autoCapitalize="none"
+                  autoCorrect="off"
                   spellCheck={false}
-                  className="font-mono"
                 />
                 {fieldState.invalid ? (
                   <FieldError errors={[fieldState.error]} />
@@ -66,16 +95,17 @@ export default function RestorePage() {
             control={form.control}
             name="passphrase"
             render={({ field, fieldState }) => (
-              <Field data-invalid={fieldState.invalid}>
-                <FieldLabel htmlFor="restore-passphrase">Passphrase</FieldLabel>
-                <Input
-                  {...field}
-                  id="restore-passphrase"
-                  type="password"
-                  aria-invalid={fieldState.invalid}
-                  placeholder="Your passphrase"
-                  autoComplete="off"
-                />
+              <Field invalid={fieldState.invalid}>
+                <FieldLabel>Passphrase</FieldLabel>
+                <InputGroup>
+                  <InputGroupInput
+                    {...field}
+                    type={shown ? "text" : "password"}
+                    placeholder="Your passphrase"
+                    autoComplete="off"
+                  />
+                  <ShowToggle shown={shown} onToggle={() => setShown((v) => !v)} />
+                </InputGroup>
                 {fieldState.invalid ? (
                   <FieldError errors={[fieldState.error]} />
                 ) : (
@@ -91,43 +121,40 @@ export default function RestorePage() {
             control={form.control}
             name="confirmPassphrase"
             render={({ field, fieldState }) => (
-              <Field data-invalid={fieldState.invalid}>
-                <FieldLabel htmlFor="restore-confirm-passphrase">Confirm passphrase</FieldLabel>
-                <Input
-                  {...field}
-                  id="restore-confirm-passphrase"
-                  type="password"
-                  aria-invalid={fieldState.invalid}
-                  placeholder="Repeat the passphrase"
-                  autoComplete="off"
-                />
-                {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+              <Field invalid={fieldState.invalid}>
+                <FieldLabel>Confirm passphrase</FieldLabel>
+                <InputGroup>
+                  <InputGroupInput
+                    {...field}
+                    type={shown ? "text" : "password"}
+                    placeholder="Repeat the passphrase"
+                    autoComplete="off"
+                  />
+                  <ShowToggle shown={shown} onToggle={() => setShown((v) => !v)} />
+                </InputGroup>
+                <FieldError errors={[fieldState.error]} />
               </Field>
             )}
           />
-          <FieldSeparator />
           <Controller
             control={form.control}
             name="username"
             render={({ field, fieldState }) => (
-              <Field data-invalid={fieldState.invalid}>
-                <FieldLabel htmlFor="restore-username">Username</FieldLabel>
-                <Input
-                  {...field}
-                  id="restore-username"
-                  aria-invalid={fieldState.invalid}
-                  placeholder="Username"
-                  autoComplete="off"
-                />
-                {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+              <Field invalid={fieldState.invalid}>
+                <FieldLabel>Username</FieldLabel>
+                <Input {...field} placeholder="Username" autoComplete="off" />
+                {fieldState.invalid ? (
+                  <FieldError errors={[fieldState.error]} />
+                ) : (
+                  <FieldDescription>Shown in your merchant dashboard.</FieldDescription>
+                )}
               </Field>
             )}
           />
         </FieldGroup>
 
         {mutation.isError && (
-          <Alert action="negative" role="alert">
-            <TriangleAlert />
+          <Alert action="negative" icon={<TriangleAlert />}>
             <AlertTitle>Account not restored</AlertTitle>
             <AlertDescription>
               {mutation.error instanceof Error
@@ -137,22 +164,16 @@ export default function RestorePage() {
           </Alert>
         )}
 
-        <Button
-          type="submit"
-          size="lg"
-          variant="solid"
-          className="w-full font-semibold"
-          disabled={mutation.isPending}
-        >
-          {mutation.isPending ? "Restoring..." : "Restore account"}
+        <Button type="submit" size="lg" className="w-full" loading={mutation.isPending}>
+          Restore account
         </Button>
       </form>
 
-      <P className="text-center text-sm text-muted-foreground">
-        <Link href="/login" className="text-foreground underline underline-offset-4">
-          Back to sign in
-        </Link>
-      </P>
+      <Muted className="text-center">
+        <Button variant="link" action="muted" size="sm" asChild>
+          <Link href="/login">Back to sign in</Link>
+        </Button>
+      </Muted>
     </div>
   );
 }

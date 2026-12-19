@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
+import { Button, H1, Lead } from "@tkstudio/design-system";
 import { Phone, PhoneAmount, PhoneButton, PhoneRow } from "./phone";
 import { Eyebrow } from "./section";
 
@@ -25,17 +25,17 @@ export function Hero() {
             <Eyebrow>
               01 <span aria-hidden>—</span> Antigone Pay
             </Eyebrow>
-            <h1 className="mt-4 font-serif text-4xl leading-tight font-semibold text-balance sm:text-5xl">
+            <H1 className="mt-4 text-balance sm:text-5xl">
               Pay in bitcoin like with a card.{" "}
               <span className="underline decoration-primary decoration-dashed decoration-[3px] underline-offset-[0.18em]">
                 With nobody in between.
               </span>
-            </h1>
-            <p className="mt-6 max-w-[48ch] text-lg text-pretty text-muted-foreground">
+            </H1>
+            <Lead className="mt-6 max-w-[48ch] text-pretty text-muted-foreground">
               Scan a code, confirm with your face, done. The money goes through no bank and not
               through us, yet if what you bought is not as promised you can dispute it and get it
               back.
-            </p>
+            </Lead>
             <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-4">
               <Button size="lg" asChild>
                 <Link href="/create">Create an account</Link>
@@ -54,7 +54,7 @@ export function Hero() {
 
           <div className="flex flex-col items-center gap-2">
             <Phone>
-              <Eyebrow className="text-primary">You are paying</Eyebrow>
+              <Eyebrow className="text-primary-text">You are paying</Eyebrow>
               <p className="mt-1 text-lg font-semibold">Central Café</p>
               <p className="text-xs text-muted-foreground">
                 Verified shop · 2 coffees, 1 croissant
@@ -85,7 +85,7 @@ export function Hero() {
                   {audience.label}
                   <ArrowRight
                     aria-hidden
-                    className="size-4 text-primary transition-transform group-hover:translate-x-0.5"
+                    className="size-4 text-primary-text transition-transform group-hover:translate-x-0.5"
                   />
                 </a>
               </li>

@@ -51,7 +51,7 @@ Path or slug of a task file under `.claude/tasks/`. If user gives slug only (`re
 
 For UI / forms / data / Next.js / shadcn / TanStack work, invoke the matching Skill before writing code:
 
-- `fe-patterns` (always, for any UI work), `shadcn-ui`, `react-hook-form`, `tanstack-query`, `arkade-product` / `writing-arkade-contracts` / `covenant-viz` / `arkade-contract` / `arkade-product-ui` / `arkade-regtest` (Arkade contracts, in that order), `arkade` (wallet / Lightning / terminology), `neon-postgres` (DB), `vercel:*` plugin skills (Next.js/Vercel platform), etc.
+- `fe-patterns` (always, for any UI work), `design-system`, `react-hook-form`, `tanstack-query`, `arkade-product` / `writing-arkade-contracts` / `covenant-viz` / `arkade-contract` / `arkade-product-ui` / `arkade-regtest` (Arkade contracts, in that order), `arkade` (wallet / Lightning / terminology), `neon-postgres` (DB), `vercel:*` plugin skills (Next.js/Vercel platform), etc.
   Skills define how this project writes code — follow them.
 
 ## 4. Execute in the order defined by the task

@@ -6,7 +6,7 @@ webhook), webhooks and API keys.
 
 ## Pages
 
-`src/app/(merchant)/layout.tsx` wraps every page in `MerchantSidebar` (Dashboard, Settings, Webhooks,
+`src/app/(merchant)/layout.tsx` wraps every page in `MerchantShell` (`src/components/merchant-shell.tsx`), the merchant navigation on the shared `AppShell` (`src/components/app-shell.tsx`: the design system's collapsible sidebar from `lg`, a top bar with the same navigation in a left sheet below it, a user menu with copy public key, theme and sign out, and a `max-w-6xl` page column). Every page starts with `PageHeader` (`src/components/page-header.tsx`). UI primitives come only from `@tkstudio/design-system` (`.claude/skills/design-system`). Navigation: (Dashboard, Settings, Webhooks,
 API keys, sign out); the sidebar reads the pathname, so it sits behind `Suspense` (on
 `/payments/[id]` the pathname is only known at request time).
 

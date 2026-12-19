@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useForm } from "react-hook-form";
-import { toast } from "react-toastify";
+import { toast } from "@tkstudio/design-system";
 import { z } from "zod";
 import { checkArbiter, trustedArbiter, type ArbiterCheck } from "@/lib/arbiter-pin";
 import { getOperatorInfo, type OperatorInfo } from "@/lib/ark/operator";

@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ArkTransaction } from "@arkade-os/sdk";
-import { toast } from "react-toastify";
+import { toast } from "@tkstudio/design-system";
 
 import { useMerchantKey } from "@/hooks/accounts";
 import { sendFromWallet } from "@/lib/ark/send";

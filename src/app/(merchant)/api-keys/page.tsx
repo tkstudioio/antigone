@@ -1,14 +1,19 @@
 import type { Metadata } from "next";
 
 import { ApiKeysTable } from "@/components/api-keys-table";
-import { H1 } from "@/components/ui/typography";
+import { CreateApiKeyDialog } from "@/components/create-api-key-dialog";
+import { PageHeader } from "@/components/page-header";
 
 export const metadata: Metadata = { title: "API keys" };
 
 export default function ApiKeysPage() {
   return (
     <>
-      <H1 className="text-3xl">API keys</H1>
+      <PageHeader
+        title="API keys"
+        description="Let your server create payments and read their status. Keys are shown once; only a hash is stored."
+        actions={<CreateApiKeyDialog />}
+      />
       <ApiKeysTable />
     </>
   );

@@ -62,7 +62,7 @@ export function Pos() {
         <div className="flex flex-col items-center gap-2">
           <div className="flex justify-center gap-4">
             <Phone className="hidden sm:block">
-              <Eyebrow className="text-primary">POS</Eyebrow>
+              <Eyebrow className="text-primary-text">POS</Eyebrow>
               <PhoneAmount sats={4200} className="my-5" />
               <div className="mb-4 grid grid-cols-3 gap-1.5">
                 {keys.map((key, index) => (
@@ -77,7 +77,7 @@ export function Pos() {
               <PhoneButton>Charge 4,200 sats</PhoneButton>
             </Phone>
             <Phone>
-              <Eyebrow className="text-primary">Let them scan</Eyebrow>
+              <Eyebrow className="text-primary-text">Let them scan</Eyebrow>
               <FakeQr className="mt-4 w-full" />
               <PhoneAmount sats={4200} className="mt-4 text-xl" />
               <p className="text-center text-xs text-muted-foreground">The customer is paying…</p>
@@ -95,7 +95,7 @@ export function Pos() {
               key={step.title}
               className="grid grid-cols-[2.5rem_1fr] gap-x-2 border-b border-dashed py-5"
             >
-              <Eyebrow aria-hidden className="pt-1.5 text-primary">
+              <Eyebrow aria-hidden className="pt-1.5 text-primary-text">
                 {indexLabel(index)}
               </Eyebrow>
               <div>

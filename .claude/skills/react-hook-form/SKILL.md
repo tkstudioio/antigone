@@ -1,11 +1,11 @@
 ---
 name: react-hook-form
-description: How to build forms using react-hook-form with Zod validation, shadcn/ui Field components, and TanStack React Query mutations. Use this skill whenever the user asks to create a form, add form fields, handle form validation, wire up form submission, or build any UI that collects user input and sends it to the server. This is the primary skill for any form-building task — even simple ones benefit from following this pattern consistently.
+description: How to build forms using react-hook-form with Zod validation, design-system Field components, and TanStack React Query mutations. Use this skill whenever the user asks to create a form, add form fields, handle form validation, wire up form submission, or build any UI that collects user input and sends it to the server. This is the primary skill for any form-building task — even simple ones benefit from following this pattern consistently.
 ---
 
 # Building forms in this project
 
-Every form follows a single architecture: **Zod schema** defines the shape, **react-hook-form** manages state and validation, **shadcn/ui Field components** render the UI, and **TanStack React Query** handles submission. This keeps forms consistent, type-safe, and easy to maintain.
+Every form follows a single architecture: **Zod schema** defines the shape, **react-hook-form** manages state and validation, **design-system Field components** render the UI, and **TanStack React Query** handles submission. This keeps forms consistent, type-safe, and easy to maintain.
 
 ## The pattern at a glance
 
@@ -13,7 +13,7 @@ Every form follows a single architecture: **Zod schema** defines the shape, **re
 Zod schema ──► z.infer<typeof schema> ──► useForm<T>({ resolver: zodResolver(schema) })
                                               │
                                               ▼
-                                     Controller ──► Field + Input (shadcn)
+                                     Controller ──► Field + Input (design system)
                                               │
                                               ▼
                               form.handleSubmit ──► mutation.mutate(values)
@@ -90,10 +90,18 @@ Create `src/components/<domain>-form.tsx`:
 "use client";
 
 import { Controller } from "react-hook-form";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Field, FieldError, FieldLabel } from "@/components/ui/field";
+import {
+  Button,
+  Card,
+  CardContent,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+  Field,
+  FieldError,
+  FieldLabel,
+  Input,
+} from "@tkstudio/design-system";
 import { useCreateProductForm, useCreateProductMutation } from "@/hooks/use-product";
 
 export function CreateProductForm() {
@@ -111,16 +119,10 @@ export function CreateProductForm() {
             control={form.control}
             name="name"
             render={({ field, fieldState }) => (
-              <Field data-invalid={fieldState.invalid}>
-                <FieldLabel htmlFor="product-name">Product Name</FieldLabel>
-                <Input
-                  {...field}
-                  id="product-name"
-                  aria-invalid={fieldState.invalid}
-                  placeholder="Rossetto matte n.42"
-                  autoComplete="off"
-                />
-                {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+              <Field invalid={fieldState.invalid}>
+                <FieldLabel>Product Name</FieldLabel>
+                <Input {...field} placeholder="Rossetto matte n.42" autoComplete="off" />
+                <FieldError errors={[fieldState.error]} />
               </Field>
             )}
           />
@@ -129,8 +131,8 @@ export function CreateProductForm() {
         </form>
       </CardContent>
       <CardFooter>
-        <Button type="submit" form="create-product" disabled={mutation.isPending}>
-          {mutation.isPending ? "Saving..." : "Save"}
+        <Button type="submit" form="create-product" loading={mutation.isPending}>
+          Save
         </Button>
       </CardFooter>
     </Card>
@@ -140,24 +142,20 @@ export function CreateProductForm() {
 
 ## The Controller pattern
 
-Every form field uses `Controller` from react-hook-form. This is the bridge between react-hook-form's state management and shadcn's uncontrolled-friendly components.
+Every form field uses `Controller` from react-hook-form. This is the bridge between react-hook-form's state management and the design system's controls.
 
 ```tsx
 <Controller
   control={form.control}
   name="fieldName"
   render={({ field, fieldState }) => (
-    <Field data-invalid={fieldState.invalid}>
-      <FieldLabel htmlFor="unique-id">Label Text</FieldLabel>
+    <Field invalid={fieldState.invalid}>
+      <FieldLabel>Label Text</FieldLabel>
       <Input
         {...field} // spreads value, onChange, onBlur, ref
-        id="unique-id"
-        aria-invalid={fieldState.invalid} // triggers destructive border styling
         placeholder="..."
       />
-      {fieldState.invalid && (
-        <FieldError errors={[fieldState.error]} /> // fieldState.error has { message }
-      )}
+      <FieldError errors={[fieldState.error]} />
     </Field>
   )}
 />
@@ -166,8 +164,9 @@ Every form field uses `Controller` from react-hook-form. This is the bridge betw
 Key points:
 
 - `{...field}` spreads `value`, `onChange`, `onBlur`, and `ref` onto the input
-- `data-invalid` on `Field` propagates error styling to all children via CSS
-- `aria-invalid` on `Input` triggers the built-in destructive border/ring styles
+- `invalid` on `Field` reaches the label, the control (`aria-invalid`) and the error; `Field` also
+  wires `id` / `for` / `aria-describedby`, so none is written by hand
+- `FieldError` renders nothing when there is no error
 - `FieldError` accepts `errors` as an array of `{ message?: string }` objects — `[fieldState.error]` wraps the single error in an array
 
 ## Multiple fields
@@ -175,7 +174,7 @@ Key points:
 For forms with multiple fields, wrap them in `FieldGroup` for consistent spacing:
 
 ```tsx
-import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldError, FieldGroup, FieldLabel } from "@tkstudio/design-system";
 
 <form id="create-product" onSubmit={form.handleSubmit((v) => mutation.mutate(v))}>
   <FieldGroup>
@@ -188,15 +187,15 @@ import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field
 
 ## Select / dropdown fields
 
-For fields with predefined options, install the select component (`npx shadcn@latest add select`) and use it inside Controller:
+For fields with predefined options, use the design system `Select` inside Controller:
 
 ```tsx
 <Controller
   control={form.control}
   name="categoryId"
   render={({ field, fieldState }) => (
-    <Field data-invalid={fieldState.invalid}>
-      <FieldLabel htmlFor="category">Category</FieldLabel>
+    <Field invalid={fieldState.invalid}>
+      <FieldLabel>Category</FieldLabel>
       <Select onValueChange={field.onChange} value={field.value}>
         <SelectTrigger id="category" aria-invalid={fieldState.invalid}>
           <SelectValue placeholder="Select a category" />
@@ -209,7 +208,7 @@ For fields with predefined options, install the select component (`npx shadcn@la
           ))}
         </SelectContent>
       </Select>
-      {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+      <FieldError errors={[fieldState.error]} />
     </Field>
   )}
 />

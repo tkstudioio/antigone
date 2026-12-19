@@ -10,8 +10,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
+  Button,
+} from "@tkstudio/design-system";
+
 import { useCancelPayment } from "@/hooks/payments";
 
 /** Invalidate a payment link nobody opened. Only for status `created`: the caller checks. */
@@ -26,7 +27,7 @@ export function CancelPaymentLinkButton({
   return (
     <AlertDialog>
       <AlertDialogTrigger asChild>
-        <Button variant="outline" action="negative" size="sm" disabled={cancel.isPending}>
+        <Button variant="outline" action="negative" size="sm" loading={cancel.isPending}>
           Cancel link
         </Button>
       </AlertDialogTrigger>
@@ -38,13 +39,19 @@ export function CancelPaymentLinkButton({
             cancelled: it expires by itself.
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Keep it</AlertDialogCancel>
-          <AlertDialogAction
-            action="negative"
-            onClick={() => cancel.mutate(undefined, { onSuccess: () => onCancelled?.() })}
-          >
-            Sign and cancel
+        <AlertDialogFooter className="flex-col-reverse sm:flex-row">
+          <AlertDialogCancel asChild>
+            <Button variant="outline" action="muted">
+              Keep it
+            </Button>
+          </AlertDialogCancel>
+          <AlertDialogAction asChild>
+            <Button
+              action="negative"
+              onClick={() => cancel.mutate(undefined, { onSuccess: () => onCancelled?.() })}
+            >
+              Sign and cancel
+            </Button>
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

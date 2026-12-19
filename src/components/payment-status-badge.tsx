@@ -1,7 +1,12 @@
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Badge,
+  type BadgeAction,
+} from "@tkstudio/design-system";
 import { TriangleAlert } from "lucide-react";
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge, type BadgeStyle } from "@/components/ui/badge";
 import type { PaymentFlag } from "@/lib/payment-flags";
 import type { PaymentStatus } from "@/lib/payment-status";
 
@@ -16,19 +21,23 @@ export const STATUS_LABELS: Record<PaymentStatus, string> = {
   expired: "Expired",
 };
 
-const STATUS_BADGE: Record<PaymentStatus, BadgeStyle> = {
-  created: { action: "muted", variant: "outline" },
-  awaiting_payment: { action: "muted", variant: "solid" },
-  paid: { action: "positive", variant: "outline" },
-  released: { action: "positive", variant: "solid" },
-  refunded: { action: "muted", variant: "solid" },
-  disputed: { action: "negative", variant: "outline" },
-  resolved: { action: "primary", variant: "solid" },
-  expired: { action: "muted", variant: "outline" },
+const STATUS_ACTION: Record<PaymentStatus, BadgeAction> = {
+  created: "muted",
+  awaiting_payment: "warning",
+  paid: "positive",
+  released: "positive",
+  refunded: "muted",
+  disputed: "negative",
+  resolved: "primary",
+  expired: "muted",
 };
 
 export function PaymentStatusBadge({ status }: { status: PaymentStatus }) {
-  return <Badge {...STATUS_BADGE[status]}>{STATUS_LABELS[status]}</Badge>;
+  return (
+    <Badge variant="soft" action={STATUS_ACTION[status]}>
+      {STATUS_LABELS[status]}
+    </Badge>
+  );
 }
 
 /** The watcher's flags (docs/lifecycle.md#flags), in the merchant's words. */
@@ -79,14 +88,14 @@ export const FLAG_TEXT: Record<PaymentFlag, { label: string; text: string }> = {
 export function PaymentFlags({ flags }: { flags: PaymentFlag[] }) {
   if (flags.length === 0) return null;
   return (
-    <Alert action="negative">
-      <TriangleAlert />
+    <Alert action="warning" icon={<TriangleAlert />}>
       <AlertTitle>Needs attention</AlertTitle>
       <AlertDescription>
-        <ul className="list-disc space-y-1 pl-5">
+        <ul className="flex list-disc flex-col gap-1.5 pl-5">
           {flags.map((flag) => (
             <li key={flag}>
-              <span className="font-semibold">{FLAG_TEXT[flag].label}:</span> {FLAG_TEXT[flag].text}
+              <span className="font-sans-medium text-foreground">{FLAG_TEXT[flag].label}:</span>{" "}
+              {FLAG_TEXT[flag].text}
             </li>
           ))}
         </ul>

@@ -1,14 +1,17 @@
 import type { Metadata } from "next";
 
 import { AdminDisputesTable } from "@/components/admin-disputes-table";
-import { H1 } from "@/components/ui/typography";
+import { PageHeader } from "@/components/page-header";
 
 export const metadata: Metadata = { title: "Disputes" };
 
 export default function AdminDisputesPage() {
   return (
     <>
-      <H1 className="text-3xl">Disputes</H1>
+      <PageHeader
+        title="Disputes"
+        description="Payments a buyer disputed, ordered by your arbitration deadline."
+      />
       <AdminDisputesTable />
     </>
   );

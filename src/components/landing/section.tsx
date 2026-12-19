@@ -1,15 +1,10 @@
+import { Eyebrow as DsEyebrow, H2, Lead } from "@tkstudio/design-system";
+
 import { cn } from "@/lib/utils";
 
-/** Small uppercase label above a title (mono, muted): the landing page's eyebrow. */
-export function Eyebrow({ className, children, ...props }: React.ComponentProps<"p">) {
-  return (
-    <p
-      className={cn("font-mono text-xs tracking-widest text-muted-foreground uppercase", className)}
-      {...props}
-    >
-      {children}
-    </p>
-  );
+/** Small uppercase label above a title (the DS eyebrow, muted): the landing page's eyebrow. */
+export function Eyebrow({ className, ...props }: React.ComponentProps<"p">) {
+  return <DsEyebrow className={cn("text-muted-foreground", className)} {...props} />;
 }
 
 /** Two-digit index ("01", "02", …) used by the numbered lists of the landing page. */
@@ -42,10 +37,8 @@ export function Section({
           <Eyebrow>
             {number} <span aria-hidden>—</span> {label}
           </Eyebrow>
-          <h2 className="font-serif text-3xl leading-tight font-semibold text-balance sm:text-4xl">
-            {title}
-          </h2>
-          <p className="text-lg text-pretty text-muted-foreground">{lead}</p>
+          <H2 className="text-balance sm:text-4xl">{title}</H2>
+          <Lead className="text-pretty text-muted-foreground">{lead}</Lead>
         </header>
         {children}
       </div>

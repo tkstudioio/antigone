@@ -15,7 +15,7 @@ import { signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { useMemo } from "react";
 import { useForm } from "react-hook-form";
-import { toast } from "react-toastify";
+import { toast } from "@tkstudio/design-system";
 import { useLocalStorage } from "usehooks-ts";
 import * as z from "zod";
 

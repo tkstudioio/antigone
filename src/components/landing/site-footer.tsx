@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-import { Logo } from "@/components/ui/logo";
+import { Logo } from "@/components/logo";
 
 const links = [
   { label: "Documentation", href: "/docs" },

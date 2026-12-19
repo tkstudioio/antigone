@@ -7,8 +7,8 @@ import { ArrowLeft, Fingerprint, KeyRound, ShieldCheck } from "lucide-react";
 
 import { authOptions } from "@/lib/auth-options";
 
-import { Button } from "@/components/ui/button";
-import { Logo } from "@/components/ui/logo";
+import { Button, Code, Eyebrow, Muted, Typography } from "@tkstudio/design-system";
+import { Logo } from "@/components/logo";
 
 const principles = [
   {
@@ -44,46 +44,44 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
       </Suspense>
       <main className="relative isolate grid min-h-screen w-full overflow-x-clip lg:grid-cols-2">
         {/* Brand panel (desktop only) */}
-        <aside className="relative isolate hidden flex-col justify-between overflow-hidden border-r bg-card p-12 lg:flex">
+        <aside className="relative isolate hidden flex-col justify-between overflow-hidden border-r border-border bg-card p-12 lg:flex">
           <div
             aria-hidden
-            className="pointer-events-none absolute -top-32 -left-32 -z-10 size-[32rem] rounded-full bg-primary/40 blur-3xl"
+            className="pointer-events-none absolute -top-32 -left-32 -z-10 size-[32rem] rounded-full bg-primary/20 blur-3xl"
           />
           <Link
             href="/"
-            className="w-fit rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="w-fit rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
           >
             <Logo />
           </Link>
-          <div className="max-w-md space-y-10">
-            <div className="space-y-4">
-              <span className="font-mono text-xs tracking-widest text-muted-foreground uppercase">
-                Passwordless by design
-              </span>
-              <p className="font-serif text-4xl leading-tight font-semibold text-balance">
+          <div className="flex max-w-md flex-col gap-10">
+            <div className="flex flex-col gap-4">
+              <Eyebrow>Passwordless by design</Eyebrow>
+              <Typography as="p" variant="h2" className="text-balance">
                 Your key is your account.
-              </p>
+              </Typography>
             </div>
-            <ul className="space-y-6">
+            <ul className="flex flex-col gap-6">
               {principles.map((principle) => (
                 <li key={principle.title} className="flex gap-4">
                   <span
                     aria-hidden
-                    className="flex size-10 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground [&_svg]:size-5"
+                    className="flex size-10 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary-text [&_svg]:size-5"
                   >
                     {principle.icon}
                   </span>
-                  <div className="space-y-1">
-                    <p className="font-semibold">{principle.title}</p>
-                    <p className="text-sm text-pretty text-muted-foreground">
-                      {principle.description}
-                    </p>
+                  <div className="flex flex-col gap-1">
+                    <p className="font-semibold text-heading">{principle.title}</p>
+                    <Muted className="text-pretty">{principle.description}</Muted>
                   </div>
                 </li>
               ))}
             </ul>
           </div>
-          <p className="font-mono text-xs text-muted-foreground">Schnorr · secp256k1 · BIP39</p>
+          <Code className="w-fit bg-transparent p-0 text-xs text-muted-foreground">
+            Schnorr · secp256k1 · BIP39
+          </Code>
         </aside>
 
         {/* Form column */}
@@ -91,7 +89,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
           <div className="flex items-center justify-between lg:justify-end">
             <Link
               href="/"
-              className="rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50 lg:hidden"
+              className="rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50 lg:hidden"
             >
               <Logo />
             </Link>
@@ -104,7 +102,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
             </Button>
           </div>
           <div className="flex flex-1 items-center justify-center py-12">
-            <div className="w-full max-w-sm">{children}</div>
+            <div className="w-full max-w-md">{children}</div>
           </div>
         </div>
       </main>

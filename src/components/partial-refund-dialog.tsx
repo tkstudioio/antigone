@@ -1,9 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { Controller, useWatch } from "react-hook-form";
-import { Loader2, Scale } from "lucide-react";
-
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -12,23 +9,46 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
-import {
+  Button,
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@tkstudio/design-system";
+import { Scale } from "lucide-react";
+import { Controller, useWatch } from "react-hook-form";
+
+import { DetailList, DetailRow } from "@/components/common/detail-row";
 import { partialRefundSplit, useOfferPartialRefund, usePartialRefundForm } from "@/hooks/payments";
 import { buildSpend } from "@/lib/contract/spend";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import { formatPrice } from "@/lib/utils";
+
+/** The exact outputs the signed spend will pay, in mono and tabular figures. */
+function Outputs({ payouts }: { payouts: { label: string; amount: number }[] }) {
+  return (
+    <div className="rounded-md border border-border bg-muted p-3">
+      <DetailList className="divide-transparent">
+        {payouts.map((p) => (
+          <DetailRow key={p.label} label={p.label}>
+            <span className="font-mono tabular-nums">{formatPrice(p.amount)}</span>
+          </DetailRow>
+        ))}
+      </DetailList>
+    </div>
+  );
+}
 
 /**
  * Offer the buyer a partial refund: you choose how much goes back to them, you get the rest after
@@ -129,6 +149,7 @@ export function PartialRefundDialog({
           </DialogHeader>
           <form
             id="partial-refund"
+            noValidate
             onSubmit={form.handleSubmit(() => {
               setOpen(false);
               setConfirm(true);
@@ -138,18 +159,18 @@ export function PartialRefundDialog({
               control={form.control}
               name="buyerAmount"
               render={({ field, fieldState }) => (
-                <Field data-invalid={fieldState.invalid}>
-                  <FieldLabel htmlFor="partial-refund-amount">
-                    Refund to the buyer (sats)
-                  </FieldLabel>
-                  <Input
-                    {...field}
-                    id="partial-refund-amount"
-                    inputMode="numeric"
-                    autoComplete="off"
-                    placeholder="e.g. 20000"
-                    aria-invalid={fieldState.invalid}
-                  />
+                <Field invalid={fieldState.invalid}>
+                  <FieldLabel>Refund to the buyer</FieldLabel>
+                  <InputGroup>
+                    <InputGroupInput
+                      {...field}
+                      inputMode="numeric"
+                      autoComplete="off"
+                      placeholder="e.g. 20000"
+                      className="tabular-nums"
+                    />
+                    <InputGroupAddon>sats</InputGroupAddon>
+                  </InputGroup>
                   <FieldDescription>
                     You get the rest of the coin
                     {lastSeenValue === null ? "" : ` (${formatPrice(lastSeenValue)})`} minus the
@@ -160,19 +181,19 @@ export function PartialRefundDialog({
               )}
             />
           </form>
-          <dl className="space-y-1 text-sm">
-            {payouts.length > 0 ? (
-              payouts.map((p) => (
-                <div key={p.label} className="flex justify-between gap-4">
-                  <dt className="text-muted-foreground">{p.label}</dt>
-                  <dd className="font-medium">{formatPrice(p.amount)}</dd>
-                </div>
-              ))
-            ) : (
-              <p className="text-muted-foreground">Enter an amount to see the split.</p>
-            )}
-          </dl>
-          <DialogFooter>
+          {payouts.length > 0 ? (
+            <Outputs payouts={payouts} />
+          ) : (
+            <p className="rounded-md border border-dashed border-border p-3 text-sm text-muted-foreground">
+              Enter an amount to see the split.
+            </p>
+          )}
+          <DialogFooter className="flex-col-reverse sm:flex-row">
+            <DialogClose asChild>
+              <Button type="button" variant="outline" action="muted">
+                Cancel
+              </Button>
+            </DialogClose>
             <Button type="submit" form="partial-refund" disabled={split === null}>
               Review
             </Button>
@@ -184,28 +205,22 @@ export function PartialRefundDialog({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Sign this partial refund offer?</AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-2">
-                <p>
-                  Your browser signs these outputs. The buyer can accept the offer at any time until
-                  the coin moves (a renewal or a release), so make sure you agreed on it. It cannot
-                  be withdrawn once signed, only replaced by a new offer.
-                </p>
-                <dl className="space-y-1">
-                  {payouts.map((p) => (
-                    <div key={p.label} className="flex justify-between gap-4">
-                      <dt>{p.label}</dt>
-                      <dd className="font-medium">{formatPrice(p.amount)}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
+            <AlertDialogDescription>
+              Your browser signs these outputs. The buyer can accept the offer at any time until the
+              coin moves (a renewal or a release), so make sure you agreed on it. It cannot be
+              withdrawn once signed, only replaced by a new offer.
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={offer.isPending}>Cancel</AlertDialogCancel>
+          <Outputs payouts={payouts} />
+          <AlertDialogFooter className="flex-col-reverse sm:flex-row">
+            <AlertDialogCancel asChild>
+              <Button variant="outline" action="muted" disabled={offer.isPending}>
+                Cancel
+              </Button>
+            </AlertDialogCancel>
             <Button
-              disabled={!verified || split === null || offer.isPending}
+              loading={offer.isPending}
+              disabled={!verified || split === null}
               onClick={() =>
                 verified &&
                 split &&
@@ -220,7 +235,6 @@ export function PartialRefundDialog({
                 )
               }
             >
-              {offer.isPending && <Loader2 className="animate-spin" />}
               Sign and offer
             </Button>
           </AlertDialogFooter>

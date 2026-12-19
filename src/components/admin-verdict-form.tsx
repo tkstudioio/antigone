@@ -1,10 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2 } from "lucide-react";
 import { useSession } from "next-auth/react";
-
 import {
+  Alert,
+  AlertDescription,
   AlertDialog,
   AlertDialogCancel,
   AlertDialogContent,
@@ -12,13 +12,23 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Slider } from "@/components/ui/slider";
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  Spinner,
+  AlertTitle,
+} from "@tkstudio/design-system";
+
 import { useMerchantKey } from "@/hooks/accounts";
 import { VerdictNotRecordedError, useSubmitVerdict, useVerdictPreview } from "@/hooks/admin";
 import type { AdminDisputeDetail } from "@/lib/backend/query-admin-disputes";
@@ -27,6 +37,15 @@ import { computeVerdictSplit } from "@/lib/verdict";
 import { formatPrice } from "@/lib/utils";
 
 const LABEL = { merchant: "Merchant", buyer: "Buyer", fee: "Gateway fee" } as const;
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex flex-col gap-1 rounded-md border border-border bg-muted/40 p-3">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className="font-sans-semibold text-heading tabular-nums">{value}</span>
+    </div>
+  );
+}
 
 /**
  * The arbiter picks how much of a disputed coin the buyer gets and signs it. Nothing is trusted
@@ -70,44 +89,47 @@ export function AdminVerdictForm({ dispute }: { dispute: AdminDisputeDetail }) {
           fee.
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
-        <Field data-invalid={error !== null}>
-          <FieldLabel htmlFor="verdict-buyer">Buyer amount (sats)</FieldLabel>
-          <Slider
+      <CardContent className="flex flex-col gap-4">
+        <Field invalid={error !== null}>
+          <FieldLabel>Buyer amount</FieldLabel>
+          <input
+            type="range"
             aria-label="Buyer amount"
             min={0}
             max={max}
             step={1}
-            value={[Math.min(buyerAmount, max)]}
-            onValueChange={([v]) => setBuyerAmount(v)}
+            value={Math.min(buyerAmount, max)}
+            onChange={(e) => setBuyerAmount(Number(e.target.value))}
+            className="h-6 w-full cursor-pointer accent-primary"
           />
-          <Input
-            id="verdict-buyer"
-            type="number"
-            min={0}
-            max={max}
-            step={1}
-            value={buyerAmount}
-            aria-invalid={error !== null}
-            onChange={(e) => setBuyerAmount(e.target.value === "" ? 0 : Number(e.target.value))}
-          />
+          <InputGroup>
+            <InputGroupInput
+              type="number"
+              min={0}
+              max={max}
+              step={1}
+              value={buyerAmount}
+              className="tabular-nums"
+              onChange={(e) => setBuyerAmount(e.target.value === "" ? 0 : Number(e.target.value))}
+            />
+            <InputGroupAddon>sats</InputGroupAddon>
+          </InputGroup>
           <FieldDescription>0 to {formatPrice(max)} (coin value minus the fee).</FieldDescription>
           {error && <FieldError>{error}</FieldError>}
         </Field>
-        <dl className="grid gap-1 text-sm sm:grid-cols-[12rem_1fr]">
-          <dt className="text-muted-foreground">Merchant</dt>
-          <dd>{split ? formatPrice(split.merchant) : "—"}</dd>
-          <dt className="text-muted-foreground">Buyer</dt>
-          <dd>{split ? formatPrice(split.buyer) : "—"}</dd>
-          <dt className="text-muted-foreground">Gateway fee</dt>
-          <dd>{formatPrice(fee)}</dd>
+
+        <dl className="grid grid-cols-3 gap-3" aria-label="Resulting split">
+          <Stat label="Merchant" value={split ? formatPrice(split.merchant) : "—"} />
+          <Stat label="Buyer" value={split ? formatPrice(split.buyer) : "—"} />
+          <Stat label="Gateway fee" value={formatPrice(fee)} />
         </dl>
 
         {locked && (
-          <Alert action="muted">
+          <Alert action="warning">
             <AlertTitle>Unlock your key to sign</AlertTitle>
             <AlertDescription>
-              The verdict is signed in this browser with the arbiter key.
+              The verdict is signed in this browser with the arbiter key. Enter your passphrase when
+              asked.
             </AlertDescription>
           </Alert>
         )}
@@ -123,22 +145,25 @@ export function AdminVerdictForm({ dispute }: { dispute: AdminDisputeDetail }) {
         {notRecorded && (
           <Alert action="negative">
             <AlertTitle>The verdict is on the operator but not recorded</AlertTitle>
-            <AlertDescription className="space-y-2">
-              <p className="font-mono text-xs break-all">{notRecorded.txid}</p>
-              <p>{notRecorded.message}</p>
-              <Button
-                size="sm"
-                disabled={submit.isPending}
-                onClick={() => submit.mutate({ dispute, buyerAmount, txid: notRecorded.txid })}
-              >
-                {submit.isPending && <Loader2 className="animate-spin" />}
-                Retry recording
-              </Button>
+            <AlertDescription>
+              <div className="flex flex-col gap-2">
+                <p className="font-mono text-xs break-all">{notRecorded.txid}</p>
+                <p>{notRecorded.message}</p>
+                <Button
+                  size="sm"
+                  className="self-start"
+                  loading={submit.isPending}
+                  onClick={() => submit.mutate({ dispute, buyerAmount, txid: notRecorded.txid })}
+                >
+                  Retry recording
+                </Button>
+              </div>
             </AlertDescription>
           </Alert>
         )}
 
         <Button
+          className="self-start"
           disabled={locked || mismatch || split === null || submit.isPending}
           onClick={() => setOpen(true)}
         >
@@ -150,13 +175,22 @@ export function AdminVerdictForm({ dispute }: { dispute: AdminDisputeDetail }) {
             <AlertDialogHeader>
               <AlertDialogTitle>Sign this verdict?</AlertDialogTitle>
               <AlertDialogDescription asChild>
-                <div className="space-y-2">
-                  {preview.isPending && <p>Verifying the contract and reading the coin…</p>}
-                  {preview.isError && (
-                    <p className="text-destructive">
-                      {preview.error instanceof Error ? preview.error.message : "Could not verify"}.
-                      Nothing was signed.
+                <div className="flex flex-col gap-3">
+                  {preview.isPending && (
+                    <p className="flex items-center gap-2">
+                      <Spinner size="sm" label="Verifying" />
+                      Verifying the contract and reading the coin…
                     </p>
+                  )}
+                  {preview.isError && (
+                    <Alert action="negative">
+                      <AlertTitle>Not verified: nothing was signed</AlertTitle>
+                      <AlertDescription>
+                        {preview.error instanceof Error
+                          ? preview.error.message
+                          : "Could not verify"}
+                      </AlertDescription>
+                    </Alert>
                   )}
                   {preview.data && (
                     <>
@@ -164,11 +198,13 @@ export function AdminVerdictForm({ dispute }: { dispute: AdminDisputeDetail }) {
                         The contract was re-derived in this browser and the coin read from the
                         operator. The coin is split exactly like this, and this cannot be undone:
                       </p>
-                      <ul className="space-y-1">
+                      <ul className="flex flex-col divide-y divide-border rounded-md border border-border">
                         {preview.data.payouts.map((p, i) => (
-                          <li key={i} className="flex justify-between">
+                          <li key={i} className="flex justify-between gap-3 px-3 py-2">
                             <span>{LABEL[p.to]}</span>
-                            <span className="font-medium">{formatPrice(p.amount)}</span>
+                            <span className="font-sans-medium text-foreground tabular-nums">
+                              {formatPrice(p.amount)}
+                            </span>
                           </li>
                         ))}
                       </ul>
@@ -178,9 +214,14 @@ export function AdminVerdictForm({ dispute }: { dispute: AdminDisputeDetail }) {
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel disabled={submit.isPending}>Cancel</AlertDialogCancel>
+              <AlertDialogCancel asChild>
+                <Button variant="outline" action="muted" disabled={submit.isPending}>
+                  Cancel
+                </Button>
+              </AlertDialogCancel>
               <Button
-                disabled={!preview.data || submit.isPending}
+                loading={submit.isPending}
+                disabled={!preview.data}
                 onClick={() =>
                   submit.mutate(
                     { dispute, buyerAmount, previewed: preview.data?.payouts },
@@ -188,7 +229,6 @@ export function AdminVerdictForm({ dispute }: { dispute: AdminDisputeDetail }) {
                   )
                 }
               >
-                {submit.isPending && <Loader2 className="animate-spin" />}
                 Sign and send
               </Button>
             </AlertDialogFooter>

@@ -1,8 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, Undo2 } from "lucide-react";
-
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -12,8 +10,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
+  Button,
+} from "@tkstudio/design-system";
+import { Undo2 } from "lucide-react";
+
+import { DetailList, DetailRow } from "@/components/common/detail-row";
 import { useRefundCoin } from "@/hooks/payments";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import { formatPrice } from "@/lib/utils";
@@ -51,28 +52,40 @@ export function RefundDialog({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Refund this coin to the buyer?</AlertDialogTitle>
-          <AlertDialogDescription asChild>
-            <div className="space-y-2">
-              <p>
-                The whole coin
-                {lastSeenValue === null ? "" : ` (last seen: ${formatPrice(lastSeenValue)})`} goes
-                back to the buyer&apos;s refund address, with no fee. This cannot be undone.
-              </p>
-              {refundAddress && <p className="font-mono text-xs break-all">{refundAddress}</p>}
-              <p className="font-mono text-xs break-all text-muted-foreground">{outpoint}</p>
-            </div>
+          <AlertDialogDescription>
+            The whole coin goes back to the buyer&apos;s refund address, with no fee. This cannot be
+            undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={refund.isPending}>Cancel</AlertDialogCancel>
+        <div className="rounded-md border border-border bg-muted p-3">
+          <DetailList className="divide-transparent">
+            <DetailRow label="Amount (last seen)">
+              <span className="tabular-nums">
+                {lastSeenValue === null ? "—" : formatPrice(lastSeenValue)}
+              </span>
+            </DetailRow>
+            <DetailRow label="To the buyer" mono>
+              {refundAddress ?? "—"}
+            </DetailRow>
+            <DetailRow label="Coin" mono>
+              {outpoint}
+            </DetailRow>
+          </DetailList>
+        </div>
+        <AlertDialogFooter className="flex-col-reverse sm:flex-row">
+          <AlertDialogCancel asChild>
+            <Button variant="outline" action="muted" disabled={refund.isPending}>
+              Cancel
+            </Button>
+          </AlertDialogCancel>
           <Button
             action="negative"
-            disabled={!verified || refund.isPending}
+            loading={refund.isPending}
+            disabled={!verified}
             onClick={() =>
               verified && refund.mutate({ verified, outpoint }, { onSuccess: () => setOpen(false) })
             }
           >
-            {refund.isPending && <Loader2 className="animate-spin" />}
             Sign and refund
           </Button>
         </AlertDialogFooter>

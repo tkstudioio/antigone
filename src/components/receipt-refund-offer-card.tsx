@@ -1,9 +1,10 @@
 "use client";
 
-import { Loader2, RefreshCw, Scale } from "lucide-react";
+import { RefreshCw, Scale } from "lucide-react";
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
+  Alert,
+  AlertDescription,
   AlertDialog,
   AlertDialogCancel,
   AlertDialogContent,
@@ -12,10 +13,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+  AlertTitle,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  Skeleton,
+} from "@tkstudio/design-system";
 import {
   useAcceptPartialRefund,
   useOfferCoin,
@@ -49,8 +55,7 @@ export function ReceiptRefundOfferCard({
   if (offer.isPending || (coin.isPending && !noCoin)) return <Skeleton className="h-32 w-full" />;
   if (offer.isError || !offer.data || noCoin || coin.isError || !coin.data) {
     return (
-      <Alert action="muted">
-        <Scale />
+      <Alert action="muted" icon={<Scale />}>
         <AlertTitle>The merchant offered a partial refund</AlertTitle>
         <AlertDescription>
           It could not be checked right now (the offer or the Arkade operator could not be reached,
@@ -107,13 +112,15 @@ export function ReceiptRefundOfferCard({
             ))}
           </dl>
         ) : (
-          <p className="text-sm text-negative">
+          <p className="text-sm text-negative-text">
             This offer is not a refund the contract allows: nothing will be signed.
           </p>
         )}
         {mismatch && (
-          <Alert action={mismatch instanceof ReleaseStaleCoinError ? "muted" : "negative"}>
-            <RefreshCw />
+          <Alert
+            action={mismatch instanceof ReleaseStaleCoinError ? "muted" : "negative"}
+            icon={<RefreshCw />}
+          >
             <AlertTitle>
               {mismatch instanceof ReleaseStaleCoinError
                 ? "The merchant must sign again"
@@ -128,8 +135,7 @@ export function ReceiptRefundOfferCard({
         )}
         <AlertDialog>
           <AlertDialogTrigger asChild>
-            <Button action="positive" disabled={!outputs || accept.isPending}>
-              {accept.isPending && <Loader2 className="animate-spin" />}
+            <Button action="positive" disabled={!outputs} loading={accept.isPending}>
               Accept partial refund
             </Button>
           </AlertDialogTrigger>
@@ -152,7 +158,11 @@ export function ReceiptRefundOfferCard({
               </dl>
             )}
             <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogCancel asChild>
+                <Button variant="outline" action="muted">
+                  Cancel
+                </Button>
+              </AlertDialogCancel>
               <Button
                 action="positive"
                 onClick={() =>

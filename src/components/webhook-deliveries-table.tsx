@@ -1,33 +1,39 @@
 "use client";
 
 import { Suspense } from "react";
-import { parseAsInteger, useQueryStates } from "nuqs";
-import { match } from "ts-pattern";
-
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge, type BadgeStyle } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Badge,
+  Card,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  Skeleton,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
+  type BadgeAction,
+} from "@tkstudio/design-system";
+import { Webhook } from "lucide-react";
+import { parseAsInteger, useQueryStates } from "nuqs";
+import { match } from "ts-pattern";
+
+import { DataPagination } from "@/components/common/data-pagination";
+import { EmptyState } from "@/components/common/empty-state";
+import { formatDateTime } from "@/components/common/format";
 import { useWebhookDeliveries, type WebhookDeliveryRow } from "@/hooks/merchant";
 
-const STATUS: Record<WebhookDeliveryRow["status"], { label: string; badge: BadgeStyle }> = {
-  pending: { label: "Pending", badge: { action: "muted", variant: "outline" } },
-  delivered: { label: "Delivered", badge: { action: "positive", variant: "solid" } },
-  failed: { label: "Failed", badge: { action: "negative", variant: "solid" } },
-  no_endpoint: { label: "No endpoint", badge: { action: "muted", variant: "solid" } },
+const STATUS: Record<WebhookDeliveryRow["status"], { label: string; action: BadgeAction }> = {
+  pending: { label: "Pending", action: "warning" },
+  delivered: { label: "Delivered", action: "positive" },
+  failed: { label: "Failed", action: "negative" },
+  no_endpoint: { label: "No endpoint", action: "muted" },
 };
-
-const formatDate = (value: string | null) =>
-  value ? new Date(value).toLocaleString("en-US") : "—";
 
 /** What the last attempt got back: the HTTP status, or the error (timeout, network, redirect). */
 function lastResponse(row: WebhookDeliveryRow): string {
@@ -39,9 +45,15 @@ function lastResponse(row: WebhookDeliveryRow): string {
 /** Loading placeholder. */
 function Rows() {
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-3 p-4" aria-hidden>
       {Array.from({ length: 5 }).map((_, i) => (
-        <Skeleton key={i} className="h-12 w-full" />
+        <div key={i} className="flex items-center gap-4">
+          <div className="flex flex-1 flex-col gap-1.5">
+            <Skeleton className="h-4 w-1/3" />
+            <Skeleton className="h-3 w-1/2" />
+          </div>
+          <Skeleton className="h-5 w-20 rounded-full" />
+        </div>
       ))}
     </div>
   );
@@ -50,8 +62,8 @@ function Rows() {
 /** The merchant's webhook events with their delivery state, newest first, paginated by `?page`. */
 export function WebhookDeliveriesTable() {
   return (
-    <Card>
-      <CardHeader>
+    <Card size="sm" className="gap-0 pb-0">
+      <CardHeader className="pb-4">
         <CardTitle>Deliveries</CardTitle>
         <CardDescription>
           Every payment event, with its delivery attempts. Events are sent by a job that runs every
@@ -60,12 +72,10 @@ export function WebhookDeliveriesTable() {
           after its wait).
         </CardDescription>
       </CardHeader>
-      <CardContent>
-        {/* The page is prerendered: the `?page` reader must sit under a Suspense boundary. */}
-        <Suspense fallback={<Rows />}>
-          <DeliveriesContent />
-        </Suspense>
-      </CardContent>
+      {/* The page is prerendered: the `?page` reader must sit under a Suspense boundary. */}
+      <Suspense fallback={<Rows />}>
+        <DeliveriesContent />
+      </Suspense>
     </Card>
   );
 }
@@ -77,9 +87,12 @@ function DeliveriesContent() {
   return match(deliveries)
     .with({ isPending: true }, () => <Rows />)
     .with({ isError: true }, () => (
-      <Alert action="negative">
-        <AlertTitle>Could not load the webhook deliveries</AlertTitle>
-      </Alert>
+      <div className="p-4">
+        <Alert action="negative">
+          <AlertTitle>Could not load the webhook deliveries</AlertTitle>
+          <AlertDescription>Check your connection and reload the page.</AlertDescription>
+        </Alert>
+      </div>
     ))
     .with({ isSuccess: true }, ({ data }) => {
       const { data: rows, total, pageSize } = data;
@@ -87,86 +100,72 @@ function DeliveriesContent() {
 
       if (rows.length === 0) {
         return (
-          <Alert action="muted">
-            <AlertTitle>No webhook events yet</AlertTitle>
-            <AlertDescription>
-              An event is recorded each time one of your payments changes status.
-            </AlertDescription>
-          </Alert>
+          <div className="border-t border-border">
+            <EmptyState
+              icon={<Webhook aria-hidden />}
+              title="No webhook events yet"
+              description="An event is recorded each time one of your payments changes status."
+            />
+          </div>
         );
       }
 
       return (
-        <div className="flex flex-col gap-4">
-          <p className="text-sm text-muted-foreground">
-            {total.toLocaleString("en-US")} {total === 1 ? "event" : "events"}
-          </p>
-          <div className="rounded-md border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Event</TableHead>
-                  <TableHead>Payment</TableHead>
-                  <TableHead>Created</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Attempts</TableHead>
-                  <TableHead>Last response</TableHead>
-                  <TableHead>Next attempt</TableHead>
+        <>
+          <Table aria-label="Webhook deliveries" className="min-w-208 border-t border-border">
+            <TableHeader>
+              <TableRow>
+                <TableHead className="pl-4">Event</TableHead>
+                <TableHead>Payment</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead align="right">Attempts</TableHead>
+                <TableHead>Last response</TableHead>
+                <TableHead className="pr-4">Next attempt</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((row) => (
+                <TableRow key={row.id}>
+                  <TableCell className="pl-4">
+                    <div className="flex flex-col">
+                      <span className="font-sans-medium text-foreground">{row.type}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {formatDateTime(row.createdAt)}
+                      </span>
+                    </div>
+                  </TableCell>
+                  <TableCell className="font-mono text-xs whitespace-nowrap">
+                    {row.paymentId}
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant="soft" action={STATUS[row.status].action}>
+                      {STATUS[row.status].label}
+                    </Badge>
+                  </TableCell>
+                  <TableCell align="right" className="tabular-nums">
+                    {row.attempts.toLocaleString("en-US")}
+                  </TableCell>
+                  <TableCell
+                    className="max-w-64 truncate text-muted-foreground"
+                    title={lastResponse(row)}
+                  >
+                    {lastResponse(row)}
+                  </TableCell>
+                  <TableCell className="pr-4 whitespace-nowrap text-muted-foreground">
+                    {formatDateTime(row.status === "pending" ? row.nextAttemptAt : null)}
+                  </TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.map((row) => (
-                  <TableRow key={row.id}>
-                    <TableCell>
-                      <div className="flex flex-col">
-                        <span>{row.type}</span>
-                        <span className="font-mono text-xs text-muted-foreground">{row.id}</span>
-                      </div>
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">{row.paymentId}</TableCell>
-                    <TableCell>{formatDate(row.createdAt)}</TableCell>
-                    <TableCell>
-                      <Badge {...STATUS[row.status].badge}>{STATUS[row.status].label}</Badge>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {row.attempts.toLocaleString("en-US")}
-                    </TableCell>
-                    <TableCell className="max-w-64 truncate" title={lastResponse(row)}>
-                      {lastResponse(row)}
-                    </TableCell>
-                    <TableCell>
-                      {formatDate(row.status === "pending" ? row.nextAttemptAt : null)}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-
-          {totalPages > 1 && (
-            <div className="flex items-center justify-end gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={query.page <= 1}
-                onClick={() => setQuery({ page: query.page - 1 })}
-              >
-                Previous
-              </Button>
-              <span className="text-sm text-muted-foreground">
-                {query.page} / {totalPages}
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={query.page >= totalPages}
-                onClick={() => setQuery({ page: query.page + 1 })}
-              >
-                Next
-              </Button>
-            </div>
-          )}
-        </div>
+              ))}
+            </TableBody>
+          </Table>
+          <DataPagination
+            page={query.page}
+            totalPages={totalPages}
+            total={total}
+            noun={["event", "events"]}
+            onPageChange={(next) => setQuery({ page: next })}
+          />
+        </>
       );
     })
     .otherwise(() => null);

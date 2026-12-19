@@ -5,19 +5,37 @@ import {
   ArrowUpRight,
   CloudOff,
   ExternalLink,
-  Loader2,
+  KeyRound,
   RefreshCw,
   TimerReset,
+  WalletCards,
 } from "lucide-react";
 import type { ArkTransaction } from "@arkade-os/sdk";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Amount,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  Skeleton,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@tkstudio/design-system";
 
+import { EmptyState } from "@/components/common/empty-state";
+import { PageHeader } from "@/components/page-header";
 import { ReceiveDialog } from "@/components/receive-dialog";
 import { SendDialog } from "@/components/send-dialog";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
 import { useMerchantKey } from "@/hooks/accounts";
 import {
   useRenewWalletCoins,
@@ -46,25 +64,27 @@ function TxRow({ tx }: { tx: ArkTransaction }) {
     : null;
 
   return (
-    <li className="flex items-center gap-4 p-4">
-      <span
-        aria-hidden
-        className={cn(
-          "flex size-10 shrink-0 items-center justify-center rounded-md [&_svg]:size-5",
-          received ? "bg-positive/15 text-positive" : "bg-muted text-muted-foreground"
-        )}
-      >
-        {received ? <ArrowDownLeft /> : <ArrowUpRight />}
-      </span>
-      <div className="min-w-0 flex-1 space-y-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-medium">{received ? "Received" : "Sent"}</span>
+    <TableRow>
+      <TableCell className="pl-5">
+        <div className="flex items-center gap-3">
+          <span
+            aria-hidden
+            className={cn(
+              "flex size-8 shrink-0 items-center justify-center rounded-md [&_svg]:size-4",
+              received ? "bg-positive/10 text-positive-text" : "bg-muted text-muted-foreground"
+            )}
+          >
+            {received ? <ArrowDownLeft /> : <ArrowUpRight />}
+          </span>
+          <span className="font-sans-medium text-foreground">{received ? "Received" : "Sent"}</span>
           {id && (
-            <Badge action="muted" variant="outline" className="font-mono text-xs">
+            <Badge variant="outline" action="muted">
               {id.kind}
             </Badge>
           )}
         </div>
+      </TableCell>
+      <TableCell className="max-w-48">
         {id && href && (
           <a
             target="_blank"
@@ -77,20 +97,24 @@ function TxRow({ tx }: { tx: ArkTransaction }) {
             <span className="sr-only">(opens the explorer in a new tab)</span>
           </a>
         )}
-      </div>
-      <div className="shrink-0 space-y-1 text-right">
-        <p className={cn("font-semibold tabular-nums", received && "text-positive")}>
-          {received ? "+" : "−"}
-          {formatPrice(tx.amount)}
-        </p>
-        <p className="text-xs text-muted-foreground tabular-nums">
-          {new Date(tx.createdAt).toLocaleString("en-GB", {
-            dateStyle: "short",
-            timeStyle: "short",
-          })}
-        </p>
-      </div>
-    </li>
+      </TableCell>
+      <TableCell className="whitespace-nowrap text-muted-foreground tabular-nums">
+        {new Date(tx.createdAt).toLocaleString("en-GB", {
+          dateStyle: "short",
+          timeStyle: "short",
+        })}
+      </TableCell>
+      <TableCell
+        align="right"
+        className={cn(
+          "pr-5 font-sans-medium whitespace-nowrap tabular-nums",
+          received ? "text-positive-text" : "text-foreground"
+        )}
+      >
+        {received ? "+" : "−"}
+        {formatPrice(tx.amount)}
+      </TableCell>
+    </TableRow>
   );
 }
 
@@ -105,34 +129,60 @@ function ExpiringCoinsAlert() {
   const data = expiring.data;
   if (!data || data.count === 0) return null;
   return (
-    <Alert action="negative">
-      <TimerReset />
+    <Alert action="warning" icon={<TimerReset />}>
       <AlertTitle>
         {formatPrice(data.value)} in {data.count} {data.count === 1 ? "coin" : "coins"} close to
         expiry
       </AlertTitle>
-      <AlertDescription className="space-y-3">
-        <p>
-          {data.earliest
-            ? `The first expires ${data.earliest.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}. `
-            : ""}
-          Coins are renewed automatically while this app is open with your key unlocked; renew them
-          now if you will not be back before then.
-        </p>
-        <Button
-          size="sm"
-          action="warning"
-          variant="outline"
-          disabled={renew.isPending}
-          onClick={() => renew.mutate()}
-        >
-          {renew.isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />}
-          {renew.isPending ? "Waiting for the next batch…" : "Renew now"}
-        </Button>
+      <AlertDescription>
+        <div className="flex flex-col gap-3">
+          <p>
+            {data.earliest
+              ? `The first expires ${data.earliest.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}. `
+              : ""}
+            Coins are renewed automatically while this app is open with your key unlocked; renew
+            them now if you will not be back before then.
+          </p>
+          <Button
+            size="sm"
+            action="warning"
+            variant="outline"
+            className="self-start"
+            loading={renew.isPending}
+            onClick={() => renew.mutate()}
+          >
+            {!renew.isPending && <RefreshCw />}
+            {renew.isPending ? "Waiting for the next batch…" : "Renew now"}
+          </Button>
+        </div>
       </AlertDescription>
     </Alert>
   );
 }
+
+function StatRow({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-baseline justify-between gap-4 py-3 first:pt-0 last:pb-0">
+      <div className="flex min-w-0 flex-col">
+        <dt className="text-sm text-foreground">{label}</dt>
+        {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
+      </div>
+      <dd className="font-sans-medium whitespace-nowrap text-foreground tabular-nums">
+        {children}
+      </dd>
+    </div>
+  );
+}
+
+const DESCRIPTION = "Your own Bitcoin wallet on Arkade: payouts and refunds land here.";
 
 /**
  * Balance, Send / Receive and the transaction history of the wallet of the unlocked key. The same
@@ -147,88 +197,115 @@ export function WalletOverview() {
 
   if (!key) {
     return (
-      <Alert action="muted">
-        <AlertTitle>Unlock your key</AlertTitle>
-        <AlertDescription>Enter your passphrase to open your wallet.</AlertDescription>
-      </Alert>
+      <>
+        <PageHeader title="Wallet" description={DESCRIPTION} />
+        <Alert action="warning" icon={<KeyRound />}>
+          <AlertTitle>Unlock your key</AlertTitle>
+          <AlertDescription>Enter your passphrase to open your wallet.</AlertDescription>
+        </Alert>
+      </>
     );
   }
   if (!wallet) {
     return (
-      <Alert action="muted">
-        <CloudOff />
-        <AlertTitle>Connecting to the Arkade operator…</AlertTitle>
-        <AlertDescription>
-          If this does not clear, the operator is unreachable; the wallet retries by itself.
-        </AlertDescription>
-      </Alert>
+      <>
+        <PageHeader title="Wallet" description={DESCRIPTION} />
+        <Alert action="muted" icon={<CloudOff />}>
+          <AlertTitle>Connecting to the Arkade operator…</AlertTitle>
+          <AlertDescription>
+            If this does not clear, the operator is unreachable; the wallet retries by itself.
+          </AlertDescription>
+        </Alert>
+        <Skeleton className="h-48 w-full" />
+      </>
     );
   }
 
   return (
     <>
-      <ExpiringCoinsAlert />
-      <Card className="space-y-0 p-6">
-        <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
-          <div className="space-y-2">
-            <p className="font-mono text-xs tracking-widest text-muted-foreground uppercase">
-              Available balance
-            </p>
-            {balance.isLoading ? (
-              <Skeleton className="h-12 w-56" />
-            ) : (
-              <p className="text-4xl font-bold tabular-nums sm:text-5xl">
-                {formatPrice(balance.data?.available ?? 0)}
-              </p>
-            )}
-          </div>
-          <div className="flex w-full gap-2 sm:w-auto">
+      <PageHeader
+        title="Wallet"
+        description={DESCRIPTION}
+        actions={
+          <>
             <ReceiveDialog />
             <SendDialog />
-          </div>
-        </div>
-        {balance.isError ? (
-          <p className="mt-6 border-t pt-6 text-sm text-destructive">Unable to load the balance.</p>
-        ) : (
-          <dl className="mt-6 grid grid-cols-2 gap-4 border-t pt-6 text-sm">
-            <div className="space-y-1">
-              <dt className="text-muted-foreground">Onboarding (on-chain, not yet usable)</dt>
-              <dd className="font-medium tabular-nums">
-                {formatPrice(balance.data?.boarding.total ?? 0)}
-              </dd>
-            </div>
-            <div className="space-y-1">
-              <dt className="text-muted-foreground">Total</dt>
-              <dd className="font-semibold tabular-nums">
-                {formatPrice(balance.data?.total ?? 0)}
-              </dd>
-            </div>
-          </dl>
-        )}
+          </>
+        }
+      />
+      <ExpiringCoinsAlert />
+
+      <Card>
+        <CardHeader>
+          <CardDescription>Total balance</CardDescription>
+          {balance.isLoading ? (
+            <Skeleton className="h-9 w-56" />
+          ) : (
+            <Amount>{formatPrice(balance.data?.total ?? 0)}</Amount>
+          )}
+        </CardHeader>
+        <CardContent>
+          {balance.isError ? (
+            <Alert action="negative">
+              <AlertTitle>Unable to load the balance</AlertTitle>
+              <AlertDescription>It refreshes by itself; reload if it does not.</AlertDescription>
+            </Alert>
+          ) : (
+            <dl className="flex flex-col divide-y divide-border">
+              <StatRow label="Available" hint="Ready to send">
+                {balance.isLoading ? "…" : formatPrice(balance.data?.available ?? 0)}
+              </StatRow>
+              <StatRow label="Onboarding" hint="On-chain, not yet usable">
+                {balance.isLoading ? "…" : formatPrice(balance.data?.boarding.total ?? 0)}
+              </StatRow>
+            </dl>
+          )}
+        </CardContent>
       </Card>
 
-      <section aria-labelledby="wallet-tx-heading" className="space-y-4">
-        <h2 id="wallet-tx-heading" className="text-xl font-semibold">
-          Transactions
-        </h2>
+      <Card size="sm" className="gap-0 py-0">
+        <CardHeader className="border-b border-border py-4">
+          <CardTitle>Transactions</CardTitle>
+        </CardHeader>
         {txs.isLoading ? (
-          <Skeleton className="h-32 w-full" />
+          <div className="flex flex-col gap-3 p-5" aria-hidden>
+            {Array.from({ length: 4 }).map((_, i) => (
+              <Skeleton key={i} className="h-10 w-full" />
+            ))}
+          </div>
         ) : txs.isError ? (
-          <p className="text-sm text-destructive">Unable to load transactions.</p>
+          <div className="p-5">
+            <Alert action="negative">
+              <AlertTitle>Unable to load transactions</AlertTitle>
+              <AlertDescription>It refreshes by itself; reload if it does not.</AlertDescription>
+            </Alert>
+          </div>
         ) : !txs.data?.length ? (
-          <p className="rounded-md border border-dashed p-8 text-center text-sm text-muted-foreground">
-            No transactions yet. Use Receive to fund your wallet; payouts and refunds land here too.
-          </p>
+          <EmptyState
+            icon={<WalletCards />}
+            title="No transactions yet"
+            description="Use Receive to fund your wallet; payouts and refunds land here too."
+          />
         ) : (
-          <Card className="space-y-0 py-0">
-            <ul className="divide-y">
+          <Table aria-label="Transactions">
+            <TableHeader>
+              <TableRow>
+                <TableHead className="pl-5">Type</TableHead>
+                <TableHead>Transaction</TableHead>
+                <TableHead>Date</TableHead>
+                <TableHead align="right" className="pr-5">
+                  Amount
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {txs.data.map((tx, i) => (
                 <TxRow key={txId(tx)?.id ?? i} tx={tx} />
               ))}
-            </ul>
-          </Card>
+            </TableBody>
+          </Table>
         )}
-      </section>
+      </Card>
     </>
   );
 }

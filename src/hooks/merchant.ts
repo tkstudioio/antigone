@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSession } from "next-auth/react";
 import { useMemo } from "react";
 import { useForm } from "react-hook-form";
-import { toast } from "react-toastify";
+import { toast } from "@tkstudio/design-system";
 import * as z from "zod";
 import { signingKey, useMerchantKey } from "@/hooks/accounts";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";

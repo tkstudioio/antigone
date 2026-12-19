@@ -1,9 +1,9 @@
 "use client";
 
-import { HandCoins, Loader2 } from "lucide-react";
 import { useState } from "react";
+import { Button } from "@tkstudio/design-system";
+import { HandCoins } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
 import { useClaimCoin } from "@/hooks/payments";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 
@@ -34,11 +34,12 @@ export function ClaimNowButton({
       size="sm"
       variant="outline"
       action="positive"
-      disabled={!verified || claim.isPending}
+      loading={claim.isPending}
+      disabled={!verified}
       title="The dispute window is over: pay the merchant now (amount − fee), without waiting for the scheduled job. No key needed."
       onClick={() => verified && claim.mutate({ verified, outpoint })}
     >
-      {claim.isPending ? <Loader2 className="animate-spin" /> : <HandCoins />}
+      {!claim.isPending && <HandCoins />}
       {label}
     </Button>
   );

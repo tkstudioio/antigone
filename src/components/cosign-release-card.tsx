@@ -1,10 +1,18 @@
 "use client";
 
-import { HandCoins, Loader2, RefreshCw } from "lucide-react";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@tkstudio/design-system";
+import { HandCoins, RefreshCw } from "lucide-react";
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useCosignRelease } from "@/hooks/payments";
 import type { StoredBuyerRelease } from "@/lib/backend/query-payments";
 import { ReleaseStaleCoinError } from "@/lib/contract/spend";
@@ -34,7 +42,7 @@ export function CosignReleaseCard({
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <HandCoins />
+          <HandCoins className="size-4 text-positive-text" aria-hidden />
           The buyer released this payment
         </CardTitle>
         <CardDescription>
@@ -46,10 +54,9 @@ export function CosignReleaseCard({
           Your browser rebuilds the release from the verified contract and signs only that.
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="flex flex-col gap-4">
         {release.error instanceof ReleaseStaleCoinError && (
-          <Alert action="muted">
-            <RefreshCw />
+          <Alert action="muted" icon={<RefreshCw />}>
             <AlertTitle>The buyer must sign again</AlertTitle>
             <AlertDescription>
               The coin changed since the buyer signed (it was renewed), so their release no longer
@@ -58,14 +65,21 @@ export function CosignReleaseCard({
             </AlertDescription>
           </Alert>
         )}
-        <Button
-          action="positive"
-          disabled={!verified || release.isPending}
-          onClick={() => verified && release.mutate({ verified, outpoint, buyerRelease })}
-        >
-          {release.isPending && <Loader2 className="animate-spin" />}
-          Co-sign and release
-        </Button>
+        <div className="flex flex-col items-start gap-2">
+          <Button
+            action="positive"
+            loading={release.isPending}
+            disabled={!verified}
+            onClick={() => verified && release.mutate({ verified, outpoint, buyerRelease })}
+          >
+            Co-sign and release
+          </Button>
+          {!verified && (
+            <p className="text-xs text-muted-foreground">
+              Available once the contract is verified in this browser.
+            </p>
+          )}
+        </div>
       </CardContent>
     </Card>
   );

@@ -2,14 +2,25 @@
 
 import { useMemo } from "react";
 import { Controller } from "react-hook-form";
-import { KeyRound, Loader2, Send, ShieldAlert, TriangleAlert } from "lucide-react";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  Field,
+  FieldDescription,
+  FieldError,
+  Skeleton,
+  Textarea,
+} from "@tkstudio/design-system";
+import { KeyRound, Send, ShieldAlert, TriangleAlert } from "lucide-react";
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldDescription, FieldError } from "@/components/ui/field";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
+import { formatDateTime } from "@/components/common/format";
 import { useChatForm, useDisputeChat, useSendChatMessage, type ChatLine } from "@/hooks/chat";
 import { useGatewayConfig } from "@/hooks/checkout";
 import { samePubkey } from "@/lib/auth/verify-signed-action";
@@ -74,15 +85,13 @@ export function DisputeChatThread({
           the gateway sees who writes and when, never what.
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="flex flex-col gap-4">
         {!privateKey ? (
-          <Alert action="muted">
-            <KeyRound />
+          <Alert action="warning" icon={<KeyRound />}>
             <AlertTitle>Unlock your key to read the chat</AlertTitle>
           </Alert>
         ) : gateway.isError || (gateway.data && !arbiter) ? (
-          <Alert action="negative">
-            <ShieldAlert />
+          <Alert action="negative" icon={<ShieldAlert />}>
             <AlertTitle>The chat is unavailable</AlertTitle>
             <AlertDescription>
               {gateway.isError
@@ -91,8 +100,7 @@ export function DisputeChatThread({
             </AlertDescription>
           </Alert>
         ) : chat.isError ? (
-          <Alert action="negative">
-            <ShieldAlert />
+          <Alert action="negative" icon={<ShieldAlert />}>
             <AlertTitle>Could not load the chat</AlertTitle>
             <AlertDescription>
               {chat.error instanceof Error ? chat.error.message : "Try again later."}
@@ -103,8 +111,7 @@ export function DisputeChatThread({
         ) : (
           <>
             {chat.data.hasGap && (
-              <Alert action="negative">
-                <TriangleAlert />
+              <Alert action="negative" icon={<TriangleAlert />}>
                 <AlertTitle>Messages were removed or reordered by the server</AlertTitle>
                 <AlertDescription>
                   The signed links between messages do not add up: treat this conversation with
@@ -115,7 +122,7 @@ export function DisputeChatThread({
             {chat.data.lines.length === 0 ? (
               <p className="text-sm text-muted-foreground">No messages yet.</p>
             ) : (
-              <ul className="max-h-96 space-y-3 overflow-y-auto">
+              <ul className="flex max-h-96 flex-col gap-3 overflow-y-auto">
                 {chat.data.lines.map((line) => (
                   <Message
                     key={line.id}
@@ -127,18 +134,17 @@ export function DisputeChatThread({
               </ul>
             )}
             {chat.data.writable ? (
-              <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-2">
+              <form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col gap-3">
                 <Controller
                   control={form.control}
                   name="text"
                   render={({ field, fieldState }) => (
-                    <Field data-invalid={fieldState.invalid}>
+                    <Field invalid={fieldState.invalid}>
                       <Textarea
                         {...field}
                         rows={3}
                         maxLength={CHAT_MESSAGE_MAX_CHARS}
                         aria-label="Message"
-                        aria-invalid={fieldState.invalid}
                         placeholder="Write a message"
                       />
                       <FieldDescription>
@@ -149,8 +155,8 @@ export function DisputeChatThread({
                     </Field>
                   )}
                 />
-                <Button type="submit" disabled={send.isPending}>
-                  {send.isPending ? <Loader2 className="animate-spin" /> : <Send />}
+                <Button type="submit" loading={send.isPending} className="self-end">
+                  {!send.isPending && <Send />}
                   Send
                 </Button>
               </form>
@@ -170,19 +176,19 @@ function Message({ line, role, mine }: { line: ChatLine; role: string; mine: boo
   return (
     <li className={cn("flex flex-col gap-1", mine && "items-end")}>
       <span className="text-xs text-muted-foreground">
-        {role} · {new Date(line.sentAt).toLocaleString("en-US")}
+        {role} · {formatDateTime(line.sentAt)}
       </span>
       {line.text !== null ? (
         <p
           className={cn(
             "max-w-[85%] rounded-lg border px-3 py-2 text-sm break-words whitespace-pre-wrap",
-            mine && "bg-muted"
+            mine && "border-transparent bg-primary/10"
           )}
         >
           {line.text}
         </p>
       ) : (
-        <p className="max-w-[85%] rounded-lg border border-destructive px-3 py-2 text-sm text-destructive">
+        <p className="max-w-[85%] rounded-lg border border-negative bg-negative/10 px-3 py-2 text-sm text-negative-text">
           Unverified message, possibly tampered with by the server
           {line.problem ? ` (${line.problem})` : ""}.
         </p>

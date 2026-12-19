@@ -1,13 +1,20 @@
 "use client";
 
 import { Fragment, useState } from "react";
-import { toast } from "react-toastify";
+import {
+  Alert,
+  AlertDescription,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  toast,
+} from "@tkstudio/design-system";
 import { Check, Copy, KeyRound } from "lucide-react";
 
 import { DownloadReceiptButton } from "@/components/download-receipt-button";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { ReceiptPdfData } from "@/lib/receipt-pdf";
 
 /**
@@ -53,13 +60,12 @@ export function ReceiptCodeCard({ code, pdfData }: { code: string; pdfData: Rece
         </p>
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" onClick={copy}>
-            {copied ? <Check className="text-positive" /> : <Copy />}
+            {copied ? <Check className="text-positive-text" /> : <Copy />}
             <span aria-live="polite">{copied ? "Copied" : "Copy"}</span>
           </Button>
           <DownloadReceiptButton data={pdfData} />
         </div>
-        <Alert action="primary">
-          <KeyRound />
+        <Alert action="primary" icon={<KeyRound />}>
           <AlertDescription>
             Save this code to release, dispute or recover a refund from another device. Nobody can
             recover it for you.

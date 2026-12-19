@@ -3,20 +3,27 @@
 import { useState } from "react";
 import { ArrowDownToLine, Check, CloudOff, Copy } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import {
+  Alert,
+  AlertDescription,
+  Badge,
+  Button,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "@/components/ui/dialog";
-import { InputGroup, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
-import { SegmentedControl } from "@/components/ui/segmented-control";
+  Field,
+  FieldDescription,
+  FieldLabel,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@tkstudio/design-system";
+
 import { useWalletStore } from "@/stores/wallet";
 
 type Kind = "ark" | "onchain";
@@ -29,10 +36,16 @@ function CopyButton({ text, label }: { text: string; label: string }) {
     setTimeout(() => setCopied(false), 2000);
   }
   return (
-    <InputGroupButton size="sm" onClick={copy} aria-label={`Copy ${label}`}>
-      {copied ? <Check className="text-positive" /> : <Copy />}
+    <Button
+      size="sm"
+      variant="ghost"
+      action="muted"
+      onClick={() => void copy()}
+      aria-label={`Copy ${label}`}
+    >
+      {copied ? <Check className="text-positive-text" /> : <Copy />}
       <span aria-live="polite">{copied ? "Copied" : "Copy"}</span>
-    </InputGroupButton>
+    </Button>
   );
 }
 
@@ -66,7 +79,7 @@ export function ReceiveDialog() {
   return (
     <Dialog>
       <DialogTrigger asChild>
-        <Button action="positive" className="flex-1 font-semibold">
+        <Button action="positive">
           <ArrowDownToLine />
           Receive
         </Button>
@@ -78,22 +91,27 @@ export function ReceiveDialog() {
         </DialogHeader>
 
         {!current ? (
-          <Alert action="negative">
-            <CloudOff />
+          <Alert action="negative" icon={<CloudOff />}>
             <AlertDescription>
               Addresses unavailable: the Arkade operator is unreachable. Try again later.
             </AlertDescription>
           </Alert>
         ) : (
-          <div className="space-y-6">
+          <div className="flex flex-col gap-6">
             <SegmentedControl
               aria-label="Address type"
               value={current.kind}
-              onValueChange={setSelected}
-              options={options.map((o) => ({ value: o.kind, label: o.tab }))}
-            />
+              onValueChange={(v) => setSelected(v as Kind)}
+              className="w-full"
+            >
+              {options.map((o) => (
+                <SegmentedControlItem key={o.kind} value={o.kind} className="flex-1">
+                  {o.tab}
+                </SegmentedControlItem>
+              ))}
+            </SegmentedControl>
             {/* Dark on light with a quiet zone, so it scans in both themes. */}
-            <div className="mx-auto w-full max-w-64 rounded-md bg-white p-4">
+            <div className="mx-auto w-full max-w-64 rounded-lg border border-border bg-white p-4">
               <QRCodeSVG
                 value={current.value}
                 size={256}
@@ -105,24 +123,21 @@ export function ReceiveDialog() {
                 className="block h-auto w-full"
               />
             </div>
-            <div className="space-y-2">
+            <Field>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium">{current.label}</span>
-                <Badge action="muted" variant="outline" className="font-mono text-xs">
+                <FieldLabel>{current.label}</FieldLabel>
+                <Badge variant="soft" action="muted">
                   {current.badge}
                 </Badge>
               </div>
               <InputGroup>
-                <InputGroupInput
-                  readOnly
-                  value={current.value}
-                  aria-label={current.label}
-                  className="font-mono text-xs"
-                />
-                <CopyButton text={current.value} label={current.label} />
+                <InputGroupInput readOnly mono value={current.value} />
+                <InputGroupAddon>
+                  <CopyButton text={current.value} label={current.label} />
+                </InputGroupAddon>
               </InputGroup>
-              <p className="text-sm text-muted-foreground">{current.hint}</p>
-            </div>
+              <FieldDescription>{current.hint}</FieldDescription>
+            </Field>
           </div>
         )}
       </DialogContent>

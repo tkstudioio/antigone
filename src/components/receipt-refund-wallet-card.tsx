@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, RefreshCw, TimerReset, Wallet } from "lucide-react";
+import { RefreshCw, TimerReset, Wallet } from "lucide-react";
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
+  Alert,
+  AlertDescription,
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -13,12 +14,20 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
+  AlertTitle,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+  Input,
+  Skeleton,
+} from "@tkstudio/design-system";
 import { useRefundWallet } from "@/hooks/refund-wallet";
 import type { OperatorInfo } from "@/lib/ark/operator";
 import { parseDestination } from "@/lib/ark/payment-uri";
@@ -92,7 +101,7 @@ function RefundWalletBody({ privateKey }: { privateKey: string }) {
         ) : !wallet.ready || wallet.balance.isPending ? (
           <Skeleton className="h-10 w-48" />
         ) : wallet.balance.isError ? (
-          <p className="text-sm text-destructive">Unable to load the balance.</p>
+          <p className="text-sm text-negative-text">Unable to load the balance.</p>
         ) : balance === 0 ? (
           <p className="text-sm text-muted-foreground">
             {wallet.sendState.isSuccess
@@ -104,8 +113,7 @@ function RefundWalletBody({ privateKey }: { privateKey: string }) {
             <p className="text-3xl font-bold tabular-nums">{formatPrice(balance)}</p>
 
             {expiring && expiring.count > 0 && (
-              <Alert action="negative">
-                <TimerReset />
+              <Alert action="negative" icon={<TimerReset />}>
                 <AlertTitle>
                   {formatPrice(expiring.value)} in {expiring.count}{" "}
                   {expiring.count === 1 ? "coin" : "coins"} close to expiry
@@ -122,18 +130,14 @@ function RefundWalletBody({ privateKey }: { privateKey: string }) {
                     size="sm"
                     action="warning"
                     variant="outline"
-                    disabled={wallet.renewState.isPending}
+                    loading={wallet.renewState.isPending}
                     onClick={() => wallet.renew().catch(() => {})}
                   >
-                    {wallet.renewState.isPending ? (
-                      <Loader2 className="animate-spin" />
-                    ) : (
-                      <RefreshCw />
-                    )}
+                    {!wallet.renewState.isPending && <RefreshCw />}
                     {wallet.renewState.isPending ? "Waiting for the next batch…" : "Renew"}
                   </Button>
                   {wallet.renewState.isError && (
-                    <p className="text-sm text-destructive">
+                    <p className="text-sm text-negative-text">
                       {errorMessage(wallet.renewState.error, "Could not renew the coins")}
                     </p>
                   )}
@@ -141,29 +145,23 @@ function RefundWalletBody({ privateKey }: { privateKey: string }) {
               </Alert>
             )}
 
-            <Field>
-              <FieldLabel htmlFor="refund-destination">Send to my wallet</FieldLabel>
+            <Field invalid={!parsed && !!destination.trim()}>
+              <FieldLabel>Send to my wallet</FieldLabel>
               <Input
-                id="refund-destination"
                 placeholder="tark1… or tb1… or a BIP21 URI"
                 value={destination}
                 onChange={(e) => setDestination(e.target.value)}
-                aria-invalid={!parsed && !!destination.trim()}
                 autoComplete="off"
                 spellCheck={false}
-                className="font-mono text-xs"
+                mono
+                className="text-xs"
               />
-              {!parsed && destination.trim() && (
-                <FieldDescription className="text-destructive">
-                  Address not recognized.
-                </FieldDescription>
-              )}
+              {!parsed && destination.trim() && <FieldError>Address not recognized.</FieldError>}
             </Field>
             {parsed && !parsed.amount && (
               <Field>
-                <FieldLabel htmlFor="refund-amount">Amount (sats)</FieldLabel>
+                <FieldLabel>Amount (sats)</FieldLabel>
                 <Input
-                  id="refund-amount"
                   type="number"
                   min={1}
                   max={balance}
@@ -175,21 +173,21 @@ function RefundWalletBody({ privateKey }: { privateKey: string }) {
               </Field>
             )}
             {parsed && sats > balance && (
-              <p className="text-sm text-destructive">
+              <p className="text-sm text-negative-text">
                 That is more than the {formatPrice(balance)} available.
               </p>
             )}
             {wallet.sendState.isError && (
-              <p className="text-sm text-destructive">
+              <p className="text-sm text-negative-text">
                 {errorMessage(wallet.sendState.error, "The transfer failed")}
               </p>
             )}
             {wallet.sendState.isSuccess && <p className="text-sm text-muted-foreground">Sent.</p>}
             <Button
-              disabled={!valid || wallet.sendState.isPending}
+              disabled={!valid}
+              loading={wallet.sendState.isPending}
               onClick={() => setConfirming(true)}
             >
-              {wallet.sendState.isPending && <Loader2 className="animate-spin" />}
               Send to my wallet
             </Button>
 
@@ -211,8 +209,14 @@ function RefundWalletBody({ privateKey }: { privateKey: string }) {
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
-                  <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction onClick={() => void confirmSend()}>Send</AlertDialogAction>
+                  <AlertDialogCancel asChild>
+                    <Button variant="outline" action="muted">
+                      Cancel
+                    </Button>
+                  </AlertDialogCancel>
+                  <AlertDialogAction asChild>
+                    <Button onClick={() => void confirmSend()}>Send</Button>
+                  </AlertDialogAction>
                 </AlertDialogFooter>
               </AlertDialogContent>
             </AlertDialog>

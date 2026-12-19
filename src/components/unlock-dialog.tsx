@@ -4,7 +4,10 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { signOut, useSession } from "next-auth/react";
 import { PassphraseDialog } from "@/components/passphrase-dialog";
+import { TriangleAlert } from "lucide-react";
 import {
+  Alert,
+  AlertDescription,
   AlertDialog,
   AlertDialogAction,
   AlertDialogContent,
@@ -12,7 +15,10 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+  Button,
+  Muted,
+} from "@tkstudio/design-system";
+import { Identicon } from "@/components/identicon";
 import { pubkeyOf, useAccountsList } from "@/hooks/accounts";
 import useProfileStore from "@/stores/profile";
 import { clearUnlockedAccount, readUnlockedAccount } from "@/lib/auth/session-vault";
@@ -66,18 +72,27 @@ export function UnlockDialog() {
           <AlertDialogHeader>
             <AlertDialogTitle>Identity mismatch</AlertDialogTitle>
             <AlertDialogDescription>
-              The key unlocked in this browser is not the account the server says you are signed in
-              as. Nothing will be verified or signed until this is resolved.
+              Nothing will be verified or signed until this is resolved.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <Alert action="negative" icon={<TriangleAlert />}>
+            <AlertDescription>
+              The key unlocked in this browser is not the account the server says you are signed in
+              as.
+            </AlertDescription>
+          </Alert>
           <AlertDialogFooter>
             {lockedAccount && (
-              <AlertDialogAction variant="outline" onClick={clear}>
-                Unlock {lockedAccount.username}
+              <AlertDialogAction asChild>
+                <Button variant="outline" action="muted" onClick={clear}>
+                  Unlock {lockedAccount.username}
+                </Button>
               </AlertDialogAction>
             )}
-            <AlertDialogAction action="negative" onClick={() => void handleSignOut()}>
-              Sign out
+            <AlertDialogAction asChild>
+              <Button action="negative" onClick={() => void handleSignOut()}>
+                Sign out
+              </Button>
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -114,12 +129,23 @@ export function UnlockDialog() {
       dismissable={false}
       onOpenChange={() => {}}
       title={`Unlock ${lockedAccount.username}`}
-      description="Enter the passphrase to unlock your key on this device."
+      description="Your session is still active, but the key is locked in this browser. Enter the passphrase to unlock it."
+      header={
+        <div className="flex items-center gap-3 rounded-lg bg-muted p-3">
+          <Identicon value={lockedAccount.pubkey} size={32} />
+          <div className="flex min-w-0 flex-col">
+            <span className="truncate font-semibold text-heading">{lockedAccount.username}</span>
+            <Muted className="truncate font-mono text-xs">
+              {lockedAccount.pubkey.slice(0, 10)}…{lockedAccount.pubkey.slice(-6)}
+            </Muted>
+          </div>
+        </div>
+      }
       submitLabel="Unlock"
       pending={pending}
       error={error}
       onSubmit={handleSubmit}
-      secondaryLabel="Sign out"
+      secondaryLabel="Sign out instead"
       onSecondary={() => void handleSignOut()}
     />
   );

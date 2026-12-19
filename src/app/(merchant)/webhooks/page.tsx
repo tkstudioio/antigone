@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 
-import { H1 } from "@/components/ui/typography";
+import { PageHeader } from "@/components/page-header";
 import { WebhookDeliveriesTable } from "@/components/webhook-deliveries-table";
 import { WebhookSettingsCard } from "@/components/webhook-settings-card";
 
@@ -9,8 +9,13 @@ export const metadata: Metadata = { title: "Webhooks" };
 export default function WebhooksPage() {
   return (
     <>
-      <H1 className="text-3xl">Webhooks</H1>
-      <WebhookSettingsCard />
+      <PageHeader
+        title="Webhooks"
+        description="Get told when a payment changes state. Each delivery is signed so your server can check it."
+      />
+      <div className="flex max-w-2xl flex-col gap-6">
+        <WebhookSettingsCard />
+      </div>
       <WebhookDeliveriesTable />
     </>
   );

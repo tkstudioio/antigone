@@ -1,18 +1,24 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, LockKeyhole } from "lucide-react";
+import { Eye, EyeOff, LockKeyhole } from "lucide-react";
 import {
+  Button,
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@tkstudio/design-system";
 
 type PassphraseDialogProps = {
   open: boolean;
@@ -29,6 +35,8 @@ type PassphraseDialogProps = {
   /** Optional secondary action (e.g. "Sign out") shown next to submit. */
   secondaryLabel?: string;
   onSecondary?: () => void;
+  /** Optional block shown under the header (e.g. who is being unlocked). */
+  header?: React.ReactNode;
 };
 
 /**
@@ -45,8 +53,11 @@ function PassphraseForm({
   onSubmit,
   secondaryLabel,
   onSecondary,
-}: Omit<PassphraseDialogProps, "open" | "onOpenChange" | "dismissable">) {
+  header,
+  dismissable,
+}: Omit<PassphraseDialogProps, "open" | "onOpenChange">) {
   const [passphrase, setPassphrase] = useState("");
+  const [shown, setShown] = useState(false);
 
   return (
     <form
@@ -57,31 +68,44 @@ function PassphraseForm({
         onSubmit(passphrase);
       }}
     >
-      <DialogHeader className="gap-4">
+      <DialogHeader>
         <span
           aria-hidden
-          className="flex size-10 items-center justify-center rounded-md bg-primary text-primary-foreground [&_svg]:size-5"
+          className="flex size-10 items-center justify-center rounded-md bg-primary/10 text-primary-text [&_svg]:size-5"
         >
           <LockKeyhole />
         </span>
-        <div className="space-y-1">
-          <DialogTitle>{title}</DialogTitle>
-          {description && <DialogDescription>{description}</DialogDescription>}
-        </div>
+        <DialogTitle>{title}</DialogTitle>
+        {description && <DialogDescription>{description}</DialogDescription>}
       </DialogHeader>
 
-      <Field data-invalid={Boolean(error)}>
-        <FieldLabel htmlFor="passphrase-dialog-input">Passphrase</FieldLabel>
-        <Input
-          id="passphrase-dialog-input"
-          type="password"
-          value={passphrase}
-          onChange={(e) => setPassphrase(e.target.value)}
-          aria-invalid={Boolean(error)}
-          placeholder="Your passphrase"
-          autoComplete="off"
-          autoFocus
-        />
+      {header}
+
+      <Field invalid={Boolean(error)}>
+        <FieldLabel>Passphrase</FieldLabel>
+        <InputGroup>
+          <InputGroupInput
+            type={shown ? "text" : "password"}
+            value={passphrase}
+            onChange={(e) => setPassphrase(e.target.value)}
+            placeholder="Your passphrase"
+            autoComplete="off"
+            autoFocus
+          />
+          <InputGroupAddon>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              action="muted"
+              aria-label={shown ? "Hide passphrase" : "Show passphrase"}
+              aria-pressed={shown}
+              onClick={() => setShown((v) => !v)}
+            >
+              {shown ? <EyeOff /> : <Eye />}
+            </Button>
+          </InputGroupAddon>
+        </InputGroup>
         {error ? (
           <FieldError errors={[{ message: error }]} />
         ) : (
@@ -89,26 +113,27 @@ function PassphraseForm({
         )}
       </Field>
 
-      <DialogFooter className="gap-2">
-        {secondaryLabel && onSecondary && (
+      <DialogFooter>
+        {secondaryLabel && onSecondary ? (
           <Button
             type="button"
             variant="ghost"
             action="muted"
-            className="font-semibold"
             disabled={pending}
             onClick={onSecondary}
           >
             {secondaryLabel}
           </Button>
+        ) : (
+          dismissable && (
+            <DialogClose asChild>
+              <Button type="button" variant="ghost" action="muted" disabled={pending}>
+                Cancel
+              </Button>
+            </DialogClose>
+          )
         )}
-        <Button
-          type="submit"
-          variant="solid"
-          className="font-semibold"
-          disabled={pending || passphrase.length === 0}
-        >
-          {pending && <Loader2 className="size-4 animate-spin" />}
+        <Button type="submit" loading={pending} disabled={passphrase.length === 0}>
           {submitLabel}
         </Button>
       </DialogFooter>
@@ -125,15 +150,14 @@ export function PassphraseDialog({
   ...formProps
 }: PassphraseDialogProps) {
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next && !dismissable) return;
-        onOpenChange(next);
-      }}
-    >
-      <DialogContent showCloseButton={dismissable} className="max-w-[calc(100%-2rem)] sm:max-w-md">
-        <PassphraseForm {...formProps} submitLabel={submitLabel} pending={pending} />
+    <Dialog open={open} onOpenChange={onOpenChange} dismissible={dismissable}>
+      <DialogContent showCloseButton={dismissable} className="sm:max-w-md">
+        <PassphraseForm
+          {...formProps}
+          dismissable={dismissable}
+          submitLabel={submitLabel}
+          pending={pending}
+        />
       </DialogContent>
     </Dialog>
   );

@@ -1,3 +1,4 @@
+import { H2, Lead } from "@tkstudio/design-system";
 import { Check, X } from "lucide-react";
 
 import { Eyebrow, indexLabel } from "./section";
@@ -79,15 +80,15 @@ export function Safety() {
           <Eyebrow>
             03 <span aria-hidden>—</span> Nobody in between
           </Eyebrow>
-          <h2 className="font-serif text-3xl leading-tight font-semibold text-balance sm:text-4xl">
+          <H2 className="text-balance sm:text-4xl">
             The money sits in a safe with the rules written on it.
-          </h2>
-          <p className="text-lg text-pretty text-muted-foreground">
+          </H2>
+          <Lead className="text-pretty text-muted-foreground">
             When you pay, the money does not go through us and does not reach the shopkeeper right
             away. It stays in a safe made just for that payment, which can be opened in only four
             ways. The rules are set before you pay and nobody can change them: not the shopkeeper,
             not you, not us.
-          </p>
+          </Lead>
         </header>
 
         <ol className="mt-12 grid gap-4 md:grid-cols-2">
@@ -96,7 +97,7 @@ export function Safety() {
               key={outcome.title}
               className="flex flex-col rounded-xl border bg-card/60 p-6 backdrop-blur-sm transition-colors duration-200 hover:border-primary"
             >
-              <Eyebrow className="text-primary">{indexLabel(index)}</Eyebrow>
+              <Eyebrow className="text-primary-text">{indexLabel(index)}</Eyebrow>
               <h3 className="mt-2 text-xl font-semibold">{outcome.title}</h3>
               <p className="mt-2 text-muted-foreground italic">{outcome.example}</p>
               <p className="mt-4 border-t border-dashed pt-4 text-pretty">{outcome.result}</p>
@@ -122,7 +123,7 @@ export function Safety() {
               <ul className="mt-4 space-y-2">
                 {role.can.map((item) => (
                   <li key={item} className="flex gap-2 text-sm">
-                    <Check aria-hidden className="mt-0.5 size-4 shrink-0 text-positive" />
+                    <Check aria-hidden className="mt-0.5 size-4 shrink-0 text-positive-text" />
                     <span>
                       <span className="sr-only">Can: </span>
                       {item}

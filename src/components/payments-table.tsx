@@ -2,48 +2,60 @@
 
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { Search } from "lucide-react";
-import { parseAsInteger, parseAsString, parseAsStringLiteral, useQueryStates } from "nuqs";
-import { match } from "ts-pattern";
-import { useDebounceValue } from "usehooks-ts";
-
-import { FLAG_TEXT, PaymentStatusBadge, STATUS_LABELS } from "@/components/payment-status-badge";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Badge,
+  Button,
+  Card,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
-import {
+  Skeleton,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
+} from "@tkstudio/design-system";
+import { FilterX, Inbox, Search } from "lucide-react";
+import { parseAsInteger, parseAsString, parseAsStringLiteral, useQueryStates } from "nuqs";
+import { match } from "ts-pattern";
+import { useDebounceValue } from "usehooks-ts";
+
+import { CreatePaymentDialog } from "@/components/create-payment-dialog";
+import { DataPagination } from "@/components/common/data-pagination";
+import { EmptyState } from "@/components/common/empty-state";
+import { formatDateTime } from "@/components/common/format";
+import { FLAG_TEXT, PaymentStatusBadge, STATUS_LABELS } from "@/components/payment-status-badge";
 import { useMerchantPayments } from "@/hooks/payments";
 import { PAYMENT_STATUSES } from "@/lib/payment-status";
 import { formatPrice } from "@/lib/utils";
 
 const STATUS_FILTERS = ["all", ...PAYMENT_STATUSES] as const;
 
-const formatDate = (value: string) => new Date(value).toLocaleString("en-US");
 /** The API's page range (`merchantPaymentsQuerySchema`): a hand-edited `?page` is clamped to it. */
 const MAX_PAGE = 10_000;
 
 function Rows() {
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-3 p-4" aria-hidden>
       {Array.from({ length: 5 }).map((_, i) => (
-        <Skeleton key={i} className="h-12 w-full" />
+        <div key={i} className="flex items-center gap-4">
+          <div className="flex flex-1 flex-col gap-1.5">
+            <Skeleton className="h-4 w-2/3" />
+            <Skeleton className="h-3 w-1/2" />
+          </div>
+          <Skeleton className="h-5 w-20 rounded-full" />
+          <Skeleton className="hidden h-4 w-20 sm:block" />
+        </div>
       ))}
     </div>
   );
@@ -52,13 +64,11 @@ function Rows() {
 /** The merchant's payments, newest first: `?page`, `?status` and `?search` live in the URL. */
 export function PaymentsTable() {
   return (
-    <Card>
-      <CardContent>
-        {/* The page is prerendered: the URL-state readers must sit under a Suspense boundary. */}
-        <Suspense fallback={<Rows />}>
-          <PaymentsContent />
-        </Suspense>
-      </CardContent>
+    <Card size="sm" className="gap-0 py-0">
+      {/* The page is prerendered: the URL-state readers must sit under a Suspense boundary. */}
+      <Suspense fallback={<Rows />}>
+        <PaymentsContent />
+      </Suspense>
     </Card>
   );
 }
@@ -79,16 +89,23 @@ function PaymentsContent() {
 
   const page = Math.min(MAX_PAGE, Math.max(1, query.page));
   const payments = useMerchantPayments({ ...query, page });
+  const filtered = query.search !== "" || query.status !== "all";
+
+  function clearFilters() {
+    setInputValue("");
+    setQuery({ search: "", status: "all", page: 1 });
+  }
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-2 sm:flex-row">
+    <>
+      <div className="flex flex-col gap-2 border-b border-border p-4 sm:flex-row">
         <InputGroup className="sm:flex-1">
           <InputGroupAddon>
-            <Search />
+            <Search aria-hidden />
           </InputGroupAddon>
           <InputGroupInput
             placeholder="Search by id, reference or description"
+            aria-label="Search payments"
             value={inputValue}
             onChange={(e) => setInputValue(e.target.value)}
           />
@@ -99,7 +116,7 @@ function PaymentsContent() {
             setQuery({ status: status as (typeof STATUS_FILTERS)[number], page: 1 })
           }
         >
-          <SelectTrigger className="sm:w-48" aria-label="Status">
+          <SelectTrigger className="sm:w-52" aria-label="Status">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -115,9 +132,12 @@ function PaymentsContent() {
       {match(payments)
         .with({ isPending: true }, () => <Rows />)
         .with({ isError: true }, () => (
-          <Alert action="negative">
-            <AlertTitle>Could not load the payments</AlertTitle>
-          </Alert>
+          <div className="p-4">
+            <Alert action="negative">
+              <AlertTitle>Could not load the payments</AlertTitle>
+              <AlertDescription>Check your connection and reload the page.</AlertDescription>
+            </Alert>
+          </div>
         ))
         .with({ isSuccess: true }, ({ data }) => {
           const { data: rows, total, pageSize } = data;
@@ -125,116 +145,121 @@ function PaymentsContent() {
 
           if (rows.length === 0 && total > 0) {
             return (
-              <Alert action="muted">
-                <AlertTitle>No payments on page {page}</AlertTitle>
-                <AlertDescription>
-                  <p>
-                    There {totalPages === 1 ? "is 1 page" : `are ${totalPages} pages`} of payments.
-                  </p>
-                  <Button variant="outline" size="sm" onClick={() => setQuery({ page: 1 })}>
+              <EmptyState
+                icon={<Inbox aria-hidden />}
+                title={`No payments on page ${page}`}
+                description={`There ${totalPages === 1 ? "is 1 page" : `are ${totalPages} pages`} of payments.`}
+                action={
+                  <Button
+                    variant="outline"
+                    action="muted"
+                    size="sm"
+                    onClick={() => setQuery({ page: 1 })}
+                  >
                     Go to page 1
                   </Button>
-                </AlertDescription>
-              </Alert>
+                }
+              />
+            );
+          }
+
+          if (rows.length === 0 && filtered) {
+            return (
+              <EmptyState
+                icon={<FilterX aria-hidden />}
+                title="No payments match these filters"
+                description="Try another search or status."
+                action={
+                  <Button variant="outline" action="muted" size="sm" onClick={clearFilters}>
+                    Clear filters
+                  </Button>
+                }
+              />
             );
           }
 
           if (rows.length === 0) {
             return (
-              <Alert action="muted">
-                <AlertTitle>No payments</AlertTitle>
-                <AlertDescription>
-                  {query.search || query.status !== "all"
-                    ? "Nothing matches these filters."
-                    : "Payments you create with the API (POST /api/v1/payments) appear here."}
-                </AlertDescription>
-              </Alert>
+              <EmptyState
+                icon={<Inbox aria-hidden />}
+                title="No payments yet"
+                description="Create one for a customer at the counter, or from your server with POST /api/v1/payments. It shows up here."
+                action={<CreatePaymentDialog />}
+              />
             );
           }
 
           return (
             <>
-              <p className="text-sm text-muted-foreground">
-                {total.toLocaleString("en-US")} {total === 1 ? "payment" : "payments"}
-              </p>
-              <div className="rounded-md border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Payment</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead className="text-right">Amount</TableHead>
-                      <TableHead className="text-right">Received</TableHead>
-                      <TableHead>Created</TableHead>
+              <Table aria-label="Payments" className="min-w-176">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="pl-4">Payment</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead align="right">Amount</TableHead>
+                    <TableHead align="right">Received</TableHead>
+                    <TableHead className="pr-4">Created</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {rows.map((row) => (
+                    <TableRow key={row.id}>
+                      <TableCell className="max-w-72 pl-4">
+                        <Link
+                          href={`/payments/${row.id}`}
+                          className="flex flex-col rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <span className="truncate font-sans-medium text-foreground underline-offset-4 hover:underline">
+                            {row.description}
+                          </span>
+                          <span className="truncate font-mono text-xs text-muted-foreground">
+                            {row.reference ? `${row.reference} · ` : ""}
+                            {row.id}
+                          </span>
+                        </Link>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex flex-wrap gap-1">
+                          <PaymentStatusBadge status={row.status} />
+                          {row.buyerRelease && row.status === "paid" && (
+                            <Badge variant="soft" action="positive">
+                              Release signed
+                            </Badge>
+                          )}
+                          {row.flags.map((flag) => (
+                            <Badge key={flag} variant="soft" action="warning">
+                              {FLAG_TEXT[flag].label}
+                            </Badge>
+                          ))}
+                        </div>
+                      </TableCell>
+                      <TableCell align="right" className="whitespace-nowrap tabular-nums">
+                        {formatPrice(row.amount)}
+                      </TableCell>
+                      <TableCell
+                        align="right"
+                        className="whitespace-nowrap text-muted-foreground tabular-nums"
+                      >
+                        {row.paidAmount === null ? "—" : formatPrice(row.paidAmount)}
+                      </TableCell>
+                      <TableCell className="pr-4 whitespace-nowrap text-muted-foreground">
+                        {formatDateTime(row.createdAt)}
+                      </TableCell>
                     </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {rows.map((row) => (
-                      <TableRow key={row.id}>
-                        <TableCell className="max-w-72">
-                          <Link href={`/payments/${row.id}`} className="flex flex-col">
-                            <span className="truncate underline-offset-4 hover:underline">
-                              {row.description}
-                            </span>
-                            <span className="truncate font-mono text-xs text-muted-foreground">
-                              {row.reference ? `${row.reference} · ` : ""}
-                              {row.id}
-                            </span>
-                          </Link>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex flex-wrap gap-1">
-                            <PaymentStatusBadge status={row.status} />
-                            {row.buyerRelease && row.status === "paid" && (
-                              <Badge action="positive" variant="solid">
-                                Release signed
-                              </Badge>
-                            )}
-                            {row.flags.map((flag) => (
-                              <Badge key={flag} action="negative" variant="outline">
-                                {FLAG_TEXT[flag].label}
-                              </Badge>
-                            ))}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-right">{formatPrice(row.amount)}</TableCell>
-                        <TableCell className="text-right">
-                          {row.paidAmount === null ? "—" : formatPrice(row.paidAmount)}
-                        </TableCell>
-                        <TableCell>{formatDate(row.createdAt)}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-
-              {totalPages > 1 && (
-                <div className="flex items-center justify-end gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={page <= 1}
-                    onClick={() => setQuery({ page: page - 1 })}
-                  >
-                    Previous
-                  </Button>
-                  <span className="text-sm text-muted-foreground">
-                    {page} / {totalPages}
-                  </span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={page >= totalPages}
-                    onClick={() => setQuery({ page: page + 1 })}
-                  >
-                    Next
-                  </Button>
-                </div>
-              )}
+                  ))}
+                </TableBody>
+              </Table>
+              <DataPagination
+                page={page}
+                totalPages={totalPages}
+                total={total}
+                noun={["payment", "payments"]}
+                onPageChange={(next) => setQuery({ page: next })}
+              />
             </>
           );
         })
         .otherwise(() => null)}
-    </div>
+    </>
   );
 }

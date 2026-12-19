@@ -1,4 +1,4 @@
-import { Logo } from "@/components/ui/logo";
+import { Logo } from "@/components/logo";
 
 /** The single hosted pay page: public (no session), one narrow column. */
 export default function CheckoutLayout({ children }: { children: React.ReactNode }) {

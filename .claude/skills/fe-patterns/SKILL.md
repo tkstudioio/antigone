@@ -1,6 +1,6 @@
 ---
 name: fe-patterns
-description: Rigid frontend conventions for this project — page/table/hook layering, URL state with nuqs, search debounce, pagination, ts-pattern rendering, English-only UI, satoshi formatting, shadcn theme and typography. Use before building or changing any page, list/table, data hook, or UI component.
+description: Rigid frontend conventions for this project — page/table/hook layering, URL state with nuqs, search debounce, pagination, ts-pattern rendering, English-only UI, satoshi formatting, design-system UI kit, theme and typography. Use before building or changing any page, list/table, data hook, or UI component.
 ---
 
 # Frontend patterns
@@ -36,17 +36,18 @@ implementation: `../antigone/src/components/*-table.tsx`, `../antigone/src/hooks
 
 ## UI kit, theme, typography
 
-Ported from Antigone (`../antigone/src/components/ui`, `../antigone/src/app/globals.css`).
-
-- UI primitives: shadcn (`style: radix-vega`, base `neutral`, lucide icons) in `src/components/ui/`
-  (see the `shadcn-ui` skill).
-- Theme colors in `src/app/globals.css` come from the TKStudio Design System (Figma) primitives —
-  each value is commented with the primitive it resolves to; only the existing variables are used,
-  none added.
+- UI primitives: **only** `@tkstudio/design-system` (see the `design-system` skill). There is no
+  `src/components/ui/`; never add a local primitive. Icons: `lucide-react`.
+- Theme: `src/app/globals.css` imports the design system's `antigone` brand and shared theme; tokens
+  are never redefined in the app.
+- Every signed-in page starts with `PageHeader` (`src/components/page-header.tsx`) inside the
+  `AppShell` column (`max-w-6xl`, `gap-6`); forms sit in a `max-w-2xl` column of `Card`s. Lists are one
+  `Card` with a toolbar, the `Table`, `TableSkeleton` / `EmptyState` and `DataPagination`
+  (`src/components/common/`).
 - Typography (loaded with `next/font` in `src/app/layout.tsx`): Noto Sans for the UI (`font-sans`),
-  Noto Sans Mono for pubkeys/addresses/txids (`font-mono`), Cinzel for display headings only — `H1`,
-  section `h2`s, hero (`font-serif`, `font-semibold`). Never use Cinzel for numbers, amounts or body
-  text (it has no true lowercase).
-- Aliases: `@/components`, `@/lib`, `@/hooks`, `@/components/ui`.
+  Noto Sans Mono for pubkeys/addresses/txids (`font-mono`), Cinzel for display headings only (the
+  design system's `h1` / `h2` variants). Never use Cinzel for numbers, amounts or body text (it has
+  no true lowercase). Weights: `font-sans-medium|semibold|bold` utilities.
+- Aliases: `@/components`, `@/lib`, `@/hooks`.
 
 Forms: see the `react-hook-form` skill. Server state: see the `tanstack-query` skill.

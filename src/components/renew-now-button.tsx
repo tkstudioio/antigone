@@ -1,8 +1,8 @@
 "use client";
 
-import { Loader2, RefreshCw } from "lucide-react";
+import { Button } from "@tkstudio/design-system";
+import { RefreshCw } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
 import { useRenewCoin } from "@/hooks/payments";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 
@@ -26,11 +26,12 @@ export function RenewNowButton({
       size="sm"
       variant="outline"
       action="muted"
-      disabled={!verified || renew.isPending}
+      loading={renew.isPending}
+      disabled={!verified}
       title="Keep the coin alive in a new batch before its expiry. Allowed in the last renewal window only; free on mutinynet there."
       onClick={() => verified && renew.mutate({ verified, outpoint })}
     >
-      {renew.isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+      {!renew.isPending && <RefreshCw />}
       {renew.isPending ? "Waiting for the next batch…" : "Renew now"}
     </Button>
   );

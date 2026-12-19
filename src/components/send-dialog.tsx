@@ -1,28 +1,30 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowUpFromLine, CircleAlert, ClipboardPaste, Info, Loader2 } from "lucide-react";
-import { toast } from "react-toastify";
-
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { ArrowUpFromLine, ClipboardPaste } from "lucide-react";
 import {
+  Alert,
+  AlertDescription,
+  Badge,
+  Button,
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
-import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
   InputGroup,
   InputGroupAddon,
-  InputGroupButton,
   InputGroupInput,
-  InputGroupText,
-} from "@/components/ui/input-group";
+  toast,
+} from "@tkstudio/design-system";
+
 import { useSendPayment } from "@/hooks/wallet";
 import { normalizeScanned, parseDestination } from "@/lib/ark/payment-uri";
 
@@ -39,6 +41,7 @@ export function SendDialog() {
   const send = useSendPayment();
 
   const parsed = destination.trim() ? parseDestination(destination) : null;
+  const unrecognized = !parsed && !!destination.trim();
   const sats = parsed?.amount ?? (amount ? Number(amount) : 0);
   const canSend = !!parsed && Number.isSafeInteger(sats) && sats > 0 && !send.isPending;
   // Only an address with no Arkade part leaves Arkade (a slower collaborative exit).
@@ -64,7 +67,7 @@ export function SendDialog() {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="outline" action="muted" className="flex-1 font-semibold">
+        <Button variant="outline" action="muted">
           <ArrowUpFromLine />
           Send
         </Button>
@@ -76,47 +79,53 @@ export function SendDialog() {
             To an Arkade or a Bitcoin address, from your own wallet.
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-6">
-          <FieldGroup className="gap-6">
-            <Field>
+        <form
+          className="flex flex-col gap-6"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit().catch(() => {});
+          }}
+        >
+          <FieldGroup>
+            <Field invalid={unrecognized}>
               <div className="flex items-center justify-between gap-2">
-                <FieldLabel htmlFor="send-destination">Destination</FieldLabel>
-                {parsed ? (
-                  <Badge className="text-xs" action="primary" variant="solid">
+                <FieldLabel>Destination</FieldLabel>
+                {parsed && (
+                  <Badge variant="soft" action="primary">
                     {TYPE_LABELS[parsed.type]}
                   </Badge>
-                ) : destination.trim() ? (
-                  <Badge className="text-xs" action="negative" variant="solid">
-                    Address not recognized
-                  </Badge>
-                ) : null}
+                )}
               </div>
               <InputGroup>
                 <InputGroupInput
-                  id="send-destination"
+                  mono
                   placeholder="tark1… or tb1… or a BIP21 URI"
                   value={destination}
                   onChange={(e) => setDestination(e.target.value)}
-                  aria-invalid={!parsed && !!destination.trim()}
                   autoComplete="off"
                   spellCheck={false}
-                  className="font-mono text-xs"
                 />
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton size="sm" onClick={paste}>
+                <InputGroupAddon>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    action="muted"
+                    onClick={() => void paste()}
+                  >
                     <ClipboardPaste />
                     Paste
-                  </InputGroupButton>
+                  </Button>
                 </InputGroupAddon>
               </InputGroup>
+              {unrecognized && <FieldError>Address not recognized.</FieldError>}
             </Field>
 
             {parsed && !parsed.amount && (
               <Field>
-                <FieldLabel htmlFor="send-amount">Amount</FieldLabel>
+                <FieldLabel>Amount</FieldLabel>
                 <InputGroup>
                   <InputGroupInput
-                    id="send-amount"
                     type="number"
                     inputMode="numeric"
                     placeholder="e.g. 10000"
@@ -125,9 +134,7 @@ export function SendDialog() {
                     min={1}
                     className="tabular-nums"
                   />
-                  <InputGroupAddon align="inline-end">
-                    <InputGroupText>sats</InputGroupText>
-                  </InputGroupAddon>
+                  <InputGroupAddon>sats</InputGroupAddon>
                 </InputGroup>
               </Field>
             )}
@@ -143,7 +150,6 @@ export function SendDialog() {
 
           {leavesArkade && (
             <Alert action="muted">
-              <Info />
               <AlertDescription>
                 On-chain address: the funds leave Arkade through a collaborative exit settled in the
                 next batch, so it takes longer than an Arkade send.
@@ -152,21 +158,22 @@ export function SendDialog() {
           )}
           {send.error && (
             <Alert action="negative">
-              <CircleAlert />
               <AlertDescription>{send.error.message}</AlertDescription>
             </Alert>
           )}
 
-          <Button
-            size="lg"
-            className="w-full font-semibold"
-            onClick={() => void submit().catch(() => {})}
-            disabled={!canSend}
-          >
-            {send.isPending && <Loader2 className="animate-spin" />}
-            {send.isPending ? "Sending…" : "Send"}
-          </Button>
-        </div>
+          <DialogFooter>
+            <Button
+              type="submit"
+              size="lg"
+              className="w-full"
+              loading={send.isPending}
+              disabled={!canSend}
+            >
+              Send
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   );

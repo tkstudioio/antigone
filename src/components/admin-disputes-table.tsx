@@ -2,30 +2,42 @@
 
 import { Suspense } from "react";
 import Link from "next/link";
+import { Gavel, ShieldCheck } from "lucide-react";
 import { parseAsInteger, parseAsStringLiteral, useQueryStates } from "nuqs";
 import { match } from "ts-pattern";
-
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Badge,
+  Button,
+  Card,
+  SegmentedControl,
+  SegmentedControlItem,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
+} from "@tkstudio/design-system";
+
+import { DataPagination } from "@/components/common/data-pagination";
+import { EmptyState } from "@/components/common/empty-state";
+import { TableSkeleton } from "@/components/common/table-skeleton";
+import { formatDateTime } from "@/components/common/format";
 import { useAdminDisputes } from "@/hooks/admin";
 import { formatPrice } from "@/lib/utils";
 
-const formatDate = (value: string | null) =>
-  value ? new Date(value).toLocaleString("en-US") : "—";
 /** The API's page range (`adminDisputesQuerySchema`): a hand-edited `?page` is clamped to it. */
 const MAX_PAGE = 10_000;
 const FILTERS = ["disputed", "attention"] as const;
+const FILTER_LABELS: Record<(typeof FILTERS)[number], string> = {
+  disputed: "Disputed",
+  attention: "Needs attention",
+};
+/** Under this much time left, the deadline is shown as a warning. */
+const URGENT_MS = 48 * 3_600_000;
 
 /** Time to the arbitration deadline, from the browser clock. */
 export function timeLeft(arbitrateBy: string | null, now = Date.now()) {
@@ -38,26 +50,22 @@ export function timeLeft(arbitrateBy: string | null, now = Date.now()) {
     : `${hours} h ${Math.floor((ms % 3_600_000) / 60_000)} m`;
 }
 
-function Rows() {
-  return (
-    <div className="flex flex-col gap-2">
-      {Array.from({ length: 5 }).map((_, i) => (
-        <Skeleton key={i} className="h-12 w-full" />
-      ))}
-    </div>
-  );
+/** Badge colour of the time left: negative once past, warning when little is left. */
+export function timeLeftAction(arbitrateBy: string | null, now = Date.now()) {
+  if (!arbitrateBy) return "muted" as const;
+  const ms = new Date(arbitrateBy).getTime() - now;
+  if (ms <= 0) return "negative" as const;
+  return ms < URGENT_MS ? ("warning" as const) : ("muted" as const);
 }
 
-/** Disputed payments by arbitration deadline; "Attention" lists swept ones. State lives in the URL. */
+/** Disputed payments by arbitration deadline; "Needs attention" lists swept ones. State lives in the URL. */
 export function AdminDisputesTable() {
   return (
-    <Card>
-      <CardContent>
-        {/* The page is prerendered: the URL-state reader must sit under a Suspense boundary. */}
-        <Suspense fallback={<Rows />}>
-          <DisputesContent />
-        </Suspense>
-      </CardContent>
+    <Card size="sm" className="gap-0 py-0">
+      {/* The page is prerendered: the URL-state reader must sit under a Suspense boundary. */}
+      <Suspense fallback={<TableSkeleton />}>
+        <DisputesContent />
+      </Suspense>
     </Card>
   );
 }
@@ -71,126 +79,127 @@ function DisputesContent() {
   const disputes = useAdminDisputes(page, query.filter);
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex gap-2">
-        {FILTERS.map((f) => (
-          <Button
-            key={f}
-            size="sm"
-            variant={query.filter === f ? "solid" : "outline"}
-            onClick={() => setQuery({ filter: f, page: 1 })}
-          >
-            {f === "disputed" ? "Disputed" : "Attention"}
-          </Button>
-        ))}
+    <>
+      <div className="flex border-b border-border p-4">
+        <SegmentedControl
+          aria-label="Dispute filter"
+          value={query.filter}
+          onValueChange={(f) => setQuery({ filter: f as (typeof FILTERS)[number], page: 1 })}
+        >
+          {FILTERS.map((f) => (
+            <SegmentedControlItem key={f} value={f}>
+              {FILTER_LABELS[f]}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
       </div>
       {match(disputes)
-        .with({ isPending: true }, () => <Rows />)
+        .with({ isPending: true }, () => <TableSkeleton />)
         .with({ isError: true }, () => (
-          <Alert action="negative">
-            <AlertTitle>Could not load the disputes</AlertTitle>
-          </Alert>
+          <div className="p-5">
+            <Alert action="negative">
+              <AlertTitle>Could not load the disputes</AlertTitle>
+              <AlertDescription>Reload the page to try again.</AlertDescription>
+            </Alert>
+          </div>
         ))
         .with({ isSuccess: true }, ({ data }) => {
           const { data: rows, total, pageSize } = data;
           const totalPages = Math.ceil(total / pageSize);
 
           if (rows.length === 0) {
-            return (
-              <Alert action="muted">
-                <AlertTitle>
-                  {total > 0
-                    ? `No disputes on page ${page}`
-                    : query.filter === "disputed"
-                      ? "No disputes"
-                      : "Nothing needs attention"}
-                </AlertTitle>
-                <AlertDescription>
-                  {total > 0 && (
-                    <Button variant="outline" size="sm" onClick={() => setQuery({ page: 1 })}>
-                      Go to page 1
-                    </Button>
-                  )}
-                </AlertDescription>
-              </Alert>
+            return total > 0 ? (
+              <EmptyState
+                icon={<Gavel />}
+                title={`No disputes on page ${page}`}
+                action={
+                  <Button
+                    variant="outline"
+                    action="muted"
+                    size="sm"
+                    onClick={() => setQuery({ page: 1 })}
+                  >
+                    Go to page 1
+                  </Button>
+                }
+              />
+            ) : query.filter === "disputed" ? (
+              <EmptyState
+                icon={<Gavel />}
+                title="No open disputes"
+                description="When a buyer disputes a payment, it shows up here until you rule on it."
+              />
+            ) : (
+              <EmptyState
+                icon={<ShieldCheck />}
+                title="Nothing needs attention"
+                description="Payments whose coin was swept by the operator are listed here."
+              />
             );
           }
 
           return (
             <>
-              <div className="rounded-md border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Merchant</TableHead>
-                      <TableHead className="text-right">Amount</TableHead>
-                      <TableHead className="text-right">Fee</TableHead>
-                      <TableHead>Disputed</TableHead>
-                      <TableHead>Deadline</TableHead>
-                      <TableHead>Time left</TableHead>
-                      <TableHead />
+              <Table aria-label="Disputes">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="pl-5">Merchant</TableHead>
+                    <TableHead>Payment</TableHead>
+                    <TableHead align="right">Amount</TableHead>
+                    <TableHead align="right">Fee</TableHead>
+                    <TableHead>Disputed</TableHead>
+                    <TableHead className="pr-5">Time left</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {rows.map((row) => (
+                    <TableRow key={row.id}>
+                      <TableCell className="max-w-56 truncate pl-5 font-sans-medium text-foreground">
+                        {row.merchantName}
+                      </TableCell>
+                      <TableCell>
+                        <Link
+                          href={`/admin/disputes/${row.id}`}
+                          className="block max-w-40 truncate font-mono text-xs text-primary-text hover:underline"
+                        >
+                          {row.id}
+                        </Link>
+                      </TableCell>
+                      <TableCell align="right" className="whitespace-nowrap tabular-nums">
+                        {formatPrice(row.amount)}
+                      </TableCell>
+                      <TableCell align="right" className="whitespace-nowrap tabular-nums">
+                        {formatPrice(row.fee)}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-muted-foreground">
+                        {formatDateTime(row.disputedAt)}
+                      </TableCell>
+                      <TableCell className="pr-5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant="soft" action={timeLeftAction(row.arbitrateBy)}>
+                            {timeLeft(row.arbitrateBy)}
+                          </Badge>
+                          {row.flag && (
+                            <Badge variant="soft" action="negative">
+                              Swept
+                            </Badge>
+                          )}
+                        </div>
+                      </TableCell>
                     </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {rows.map((row) => (
-                      <TableRow key={row.id}>
-                        <TableCell className="max-w-56">
-                          <div className="flex flex-col">
-                            <span className="truncate">{row.merchantName}</span>
-                            <Link
-                              href={`/admin/disputes/${row.id}`}
-                              className="truncate font-mono text-xs text-muted-foreground hover:underline"
-                            >
-                              {row.id}
-                            </Link>
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-right">{formatPrice(row.amount)}</TableCell>
-                        <TableCell className="text-right">{formatPrice(row.fee)}</TableCell>
-                        <TableCell>{formatDate(row.disputedAt)}</TableCell>
-                        <TableCell>{formatDate(row.arbitrateBy)}</TableCell>
-                        <TableCell>
-                          {timeLeft(row.arbitrateBy)}{" "}
-                          {row.flag && <Badge action="negative">Swept</Badge>}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <Button variant="outline" size="sm" asChild>
-                            <Link href={`/admin/disputes/${row.id}`}>Open</Link>
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-
-              {totalPages > 1 && (
-                <div className="flex items-center justify-end gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={page <= 1}
-                    onClick={() => setQuery({ page: page - 1 })}
-                  >
-                    Previous
-                  </Button>
-                  <span className="text-sm text-muted-foreground">
-                    {page} / {totalPages}
-                  </span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={page >= totalPages}
-                    onClick={() => setQuery({ page: page + 1 })}
-                  >
-                    Next
-                  </Button>
-                </div>
-              )}
+                  ))}
+                </TableBody>
+              </Table>
+              <DataPagination
+                page={page}
+                totalPages={totalPages}
+                hideOnSinglePage
+                onPageChange={(p) => setQuery({ page: p })}
+              />
             </>
           );
         })
         .otherwise(() => null)}
-    </div>
+    </>
   );
 }

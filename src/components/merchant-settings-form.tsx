@@ -1,22 +1,28 @@
 "use client";
 
 import { useEffect } from "react";
-import { Controller } from "react-hook-form";
-
-import { SettingsIntegrityBanner } from "@/components/settings-integrity-banner";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
 import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Button,
   Card,
   CardContent,
   CardDescription,
   CardFooter,
   CardHeader,
   CardTitle,
-} from "@/components/ui/card";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  Input,
+  Skeleton,
+} from "@tkstudio/design-system";
+import { Controller } from "react-hook-form";
+
+import { SettingsIntegrityBanner } from "@/components/settings-integrity-banner";
 import {
   useMerchantProfileForm,
   useMerchantSettings,
@@ -24,8 +30,8 @@ import {
   useSaveMerchantSettings,
   type ProfileFormValues,
 } from "@/hooks/merchant";
-import useProfileStore from "@/stores/profile";
 import { SETTINGS_FIELD_LABELS } from "@/lib/merchant/settings";
+import useProfileStore from "@/stores/profile";
 
 /** Display name + payout address: the whole signed settings body. */
 export function MerchantSettingsForm() {
@@ -54,6 +60,7 @@ export function MerchantSettingsForm() {
     return (
       <Alert action="negative">
         <AlertTitle>Could not load your settings</AlertTitle>
+        <AlertDescription>Check your connection and reload the page.</AlertDescription>
       </Alert>
     );
   }
@@ -64,7 +71,7 @@ export function MerchantSettingsForm() {
     <>
       <SettingsIntegrityBanner view={view} labels={SETTINGS_FIELD_LABELS} />
       {!merchant && (
-        <Alert action="muted">
+        <Alert action="warning">
           <AlertTitle>Payout address required</AlertTitle>
           <AlertDescription>
             Add a payout address before accepting payments. Every change is signed with your key.
@@ -79,21 +86,16 @@ export function MerchantSettingsForm() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <form id="merchant-settings" onSubmit={form.handleSubmit(onSubmit)}>
+          <form id="merchant-settings" noValidate onSubmit={form.handleSubmit(onSubmit)}>
             <FieldGroup>
               <Controller
                 control={form.control}
                 name="displayName"
                 render={({ field, fieldState }) => (
-                  <Field data-invalid={fieldState.invalid}>
-                    <FieldLabel htmlFor="display-name">Display name</FieldLabel>
-                    <Input
-                      {...field}
-                      id="display-name"
-                      aria-invalid={fieldState.invalid}
-                      placeholder="Acme Coffee"
-                      autoComplete="off"
-                    />
+                  <Field invalid={fieldState.invalid}>
+                    <FieldLabel>Display name</FieldLabel>
+                    <Input {...field} placeholder="Acme Coffee" autoComplete="off" />
+                    <FieldDescription>Shown to customers on the payment page.</FieldDescription>
                     {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
                   </Field>
                 )}
@@ -102,16 +104,14 @@ export function MerchantSettingsForm() {
                 control={form.control}
                 name="payoutAddress"
                 render={({ field, fieldState }) => (
-                  <Field data-invalid={fieldState.invalid}>
-                    <FieldLabel htmlFor="payout-address">Payout address</FieldLabel>
+                  <Field invalid={fieldState.invalid}>
+                    <FieldLabel>Payout address</FieldLabel>
                     <Input
                       {...field}
-                      id="payout-address"
-                      aria-invalid={fieldState.invalid}
+                      mono
                       placeholder="tark1…"
                       autoComplete="off"
                       spellCheck={false}
-                      className="font-mono text-xs"
                     />
                     <FieldDescription>
                       Your wallet&apos;s Arkade address by default, so payouts land in the wallet
@@ -124,9 +124,21 @@ export function MerchantSettingsForm() {
             </FieldGroup>
           </form>
         </CardContent>
-        <CardFooter>
-          <Button type="submit" form="merchant-settings" disabled={save.isPending || blocked}>
-            {save.isPending ? "Signing…" : "Sign and save"}
+        <CardFooter className="justify-end gap-4">
+          {blocked && (
+            <p className="mr-auto text-xs text-muted-foreground">
+              {view?.status === "locked"
+                ? "Unlock your key to sign changes."
+                : "Signing is off: this session is for another account."}
+            </p>
+          )}
+          <Button
+            type="submit"
+            form="merchant-settings"
+            loading={save.isPending}
+            disabled={blocked}
+          >
+            Sign and save
           </Button>
         </CardFooter>
       </Card>

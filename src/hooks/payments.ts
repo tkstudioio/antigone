@@ -6,7 +6,7 @@ import { useSession } from "next-auth/react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMemo } from "react";
 import { useForm } from "react-hook-form";
-import { toast } from "react-toastify";
+import { toast } from "@tkstudio/design-system";
 import { z } from "zod";
 import { signingKey, useMerchantKey } from "@/hooks/accounts";
 import { useGatewayConfig, useOperatorInfo } from "@/hooks/checkout";

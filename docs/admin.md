@@ -10,9 +10,9 @@ The disputes list and detail (read-only, Task 3.3) are built; the verdict form a
 ## Pages
 
 `src/app/(admin)/layout.tsx` wraps every page in the same shell as the merchant area
-(`SidebarProvider` + `AdminSidebar` behind `Suspense` + `SidebarInset`) and is the second gate:
+(`AdminShell`, `src/components/admin-shell.tsx`, on the shared `AppShell`, see [merchant.md](merchant.md#pages)) and is the second gate:
 `src/proxy.ts` redirects non-admin sessions to `/login`, and `AdminGate` (inside `Suspense`, around
-the page content only) calls `notFound()` unless the session has `isAdmin`. `AdminSidebar`
+the page content only) calls `notFound()` unless the session has `isAdmin`. `AdminShell`
 (`src/components/admin-sidebar.tsx`) lists the pages from its `links` array (add one entry per new
 page) and signs out like the merchant sidebar.
 
@@ -57,7 +57,7 @@ The whole dispute path (who signs what, the three outcomes, timing): [contract/d
 
 `AdminVerdictForm` (`src/components/admin-verdict-form.tsx`), shown on the dispute detail while the
 payment is `disputed`, has a coin value and no verdict is recorded yet (afterwards the page shows
-"Verdict signed: buyer X, transaction …"): a slider and number input for the buyer amount, with the
+"Verdict signed: buyer X, transaction …"): a range input (the design system has no slider) and number input for the buyer amount, with the
 merchant, buyer and fee amounts previewed live, and "Sign verdict" behind a confirmation
 `AlertDialog`. States: key locked ("Unlock your key to sign"), identity mismatch (the unlocked key
 is not the session's), verifying, not verified (each mismatch listed), could not be checked.

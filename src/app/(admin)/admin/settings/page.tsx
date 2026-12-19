@@ -1,14 +1,17 @@
 import type { Metadata } from "next";
 
 import { AdminSettingsForm } from "@/components/admin-settings-form";
-import { H1 } from "@/components/ui/typography";
+import { PageHeader } from "@/components/page-header";
 
 export const metadata: Metadata = { title: "Gateway settings" };
 
 export default function AdminSettingsPage() {
   return (
     <>
-      <H1 className="text-3xl">Gateway settings</H1>
+      <PageHeader
+        title="Gateway settings"
+        description="The fee every payment contract pays you, and the address it is paid to."
+      />
       <AdminSettingsForm />
     </>
   );

@@ -1,24 +1,24 @@
 "use client";
 
 import { useState } from "react";
-
-import { Button } from "@/components/ui/button";
 import {
+  Button,
   Card,
   CardContent,
   CardDescription,
   CardFooter,
   CardHeader,
   CardTitle,
-} from "@/components/ui/card";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
-import {
+  Field,
+  FieldDescription,
+  FieldLabel,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
+} from "@tkstudio/design-system";
+
 import { useMerchantSettings, useSaveCheckoutSettings } from "@/hooks/merchant";
 import { LINK_TTL_PRESETS, linkTtlLabel } from "@/lib/payment-link";
 
@@ -59,10 +59,10 @@ export function PaymentLinkSettingsCard() {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <Field>
-          <FieldLabel htmlFor="default-link-ttl">Default link lifetime</FieldLabel>
+        <Field disabled={blocked}>
+          <FieldLabel>Default link lifetime</FieldLabel>
           <Select value={value} onValueChange={setChoice} disabled={blocked}>
-            <SelectTrigger id="default-link-ttl" className="w-full sm:w-64">
+            <SelectTrigger className="w-full sm:w-72">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -83,13 +83,14 @@ export function PaymentLinkSettingsCard() {
           </FieldDescription>
         </Field>
       </CardContent>
-      <CardFooter>
+      <CardFooter className="justify-end">
         <Button
           type="button"
           onClick={onSave}
-          disabled={blocked || save.isPending || choice === null}
+          loading={save.isPending}
+          disabled={blocked || choice === null}
         >
-          {save.isPending ? "Signing…" : "Sign and save"}
+          Sign and save
         </Button>
       </CardFooter>
     </Card>

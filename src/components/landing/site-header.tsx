@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { BookOpen, LogIn } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
-import { Logo } from "@/components/ui/logo";
+import { Button } from "@tkstudio/design-system";
+import { Logo } from "@/components/logo";
 
 const sections = [
   { label: "Paying", href: "#buyers" },

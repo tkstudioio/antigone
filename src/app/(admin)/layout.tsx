@@ -2,9 +2,9 @@ import { Suspense } from "react";
 import { getServerSession } from "next-auth";
 import { notFound } from "next/navigation";
 
-import { AdminSidebar } from "@/components/admin-sidebar";
-import { Skeleton } from "@/components/ui/skeleton";
-import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
+import { Skeleton } from "@tkstudio/design-system";
+
+import { AdminShell } from "@/components/admin-shell";
 import { authOptions } from "@/lib/auth-options";
 
 /**
@@ -24,17 +24,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   return (
     <Suspense fallback={<Skeleton className="h-screen w-full" />}>
       <AdminGate>
-        <SidebarProvider>
-          <Suspense fallback={null}>
-            <AdminSidebar />
-          </Suspense>
-          <SidebarInset>
-            <header className="flex items-center px-4 py-3 md:hidden">
-              <SidebarTrigger />
-            </header>
-            <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-8 md:py-12">{children}</div>
-          </SidebarInset>
-        </SidebarProvider>
+        <AdminShell>{children}</AdminShell>
       </AdminGate>
     </Suspense>
   );

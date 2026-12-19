@@ -48,7 +48,7 @@ export function Buyers() {
             key={feature.title}
             className="border-b border-dashed p-6 last:border-b-0 sm:odd:border-r sm:nth-last-[-n+2]:border-b-0 lg:border-r lg:nth-[3n]:border-r-0 lg:nth-last-[-n+3]:border-b-0"
           >
-            <Eyebrow className="text-primary">{indexLabel(index)}</Eyebrow>
+            <Eyebrow className="text-primary-text">{indexLabel(index)}</Eyebrow>
             <h3 className="mt-2 text-xl font-semibold">{feature.title}</h3>
             <p className="mt-2 text-pretty text-muted-foreground">{feature.description}</p>
           </li>

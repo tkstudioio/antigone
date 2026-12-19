@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, BookOpen } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
+import { Button } from "@tkstudio/design-system";
 import { Eyebrow, indexLabel, Section } from "./section";
 
 const dashboardSteps = [
@@ -103,7 +103,7 @@ export function Integrate() {
     >
       <div className="mt-12 grid gap-12 lg:grid-cols-[1fr_1.15fr]">
         <div>
-          <Eyebrow className="text-primary">A · no code</Eyebrow>
+          <Eyebrow className="text-primary-text">A · no code</Eyebrow>
           <h3 className="mt-2 text-2xl font-semibold">
             Create a payment on the fly from the dashboard.
           </h3>
@@ -128,7 +128,7 @@ export function Integrate() {
         </div>
 
         <div className="min-w-0">
-          <Eyebrow className="text-primary">B · with your software</Eyebrow>
+          <Eyebrow className="text-primary-text">B · with your software</Eyebrow>
           <h3 className="mt-2 text-2xl font-semibold">
             One call to create the payment, one notification when it is paid.
           </h3>
@@ -149,7 +149,7 @@ export function Integrate() {
               key={event.type}
               className="border-b border-dashed px-6 py-4 sm:odd:border-r lg:border-r lg:nth-[3n]:border-r-0 lg:nth-last-[-n+3]:border-b-0"
             >
-              <p className="font-mono text-sm text-primary">{event.type}</p>
+              <p className="font-mono text-sm text-primary-text">{event.type}</p>
               <p className="mt-1 text-sm text-muted-foreground">{event.meaning}</p>
             </li>
           ))}

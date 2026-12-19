@@ -5,7 +5,7 @@ import { createRelativeLink } from "fumadocs-ui/mdx";
 import { DocsBody, DocsDescription, DocsPage, DocsTitle } from "fumadocs-ui/page";
 import { getMDXComponents } from "@/components/docs/mdx";
 import { OpenAPIPage } from "@/components/docs/openapi-page";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Skeleton } from "@tkstudio/design-system";
 import { source } from "@/lib/docs/source";
 
 type Props = { params: Promise<{ slug?: string[] }> };

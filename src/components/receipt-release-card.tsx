@@ -2,13 +2,14 @@
 
 import { useState } from "react";
 import type { VirtualCoin } from "@arkade-os/sdk";
-import { Coins, HandCoins, Loader2, Scale } from "lucide-react";
+import { Coins, HandCoins, Scale } from "lucide-react";
 
 import { ReceiptDisputeDialog } from "@/components/receipt-dispute-dialog";
 import { ClaimNowButton } from "@/components/claim-now-button";
 import { RenewNowButton } from "@/components/renew-now-button";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
+  Alert,
+  AlertDescription,
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -18,10 +19,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+  AlertTitle,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  Skeleton,
+} from "@tkstudio/design-system";
 import { useBuyerRelease, useReceiptCoin, type CheckoutView } from "@/hooks/checkout";
 import type { PaymentParams } from "@/lib/contract/params";
 import { buildSpend } from "@/lib/contract/spend";
@@ -56,8 +62,7 @@ export function ReceiptReleaseCard({
 
   if (view.disputeOpened) {
     return (
-      <Alert action="muted">
-        <Scale />
+      <Alert action="muted" icon={<Scale />}>
         <AlertTitle>Dispute opened</AlertTitle>
         <AlertDescription>
           The payment is in the arbiter&apos;s contract. If nobody decides before{" "}
@@ -117,10 +122,9 @@ export function ReceiptReleaseCard({
                 size="sm"
                 variant="outline"
                 action="muted"
-                disabled={release.isPending}
+                loading={release.isPending}
                 onClick={() => release.mutate({ verified, outpoint, privateKey })}
               >
-                {release.isPending && <Loader2 className="animate-spin" />}
                 Sign the release again
               </Button>
             </div>
@@ -132,8 +136,7 @@ export function ReceiptReleaseCard({
               </p>
               <AlertDialog>
                 <AlertDialogTrigger asChild>
-                  <Button action="positive" disabled={release.isPending}>
-                    {release.isPending && <Loader2 className="animate-spin" />}
+                  <Button action="positive" loading={release.isPending}>
                     Release now
                   </Button>
                 </AlertDialogTrigger>
@@ -148,12 +151,18 @@ export function ReceiptReleaseCard({
                   </AlertDialogHeader>
                   <ReleaseOutputs params={verified.params} coin={coin} />
                   <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction
-                      action="positive"
-                      onClick={() => release.mutate({ verified, outpoint, privateKey })}
-                    >
-                      {legacy ? "Sign the release" : "Release now"}
+                    <AlertDialogCancel asChild>
+                      <Button variant="outline" action="muted">
+                        Cancel
+                      </Button>
+                    </AlertDialogCancel>
+                    <AlertDialogAction asChild>
+                      <Button
+                        action="positive"
+                        onClick={() => release.mutate({ verified, outpoint, privateKey })}
+                      >
+                        {legacy ? "Sign the release" : "Release now"}
+                      </Button>
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>
@@ -213,7 +222,7 @@ function ReleaseOutputs({ params, coin }: { params: PaymentParams; coin: Virtual
     outputs = buildSpend("release", { params, vtxo: coin }).outputs;
   } catch {
     return (
-      <p className="text-sm text-negative">
+      <p className="text-sm text-negative-text">
         This coin cannot be released (it is not funded): nothing will be signed.
       </p>
     );
@@ -249,8 +258,7 @@ function PaidMoreThanOnce({
   claimAt: number;
 }) {
   return (
-    <Alert action="negative" className="mt-2">
-      <Coins />
+    <Alert action="negative" className="mt-2" icon={<Coins />}>
       <AlertTitle>You paid more than once</AlertTitle>
       <AlertDescription>
         <p>

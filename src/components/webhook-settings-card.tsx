@@ -1,25 +1,41 @@
 "use client";
 
 import { useState } from "react";
-import { Controller } from "react-hook-form";
-import { toast } from "react-toastify";
-import { CopyIcon, Eye, EyeOff } from "lucide-react";
-
-import { SettingsIntegrityBanner } from "@/components/settings-integrity-banner";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
 import {
+  Alert,
+  AlertDescription,
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+  AlertTitle,
+  Button,
   Card,
   CardContent,
   CardDescription,
   CardFooter,
   CardHeader,
   CardTitle,
-} from "@/components/ui/card";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { InputGroup, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
-import { Skeleton } from "@/components/ui/skeleton";
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+  Input,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  Skeleton,
+} from "@tkstudio/design-system";
+import { Eye, EyeOff, RefreshCw } from "lucide-react";
+import { Controller } from "react-hook-form";
+
+import { CopyButton } from "@/components/common/copy-button";
+import { SettingsIntegrityBanner } from "@/components/settings-integrity-banner";
 import {
   useMerchantSettings,
   useRevealWebhookSecret,
@@ -30,66 +46,101 @@ import {
 } from "@/hooks/merchant";
 import { WEBHOOK_FIELD_LABELS } from "@/lib/merchant/settings";
 
-function WebhookSecret({ hasSecret }: { hasSecret: boolean }) {
+function WebhookSecretCard() {
   const [secret, setSecret] = useState<string | null>(null);
   const reveal = useRevealWebhookSecret();
   const rotate = useRotateWebhookSecret();
-
-  if (!hasSecret) return null;
 
   async function toggle() {
     if (secret) return setSecret(null);
     setSecret((await reveal.mutateAsync()) ?? null);
   }
 
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(secret!);
-      toast.success("Secret copied");
-    } catch {
-      toast.error("Failed to copy the secret");
-    }
-  }
-
   return (
-    <Field>
-      <FieldLabel htmlFor="webhook-secret">Signing secret</FieldLabel>
-      <InputGroup>
-        <InputGroupInput
-          id="webhook-secret"
-          readOnly
-          type={secret ? "text" : "password"}
-          value={secret ?? "whsec_••••••••••••••••"}
-          className="font-mono text-xs"
-        />
-        {secret && (
-          <InputGroupButton onClick={copy} aria-label="Copy secret">
-            <CopyIcon />
-          </InputGroupButton>
-        )}
-        <InputGroupButton
-          onClick={toggle}
-          disabled={reveal.isPending}
-          aria-label={secret ? "Hide secret" : "Reveal secret"}
-        >
-          {secret ? <EyeOff /> : <Eye />}
-        </InputGroupButton>
-      </InputGroup>
-      <FieldDescription>Use it to verify the signature of each webhook delivery.</FieldDescription>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="w-fit"
-        disabled={rotate.isPending}
-        onClick={async () => {
-          await rotate.mutateAsync().catch(() => undefined);
-          setSecret(null);
-        }}
-      >
-        {rotate.isPending ? "Signing…" : "Rotate secret"}
-      </Button>
-    </Field>
+    <Card>
+      <CardHeader>
+        <CardTitle>Signing secret</CardTitle>
+        <CardDescription>
+          Every webhook is signed with it. Use it on your server to check that a delivery really
+          comes from the gateway.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <Field>
+          <FieldLabel>Secret</FieldLabel>
+          <InputGroup>
+            <InputGroupInput
+              readOnly
+              mono
+              type={secret ? "text" : "password"}
+              value={secret ?? "whsec_••••••••••••••••"}
+            />
+            <InputGroupAddon>
+              {secret && (
+                <CopyButton value={secret} label="Copy secret" successText="Secret copied" />
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                action="muted"
+                size="icon-sm"
+                loading={reveal.isPending}
+                aria-label={secret ? "Hide secret" : "Reveal secret"}
+                onClick={toggle}
+              >
+                {secret ? <EyeOff /> : <Eye />}
+              </Button>
+            </InputGroupAddon>
+          </InputGroup>
+          <FieldDescription>
+            Hidden until you reveal it; it stays on this page only.
+          </FieldDescription>
+        </Field>
+      </CardContent>
+      <CardFooter>
+        <AlertDialog>
+          <AlertDialogTrigger asChild>
+            <Button
+              type="button"
+              variant="outline"
+              action="negative"
+              size="sm"
+              loading={rotate.isPending}
+            >
+              {!rotate.isPending && <RefreshCw />}
+              Rotate secret
+            </Button>
+          </AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Rotate the signing secret?</AlertDialogTitle>
+              <AlertDialogDescription>
+                A new secret replaces the current one. Deliveries are signed with the new one from
+                now on, so update your server or it will reject them.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter className="flex-col-reverse sm:flex-row">
+              <AlertDialogCancel asChild>
+                <Button variant="outline" action="muted">
+                  Keep the current one
+                </Button>
+              </AlertDialogCancel>
+              <AlertDialogAction asChild>
+                <Button
+                  action="negative"
+                  onClick={async () => {
+                    await rotate.mutateAsync().catch(() => undefined);
+                    setSecret(null);
+                  }}
+                >
+                  Sign and rotate
+                </Button>
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </CardFooter>
+    </Card>
   );
 }
 
@@ -106,13 +157,14 @@ export function WebhookSettingsCard() {
     return (
       <Alert action="negative">
         <AlertTitle>Could not load your settings</AlertTitle>
+        <AlertDescription>Check your connection and reload the page.</AlertDescription>
       </Alert>
     );
   }
 
   if (!merchant) {
     return (
-      <Alert action="muted">
+      <Alert action="warning">
         <AlertTitle>Set a payout address first</AlertTitle>
         <AlertDescription>
           Add your payout address in Settings, then come back here to set the webhook.
@@ -129,42 +181,46 @@ export function WebhookSettingsCard() {
       <SettingsIntegrityBanner view={view} labels={WEBHOOK_FIELD_LABELS} />
       <Card>
         <CardHeader>
-          <CardTitle>Webhook</CardTitle>
+          <CardTitle>Endpoint</CardTitle>
           <CardDescription>
             We call this URL when a payment changes state. Leave it empty to turn webhooks off.
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <form id="webhook-settings" onSubmit={form.handleSubmit(onSubmit)}>
-            <FieldGroup>
-              <Controller
-                control={form.control}
-                name="webhookUrl"
-                render={({ field, fieldState }) => (
-                  <Field data-invalid={fieldState.invalid}>
-                    <FieldLabel htmlFor="webhook-url">Endpoint URL</FieldLabel>
-                    <Input
-                      {...field}
-                      id="webhook-url"
-                      aria-invalid={fieldState.invalid}
-                      placeholder="https://shop.example/hooks/antigone"
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
-                    {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
-                  </Field>
-                )}
-              />
-              <WebhookSecret hasSecret={merchant.hasWebhookSecret} />
-            </FieldGroup>
+          <form id="webhook-settings" noValidate onSubmit={form.handleSubmit(onSubmit)}>
+            <Controller
+              control={form.control}
+              name="webhookUrl"
+              render={({ field, fieldState }) => (
+                <Field invalid={fieldState.invalid}>
+                  <FieldLabel>Endpoint URL</FieldLabel>
+                  <Input
+                    {...field}
+                    mono
+                    placeholder="https://shop.example/hooks/antigone"
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                  {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+                </Field>
+              )}
+            />
           </form>
         </CardContent>
-        <CardFooter>
-          <Button type="submit" form="webhook-settings" disabled={save.isPending || blocked}>
-            {save.isPending ? "Signing…" : "Sign and save"}
+        <CardFooter className="justify-end gap-4">
+          {blocked && (
+            <p className="mr-auto text-xs text-muted-foreground">
+              {view?.status === "locked"
+                ? "Unlock your key to sign changes."
+                : "Signing is off: this session is for another account."}
+            </p>
+          )}
+          <Button type="submit" form="webhook-settings" loading={save.isPending} disabled={blocked}>
+            Sign and save
           </Button>
         </CardFooter>
       </Card>
+      {merchant.hasWebhookSecret && <WebhookSecretCard />}
     </>
   );
 }

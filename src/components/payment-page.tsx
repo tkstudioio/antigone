@@ -2,7 +2,7 @@
 
 import { use, useEffect, useMemo, useState } from "react";
 import { isAxiosError } from "axios";
-import { Clock, KeyRound, Loader2, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
+import { Clock, KeyRound, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
 import { match } from "ts-pattern";
 
 import { CheckoutPayStep } from "@/components/checkout-pay-step";
@@ -15,11 +15,20 @@ import { ReceiptCodeForm } from "@/components/receipt-code-form";
 import { ReceiptRefundOfferCard } from "@/components/receipt-refund-offer-card";
 import { ReceiptRefundWalletCard } from "@/components/receipt-refund-wallet-card";
 import { ReceiptReleaseCard } from "@/components/receipt-release-card";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  Skeleton,
+  Spinner,
+} from "@tkstudio/design-system";
 import {
   useStartPayment,
   useCheckoutKeys,
@@ -182,8 +191,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
       {match(stage)
         .with({ kind: "loading" }, () => <Skeleton className="h-64 w-full" />)
         .with({ kind: "error" }, ({ reason }) => (
-          <Alert action="negative">
-            <TriangleAlert />
+          <Alert action="negative" icon={<TriangleAlert />}>
             <AlertTitle>
               {match(reason)
                 .with("not-found", () => "Payment not found")
@@ -208,8 +216,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           </Alert>
         ))
         .with({ kind: "storage" }, () => (
-          <Alert action="negative">
-            <TriangleAlert />
+          <Alert action="negative" icon={<TriangleAlert />}>
             <AlertTitle>This browser cannot keep your payment key</AlertTitle>
             <AlertDescription>
               The checkout stores a key for this payment in this browser. Storage is disabled
@@ -218,8 +225,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           </Alert>
         ))
         .with({ kind: "arbiter" }, () => (
-          <Alert action="negative">
-            <ShieldAlert />
+          <Alert action="negative" icon={<ShieldAlert />}>
             <AlertTitle>Payment blocked: the arbiter key changed</AlertTitle>
             <AlertDescription>
               {gateway.data?.arbiter?.status === "mismatch" ? (
@@ -258,8 +264,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           </div>
         ))
         .with({ kind: "registering" }, () => (
-          <Alert action="muted">
-            <Loader2 className="animate-spin" />
+          <Alert action="muted" icon={<Spinner />}>
             <AlertTitle>Preparing your payment…</AlertTitle>
             <AlertDescription>
               Creating your payment key and the contract in this browser.
@@ -268,16 +273,14 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
         ))
         .with({ kind: "register-failed" }, ({ final }) =>
           final ? (
-            <Alert action="negative">
-              <TriangleAlert />
+            <Alert action="negative" icon={<TriangleAlert />}>
               <AlertTitle>This payment link is no longer valid</AlertTitle>
               <AlertDescription>
                 Nothing was paid. Ask the merchant for a new payment link.
               </AlertDescription>
             </Alert>
           ) : (
-            <Alert action="negative">
-              <TriangleAlert />
+            <Alert action="negative" icon={<TriangleAlert />}>
               <AlertTitle>Could not start the payment</AlertTitle>
               <AlertDescription>
                 <p>Nothing was paid. Try again, or ask the merchant for a new payment link.</p>
@@ -289,8 +292,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           )
         )
         .with({ kind: "expired" }, () => (
-          <Alert action="muted">
-            <Clock />
+          <Alert action="muted" icon={<Clock />}>
             <AlertTitle>This payment link has expired</AlertTitle>
             <AlertDescription>
               Ask the merchant for a new payment link. Do not pay.
@@ -299,8 +301,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
         ))
         .with({ kind: "locked" }, ({ unpaid }) => (
           <div className="space-y-3">
-            <Alert action="muted">
-              <KeyRound />
+            <Alert action="muted" icon={<KeyRound />}>
               <AlertTitle>
                 {unpaid ? "Started on another device" : "Receipt code needed"}
               </AlertTitle>
@@ -315,8 +316,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
         ))
         .with({ kind: "wrong-key" }, () => (
           <div className="space-y-3">
-            <Alert action="negative">
-              <KeyRound />
+            <Alert action="negative" icon={<KeyRound />}>
               <AlertTitle>This code is not this payment&apos;s</AlertTitle>
               <AlertDescription>
                 The code does not match the buyer key of this payment&apos;s contract. Check that
@@ -327,8 +327,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           </div>
         ))
         .with({ kind: "verifying" }, () => (
-          <Alert action="muted">
-            <Loader2 className="animate-spin" />
+          <Alert action="muted" icon={<Spinner />}>
             <AlertTitle>Verifying the contract in this browser…</AlertTitle>
             <AlertDescription>
               Re-deriving the address and checking every term against signed evidence.
@@ -336,8 +335,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           </Alert>
         ))
         .with({ kind: "blocked" }, ({ mismatches }) => (
-          <Alert action="negative">
-            <ShieldAlert />
+          <Alert action="negative" icon={<ShieldAlert />}>
             <AlertTitle>Payment blocked: the contract failed verification</AlertTitle>
             <AlertDescription>
               <p>Do not pay. The contract the gateway returned does not match the evidence:</p>
@@ -350,8 +348,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           </Alert>
         ))
         .with({ kind: "unverifiable" }, () => (
-          <Alert action="negative">
-            <ShieldAlert />
+          <Alert action="negative" icon={<ShieldAlert />}>
             <AlertTitle>Payment blocked: the contract could not be verified</AlertTitle>
             <AlertDescription>
               Verification in this browser did not complete, so no payment address is shown. Reload
@@ -363,8 +360,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           // Built only from the verified result (re-derived address, verified amount).
           v && verified && contract && timing ? (
             stored?.code && !codeCard ? (
-              <Alert action="negative">
-                <ShieldAlert />
+              <Alert action="negative" icon={<ShieldAlert />}>
                 <AlertTitle>Your receipt code could not be shown</AlertTitle>
                 <AlertDescription>
                   Your receipt code could not be read in this browser, so the payment address is not
@@ -383,8 +379,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           )
         )
         .with({ kind: "pay-blocked" }, () => (
-          <Alert action="negative">
-            <ShieldAlert />
+          <Alert action="negative" icon={<ShieldAlert />}>
             <AlertTitle>Payment blocked: the contract failed verification</AlertTitle>
             <AlertDescription>
               <p>Do not pay from this browser:</p>
@@ -401,8 +396,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
         ))
         .with({ kind: "underpaid" }, () => (
           <div className="space-y-6">
-            <Alert action="negative">
-              <TriangleAlert />
+            <Alert action="negative" icon={<TriangleAlert />}>
               <AlertTitle>Underpaid: contact the merchant</AlertTitle>
               <AlertDescription>
                 <p>
@@ -477,16 +471,14 @@ function ManageCards({
   return (
     <>
       {local ? (
-        <Alert action="positive">
-          <ShieldCheck />
+        <Alert action="positive" icon={<ShieldCheck />}>
           <AlertTitle>Verified in this browser</AlertTitle>
           <AlertDescription>
             Checked against the key, refund address and time this browser registered at checkout.
           </AlertDescription>
         </Alert>
       ) : (
-        <Alert action="positive">
-          <ShieldCheck />
+        <Alert action="positive" icon={<ShieldCheck />}>
           <AlertTitle>Contract verified against your receipt key</AlertTitle>
           <AlertDescription>
             The contract is checked against the key from your receipt code. This browser has no
@@ -573,7 +565,7 @@ function PaymentSummary({
           </p>
         )}
         {underpaid && (
-          <p className="text-sm text-negative">
+          <p className="text-sm text-negative-text">
             Received {formatPrice(view.paidAmount!)} of {formatPrice(amount)}: underpaid. Do not pay
             again; contact the merchant, who can refund it.
           </p>
