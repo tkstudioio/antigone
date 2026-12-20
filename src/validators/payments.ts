@@ -151,6 +151,9 @@ export const merchantPaymentsQuerySchema = z.object({
   search: z.string().trim().max(128).default(""),
 });
 
+/** Body of the signed `POST /api/merchant/payments/[id]/read`: nothing, the id is in the path. */
+export const merchantPaymentReadSchema = z.object({}).strict();
+
 export type MerchantPaymentsQuery = z.infer<typeof merchantPaymentsQuerySchema>;
 
 /**

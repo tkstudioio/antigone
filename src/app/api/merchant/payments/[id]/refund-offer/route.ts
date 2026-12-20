@@ -6,10 +6,10 @@ import { refundOfferSchema } from "@/validators/payments";
 
 // POST /api/merchant/payments/:id/refund-offer — the merchant's half of a partial refund: its
 // share of the coin and the Arkade transaction and checkpoints it signed on input 0 (signer
-// `session`). The buyer's receipt rebuilds, reviews and co-signs it (R-P2-32 one round).
+// `merchant`: the dashboard's session, or the app's `x-request-pubkey`). The buyer's receipt rebuilds, reviews and co-signs it (R-P2-32 one round).
 export const POST = signedRoute({
   schema: refundOfferSchema,
-  signer: "session",
+  signer: "merchant",
   // A signed partial refund measures about 3 KB (one ~1.5 KB PSBT and one checkpoint).
   maxBytes: 48 * 1024,
   // The PSBTs are stored once, in Payment.merchantRefundOffer (the evidence the buyer's browser

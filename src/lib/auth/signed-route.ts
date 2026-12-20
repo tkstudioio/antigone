@@ -18,6 +18,7 @@ import {
   SIGNED_REQUEST_TTL_MS,
   TIMESTAMP_HEADER,
 } from "@/lib/auth/signed-envelope";
+import { getAdminPubkey } from "@/lib/backend/admin-key";
 import { chatPartyKeys } from "@/lib/backend/query-chat";
 import { toXOnly } from "@/lib/utils";
 import { pubkeySchema } from "@/validators";
@@ -44,6 +45,9 @@ import { pubkeySchema } from "@/validators";
  *                   otherwise the header's key, which must be a registered merchant (403), with a
  *                   pre-storage rate limit (`MERCHANT_KEY_RATE_LIMIT`). The mobile POS signs with
  *                   the account key the same mnemonic derives, and holds no session cookie.
+ *                   A route with `createsMerchant` (the first settings `PUT`) also accepts a header
+ *                   key that has no `Merchant` row yet, if it belongs to a registered `Account` and
+ *                   is not the arbiter key (`ADMIN_PUBKEY`): the handler's upsert creates the row.
  */
 
 export type SignedSigner =
@@ -134,6 +138,12 @@ type JsonOptions<TSchema extends z.ZodType, TSigner extends SignedSigner> = {
    * `body-pubkey` routes and to none for session/admin routes (they already need a session).
    */
   rateLimit?: SignedRateLimit;
+  /**
+   * Only with signer `merchant`: the route is how a merchant comes to exist (first settings save),
+   * so a header-signed key with no `Merchant` row yet is let through when it is a registered
+   * `Account` and not the arbiter. Every other `merchant` route refuses such a key (403).
+   */
+  createsMerchant?: boolean;
   handler: (ctx: SignedJsonContext<TSchema, TSigner>) => Promise<Response> | Response;
 };
 
@@ -176,6 +186,7 @@ async function verifySignedRequest(
     maxBytes: number;
     maxBytesMessage?: string;
     rateLimit?: SignedRateLimit;
+    createsMerchant?: boolean;
     /** The route's dynamic segments (`payment-buyer` reads `id`). */
     params: RouteParams;
   }
@@ -306,10 +317,22 @@ async function verifySignedRequest(
       select: { pubkey: true },
     });
     if (!merchant) {
-      return {
-        ok: false,
-        response: fail(403, "Not a merchant: set up the merchant profile on the dashboard first"),
-      };
+      if (!opts.createsMerchant) {
+        return {
+          ok: false,
+          response: fail(403, "Not a merchant: save your business name and payout address first"),
+        };
+      }
+      // The first settings save creates the merchant: the key must be a registered account, and
+      // never the arbiter (it decides disputes, so it must not be a party of a payment).
+      if (candidate.data === getAdminPubkey()) {
+        return { ok: false, response: fail(403, "The arbiter account cannot be a merchant") };
+      }
+      const account = await db.account.findUnique({
+        where: { pubkey: candidate.data },
+        select: { pubkey: true },
+      });
+      if (!account) return { ok: false, response: fail(403, "Register this account first") };
     }
     pubkey = candidate.data;
   } else {
@@ -411,6 +434,7 @@ export function signedRoute(
       storeBody: options.storeBody ?? true,
       maxBytes: options.maxBytes ?? DEFAULT_JSON_MAX_BYTES,
       rateLimit: options.rateLimit,
+      createsMerchant: options.createsMerchant,
       params,
     });
     if (!result.ok) return result.response;

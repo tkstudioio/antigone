@@ -227,8 +227,22 @@ export const ROUTES: readonly RouteEntry[] = [
     path: "/api/merchant/payments/{id}/refund-offer",
     method: "POST",
     audience: "merchant-dashboard",
-    auth: "signed: session (merchant)",
+    auth: "signed: merchant (session or x-request-pubkey)",
     summary: "Store the merchant's pre-signed partial refund offer",
+  },
+  {
+    path: "/api/merchant/payments/read",
+    method: "POST",
+    audience: "merchant-dashboard",
+    auth: "signed: merchant (session or x-request-pubkey)",
+    summary: "Signed read of the paged payment list (body: page, status, search); used by the app",
+  },
+  {
+    path: "/api/merchant/payments/{id}/read",
+    method: "POST",
+    audience: "merchant-dashboard",
+    auth: "signed: merchant (session or x-request-pubkey)",
+    summary: "Signed read of one payment with its evidence (empty body); used by the app",
   },
   // Admin
   {

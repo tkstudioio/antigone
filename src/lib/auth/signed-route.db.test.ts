@@ -247,3 +247,104 @@ describe("signedRoute (payment-buyer)", () => {
     expect(await db.signedAction.count({ where: { nonce } })).toBe(0);
   });
 });
+
+// The mobile app signs with `x-request-pubkey` and no session. Only a `createsMerchant` route lets a
+// key without a Merchant row through: a registered account that is not the arbiter.
+describe("signedRoute (merchant, header key)", () => {
+  const admin = testKey();
+  const registered = testKey();
+  const stranger = testKey();
+  const merchantKey = testKey();
+  const MPATH = "/api/test/merchant";
+  let creating: ReturnType<typeof signedRoute>;
+  let plain: ReturnType<typeof signedRoute>;
+
+  const call = (
+    handler: ReturnType<typeof signedRoute>,
+    key: { privateKey: string; pubkey: string },
+    nonce = crypto.randomUUID()
+  ) => {
+    const req = signedRequest({ privateKey: key.privateKey, path: MPATH, body: {}, nonce });
+    req.headers.set("x-request-pubkey", key.pubkey);
+    req.headers.set("x-forwarded-for", `198.51.100.${Math.floor(Math.random() * 250) + 1}`);
+    return handler(req, ctx);
+  };
+
+  beforeAll(async () => {
+    process.env.ADMIN_PUBKEY = admin.pubkey;
+    await db.account.createMany({
+      data: [
+        { pubkey: admin.pubkey, username: "arbiter" },
+        { pubkey: registered.pubkey, username: "reg" },
+        { pubkey: merchantKey.pubkey, username: "mer" },
+      ],
+    });
+    const action = await db.signedAction.create({
+      data: {
+        pubkey: merchantKey.pubkey,
+        method: "PUT",
+        path: "/api/merchant/settings",
+        ts: BigInt(Date.now()),
+        nonce: crypto.randomUUID(),
+        bodySha256: "00",
+        signature: "00",
+      },
+    });
+    await db.merchant.create({
+      data: {
+        pubkey: merchantKey.pubkey,
+        displayName: "m",
+        payoutAddress: "tark1x",
+        settingsActionId: action.id,
+      },
+    });
+    const options = {
+      schema: z.object({}),
+      signer: "merchant" as const,
+      handler: ({ pubkey }: { pubkey: string }) => Response.json({ pubkey }),
+    };
+    creating = signedRoute({ ...options, createsMerchant: true });
+    plain = signedRoute(options);
+  });
+
+  it("lets a registered account without a merchant row through a createsMerchant route", async () => {
+    const nonce = crypto.randomUUID();
+    const res = await call(creating, registered, nonce);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ pubkey: registered.pubkey });
+    expect(await db.signedAction.count({ where: { nonce } })).toBe(1);
+  });
+
+  it("refuses an unregistered key with 403 and stores nothing", async () => {
+    const nonce = crypto.randomUUID();
+    const res = await call(creating, stranger, nonce);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "Register this account first" });
+    expect(await db.signedAction.count({ where: { nonce } })).toBe(0);
+  });
+
+  it("refuses the arbiter key with 403 and stores nothing", async () => {
+    const nonce = crypto.randomUUID();
+    const res = await call(creating, admin, nonce);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "The arbiter account cannot be a merchant" });
+    expect(await db.signedAction.count({ where: { nonce } })).toBe(0);
+  });
+
+  it("refuses a key without a merchant row on any other merchant route", async () => {
+    const nonce = crypto.randomUUID();
+    const res = await call(plain, registered, nonce);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({
+      error: "Not a merchant: save your business name and payout address first",
+    });
+    expect(await db.signedAction.count({ where: { nonce } })).toBe(0);
+  });
+
+  it("still verifies the signature for an existing merchant", async () => {
+    expect((await call(plain, merchantKey)).status).toBe(200);
+    const req = signedRequest({ privateKey: registered.privateKey, path: MPATH, body: {} });
+    req.headers.set("x-request-pubkey", merchantKey.pubkey);
+    expect((await plain(req, ctx)).status).toBe(401);
+  });
+});
