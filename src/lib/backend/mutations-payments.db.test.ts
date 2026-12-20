@@ -148,6 +148,31 @@ describe("createPayment", () => {
     expect(lifetime(other.expiresAt, before)).toBe(30);
   });
 
+  it("stores the items, summarizes them as the description and returns them", async () => {
+    const pubkey = await merchant();
+    const items = [
+      { name: "Coffee", unitPrice: 40_000, quantity: 2 },
+      { name: "Croissant", unitPrice: 20_000, quantity: 1 },
+    ];
+    const { payment } = await mutations.createPayment(pubkey, { amount: 100_000, items });
+    expect(payment.items).toEqual(items);
+    expect(payment.refundedItems).toEqual([]);
+    const row = await db.payment.findUniqueOrThrow({ where: { id: payment.id } });
+    expect(row.description).toBe("2× Coffee, Croissant");
+    expect(JSON.parse(row.items!)).toEqual(items);
+
+    const { payment: named } = await mutations.createPayment(pubkey, {
+      amount: 100_000,
+      description: "Breakfast",
+      items,
+    });
+    expect((await db.payment.findUniqueOrThrow({ where: { id: named.id } })).description).toBe(
+      "Breakfast"
+    );
+    const { payment: plain } = await mutations.createPayment(pubkey, INPUT);
+    expect(plain.items).toEqual([]);
+  });
+
   it("stores no return URLs for a dashboard payment", async () => {
     const pubkey = await merchant();
     const { payment } = await mutations.createPayment(pubkey, {

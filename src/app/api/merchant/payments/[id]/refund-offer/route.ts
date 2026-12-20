@@ -1,7 +1,7 @@
 import { apiError } from "@/lib/api-route";
 import { signedRoute } from "@/lib/auth/signed-route";
 import { CheckoutConflictError, CheckoutNotFoundError } from "@/lib/backend/mutations-checkout";
-import { storeRefundOffer } from "@/lib/backend/mutations-refund-offer";
+import { RefundItemsError, storeRefundOffer } from "@/lib/backend/mutations-refund-offer";
 import { refundOfferSchema } from "@/validators/payments";
 
 // POST /api/merchant/payments/:id/refund-offer — the merchant's half of a partial refund: its
@@ -22,6 +22,7 @@ export const POST = signedRoute({
     } catch (error) {
       if (error instanceof CheckoutNotFoundError) return apiError(404, error.message);
       if (error instanceof CheckoutConflictError) return apiError(409, error.message);
+      if (error instanceof RefundItemsError) return apiError(422, error.message);
       throw error;
     }
   },

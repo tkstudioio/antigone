@@ -4,7 +4,18 @@ import { db } from "@/db";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { isPaymentId } from "@/lib/contract/payment-ref";
 import { contractVersionOf } from "@/lib/contract/versions";
-import { offerSummary, parseBuyerRelease, parseRefundOffer } from "@/lib/backend/query-payments";
+import {
+  offerSummary,
+  parseBuyerRelease,
+  parseRefundOffer,
+  type RefundOfferSummary,
+} from "@/lib/backend/query-payments";
+import {
+  parseItemRefunds,
+  parseItems,
+  type ItemRefund,
+  type PaymentItem,
+} from "@/lib/payment-items";
 import { getSettingsRow } from "@/lib/backend/query-settings";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
 import { config } from "@/lib/config";
@@ -24,6 +35,8 @@ export type CheckoutView = {
   /** The fee rate frozen at creation, basis points. */
   feeBps: number;
   description: string;
+  /** The line items sold (their total is `amount`); empty when the payment has none. */
+  items: PaymentItem[];
   reference: string | null;
   /** 32-byte hex, one of the `paymentRef` inputs. */
   nonce: string;
@@ -57,13 +70,23 @@ export type CheckoutView = {
   /** True once the buyer stored a signed release (pay page) for the merchant to co-sign. */
   buyerRelease: boolean;
   /**
-   * The partial refund the merchant offered and signed (its share of the coin), or null. The
-   * buyer's receipt rebuilds the transaction from it and fetches the PSBTs from
-   * `GET /api/pay/<id>/refund-offer`; nothing here is trusted for funds.
+   * The partial refund the merchant offered and signed (its share of the coin and, as a note,
+   * which items it is for), or null. The buyer's receipt rebuilds the transaction from the share
+   * and fetches the PSBTs from `GET /api/pay/<id>/refund-offer`; nothing here is trusted for funds.
    */
-  refundOffer: { merchantShare: number } | null;
-  /** Sats the buyer received when the payment was refunded (partially or not); else null. */
+  refundOffer: RefundOfferSummary | null;
+  /**
+   * Sats the buyer received when the payment was refunded (partially or not) or resolved by the
+   * arbiter's verdict (the buyer's leg); else null.
+   */
   refundedAmount: number | null;
+  /** Which items the refund gave back (sats per line, by position in `items`); empty when none. */
+  refundedItems: ItemRefund[];
+  /**
+   * How a dispute ended (`resolved`): `arbitrate`, the arbiter's verdict; `fallback`, no verdict
+   * before `arbitrateBy`, so the coin went back to the buyer. Null otherwise.
+   */
+  verdict: "arbitrate" | "fallback" | null;
   /** True once the buyer's reason for a dispute is stored (the reason itself is never public). */
   disputeOpened: boolean;
   /**
@@ -95,6 +118,7 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
       fee: true,
       feeBps: true,
       description: true,
+      items: true,
       reference: true,
       nonce: true,
       artifact: true,
@@ -113,6 +137,8 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
       buyerReleasePsbt: true,
       merchantRefundOffer: true,
       refundedAmount: true,
+      refundedItems: true,
+      verdict: true,
       disputeActionId: true,
       feeAction: { select: SIGNED_ACTION_SELECT },
       payoutAction: { select: SIGNED_ACTION_SELECT },
@@ -142,6 +168,7 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
     fee: row.fee,
     feeBps: row.feeBps,
     description: row.description,
+    items: parseItems(row.items),
     reference: row.reference,
     nonce: row.nonce,
     expiresAt: row.expiresAt.toISOString(),
@@ -159,6 +186,8 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
     buyerRelease: parseBuyerRelease(row.buyerReleasePsbt) !== null,
     refundOffer: offerSummary(row.merchantRefundOffer),
     refundedAmount: row.refundedAmount === null ? null : Number(row.refundedAmount),
+    refundedItems: parseItemRefunds(row.refundedItems),
+    verdict: row.verdict === "arbitrate" || row.verdict === "fallback" ? row.verdict : null,
     disputeOpened: row.disputeActionId !== null,
     contractVersion: contractVersionOf(row.artifact, row.disputedArtifact),
     contract: registered

@@ -19,6 +19,7 @@ import { DetailList, DetailRow } from "@/components/common/detail-row";
 import { PartialRefundFlow } from "@/components/partial-refund-dialog";
 import { useRefundCoin } from "@/hooks/payments";
 import type { VerifiedPayment } from "@/lib/contract/verify";
+import type { PaymentItem } from "@/lib/payment-items";
 import { formatPrice } from "@/lib/utils";
 
 type Mode = "full" | "partial";
@@ -39,6 +40,7 @@ export function RefundDialog({
   refundAddress,
   allowPartial = false,
   disputed = false,
+  items = [],
   label = "Refund…",
 }: {
   paymentId: string;
@@ -51,6 +53,8 @@ export function RefundDialog({
   allowPartial?: boolean;
   /** The funds are under review: a partial offer settles it. */
   disputed?: boolean;
+  /** The payment's line items: "Part of it" then picks what to refund item by item. */
+  items?: readonly PaymentItem[];
   label?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -105,7 +109,7 @@ export function RefundDialog({
                 Everything
               </SegmentedControlItem>
               <SegmentedControlItem value="partial" className="flex-1">
-                Part of it
+                {items.length > 0 ? "Some items" : "Part of it"}
               </SegmentedControlItem>
             </SegmentedControl>
             <PartialRefundFlow
@@ -114,6 +118,7 @@ export function RefundDialog({
               outpoint={outpoint}
               lastSeenValue={lastSeenValue}
               disputed={disputed}
+              items={items}
               onCancel={() => onOpenChange(false)}
               onSent={() => setStep("sent-offer")}
             />
@@ -138,7 +143,7 @@ export function RefundDialog({
                   Everything
                 </SegmentedControlItem>
                 <SegmentedControlItem value="partial" className="flex-1">
-                  Part of it
+                  {items.length > 0 ? "Some items" : "Part of it"}
                 </SegmentedControlItem>
               </SegmentedControl>
             )}

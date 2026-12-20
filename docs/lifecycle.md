@@ -41,7 +41,11 @@ is what the buyer received: the whole coin for `refund` / `bounce` (the coin's v
 reported it), the buyer's leg for `partialRefund` (`buyerAmountOf`, the sum of the outputs paying the
 buyer's refund script in the Arkade transaction). It is written in the same compare-and-set as the
 status, so the `payment.refunded` event (`data.refundAmount`, [merchant/webhooks.md](merchant/webhooks.md))
-always carries it; a refund below `paidAmount` is partial. It is the right model because the money
+always carries it; a refund below `paidAmount` is partial. For a payment with line items the same write
+records **which items** went back (`Payment.refundedItems`, `refundedItemsOf` in `mutations-sync.ts`):
+every line in full for a `refund` / `bounce` whose coin covers the items' total, and for a `partialRefund`
+the breakdown the merchant stored with its offer, kept only when it sums to exactly the buyer's leg read
+from the transaction (`refundBreakdown`); otherwise null. It is the right model because the money
 trail, the terminal state and the webhook are those of a refund; a separate status would add a state
 machine branch for no behavioural difference. The watcher classifies `partialRefund` by its tap leaf (the
 layouts are arbitrate's, so the leaf, not the outputs, tells them apart) on the open contract, the
@@ -386,7 +390,7 @@ windows 300 s / 150 s; about 4,000 sats) covers the dispute outcomes. Details:
 
 `Payment` columns the watcher writes: `status`, `paidAt`, `paidAmount` (BigInt, the payment's
 coin's value; a number in the API), `coinOutpoint`, `extraCoins` (JSON), `vtxoExpiresAt`,
-`lastRenewedAt`, `settledAt`, `verdict` (`arbitrate` | `fallback`), `refundedAmount` (BigInt, on `refunded`), `txids` (JSON
+`lastRenewedAt`, `settledAt`, `verdict` (`arbitrate` | `fallback`), `refundedAmount` (BigInt, on `refunded`), `refundedItems` (JSON, with it), `txids` (JSON
 array: the funding coin's txid, then each Arkade transaction that spent the payment's coin),
 `flags` (column `flag`, above). It clears `buyerReleasePsbt` and `merchantRefundOffer` when the coin moves. It reads `contractAddress`, `contractParams`, `disputeScript`,
 `contractLeaves`, `claimAt`, `arbitrateBy`. Each transition with an event type also writes a

@@ -4,7 +4,9 @@ import { ShieldCheck } from "lucide-react";
 
 import { Amount, Badge, Card, CardContent, Muted } from "@tkstudio/design-system";
 import { Identicon } from "@/components/identicon";
+import { PaymentItemsList } from "@/components/payment-items-list";
 import { BUYER_STATUS_LABELS } from "@/components/receipt-presentation";
+import type { PaymentItem } from "@/lib/payment-items";
 import { formatPrice } from "@/lib/utils";
 
 /**
@@ -15,6 +17,7 @@ export function CheckoutOrderSummary({
   merchantPubkey,
   merchant,
   description,
+  items = [],
   amount,
   status,
   checked,
@@ -22,6 +25,8 @@ export function CheckoutOrderSummary({
   merchantPubkey: string;
   merchant: string;
   description: string;
+  /** What is being bought, line by line (as the merchant listed it); empty when not itemised. */
+  items?: readonly PaymentItem[];
   amount: number;
   status: string;
   /** The contract passed verification in this browser. */
@@ -38,6 +43,7 @@ export function CheckoutOrderSummary({
             <Muted className="text-pretty">{description}</Muted>
           </div>
         </div>
+        <PaymentItemsList items={items} className="border-y border-border" />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Amount>{formatPrice(amount)}</Amount>
           <div className="flex items-center gap-2">

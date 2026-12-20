@@ -41,17 +41,37 @@ Creates the payment in status `created` and returns its `checkoutUrl`. **No cont
 the contract needs the buyer's key and refund address (the address of that key), which the buyer's browser registers on the
 checkout. So `contractAddress` is `null` until then.
 
-| Field            | Type                 | Rules                                                                                                   |
-| ---------------- | -------------------- | ------------------------------------------------------------------------------------------------------- |
-| `amount`         | integer              | Required. Sats, 1..2,000,000,000, and at least the payable minimum (422 with `minimum`).                |
-| `description`    | string               | Required. 1..500 characters. Shown to the buyer.                                                        |
-| `successUrl`     | string               | Required. Absolute `http(s)` URL, ≤ 2,048 characters.                                                   |
-| `cancelUrl`      | string               | Required. Absolute `http(s)` URL, ≤ 2,048 characters.                                                   |
-| `reference`      | string               | Optional. ≤ 128 characters. Your order id; returned in the API and webhooks.                            |
-| `linkTtlMinutes` | integer              | Optional. 10..43,200 (30 days): how long the link can be opened. Default: your Settings value, else 30. |
-| `metadata`       | object string→string | Optional. ≤ 20 keys, key ≤ 40, value ≤ 500 characters. Stored; never returned.                          |
+| Field            | Type                 | Rules                                                                                                                                                                     |
+| ---------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `amount`         | integer              | Required. Sats, 1..2,000,000,000, and at least the payable minimum (422 with `minimum`).                                                                                  |
+| `description`    | string               | Required unless `items` are sent (then it defaults to their summary). 1..500 characters. Shown to the buyer.                                                              |
+| `items`          | array                | Optional. 1..50 lines of `{ name, unitPrice, quantity }` (`name` 1..80, `unitPrice` sats, `quantity` 1..999, default 1). Their total must equal `amount` (422 otherwise). |
+| `successUrl`     | string               | Required. Absolute `http(s)` URL, ≤ 2,048 characters.                                                                                                                     |
+| `cancelUrl`      | string               | Required. Absolute `http(s)` URL, ≤ 2,048 characters.                                                                                                                     |
+| `reference`      | string               | Optional. ≤ 128 characters. Your order id; returned in the API and webhooks.                                                                                              |
+| `linkTtlMinutes` | integer              | Optional. 10..43,200 (30 days): how long the link can be opened. Default: your Settings value, else 30.                                                                   |
+| `metadata`       | object string→string | Optional. ≤ 20 keys, key ≤ 40, value ≤ 500 characters. Stored; never returned.                                                                                            |
 
 Unknown fields are ignored. `null` is not accepted for an optional field: omit it.
+
+**Line items.** Send `items` to say what is sold, line by line:
+
+```json
+{
+  "amount": 5300,
+  "items": [
+    { "name": "Coffee", "unitPrice": 1200, "quantity": 2 },
+    { "name": "Croissant", "unitPrice": 1500 },
+    { "name": "Macchiato", "unitPrice": 1400 }
+  ],
+  "successUrl": "https://shop.example/thanks",
+  "cancelUrl": "https://shop.example/cart"
+}
+```
+
+The buyer sees the lines on the checkout and the receipt, the dashboard refunds them one by one
+([Partial refund](/docs/partial-refund#refund-specific-items)), and the API and webhooks return
+them. Items are display data: the contract only holds the total, `amount`.
 
 What the gateway does at creation: freezes the fee rate and the admin's signed fee settings (a
 later fee change does not affect this payment), computes `fee = max(dust, ceil(amount × feeBps /
@@ -94,6 +114,8 @@ polling fallback (every 30–60 seconds is plenty; the state changes at most onc
 | `contractAddress` | The contract's Arkade address; `null` until the buyer registers.                                               |
 | `paidAt`          | When the paying coin was created.                                                                              |
 | `paidAmount`      | The coin's value: above `amount` if overpaid, below it if underpaid (`underpaid` flag; status stays unpaid).   |
+| `items`           | The line items sent at creation (`{ name, unitPrice, quantity }`); `[]` without items.                         |
+| `refundedItems`   | Once `refunded`: which lines went back, `{ index, amount }` (position in `items`, sats); `[]` otherwise.       |
 | `flags`           | Watcher alerts ([list](/docs/payment-lifecycle#flags)).                                                        |
 | `extraCoins`      | Other funded coins at the address: `{ outpoint, value }`.                                                      |
 | `settledAt`       | When the gateway saw a terminal status.                                                                        |

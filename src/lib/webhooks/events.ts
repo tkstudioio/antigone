@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import type { PaymentParams } from "@/lib/contract/params";
 import { parseFlags } from "@/lib/payment-flags";
+import { parseItemRefunds, parseItems } from "@/lib/payment-items";
 import type { PaymentStatus } from "@/lib/payment-status";
 import { contractVersionOf, type PaymentEvent, type PaymentEventType } from "./sign";
 
@@ -46,6 +47,8 @@ export async function createPaymentEvent(
       fee: true,
       paidAmount: true,
       refundedAmount: true,
+      items: true,
+      refundedItems: true,
       flags: true,
       contractAddress: true,
       contractParams: true,
@@ -69,6 +72,8 @@ export async function createPaymentEvent(
       fee: row.fee,
       paidAmount: row.paidAmount === null ? null : Number(row.paidAmount),
       refundAmount: row.refundedAmount === null ? null : Number(row.refundedAmount),
+      items: parseItems(row.items),
+      refundedItems: parseItemRefunds(row.refundedItems),
       flags: parseFlags(row.flags),
       contractVersion: contractVersionOf(row.artifact, row.disputedArtifact),
       contractAddress: row.contractAddress,

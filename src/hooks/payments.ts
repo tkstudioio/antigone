@@ -39,6 +39,12 @@ import {
   type Payout,
 } from "@/lib/contract/spend";
 import { verifyMerchantPayment, type VerifiedPayment } from "@/lib/contract/verify";
+import {
+  MAX_ITEM_NAME_LENGTH,
+  MAX_ITEM_QUANTITY,
+  MAX_PAYMENT_ITEMS,
+  type ItemRefund,
+} from "@/lib/payment-items";
 import { computeVerdictSplit } from "@/lib/verdict";
 import {
   MAX_PAYMENT_AMOUNT,
@@ -356,6 +362,7 @@ export function useOfferPartialRefund(id: string) {
       outpoint,
       buyerAmount,
       expected,
+      items,
     }: {
       verified: VerifiedPayment;
       outpoint: string;
@@ -363,6 +370,8 @@ export function useOfferPartialRefund(id: string) {
       buyerAmount: number;
       /** The payouts the merchant reviewed: the signed build must be exactly these. */
       expected?: Payout[];
+      /** Which items the refund is for (sats per line): a note stored with the offer. */
+      items?: ItemRefund[];
     }) => {
       if (!key) throw new Error("Unlock your account to offer a refund");
       const client = await connectSpendClient();
@@ -392,7 +401,7 @@ export function useOfferPartialRefund(id: string) {
       );
       await postSigned(
         `/merchant/payments/${id}/refund-offer`,
-        { merchantShare: split.merchant, ...signed },
+        { merchantShare: split.merchant, ...signed, ...(items?.length ? { items } : {}) },
         key.privateKey
       );
     },
@@ -473,45 +482,103 @@ export function useRenewCoin(id: string) {
   });
 }
 
-/** The new payment form: text inputs, turned into the signed body on submit. */
-const createPaymentFormSchema = z.object({
-  amount: z
+const wholeSats = (max: number, message: string) =>
+  z
     .string()
     .trim()
-    .regex(/^\d+$/, "Enter a whole number of sats")
-    .refine((t) => Number(t) > 0 && Number(t) <= MAX_PAYMENT_AMOUNT, "Enter an amount in sats"),
-  // Optional at the counter: an empty one is sent as DEFAULT_DESCRIPTION.
-  description: z.string().trim().max(500),
-  reference: z.string().trim().max(128),
-  linkTtlMinutes: z.string(),
-  successUrl: z.union([z.literal(""), z.url("Must be an absolute http(s) URL")]),
-  cancelUrl: z.union([z.literal(""), z.url("Must be an absolute http(s) URL")]),
+    .regex(/^\d+$/, "Enter a whole number")
+    .refine((t) => Number(t) > 0 && Number(t) <= max, message);
+
+/** One line of the new payment form: text inputs, like the amount. */
+const itemFormSchema = z.object({
+  name: z.string().trim().min(1, "Name the item").max(MAX_ITEM_NAME_LENGTH),
+  unitPrice: wholeSats(MAX_PAYMENT_AMOUNT, "Enter a price in sats"),
+  quantity: wholeSats(MAX_ITEM_QUANTITY, `1 to ${MAX_ITEM_QUANTITY}`),
 });
+
+export type ItemFormValues = z.infer<typeof itemFormSchema>;
+
+/** A new, empty line of the form. */
+export const emptyItem = (): ItemFormValues => ({ name: "", unitPrice: "", quantity: "1" });
+
+/** The total of the form's lines that are filled in so far (the live total under the list). */
+export function formItemsTotal(items: readonly ItemFormValues[]): number {
+  return items.reduce((sum, item) => {
+    const price = /^\d+$/.test(item.unitPrice.trim()) ? Number(item.unitPrice) : 0;
+    const quantity = /^\d+$/.test(item.quantity.trim()) ? Number(item.quantity) : 0;
+    return sum + price * quantity;
+  }, 0);
+}
+
+/**
+ * The new payment form: text inputs, turned into the signed body on submit. With items the amount
+ * is their total and the amount field is ignored; without, the amount is typed.
+ */
+const createPaymentFormSchema = z
+  .object({
+    amount: z.string().trim(),
+    items: z.array(itemFormSchema).max(MAX_PAYMENT_ITEMS),
+    // Optional at the counter: empty is the items' summary, or DEFAULT_DESCRIPTION without items.
+    description: z.string().trim().max(500),
+    reference: z.string().trim().max(128),
+    linkTtlMinutes: z.string(),
+    successUrl: z.union([z.literal(""), z.url("Must be an absolute http(s) URL")]),
+    cancelUrl: z.union([z.literal(""), z.url("Must be an absolute http(s) URL")]),
+  })
+  .superRefine((v, ctx) => {
+    if (v.items.length > 0) {
+      if (formItemsTotal(v.items) > MAX_PAYMENT_AMOUNT) {
+        ctx.addIssue({ code: "custom", path: ["amount"], message: "The total is too large" });
+      }
+      return;
+    }
+    if (!/^\d+$/.test(v.amount)) {
+      ctx.addIssue({ code: "custom", path: ["amount"], message: "Enter a whole number of sats" });
+    } else if (!(Number(v.amount) > 0 && Number(v.amount) <= MAX_PAYMENT_AMOUNT)) {
+      ctx.addIssue({ code: "custom", path: ["amount"], message: "Enter an amount in sats" });
+    }
+  });
 
 export type CreatePaymentFormValues = z.infer<typeof createPaymentFormSchema>;
 
 /** What a payment is called when the merchant types nothing (the API requires a description). */
 export const DEFAULT_DESCRIPTION = "Payment";
 
+/** The empty form, with the merchant's default link lifetime. */
+export const emptyPaymentForm = (defaultLinkTtlMinutes: number): CreatePaymentFormValues => ({
+  amount: "",
+  items: [],
+  description: "",
+  reference: "",
+  linkTtlMinutes: String(defaultLinkTtlMinutes),
+  successUrl: "",
+  cancelUrl: "",
+});
+
 export function useCreatePaymentForm(defaultLinkTtlMinutes: number) {
   return useForm<CreatePaymentFormValues>({
-    defaultValues: {
-      amount: "",
-      description: "",
-      reference: "",
-      linkTtlMinutes: String(defaultLinkTtlMinutes),
-      successUrl: "",
-      cancelUrl: "",
-    },
+    defaultValues: emptyPaymentForm(defaultLinkTtlMinutes),
     resolver: zodResolver(createPaymentFormSchema),
   });
 }
 
 /** The signed body of `POST /api/merchant/payments` from the form's values (empty = omitted). */
 export function createPaymentBody(v: CreatePaymentFormValues): MerchantCreatePaymentInput {
+  const items = v.items.map((item) => ({
+    name: item.name.trim(),
+    unitPrice: Number(item.unitPrice),
+    quantity: Number(item.quantity),
+  }));
+  const hasItems = items.length > 0;
   return {
-    amount: Number(v.amount),
-    description: v.description || DEFAULT_DESCRIPTION,
+    amount: hasItems ? formItemsTotal(v.items) : Number(v.amount),
+    // With items an empty description is left out: the server uses the items' summary.
+    ...(v.description
+      ? { description: v.description }
+      : hasItems
+        ? {}
+        : { description: DEFAULT_DESCRIPTION }),
+    ...(hasItems ? { items } : {}),
     linkTtlMinutes: Number(v.linkTtlMinutes),
     ...(v.reference ? { reference: v.reference } : {}),
     ...(v.successUrl ? { successUrl: v.successUrl } : {}),

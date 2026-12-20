@@ -1,0 +1,136 @@
+import { z } from "zod";
+
+// The line items of a payment (what was sold) and the per-item breakdown of a refund. Pure, no
+// server-only imports: the server validates with it and the browsers and the mobile app render with
+// it. Items are DISPLAY data, like the description: the contract only knows the total (`amount`),
+// so nothing here is trusted for funds. A refund's breakdown is shown only when it adds up to the
+// sats the transaction really pays the buyer (`refundBreakdown`).
+
+export const MAX_PAYMENT_ITEMS = 50;
+export const MAX_ITEM_NAME_LENGTH = 80;
+export const MAX_ITEM_QUANTITY = 999;
+/** Largest line price: the payment's `amount` cap (32-bit columns). */
+const MAX_ITEM_PRICE = 2_000_000_000;
+
+/** One line: `quantity` × `unitPrice` sats of `name`. */
+export const paymentItemSchema = z.object({
+  name: z.string().trim().min(1).max(MAX_ITEM_NAME_LENGTH),
+  /** Integer satoshi for one unit. */
+  unitPrice: z.number().int().positive().max(MAX_ITEM_PRICE),
+  quantity: z.number().int().positive().max(MAX_ITEM_QUANTITY).default(1),
+});
+
+export type PaymentItem = { name: string; unitPrice: number; quantity: number };
+
+export const paymentItemsSchema = z.array(paymentItemSchema).min(1).max(MAX_PAYMENT_ITEMS);
+
+/** Sats refunded of the line at `index` (0-based position in the payment's items). */
+export const itemRefundSchema = z.object({
+  index: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_PAYMENT_ITEMS - 1),
+  amount: z.number().int().positive().max(MAX_ITEM_PRICE),
+});
+
+export type ItemRefund = { index: number; amount: number };
+
+export const itemRefundsSchema = z
+  .array(itemRefundSchema)
+  .min(1)
+  .max(MAX_PAYMENT_ITEMS)
+  .refine((list) => new Set(list.map((r) => r.index)).size === list.length, "Duplicate item");
+
+/** Sats of one line. */
+export const lineTotal = (item: PaymentItem): number => item.unitPrice * item.quantity;
+
+/** Sats of all lines: what the payment's `amount` must equal. */
+export const itemsTotal = (items: readonly PaymentItem[]): number =>
+  items.reduce((sum, item) => sum + lineTotal(item), 0);
+
+/** Sats of a refund breakdown. */
+export const refundsTotal = (refunds: readonly ItemRefund[]): number =>
+  refunds.reduce((sum, r) => sum + r.amount, 0);
+
+/** "2× Coffee, Croissant": the description of a payment created with items and no description. */
+export function summarizeItems(items: readonly PaymentItem[], maxLength = 500): string {
+  const text = items
+    .map((item) => (item.quantity > 1 ? `${item.quantity}× ${item.name}` : item.name))
+    .join(", ");
+  return text.length <= maxLength ? text : `${text.slice(0, maxLength - 1)}…`;
+}
+
+/** True when every refund names a distinct existing line and takes at most that line's total. */
+export function validItemRefunds(
+  items: readonly PaymentItem[],
+  refunds: readonly ItemRefund[]
+): boolean {
+  const seen = new Set<number>();
+  for (const refund of refunds) {
+    const item = items[refund.index];
+    if (!item || seen.has(refund.index)) return false;
+    if (!Number.isSafeInteger(refund.amount) || refund.amount <= 0) return false;
+    if (refund.amount > lineTotal(item)) return false;
+    seen.add(refund.index);
+  }
+  return true;
+}
+
+/** Every line refunded in full: the breakdown of a whole refund. */
+export const fullItemRefunds = (items: readonly PaymentItem[]): ItemRefund[] =>
+  items.map((item, index) => ({ index, amount: lineTotal(item) }));
+
+/**
+ * The breakdown to SHOW for a refund of `buyerAmount` sats: `refunds` only when it is valid for
+ * `items` and adds up to exactly `buyerAmount` (what the transaction pays the buyer); else null,
+ * and the screen shows the amount alone. A breakdown is a claim of whoever stored it.
+ */
+export function refundBreakdown(
+  items: readonly PaymentItem[],
+  refunds: readonly ItemRefund[] | null | undefined,
+  buyerAmount: number | null | undefined
+): ItemRefund[] | null {
+  if (!refunds || refunds.length === 0 || items.length === 0) return null;
+  if (typeof buyerAmount !== "number") return null;
+  if (!validItemRefunds(items, refunds) || refundsTotal(refunds) !== buyerAmount) return null;
+  return [...refunds].sort((a, b) => a.index - b.index);
+}
+
+/** One line with what was refunded of it (0 when untouched). */
+export type ItemLine = PaymentItem & { index: number; total: number; refunded: number };
+
+/** The items joined with a (already checked) breakdown, for rendering. */
+export function itemLines(
+  items: readonly PaymentItem[],
+  refunds: readonly ItemRefund[] | null | undefined
+): ItemLine[] {
+  const byIndex = new Map((refunds ?? []).map((r) => [r.index, r.amount]));
+  return items.map((item, index) => ({
+    ...item,
+    index,
+    total: lineTotal(item),
+    refunded: byIndex.get(index) ?? 0,
+  }));
+}
+
+function parseJson(text: string | null | undefined): unknown {
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+/** The stored items column (JSON text): the items, or `[]` when absent or malformed. */
+export function parseItems(text: string | null | undefined): PaymentItem[] {
+  const parsed = paymentItemsSchema.safeParse(parseJson(text));
+  return parsed.success ? parsed.data : [];
+}
+
+/** A stored refund breakdown (JSON text or value): the refunds, or `[]` when absent or malformed. */
+export function parseItemRefunds(value: unknown): ItemRefund[] {
+  const parsed = itemRefundsSchema.safeParse(typeof value === "string" ? parseJson(value) : value);
+  return parsed.success ? parsed.data : [];
+}

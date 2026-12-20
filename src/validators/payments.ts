@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { PAYMENT_STATUSES } from "@/lib/payment-status";
 import { linkTtlMinutesSchema } from "@/lib/payment-link";
+import {
+  itemRefundsSchema,
+  itemsTotal,
+  paymentItemsSchema,
+  type PaymentItem,
+} from "@/lib/payment-items";
 import { arkadeAddressSchema, pubkeySchema } from "@/validators";
 
 /** Largest payment: the `amount`/`fee` columns are 32-bit integers (about 20 BTC). */
@@ -19,11 +25,13 @@ function isHttpUrl(value: string): boolean {
 
 const redirectUrlSchema = z.string().max(2048).refine(isHttpUrl, "Must be an absolute http(s) URL");
 
-/** Body of `POST /api/v1/payments`. `amount` is integer satoshi. */
-export const createPaymentSchema = z.object({
+const createPaymentFields = {
   amount: z.number().int().positive().max(MAX_PAYMENT_AMOUNT),
   reference: z.string().max(128).optional(),
-  description: z.string().min(1).max(500),
+  /** Required unless `items` are given (then it defaults to their summary). */
+  description: z.string().min(1).max(500).optional(),
+  /** What is sold, line by line; their total must equal `amount`. */
+  items: paymentItemsSchema.optional(),
   metadata: z
     .record(z.string().max(40), z.string().max(500))
     .refine((m) => Object.keys(m).length <= MAX_METADATA_KEYS, `At most ${MAX_METADATA_KEYS} keys`)
@@ -32,7 +40,30 @@ export const createPaymentSchema = z.object({
   cancelUrl: redirectUrlSchema,
   /** Minutes the payment link can be opened; default: the merchant's, else the gateway's. */
   linkTtlMinutes: linkTtlMinutesSchema.optional(),
-});
+};
+
+/** The rules that tie `items` to the rest of the body (shared by the API and the dashboard). */
+function checkItems(
+  body: { amount: number; description?: string; items?: PaymentItem[] },
+  ctx: z.RefinementCtx
+) {
+  if (!body.items) {
+    if (!body.description) {
+      ctx.addIssue({ code: "custom", path: ["description"], message: "Required without items" });
+    }
+    return;
+  }
+  if (itemsTotal(body.items) !== body.amount) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["amount"],
+      message: "Must equal the total of the items",
+    });
+  }
+}
+
+/** Body of `POST /api/v1/payments`. `amount` is integer satoshi. */
+export const createPaymentSchema = z.object(createPaymentFields).superRefine(checkItems);
 
 export type CreatePaymentInput = z.infer<typeof createPaymentSchema>;
 
@@ -40,10 +71,14 @@ export type CreatePaymentInput = z.infer<typeof createPaymentSchema>;
  * Body of the dashboard's signed `POST /api/merchant/payments`: the API's fields without metadata,
  * the return URLs optional (a payment taken at the counter has no site to return to).
  */
-export const merchantCreatePaymentSchema = createPaymentSchema.omit({ metadata: true }).extend({
-  successUrl: redirectUrlSchema.optional(),
-  cancelUrl: redirectUrlSchema.optional(),
-});
+export const merchantCreatePaymentSchema = z
+  .object(createPaymentFields)
+  .omit({ metadata: true })
+  .extend({
+    successUrl: redirectUrlSchema.optional(),
+    cancelUrl: redirectUrlSchema.optional(),
+  })
+  .superRefine(checkItems);
 
 export type MerchantCreatePaymentInput = z.infer<typeof merchantCreatePaymentSchema>;
 
@@ -82,12 +117,18 @@ export type BuyerReleaseInput = z.infer<typeof buyerReleaseSchema>;
  * Body of the merchant's signed `POST /api/merchant/payments/[id]/refund-offer` (signer
  * `session`): the merchant's share of the coin, and the partial refund's Arkade transaction and
  * checkpoints signed by the merchant on input 0 (base64 PSBTs). The buyer's browser rebuilds the
- * transaction from `merchantShare` and refuses PSBTs that are not exactly that build.
+ * transaction from `merchantShare` and refuses PSBTs that are not exactly that build. `items` is
+ * the optional per-item breakdown of the refund.
  */
 export const refundOfferSchema = z.object({
   merchantShare: z.number().int().min(0).max(2_000_000_000),
   psbt: psbtSchema,
   checkpoints: z.array(psbtSchema).min(1).max(4),
+  /**
+   * Which items the refund is for (sats per line): a note for the buyer and the records, never
+   * trusted for funds. Shown only when it adds up to the buyer's leg of the transaction.
+   */
+  items: itemRefundsSchema.optional(),
 });
 
 export type RefundOfferInput = z.infer<typeof refundOfferSchema>;

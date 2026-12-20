@@ -9,9 +9,11 @@ import {
   checkoutViewSchema,
   errorSchema,
   extraCoinSchema,
+  itemRefundOpenApiSchema,
   paymentEventSchema,
   paymentEventTypeSchema,
   paymentFlagSchema,
+  paymentItemOpenApiSchema,
   paymentParamsSchema,
   paymentSchema,
   paymentStatusSchema,
@@ -32,6 +34,8 @@ const COMPONENTS = [
   paymentStatusSchema,
   paymentFlagSchema,
   extraCoinSchema,
+  paymentItemOpenApiSchema,
+  itemRefundOpenApiSchema,
   errorSchema,
   paymentEventSchema,
   paymentEventTypeSchema,
@@ -91,7 +95,10 @@ function createPaymentBody(): Json {
   const descriptions: Record<string, string> = {
     amount: "Amount the buyer pays, integer satoshi (1..2,000,000,000).",
     reference: "Your own reference, e.g. the order id (max 128). Returned in the API and webhooks.",
-    description: "Shown to the buyer on the checkout (1..500 characters).",
+    description:
+      "Shown to the buyer on the checkout (1..500 characters). Required unless `items` are sent: then it defaults to their summary.",
+    items:
+      "What is sold, line by line (1..50 lines of `{ name, unitPrice, quantity }`, `quantity` defaults to 1). Their total must equal `amount`. Shown to the buyer, returned by the API and webhooks, and what the dashboard refunds item by item.",
     metadata:
       "Up to 20 string pairs (key ≤ 40, value ≤ 500). Stored, never returned by the API or webhooks.",
     successUrl:

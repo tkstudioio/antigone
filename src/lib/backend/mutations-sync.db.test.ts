@@ -1310,6 +1310,62 @@ describe("syncPayment: partial refund and refunded amounts", () => {
     });
   }
 
+  it("records which items a partial refund gave back when the offer's breakdown adds up", async () => {
+    const buyerLeg = 30_000;
+    const merchantShare = PAYMENT_PARAMS.amount - PAYMENT_PARAMS.fee - buyerLeg;
+    const items = [
+      { name: "Coffee", unitPrice: buyerLeg, quantity: 1 },
+      { name: "Croissant", unitPrice: PAYMENT_PARAMS.amount - buyerLeg, quantity: 1 },
+    ];
+    const offer = (breakdown: unknown) =>
+      JSON.stringify({ ...JSON.parse(OFFER), merchantShare, items: breakdown });
+
+    const good = await partiallyRefunded("open", merchantShare);
+    await db.payment.update({
+      where: { id: good.id },
+      data: {
+        items: JSON.stringify(items),
+        merchantRefundOffer: offer([{ index: 0, amount: buyerLeg }]),
+      },
+    });
+    await sync.syncPayment(good.id);
+    expect(await row(good.id)).toMatchObject({
+      status: "refunded",
+      refundedAmount: BigInt(buyerLeg),
+      refundedItems: JSON.stringify([{ index: 0, amount: buyerLeg }]),
+    });
+    const [event] = await db.webhookEvent.findMany({ where: { paymentId: good.id } });
+    expect(JSON.parse(event.payload).data).toMatchObject({
+      items,
+      refundedItems: [{ index: 0, amount: buyerLeg }],
+    });
+
+    // A breakdown that does not sum to the buyer's leg is not recorded.
+    const bad = await partiallyRefunded("open", merchantShare);
+    await db.payment.update({
+      where: { id: bad.id },
+      data: {
+        items: JSON.stringify(items),
+        merchantRefundOffer: offer([{ index: 0, amount: buyerLeg - 1 }]),
+      },
+    });
+    await sync.syncPayment(bad.id);
+    expect(await row(bad.id)).toMatchObject({ status: "refunded", refundedItems: null });
+  });
+
+  it("a full refund of a payment with items records every line", async () => {
+    const f = fixture("open.refund");
+    const id = await fromFixture(f, "paid");
+    const items = [{ name: "Coffee", unitPrice: f.coin.value, quantity: 1 }];
+    await db.payment.update({ where: { id }, data: { items: JSON.stringify(items) } });
+    onChain(f);
+    await sync.syncPayment(id);
+    expect(await row(id)).toMatchObject({
+      status: "refunded",
+      refundedItems: JSON.stringify([{ index: 0, amount: f.coin.value }]),
+    });
+  });
+
   it("a full refund records the whole coin as refunded", async () => {
     const f = fixture("open.refund");
     const id = await fromFixture(f, "paid");

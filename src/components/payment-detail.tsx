@@ -24,6 +24,8 @@ import { match } from "ts-pattern";
 import { DisputeChatThread } from "@/components/dispute-chat-thread";
 import { CopyButton } from "@/components/common/copy-button";
 import { DetailList, DetailRow } from "@/components/common/detail-row";
+import { PaymentItemsList } from "@/components/payment-items-list";
+import { refundBreakdown } from "@/lib/payment-items";
 import { formatDateTime } from "@/components/common/format";
 import { PageHeader } from "@/components/page-header";
 import { PaymentHero } from "@/components/payment-hero";
@@ -142,6 +144,22 @@ function PaymentView({
     payment.partialRefundSupported && (payment.status === "paid" || payment.status === "disputed");
   const showReceipt = payment.status !== "created" && payment.status !== "expired";
   const paidOutOrRefunded = payment.status === "released" || payment.status === "refunded";
+  // A breakdown is shown only when it adds up to the sats it claims to explain: what the buyer
+  // received (settled), or the buyer's leg of the pending offer.
+  const refundedItems =
+    payment.status === "refunded"
+      ? refundBreakdown(payment.items, payment.refundedItems, payment.refundedAmount)
+      : null;
+  const offerOpen =
+    payment.refundOffer !== null && (payment.status === "paid" || payment.status === "disputed");
+  const offeredItems =
+    offerOpen && payment.refundOffer && payment.paidAmount !== null
+      ? refundBreakdown(
+          payment.items,
+          payment.refundOffer.items,
+          payment.paidAmount - terms.fee - payment.refundOffer.merchantShare
+        )
+      : null;
 
   return (
     <>
@@ -216,6 +234,26 @@ function PaymentView({
             </Alert>
           ))}
 
+        {payment.items.length > 0 && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Items</CardTitle>
+              {offeredItems && (
+                <CardDescription>
+                  The lines marked are in the refund you offered; nothing moved yet.
+                </CardDescription>
+              )}
+            </CardHeader>
+            <CardContent>
+              <PaymentItemsList
+                items={payment.items}
+                refunds={refundedItems ?? offeredItems}
+                refundLabel={refundedItems ? "refunded" : "offered back"}
+              />
+            </CardContent>
+          </Card>
+        )}
+
         <Card>
           <CardHeader>
             <CardTitle>Details</CardTitle>
@@ -284,6 +322,7 @@ function PaymentView({
                   refundAddress={payment.buyerRefundAddress}
                   allowPartial={partialRefund}
                   disputed={payment.status === "disputed"}
+                  items={payment.items}
                 />
               </div>
               {payment.extraCoins.map((extra) => (

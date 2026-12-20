@@ -68,6 +68,13 @@ export type PaymentEvent = {
      * status, and absent in events sent before partial refunds existed.
      */
     refundAmount?: number | null;
+    /**
+     * The payment's line items (`{ name, unitPrice, quantity }`), empty when it has none, and which
+     * of them a refund gave back (`{ index, amount }`: sats per line, by position in `items`).
+     * Absent in events sent before items existed. Display data: the contract knows only `amount`.
+     */
+    items?: { name: string; unitPrice: number; quantity: number }[];
+    refundedItems?: { index: number; amount: number }[];
     flags: string[];
     /** The contract version the payment pinned ({@link contractVersionOf}), 64 hex. */
     contractVersion: string;

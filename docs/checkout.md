@@ -37,7 +37,7 @@ it a gate. There is no `/receipt/<id>` any more (404, no redirect: pre-alpha).
 | `/pay/[id]` | `pay/[id]/page.tsx` | `PaymentPage` (`src/components/payment-page.tsx`) behind `Suspense` (`use(params)`), whole life |
 
 `PaymentPage` renders `CheckoutOrderSummary` on top of every stage before the receipt (merchant,
-description, amount; neutral until the contract is verified, then a small "Checked on this device"
+description, the line items when the merchant listed them, amount; neutral until the contract is verified, then a small "Checked on this device"
 mark, never a warning-coloured "not verified"), then **one stage** computed by `payPageStage`
 (`src/lib/pay-page-stage.ts`, pure and tested) and rendered with `match()`. From the `manage` stage
 on, the summary is replaced by the receipt hero. The page has one 1-second clock (`nowMs`), shared by
@@ -203,7 +203,9 @@ before receipt codes (a stored private key) still unlock; legacy `#k=<key>` link
    under the hero once a problem is reported.
 3. **Keep your receipt** (`ReceiptCodeCard`): the code, copy, **Download receipt (PDF)**, and one
    sentence on why.
-4. **Receipt facts** (`ReceiptFacts`): merchant, what, amount, service fee, date (the registration
+4. **Receipt facts** (`ReceiptFacts`): merchant, what, the line items when the payment has them
+   (`PaymentItemsList`; once refunded each refunded line is marked, "Refunded" or the sats, only
+   through `refundBreakdown` against `refundedAmount`), amount, service fee, date (the registration
    time, from this browser's record or `claimAt − disputeWindowSec`), reference, payment id (copyable).
    A quiet "Checked on this device" line folds the detail: when this browser has the checkout record
    for the key (`pay:<id>`), the terms were checked against the refund address and time it saved;
@@ -254,7 +256,9 @@ before receipt codes (a stored private key) still unlock; legacy `#k=<key>` link
   anyway. Dispute path overview: [contract/dispute.md](contract/dispute.md).
 - **Partial refund offered by the merchant** (`ReceiptRefundOfferCard`, `useRefundOffer`, `useOfferCoin`,
   `useAcceptPartialRefund`): when the view's `refundOffer` is set (status `paid` or `disputed`) and the
-  contract is verified, the card shows the split as simple numbers ("{amount} back to you",
+  contract is verified, the card shows the split as simple numbers (and, when the merchant's item
+  breakdown adds up to exactly the sats this browser's own build pays back, "{merchant} says it is
+  for:" with those lines; otherwise the amounts alone) ("{amount} back to you",
   "{merchant} keeps …", the service fee) from the **exact outputs** of the refund this browser builds
   itself (`buildSpend("partialRefund")` from the verified parameters, the offer's `merchantShare` and
   the coin read from the operator's indexer by `coinOutpoint`, at the open or the disputed script).
@@ -424,13 +428,13 @@ started paying and the pay window lapsed, the payment is `expired` and the merch
 
 `GET /api/pay/[id]` (`src/app/api/pay/[id]/route.ts`) → `getCheckoutView` (`query-checkout.ts`),
 404 for an unknown or malformed id. Returns `CheckoutView`: `id`, `status`, `amount`, `fee`,
-`feeBps`, `description`, `reference`, `nonce`, `expiresAt`, `successUrl`, `cancelUrl`, `network`,
+`feeBps`, `description`, `items` (the line items, empty without; display data), `reference`, `nonce`, `expiresAt`, `successUrl`, `cancelUrl`, `network`,
 `merchant { pubkey, displayName, payoutAction }` (`payoutAction`: the settings action frozen at
 registration, `Payment.payoutActionId`, so a later payout change does not make an open payment's
 page look tampered; before registration, and for payments registered before the
 column existed, the merchant's current one), `feeAddressAction` (the action frozen with the
 payment), `paidAmount` (the payment's coin as the watcher saw it, or null), `coinOutpoint` (the coin
-the watcher follows), `contractVersion` (the hash of the payment's stored artifacts, a label the browser looks up in its own bundled registry: [contract.md](contract.md#contract-versions)), `buyerRelease` (legacy: true once the buyer stored a signed release that parses, `parseBuyerRelease`), `refundOffer` (`{ merchantShare }` once the merchant offered a partial refund, else null; the PSBTs only through the endpoint above), `refundedAmount` (sats the buyer received on `refunded`), `disputeOpened` (true once the buyer's reason is stored; the reason is never public), and `contract { params,
+the watcher follows), `contractVersion` (the hash of the payment's stored artifacts, a label the browser looks up in its own bundled registry: [contract.md](contract.md#contract-versions)), `buyerRelease` (legacy: true once the buyer stored a signed release that parses, `parseBuyerRelease`), `refundOffer` (`{ merchantShare, items }` once the merchant offered a partial refund, else null; `items` is the merchant's per-item breakdown, possibly empty; the PSBTs only through the endpoint above), `refundedAmount` (sats the buyer received on `refunded`), `refundedItems` (which lines that refund gave back, empty when none), `disputeOpened` (true once the buyer's reason is stored; the reason is never public), and `contract { params,
 address, buyerPubkey, buyerRefundAddress, claimAt, arbitrateBy }` once registered (else null).
 
 Never returned: the webhook URL or secret, `metadata`, the idempotency key, the artifacts.

@@ -5,6 +5,7 @@ import type { VerifiedPayment } from "@/lib/contract/verify";
 import { recordPrivateKey, type CheckoutKeyRecord } from "@/lib/checkout-key";
 import { verifyPayoutAction } from "@/lib/merchant/settings";
 import { codeFromHex, formatReceiptCode } from "@/lib/receipt-code";
+import { lineTotal, type PaymentItem } from "@/lib/payment-items";
 import { formatPrice } from "@/lib/utils";
 
 /** Everything the PDF prints. The caller builds it from the VERIFIED contract and signed actions. */
@@ -14,6 +15,8 @@ export type ReceiptPdfData = {
   merchant: { name: string; pubkey: string; payoutAddress: string };
   buyer: { pubkey: string; refundAddress: string };
   description: string;
+  /** The items bought, as the merchant listed them (display data); absent or empty when none. */
+  items?: readonly PaymentItem[];
   reference: string | null;
   amount: number;
   fee: number;
@@ -92,6 +95,18 @@ export function receiptPdfSections(data: ReceiptPdfData): ReceiptPdfSection[] {
       ],
     },
     { title: "Description", rows: [["Item", s(data.description)]] },
+    // One row per line: the line's total, then "quantity x name".
+    ...(data.items?.length
+      ? [
+          {
+            title: "Items",
+            rows: data.items.map((item): [string, string] => [
+              formatPrice(lineTotal(item)),
+              s(`${item.quantity} x ${item.name}`),
+            ]),
+          },
+        ]
+      : []),
     {
       title: "Price",
       rows: [
@@ -271,6 +286,7 @@ export function receiptPdfData(
     },
     buyer: { pubkey: params.buyerPk, refundAddress },
     description: view.description,
+    items: view.items,
     reference: view.reference,
     amount: params.amount,
     fee: params.fee,

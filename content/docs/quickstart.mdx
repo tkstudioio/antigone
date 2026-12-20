@@ -40,12 +40,17 @@ curl -s -X POST "$GATEWAY/api/v1/payments" \
   "contractAddress": null,
   "paidAt": null,
   "paidAmount": null,
+  "items": [],
+  "refundedItems": [],
   "flags": [],
   "extraCoins": [],
   "settledAt": null,
   "txids": []
 }
 ```
+
+To list what is sold instead of one description, send `items` (their total must be `amount`): see
+[the reference](/docs/reference#post-apiv1payments).
 
 The answer is `201`. Sending the same request again with the same `Idempotency-Key` returns the
 same payment with `200`, never a second one.

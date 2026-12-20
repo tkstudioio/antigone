@@ -57,6 +57,23 @@ sequenceDiagram
   G-->>M: payment.refunded (refundAmount)
 ```
 
+## Refund specific items
+
+When the payment was created with `items`, the dashboard's **Refund…** dialog offers **Some items**:
+next to each line you type how many sats of it go back (**All** fills the whole line; a smaller
+number refunds the line in part; empty leaves it alone). The refund is the sum, so one offer can
+refund one item completely and another partially. It is the same partial refund as above (you sign
+first, the buyer accepts from the receipt), with the choice stored next to the offer:
+
+- the buyer's receipt shows which items the refund is for, but only when they add up to exactly the
+  sats the transaction pays back (the buyer's device checks the amount itself; the item list is a
+  note from you);
+- once accepted, `refundedItems` (`[{ index, amount }]`: the line's position in `items` and the sats
+  refunded of it) is on the payment and on the `payment.refunded` event;
+- to refund **every** item choose **Everything**: the whole coin goes back with no fee and no
+  buyer signature, and `refundedItems` lists every line in full;
+- "Enter a plain amount instead" refunds an amount that is no item's (`refundedItems` stays empty).
+
 ## Good to know
 
 - **Works on `paid` and `disputed` payments.** On a disputed payment it settles the dispute without

@@ -29,6 +29,7 @@ import { ReceiptRefundOfferCard } from "@/components/receipt-refund-offer-card";
 import { ReceiptRefundWalletCard } from "@/components/receipt-refund-wallet-card";
 import { ReceiptReleaseCard } from "@/components/receipt-release-card";
 import { Button, Skeleton } from "@tkstudio/design-system";
+import { refundBreakdown } from "@/lib/payment-items";
 import {
   useBuyerActionNotice,
   useStartPayment,
@@ -206,6 +207,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           merchantPubkey={v.merchant.pubkey}
           merchant={merchantName}
           description={v.description}
+          items={v.items}
           amount={verified?.params.amount ?? v.amount}
           status={v.status}
           checked={verified !== null}
@@ -508,6 +510,12 @@ function ReceiptBody({
       <ReceiptFacts
         merchant={merchant}
         description={view.description}
+        items={view.items}
+        refundedItems={
+          view.status === "refunded"
+            ? refundBreakdown(view.items, view.refundedItems, view.refundedAmount)
+            : null
+        }
         amount={verified.params.amount}
         fee={verified.params.fee}
         dateLabel={dateMs === null ? null : formatWhen(dateMs)}

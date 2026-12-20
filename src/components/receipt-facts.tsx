@@ -13,6 +13,8 @@ import {
 } from "@tkstudio/design-system";
 import { CopyButton } from "@/components/common/copy-button";
 import { DetailList, DetailRow } from "@/components/common/detail-row";
+import { PaymentItemsList } from "@/components/payment-items-list";
+import type { ItemRefund, PaymentItem } from "@/lib/payment-items";
 import { formatPrice } from "@/lib/utils";
 
 /**
@@ -24,6 +26,8 @@ import { formatPrice } from "@/lib/utils";
 export function ReceiptFacts({
   merchant,
   description,
+  items = [],
+  refundedItems = null,
   amount,
   fee,
   dateLabel,
@@ -34,6 +38,10 @@ export function ReceiptFacts({
 }: {
   merchant: string;
   description: string;
+  /** The items bought, as the merchant listed them; empty when the payment is not itemised. */
+  items?: readonly PaymentItem[];
+  /** Which items were refunded (a breakdown that adds up to what came back), or null. */
+  refundedItems?: readonly ItemRefund[] | null;
   amount: number;
   fee: number;
   dateLabel: string | null;
@@ -52,6 +60,13 @@ export function ReceiptFacts({
         <DetailList>
           <DetailRow label="Merchant">{merchant}</DetailRow>
           <DetailRow label="For">{description}</DetailRow>
+        </DetailList>
+        <PaymentItemsList
+          items={items}
+          refunds={refundedItems}
+          className="border-y border-border"
+        />
+        <DetailList>
           <DetailRow label="Amount">{formatPrice(amount)}</DetailRow>
           <DetailRow label="Service fee">{formatPrice(fee)} (included)</DetailRow>
           {dateLabel && <DetailRow label="Date">{dateLabel}</DetailRow>}

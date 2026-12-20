@@ -25,6 +25,7 @@ import {
   Skeleton,
 } from "@tkstudio/design-system";
 import { DetailList, DetailRow } from "@/components/common/detail-row";
+import { PaymentItemsList } from "@/components/payment-items-list";
 import { formatWhen } from "@/components/receipt-presentation";
 import {
   useAcceptPartialRefund,
@@ -34,6 +35,7 @@ import {
 } from "@/hooks/checkout";
 import { ReleaseMismatchError, ReleaseStaleCoinError, buildSpend } from "@/lib/contract/spend";
 import type { VerifiedPayment } from "@/lib/contract/verify";
+import { refundBreakdown } from "@/lib/payment-items";
 import { formatPrice } from "@/lib/utils";
 
 /**
@@ -99,6 +101,9 @@ export function ReceiptRefundOfferCard({
   const toYou = sum(params.buyerRefundScript);
   const toMerchant = sum(params.merchantScript);
   const fee = sum(params.feeScript);
+  // What the merchant says the refund is for: shown only when it adds up to exactly what this
+  // browser's own build pays back (a note, never a reason to trust the amount).
+  const offeredItems = outputs ? refundBreakdown(view.items, view.refundOffer?.items, toYou) : null;
   const outpoint = `${coin.data.coin.txid}:${coin.data.coin.vout}`;
   const mismatch = accept.error instanceof ReleaseMismatchError ? accept.error : null;
   const underReview = coin.data.at === "disputed";
@@ -125,6 +130,19 @@ export function ReceiptRefundOfferCard({
               <Amount>{formatPrice(toYou)}</Amount>
               <p className="text-sm text-muted-foreground">back to you</p>
             </div>
+            {offeredItems && (
+              <div>
+                <p className="text-sm text-muted-foreground">{merchant} says it is for:</p>
+                <PaymentItemsList
+                  items={view.items.filter((_, i) => offeredItems.some((r) => r.index === i))}
+                  refunds={offeredItems.map((r, position) => ({
+                    index: position,
+                    amount: r.amount,
+                  }))}
+                  refundLabel="back"
+                />
+              </div>
+            )}
             <DetailList>
               <DetailRow label={`${merchant} keeps`}>{formatPrice(toMerchant)}</DetailRow>
               {fee > 0 && <DetailRow label="Service fee">{formatPrice(fee)}</DetailRow>}

@@ -79,7 +79,38 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 500,
-                    "description": "Shown to the buyer on the checkout (1..500 characters)."
+                    "description": "Shown to the buyer on the checkout (1..500 characters). Required unless `items` are sent: then it defaults to their summary."
+                  },
+                  "items": {
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80
+                        },
+                        "unitPrice": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 2000000000
+                        },
+                        "quantity": {
+                          "default": 1,
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 999
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "unitPrice"
+                      ]
+                    },
+                    "description": "What is sold, line by line (1..50 lines of `{ name, unitPrice, quantity }`, `quantity` defaults to 1). Their total must equal `amount`. Shown to the buyer, returned by the API and webhooks, and what the dashboard refunds item by item."
                   },
                   "metadata": {
                     "type": "object",
@@ -112,7 +143,6 @@
                 },
                 "required": [
                   "amount",
-                  "description",
                   "successUrl",
                   "cancelUrl"
                 ],
@@ -939,7 +969,21 @@
                 "type": "null"
               }
             ],
-            "description": "Sats the buyer got back once the payment is `refunded`: the whole coin for a full refund, the buyer's leg for a partial refund. Null otherwise."
+            "description": "Sats the buyer got back once the payment is `refunded` (the whole coin for a full refund, the buyer's leg for a partial refund) or `resolved` (the buyer's leg of the verdict). Null otherwise."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaymentItem"
+            },
+            "description": "The line items sent at creation; empty for a payment created without items."
+          },
+          "refundedItems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemRefund"
+            },
+            "description": "Which items the refund gave back once the payment is `refunded`: every line for a whole refund, the merchant's per-item choice for a partial one. Empty when the payment has no items or the refund was a plain amount."
           },
           "flags": {
             "type": "array",
@@ -987,6 +1031,8 @@
           "paidAt",
           "paidAmount",
           "refundedAmount",
+          "items",
+          "refundedItems",
           "flags",
           "extraCoins",
           "settledAt",
@@ -1042,6 +1088,55 @@
           "value"
         ],
         "additionalProperties": false
+      },
+      "PaymentItem": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "unitPrice": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 2000000000
+          },
+          "quantity": {
+            "default": 1,
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 999
+          }
+        },
+        "required": [
+          "name",
+          "unitPrice",
+          "quantity"
+        ],
+        "additionalProperties": false,
+        "description": "One line of what was sold: `quantity` × `unitPrice` sats of `name`. The lines' total is the payment's `amount`."
+      },
+      "ItemRefund": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 49
+          },
+          "amount": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 2000000000
+          }
+        },
+        "required": [
+          "index",
+          "amount"
+        ],
+        "additionalProperties": false,
+        "description": "Sats refunded of one line: `index` is the line's position in the payment's `items` (0-based), `amount` at most that line's total."
       },
       "Error": {
         "type": "object",
@@ -1178,6 +1273,20 @@
                     "type": "null"
                   }
                 ]
+              },
+              "items": {
+                "description": "The payment's line items; empty when it has none.",
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PaymentItem"
+                }
+              },
+              "refundedItems": {
+                "description": "On `payment.refunded`: which items the refund gave back; empty otherwise.",
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ItemRefund"
+                }
               }
             },
             "required": [
@@ -1371,6 +1480,13 @@
           "description": {
             "type": "string"
           },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaymentItem"
+            },
+            "description": "The line items sold (their total is `amount`); empty when the payment has none."
+          },
           "reference": {
             "type": [
               "string",
@@ -1474,10 +1590,17 @@
                   "merchantShare": {
                     "type": "integer",
                     "minimum": 0
+                  },
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ItemRefund"
+                    }
                   }
                 },
                 "required": [
-                  "merchantShare"
+                  "merchantShare",
+                  "items"
                 ],
                 "additionalProperties": false
               },
@@ -1485,7 +1608,7 @@
                 "type": "null"
               }
             ],
-            "description": "The partial refund the merchant offered and signed (its share), waiting for the buyer to co-sign; null when none."
+            "description": "The partial refund the merchant offered and signed (its share, and as a note which items it is for), waiting for the buyer to co-sign; null when none."
           },
           "refundedAmount": {
             "anyOf": [
@@ -1496,7 +1619,30 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Sats the buyer received when the payment was refunded or resolved by a verdict (the buyer's leg); null otherwise."
+          },
+          "refundedItems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemRefund"
+            },
+            "description": "Which items the refund gave back (sats per line); empty when none."
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "arbitrate",
+                  "fallback"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How a dispute ended: `arbitrate` (the arbiter's verdict) or `fallback` (no verdict in time: the coin went back to the buyer). Null until `resolved`."
           },
           "contract": {
             "anyOf": [
@@ -1549,6 +1695,7 @@
           "fee",
           "feeBps",
           "description",
+          "items",
           "reference",
           "nonce",
           "expiresAt",
@@ -1564,6 +1711,8 @@
           "disputeOpened",
           "refundOffer",
           "refundedAmount",
+          "refundedItems",
+          "verdict",
           "contract"
         ],
         "additionalProperties": false

@@ -136,7 +136,8 @@ async function call<T>(path: string, init: RequestInit & { idempotencyKey?: stri
 export type CreatePaymentInput = {
   amount: number; // integer sats
   reference?: string; // ≤ 128, returned in webhooks
-  description: string; // 1..500, shown to the buyer
+  description?: string; // 1..500, shown to the buyer; required unless `items` are sent
+  items?: { name: string; unitPrice: number; quantity?: number }[]; // ≤ 50; total must be `amount`
   metadata?: Record<string, string>; // ≤ 20 keys, never returned
   successUrl: string;
   cancelUrl: string;

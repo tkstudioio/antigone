@@ -113,6 +113,32 @@ describe("POST /api/merchant/payments/:id/refund-offer", () => {
     });
   }
 
+  it("stores a per-item breakdown that fits the payment's items, and refuses one that does not", async () => {
+    const items = [
+      { name: "Coffee", unitPrice: 40_000, quantity: 2 },
+      { name: "Croissant", unitPrice: 20_000, quantity: 1 },
+    ];
+    const id = await payment("paid", { items: JSON.stringify(items) });
+    const breakdown = [{ index: 1, amount: 20_000 }];
+    expect((await call(id, { ...OFFER, items: breakdown })).status).toBe(200);
+    const row = await db.payment.findUniqueOrThrow({ where: { id } });
+    expect(queries.parseRefundOffer(row.merchantRefundOffer)).toEqual({
+      ...OFFER,
+      items: breakdown,
+    });
+    expect((await checkout.getCheckoutView(id))?.refundOffer).toEqual({
+      merchantShare: OFFER.merchantShare,
+      items: breakdown,
+    });
+
+    // More than the line's total, an unknown line, and a payment with no items at all.
+    for (const bad of [[{ index: 1, amount: 20_001 }], [{ index: 2, amount: 1 }]]) {
+      expect((await call(id, { ...OFFER, items: bad })).status).toBe(422);
+    }
+    const bare = await payment("paid");
+    expect((await call(bare, { ...OFFER, items: breakdown })).status).toBe(422);
+  });
+
   it("a new offer replaces the previous one", async () => {
     const id = await payment("paid");
     expect((await call(id, OFFER)).status).toBe(200);
@@ -182,7 +208,7 @@ describe("the offer as the buyer and the merchant see it", () => {
     const id = await payment("paid", { merchantRefundOffer: JSON.stringify(OFFER) });
     const res = await get(id);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual(OFFER);
+    expect(await res.json()).toEqual({ ...OFFER, items: [] });
     await db.payment.update({ where: { id }, data: { status: "disputed" } });
     expect((await get(id)).status).toBe(200);
     // Settled (the watcher also clears the column): never served.
@@ -201,7 +227,7 @@ describe("the offer as the buyer and the merchant see it", () => {
   it("the public view and the merchant detail show the share but never the signatures", async () => {
     const id = await payment("paid", { merchantRefundOffer: JSON.stringify(OFFER) });
     const view = await checkout.getCheckoutView(id);
-    expect(view?.refundOffer).toEqual({ merchantShare: 60_000 });
+    expect(view?.refundOffer).toEqual({ merchantShare: 60_000, items: [] });
     expect(JSON.stringify(view)).not.toContain(OFFER.psbt);
     const detail = await queries.getMerchantPaymentDetail(merchant.pubkey, id);
     expect(detail).toMatchObject({

@@ -12,6 +12,7 @@ import { transition } from "@/lib/backend/mutations-sync";
 import { getFeeConfig } from "@/lib/backend/query-settings";
 import { toPaymentDto, type PaymentDto } from "@/lib/backend/query-payments";
 import { resolveLinkTtlMinutes } from "@/lib/payment-link";
+import { summarizeItems } from "@/lib/payment-items";
 import type { CreatePaymentInput, MerchantCreatePaymentInput } from "@/validators/payments";
 
 /** The merchant has not saved settings (no payout address): it cannot take payments yet. */
@@ -121,7 +122,9 @@ export async function createPayment(
         fee,
         feeBps,
         feeActionId: feeAddressActionId,
-        description: input.description,
+        // The schema requires a description unless items are given.
+        description: input.description ?? summarizeItems(input.items ?? []),
+        items: input.items ? JSON.stringify(input.items) : null,
         metadata: "metadata" in input && input.metadata ? JSON.stringify(input.metadata) : null,
         successUrl: input.successUrl ?? null,
         cancelUrl: input.cancelUrl ?? null,

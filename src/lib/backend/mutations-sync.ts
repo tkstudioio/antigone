@@ -14,7 +14,15 @@ import {
 } from "@/lib/contract/classify";
 import type { PaymentParams } from "@/lib/contract/params";
 import { isCoinSpent, isFundedValue } from "@/lib/contract/spend";
+import { parseRefundOffer } from "@/lib/backend/query-payments";
 import { addFlag, type PaymentFlag } from "@/lib/payment-flags";
+import {
+  fullItemRefunds,
+  itemsTotal,
+  parseItems,
+  refundBreakdown,
+  type ItemRefund,
+} from "@/lib/payment-items";
 import { canTransition, type PaymentStatus } from "@/lib/payment-status";
 import { EVENT_TYPE_FOR, createPaymentEvent } from "@/lib/webhooks/events";
 
@@ -124,6 +132,31 @@ export async function addFlags(paymentId: string, flags: Iterable<PaymentFlag>):
     });
     if (count === 1) return;
   }
+}
+
+/**
+ * Which items a refund of `received` sats gave back, or null when the payment has no items or the
+ * breakdown does not add up: every line for a whole refund (the coin covers their total), the
+ * merchant's offer's breakdown for a partial one, kept only when it sums to exactly what the
+ * transaction paid the buyer. Read at the transition, before the offer is dropped.
+ */
+async function refundedItemsOf(
+  paymentId: string,
+  partial: boolean,
+  received: number
+): Promise<ItemRefund[] | null> {
+  const row = await db.payment.findUnique({
+    where: { id: paymentId },
+    select: { items: true, merchantRefundOffer: true },
+  });
+  const items = parseItems(row?.items);
+  if (items.length === 0) return null;
+  if (!partial) return received >= itemsTotal(items) ? fullItemRefunds(items) : null;
+  return refundBreakdown(
+    items,
+    parseRefundOffer(row?.merchantRefundOffer ?? null)?.items,
+    received
+  );
 }
 
 const WATCH_SELECT = {
@@ -475,9 +508,19 @@ async function advance(
         // partial refund (read from the transaction the indexer returned).
         const received =
           fn === "partialRefund" ? buyerAmountOf(contract, classified.psbt) : coin.value;
+        if (received !== null) {
+          patch.refundedAmount = BigInt(received);
+          const items = await refundedItemsOf(row.id, fn === "partialRefund", received);
+          if (items) patch.refundedItems = JSON.stringify(items);
+        }
+      }
+      if (to === "resolved") {
+        patch.verdict = fn;
+        // The verdict's split (`arbitrate`: the arbiter's; `fallback`: all back to the buyer, minus
+        // the fee): what the buyer's refund script received, read from the transaction.
+        const received = buyerAmountOf(contract, classified.psbt);
         if (received !== null) patch.refundedAmount = BigInt(received);
       }
-      if (to === "resolved") patch.verdict = fn;
       // `bounced` is written with the transition, so the payment.refunded event carries it.
       const won = await transition(
         row.id,

@@ -152,6 +152,10 @@ model Payment {
   payoutActionId      Int?          @map("payout_action_id")
   description         String        @map("description")
   metadata            String?       @map("metadata")
+  // The line items sold (JSON [{ name, unitPrice, quantity }], src/lib/payment-items.ts); their
+  // total is `amount`. Null for a payment created with an amount only. Display data, like
+  // `description`: the contract only knows the total.
+  items               String?       @map("items")
   // Null for payments created in the dashboard without return URLs (the pay page hides the links).
   successUrl          String?       @map("success_url")
   cancelUrl           String?       @map("cancel_url")
@@ -190,6 +194,10 @@ model Payment {
   // Sats the buyer received when the payment became `refunded` (the whole coin for a refund or
   // bounce, the buyer's leg for a partial refund); null otherwise.
   refundedAmount      BigInt?       @map("refunded_amount")
+  // Which items a refund gave back (JSON [{ index, amount }]), written with `refundedAmount` when
+  // it adds up to it: every line for a whole refund, the merchant's offer's breakdown for a
+  // partial one. Null otherwise.
+  refundedItems       String?       @map("refunded_items")
   disputeReason       String?       @map("dispute_reason")
   // The buyer's signed `POST /api/pay/<id>/contract` (its key and refund address).
   buyerActionId       Int?          @map("buyer_action_id")

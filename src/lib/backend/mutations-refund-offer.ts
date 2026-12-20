@@ -3,7 +3,16 @@ import "server-only";
 import { db } from "@/db";
 import { CheckoutConflictError, CheckoutNotFoundError } from "@/lib/backend/mutations-checkout";
 import { supportsPartialRefund } from "@/lib/contract/classify";
+import { parseItems, validItemRefunds } from "@/lib/payment-items";
 import type { RefundOfferInput } from "@/validators/payments";
+
+/** The offer's item breakdown names a line the payment does not have, or more than its total. */
+export class RefundItemsError extends Error {
+  constructor() {
+    super("The refunded items do not match this payment's items");
+    this.name = "RefundItemsError";
+  }
+}
 
 /**
  * Stores the merchant's half of a partial refund (`POST /api/merchant/payments/<id>/refund-offer`):
@@ -15,7 +24,9 @@ import type { RefundOfferInput } from "@/validators/payments";
  *
  * Compare-and-set on `status in (paid, disputed)` and ownership. Throws `CheckoutNotFoundError`
  * (unknown payment or another merchant's) and `CheckoutConflictError` (no buyer yet, a contract
- * without the `partialRefund` leaf, or a status that cannot be refunded this way).
+ * without the `partialRefund` leaf, or a status that cannot be refunded this way) and
+ * `RefundItemsError` (an item breakdown that does not fit the payment's items). The breakdown is
+ * a note: whether it adds up to the buyer's leg is checked by whoever shows it.
  */
 export async function storeRefundOffer(
   merchantPubkey: string,
@@ -24,7 +35,7 @@ export async function storeRefundOffer(
 ): Promise<void> {
   const row = await db.payment.findFirst({
     where: { id: paymentId, merchantPubkey },
-    select: { buyerPubkey: true, contractLeaves: true },
+    select: { buyerPubkey: true, contractLeaves: true, items: true },
   });
   if (!row) throw new CheckoutNotFoundError();
   if (!row.buyerPubkey) throw new CheckoutConflictError("No buyer registered for this payment");
@@ -33,6 +44,9 @@ export async function storeRefundOffer(
       "This payment's contract was created before partial refunds existed"
     );
   }
+  if (offer.items && !validItemRefunds(parseItems(row.items), offer.items)) {
+    throw new RefundItemsError();
+  }
   const { count } = await db.payment.updateMany({
     where: { id: paymentId, merchantPubkey, status: { in: ["paid", "disputed"] } },
     data: {
@@ -40,6 +54,7 @@ export async function storeRefundOffer(
         merchantShare: offer.merchantShare,
         psbt: offer.psbt,
         checkpoints: offer.checkpoints,
+        ...(offer.items ? { items: offer.items } : {}),
       }),
     },
   });

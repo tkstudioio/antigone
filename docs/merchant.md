@@ -157,6 +157,17 @@ uses, one request): needs your attention (an actionable flag, a customer who con
 than one page of payments a caption says the numbers cover the latest 20. The primary action is **New payment**
 in the page header.
 
+<a id="line-items"></a>
+
+**Line items.** A payment can carry what is sold, line by line (`items`: `{ name, unitPrice, quantity }`,
+1..50 lines, `src/lib/payment-items.ts`, pure and shared with the browsers and the mobile app; column
+`Payment.items`, JSON text). Their total must equal `amount` (422 otherwise) and the description becomes
+optional (default `summarizeItems`: "2× Coffee, Croissant"). Items are display data like the description: the
+contract knows only the total. The dialog's **List the items instead** replaces the amount field with an
+editor (`ItemsEditor`: name, quantity, unit price per line, the live total; removing the last line brings the
+amount field back); the detail shows an **Items** card (`PaymentItemsList`), with the lines of a pending offer
+marked "offered back" and those of a settled refund "Refunded" / "X refunded".
+
 **New payment** (`CreatePaymentDialog`, the counter flow). The amount is first, large and focused; an optional
 "What is it for?" (empty is sent as "Payment": the API requires a description); everything else (reference, link
 lifetime preselected from the merchant's default, return URLs) is under "More options". One button, "Create payment
@@ -481,6 +492,16 @@ Arkade transaction and every checkpoint with the unlocked merchant key (`presign
 `{ merchantShare, psbt, checkpoints }`. On a disputed coin the same offer settles the dispute without the arbiter
 (the buyer's contract leaf is `PaymentDisputed.partialRefund`).
 
+**Per item.** For a payment with line items the "Part of it" choice reads **Some items**: next to each line
+the merchant types the sats of it to give back (**All** = the whole line, a smaller number = part of it, empty
+= none; `ItemPicker`). The refund is their sum and goes through the same split, review and signing; the choice
+is posted with the offer as `items: [{ index, amount }]` (`itemRefundsSchema`). "Enter a plain amount instead"
+falls back to the single field (no breakdown). Every line selected in full exceeds `value − fee`, so the form
+points to **Everything** (the whole coin back, no fee, no buyer signature). The breakdown is a note, never
+trusted for funds: the server only checks that it fits the payment's items (`validItemRefunds`, 422 otherwise),
+and every screen shows it only when it sums to exactly the buyer's leg (`refundBreakdown`). When the refund
+settles the watcher records it as `refundedItems` ([lifecycle.md](lifecycle.md#statuses-and-transitions)).
+
 **Endpoint.** `POST /api/merchant/payments/[id]/refund-offer` (`signedRoute`, signer `session`, `refundOfferSchema`,
 48 KiB cap, `storeBody: false`: the PSBTs live once, in `Payment.merchantRefundOffer`). `storeRefundOffer` is a
 compare-and-set on `status in (paid, disputed)` and ownership; a new offer replaces the previous one. 404 for an
@@ -548,7 +569,8 @@ Server-to-server, authenticated with `Authorization: Bearer sk_…` (`requireApi
 `createPaymentSchema` (`src/validators/payments.ts`).
 
 **`POST /api/v1/payments`**, body: `amount` (integer satoshi, 1..2,000,000,000), `reference?`
-(≤ 128), `description` (1..500), `metadata?` (string to string, ≤ 20 keys), `successUrl`,
+(≤ 128), `description` (1..500; optional when `items` are sent), `items?` (1..50 line items whose total
+must equal `amount`, [above](#line-items)), `metadata?` (string to string, ≤ 20 keys), `successUrl`,
 `cancelUrl` (absolute http(s) URLs), `linkTtlMinutes?` (10..43,200: how long the link can be
 opened; default the merchant's, else `CHECKOUT_TTL_MINUTES`). Optional header `Idempotency-Key` (1..255). Response (the
 same shape `GET` returns):
@@ -567,6 +589,8 @@ same shape `GET` returns):
   "paidAmount": null,
   "flags": [],
   "extraCoins": [],
+  "items": [],
+  "refundedItems": [],
   "refundedAmount": null,
   "settledAt": null,
   "txids": []
@@ -596,7 +620,8 @@ anyone may claim it (it then settles, paying the merchant less). `flags` lists t
 (`underpaid`, `extra_coin`, `bounced`, `swept`, `unclassified`, `no_watch_data`,
 `ambiguous_renewal`, `renew_fee`, `renew_overdue`, `unspendable`; see
 [lifecycle.md](lifecycle.md#flags)). `refundedAmount` is the sats the buyer received when the payment was refunded (the whole coin for a
-refund, the buyer's leg for a partial refund; null otherwise). `extraCoins` lists other funded coins at the same address
+refund, the buyer's leg for a partial refund; null otherwise). `items` are the line items sent at creation and
+`refundedItems` which of them a refund gave back (`[{ index, amount }]`; both empty arrays when none). `extraCoins` lists other funded coins at the same address
 (`[{ outpoint, value }]`, e.g. a buyer who paid twice), which the merchant may refund before the
 dispute window ends; otherwise they are claimed for the merchant after it. `paidAt` is when a paid
 payment's coin was created, `settledAt` when the watcher saw the payment settle, and `txids` lists

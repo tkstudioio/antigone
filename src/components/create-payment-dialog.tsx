@@ -33,9 +33,9 @@ import {
   Skeleton,
   Spinner,
 } from "@tkstudio/design-system";
-import { ChevronDown, CircleCheck, Link2Off, Plus } from "lucide-react";
+import { ChevronDown, CircleCheck, Link2Off, Plus, X } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import { Controller } from "react-hook-form";
+import { Controller, useFieldArray, useWatch } from "react-hook-form";
 
 import { CancelPaymentLinkButton } from "@/components/cancel-payment-link-button";
 import { CopyButton } from "@/components/common/copy-button";
@@ -43,7 +43,10 @@ import { StatusHero } from "@/components/common/status-hero";
 import { QuickSetupFields } from "@/components/quick-setup";
 import { useMerchantSettingsQuery } from "@/hooks/merchant";
 import {
+  emptyItem,
+  emptyPaymentForm,
   errorText,
+  formItemsTotal,
   useCreatePayment,
   useCreatePaymentForm,
   useMerchantPayment,
@@ -53,6 +56,7 @@ import {
   type PaymentDto,
 } from "@/hooks/payments";
 import { LINK_TTL_PRESETS, linkTtlLabel } from "@/lib/payment-link";
+import { MAX_PAYMENT_ITEMS } from "@/lib/payment-items";
 import { formatPrice } from "@/lib/utils";
 
 /** How often the open dialog asks whether the customer has paid. */
@@ -205,6 +209,105 @@ function LivePayment({
   );
 }
 
+type PaymentForm = ReturnType<typeof useCreatePaymentForm>;
+
+/**
+ * The items of the payment, line by line: name, quantity, unit price. Their total is the amount
+ * (shown live under the list), so the amount field is gone while there is at least one line;
+ * removing the last line brings it back.
+ */
+function ItemsEditor({
+  form,
+  items,
+}: {
+  form: PaymentForm;
+  items: ReturnType<typeof useFieldArray<CreatePaymentFormValues, "items">>;
+}) {
+  const values = useWatch({ control: form.control, name: "items" });
+  const total = formItemsTotal(values ?? []);
+  const errors = form.formState.errors;
+  return (
+    <div className="flex flex-col gap-3">
+      <ul className="flex flex-col gap-3">
+        {items.fields.map((row, index) => {
+          const rowErrors = errors.items?.[index];
+          const message =
+            rowErrors?.name?.message ??
+            rowErrors?.unitPrice?.message ??
+            rowErrors?.quantity?.message;
+          return (
+            <li key={row.id} className="flex flex-col gap-1">
+              <div className="grid grid-cols-[4rem_minmax(0,1fr)_auto] gap-2 sm:grid-cols-[minmax(0,1fr)_4.5rem_9rem_auto]">
+                <Input
+                  {...form.register(`items.${index}.name`)}
+                  // A line is focused when it is added (the first one when the list opens).
+                  autoFocus={index === items.fields.length - 1}
+                  placeholder="Item"
+                  aria-label={`Item ${index + 1} name`}
+                  aria-invalid={Boolean(rowErrors?.name)}
+                  autoComplete="off"
+                  className="col-span-3 sm:col-span-1"
+                />
+                <Input
+                  {...form.register(`items.${index}.quantity`)}
+                  inputMode="numeric"
+                  aria-label={`Item ${index + 1} quantity`}
+                  aria-invalid={Boolean(rowErrors?.quantity)}
+                  autoComplete="off"
+                  className="text-center tabular-nums"
+                />
+                <InputGroup>
+                  <InputGroupInput
+                    {...form.register(`items.${index}.unitPrice`)}
+                    inputMode="numeric"
+                    placeholder="0"
+                    aria-label={`Item ${index + 1} price in sats`}
+                    aria-invalid={Boolean(rowErrors?.unitPrice)}
+                    autoComplete="off"
+                    className="tabular-nums"
+                  />
+                  <InputGroupAddon>sats</InputGroupAddon>
+                </InputGroup>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  action="muted"
+                  size="icon"
+                  aria-label={`Remove item ${index + 1}`}
+                  onClick={() => items.remove(index)}
+                >
+                  <X />
+                </Button>
+              </div>
+              {message && <p className="text-sm text-negative-text">{message}</p>}
+            </li>
+          );
+        })}
+      </ul>
+      <div className="flex items-center justify-between gap-3">
+        <Button
+          type="button"
+          variant="ghost"
+          action="muted"
+          size="sm"
+          className="-ml-3"
+          disabled={items.fields.length >= MAX_PAYMENT_ITEMS}
+          onClick={() => items.append(emptyItem())}
+        >
+          <Plus /> Add item
+        </Button>
+        <div className="flex flex-col items-end">
+          <span className="text-xs text-muted-foreground">Total</span>
+          <Amount>{formatPrice(total)}</Amount>
+        </div>
+      </div>
+      {errors.amount?.message && (
+        <p className="text-sm text-negative-text">{errors.amount.message}</p>
+      )}
+    </div>
+  );
+}
+
 /** The counter flow: amount first, one button, then the live payment. */
 function CounterFlow({ onClose }: { onClose: () => void }) {
   const settings = useMerchantSettingsQuery();
@@ -216,6 +319,8 @@ function CounterFlow({ onClose }: { onClose: () => void }) {
   const [created, setCreated] = useState<PaymentDto | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const form = useCreatePaymentForm(defaultTtl);
+  const items = useFieldArray({ control: form.control, name: "items" });
+  const hasItems = items.fields.length > 0;
   const create = useCreatePayment();
   // The merchant's default may be outside the presets (set through the API).
   const presets = LINK_TTL_PRESETS.some((p) => p.minutes === defaultTtl)
@@ -224,14 +329,7 @@ function CounterFlow({ onClose }: { onClose: () => void }) {
 
   function createAnother() {
     // Each new payment starts empty, with the merchant's current default lifetime.
-    form.reset({
-      amount: "",
-      description: "",
-      reference: "",
-      linkTtlMinutes: String(defaultTtl),
-      successUrl: "",
-      cancelUrl: "",
-    });
+    form.reset(emptyPaymentForm(defaultTtl));
     setMoreOpen(false);
     setCreated(null);
   }
@@ -286,28 +384,44 @@ function CounterFlow({ onClose }: { onClose: () => void }) {
         <DialogTitle>New payment</DialogTitle>
       </DialogHeader>
       <FieldGroup>
-        <Controller
-          control={form.control}
-          name="amount"
-          render={({ field, fieldState }) => (
-            <Field invalid={fieldState.invalid}>
-              <FieldLabel className="sr-only">Amount</FieldLabel>
-              <InputGroup className="h-16 px-4">
-                <InputGroupInput
-                  {...field}
-                  autoFocus
-                  inputMode="numeric"
-                  placeholder="0"
-                  autoComplete="off"
-                  aria-label="Amount in sats"
-                  className="text-3xl tabular-nums"
-                />
-                <InputGroupAddon>sats</InputGroupAddon>
-              </InputGroup>
-              {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
-            </Field>
-          )}
-        />
+        {hasItems ? (
+          <ItemsEditor form={form} items={items} />
+        ) : (
+          <>
+            <Controller
+              control={form.control}
+              name="amount"
+              render={({ field, fieldState }) => (
+                <Field invalid={fieldState.invalid}>
+                  <FieldLabel className="sr-only">Amount</FieldLabel>
+                  <InputGroup className="h-16 px-4">
+                    <InputGroupInput
+                      {...field}
+                      autoFocus
+                      inputMode="numeric"
+                      placeholder="0"
+                      autoComplete="off"
+                      aria-label="Amount in sats"
+                      className="text-3xl tabular-nums"
+                    />
+                    <InputGroupAddon>sats</InputGroupAddon>
+                  </InputGroup>
+                  {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+                </Field>
+              )}
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              action="muted"
+              size="sm"
+              className="-ml-3 self-start"
+              onClick={() => items.append(emptyItem())}
+            >
+              <Plus /> List the items instead
+            </Button>
+          </>
+        )}
         <TextField
           form={form}
           name="description"

@@ -9,6 +9,12 @@ import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed
 import { appUrl } from "@/lib/config";
 import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
 import { parseFlags, type PaymentFlag } from "@/lib/payment-flags";
+import {
+  parseItemRefunds,
+  parseItems,
+  type ItemRefund,
+  type PaymentItem,
+} from "@/lib/payment-items";
 import { supportsPartialRefund } from "@/lib/contract/classify";
 import { contractVersionOf } from "@/lib/contract/versions";
 import type { MerchantPaymentsQuery } from "@/validators/payments";
@@ -30,8 +36,12 @@ export type PaymentDto = {
   flags: PaymentFlag[];
   /** Other funded coins at the payment's address, which the merchant may refund before T. */
   extraCoins: ExtraCoin[];
-  /** Sats the buyer received when the payment became `refunded` (full or partial); else null. */
+  /** Sats the buyer received when the payment became `refunded` (full or partial) or `resolved`; else null. */
   refundedAmount: number | null;
+  /** The line items sold (their total is `amount`); empty for a payment created without items. */
+  items: PaymentItem[];
+  /** Which items the refund gave back (sats per line, by position in `items`); empty when none. */
+  refundedItems: ItemRefund[];
   settledAt: string | null;
   txids: string[];
 };
@@ -53,6 +63,8 @@ export function toPaymentDto(row: Payment): PaymentDto {
     flags: parseFlags(row.flags),
     extraCoins: row.extraCoins ? (JSON.parse(row.extraCoins) as ExtraCoin[]) : [],
     refundedAmount: row.refundedAmount === null ? null : Number(row.refundedAmount),
+    items: parseItems(row.items),
+    refundedItems: parseItemRefunds(row.refundedItems),
     settledAt: iso(row.settledAt),
     txids: row.txids ? (JSON.parse(row.txids) as string[]) : [],
   };
@@ -154,12 +166,18 @@ export function parseBuyerRelease(text: string | null): StoredBuyerRelease | nul
  * its share of the coin, and the Arkade transaction and checkpoints signed by the merchant on input
  * 0, stored as JSON in `merchantRefundOffer` for the buyer's browser to rebuild and co-sign.
  */
-export type StoredRefundOffer = { merchantShare: number; psbt: string; checkpoints: string[] };
+export type StoredRefundOffer = {
+  merchantShare: number;
+  psbt: string;
+  checkpoints: string[];
+  /** The merchant's per-item breakdown of the refund (a note, never trusted); empty when none. */
+  items: ItemRefund[];
+};
 
 export function parseRefundOffer(text: string | null): StoredRefundOffer | null {
   if (!text) return null;
   try {
-    const value = JSON.parse(text) as Partial<StoredRefundOffer>;
+    const value = JSON.parse(text) as Partial<StoredRefundOffer> & { items?: unknown };
     if (
       typeof value.merchantShare === "number" &&
       Number.isSafeInteger(value.merchantShare) &&
@@ -172,6 +190,7 @@ export function parseRefundOffer(text: string | null): StoredRefundOffer | null 
         merchantShare: value.merchantShare,
         psbt: value.psbt,
         checkpoints: value.checkpoints,
+        items: parseItemRefunds(value.items),
       };
     }
   } catch {
@@ -204,8 +223,8 @@ export type MerchantPaymentDetail = PaymentDto & {
   feeAddressAction: SignedActionRecord | null;
   payoutActions: SignedActionRecord[];
   buyerRelease: StoredBuyerRelease | null;
-  /** The merchant's share of the partial refund it offered (the PSBTs are not repeated here). */
-  refundOffer: { merchantShare: number } | null;
+  /** The partial refund the merchant offered: its share and item breakdown (no PSBTs here). */
+  refundOffer: RefundOfferSummary | null;
   /** The contract version the payment pinned (`contractVersionOf`, 64 hex): a label for the browser's registry. */
   contractVersion: string;
   /** False for a payment created before `partialRefund` existed: its stored leaves lack it. */
@@ -256,7 +275,9 @@ export async function getMerchantPaymentDetail(
 }
 
 /** The part of a stored offer that is not a signature: what the status pages show. */
-export function offerSummary(text: string | null): { merchantShare: number } | null {
+export type RefundOfferSummary = { merchantShare: number; items: ItemRefund[] };
+
+export function offerSummary(text: string | null): RefundOfferSummary | null {
   const offer = parseRefundOffer(text);
-  return offer ? { merchantShare: offer.merchantShare } : null;
+  return offer ? { merchantShare: offer.merchantShare, items: offer.items } : null;
 }

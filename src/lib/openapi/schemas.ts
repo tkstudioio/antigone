@@ -4,6 +4,7 @@ import type { CheckoutView } from "@/lib/backend/query-checkout";
 import type { PaymentDto } from "@/lib/backend/query-payments";
 import type { PaymentParams } from "@/lib/contract/params";
 import { PAYMENT_FLAGS } from "@/lib/payment-flags";
+import { itemRefundSchema, paymentItemSchema } from "@/lib/payment-items";
 import { PAYMENT_STATUSES } from "@/lib/payment-status";
 import { PAYMENT_EVENT_TYPES, type PaymentEvent } from "@/lib/webhooks/sign";
 
@@ -65,6 +66,18 @@ export const extraCoinSchema = z
   })
   .meta({ id: "ExtraCoin" });
 
+export const paymentItemOpenApiSchema = paymentItemSchema.meta({
+  id: "PaymentItem",
+  description:
+    "One line of what was sold: `quantity` × `unitPrice` sats of `name`. The lines' total is the payment's `amount`.",
+});
+
+export const itemRefundOpenApiSchema = itemRefundSchema.meta({
+  id: "ItemRefund",
+  description:
+    "Sats refunded of one line: `index` is the line's position in the payment's `items` (0-based), `amount` at most that line's total.",
+});
+
 export const paymentSchema = z
   .object({
     id: z.string().meta({ description: "`pay_` + 32 hex characters." }),
@@ -95,7 +108,14 @@ export const paymentSchema = z
     }),
     refundedAmount: sats.nullable().meta({
       description:
-        "Sats the buyer got back once the payment is `refunded`: the whole coin for a full refund, the buyer's leg for a partial refund. Null otherwise.",
+        "Sats the buyer got back once the payment is `refunded` (the whole coin for a full refund, the buyer's leg for a partial refund) or `resolved` (the buyer's leg of the verdict). Null otherwise.",
+    }),
+    items: z.array(paymentItemOpenApiSchema).meta({
+      description: "The line items sent at creation; empty for a payment created without items.",
+    }),
+    refundedItems: z.array(itemRefundOpenApiSchema).meta({
+      description:
+        "Which items the refund gave back once the payment is `refunded`: every line for a whole refund, the merchant's per-item choice for a partial one. Empty when the payment has no items or the refund was a plain amount.",
     }),
     flags: z.array(paymentFlagSchema),
     extraCoins: z.array(extraCoinSchema).meta({
@@ -167,6 +187,12 @@ export const paymentEventSchema = z
         description:
           "On `payment.refunded`: sats the buyer got back (whole coin, or the buyer's leg of a partial refund). Null or absent on other events.",
       }),
+      items: z.array(paymentItemOpenApiSchema).optional().meta({
+        description: "The payment's line items; empty when it has none.",
+      }),
+      refundedItems: z.array(itemRefundOpenApiSchema).optional().meta({
+        description: "On `payment.refunded`: which items the refund gave back; empty otherwise.",
+      }),
     }),
   })
   .meta({ id: "PaymentEvent" });
@@ -199,6 +225,10 @@ export const checkoutViewSchema = z
     fee: sats,
     feeBps: z.number().int(),
     description: z.string(),
+    items: z.array(paymentItemOpenApiSchema).meta({
+      description:
+        "The line items sold (their total is `amount`); empty when the payment has none.",
+    }),
     reference: z.string().nullable(),
     nonce: hex64,
     expiresAt: z.string(),
@@ -225,11 +255,24 @@ export const checkoutViewSchema = z
         "The contract version the payment pinned (sha256 of the artifact hashes). A label: the browser derives with the artifacts of this version from its own bundled registry.",
     }),
     disputeOpened: z.boolean(),
-    refundOffer: z.object({ merchantShare: sats }).nullable().meta({
+    refundOffer: z
+      .object({ merchantShare: sats, items: z.array(itemRefundOpenApiSchema) })
+      .nullable()
+      .meta({
+        description:
+          "The partial refund the merchant offered and signed (its share, and as a note which items it is for), waiting for the buyer to co-sign; null when none.",
+      }),
+    refundedAmount: sats.nullable().meta({
       description:
-        "The partial refund the merchant offered and signed (its share), waiting for the buyer to co-sign; null when none.",
+        "Sats the buyer received when the payment was refunded or resolved by a verdict (the buyer's leg); null otherwise.",
     }),
-    refundedAmount: sats.nullable(),
+    refundedItems: z.array(itemRefundOpenApiSchema).meta({
+      description: "Which items the refund gave back (sats per line); empty when none.",
+    }),
+    verdict: z.enum(["arbitrate", "fallback"]).nullable().meta({
+      description:
+        "How a dispute ended: `arbitrate` (the arbiter's verdict) or `fallback` (no verdict in time: the coin went back to the buyer). Null until `resolved`.",
+    }),
     contract: z
       .object({
         params: z.unknown(),
