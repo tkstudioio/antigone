@@ -91,15 +91,15 @@ sequenceDiagram
 The buyer has one page, `/pay/<id>` (your `checkoutUrl`), for the whole life of the payment. It is
 three moments, each with one obvious thing to do:
 
-- **Pay.** The order (you, the description, the amount), a **Pay {amount}** button, then the payment
+- **Pay.** The order (you, the description, the amount), a **Pay \{amount\}** button, then the payment
   QR with the amount in it, an **Open in wallet** button for phones and a slim countdown for the pay
   window. Nothing is shown to pay until the buyer's browser has verified the payment.
 - **Paid.** When the payment arrives the page says **Payment received** with the amount, your name
   and the date, and offers **Download receipt** (a PDF) and, if you set a `successUrl`, **Return to
-  {your shop}**. A short "Keep your receipt" block shows the receipt code.
-- **Receipt.** The same page afterwards. It reads, by status: `paid` "Protected until {date}" with
+  \{your shop\}**. A short "Keep your receipt" block shows the receipt code.
+- **Receipt.** The same page afterwards. It reads, by status: `paid` "Protected until \{date\}" with
   the days left, `released` "Completed, you have been paid", `disputed` "Under review, an independent
-  reviewer decides by {date}", `refunded` the amount that is back with the buyer, `resolved` the
+  reviewer decides by \{date\}", `refunded` the amount that is back with the buyer, `resolved` the
   outcome. While the payment is protected the buyer has two choices: **Confirm the order** (you are
   paid at once) or **Report a problem** (Path 3). A refund you offered appears on top as **Accept
   refund**.
