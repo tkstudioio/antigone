@@ -88,3 +88,8 @@ delay (`walletAddressForKey` with the browser's operator info). If the operator 
 contract's refund script stays the old address, `refundsToBuyerKey` no longer matches and the card
 hides refunds made to it. The receipt code still controls those funds; recovering them is manual
 (a wallet built for the old signer key and exit delay).
+
+**Lightning** (`NEXT_PUBLIC_LIGHTNING_ENABLED`, [checkout/lightning.md](checkout/lightning.md)): on an
+unpaid, verified payment the pay page also starts this wallet, to receive the swap and forward it to
+the contract. When the sats wait in it after a failed forward, the card (`RefundWalletBody`, over
+the wallet already started) offers **Complete payment**, which sends them to the merchant's contract.
