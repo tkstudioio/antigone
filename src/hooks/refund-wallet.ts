@@ -105,6 +105,7 @@ export function useRefundWallet(privateKey: string | null) {
 
   return {
     ready: !!wallet,
+    wallet,
     failed: current?.error ?? false,
     balance,
     expiring,

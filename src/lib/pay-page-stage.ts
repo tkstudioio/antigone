@@ -20,6 +20,7 @@ export type PayPageStage =
   | { kind: "registering" } // the click's registration is running
   | { kind: "register-failed"; final: boolean } // final: refused (409), the link is dead
   | { kind: "expired" }
+  | { kind: "lightning-late" } // the window ended while a Lightning payment is under way
   | { kind: "locked"; unpaid: boolean } // contract exists, no key of this payment here
   | { kind: "wrong-key" } // a typed code that is not this payment's
   | { kind: "verifying" }
@@ -55,6 +56,8 @@ export function payPageStage(input: {
   claimAtSec: number | null;
   disputeWindowSec: number;
   payWindowSec: number;
+  /** `useLightningPayment().activity`: anything but "none" must not read as a dead link. */
+  lightning: "none" | "active" | "funds-waiting";
 }): PayPageStage {
   if (input.viewError) return { kind: "error", reason: input.viewError };
   if (input.depsError) return { kind: "error", reason: "cannot-verify" };
@@ -89,11 +92,14 @@ export function payPageStage(input: {
   if (v.kind === "mismatch") return { kind: "blocked", mismatches: v.mismatches };
   if (v.kind === "error") return { kind: "unverifiable" };
 
+  // Verified and no coin yet: a Lightning payment under way keeps the page alive.
+  const expired: PayPageStage = { kind: input.lightning === "none" ? "expired" : "lightning-late" };
+
   const resting = input.status === "awaiting_payment" || input.status === "expired";
   if (input.paidAmount !== null && resting) return { kind: "underpaid" };
 
   if (input.status === "awaiting_payment" && input.paidAmount === null) {
-    if (pastExpiry) return { kind: "expired" };
+    if (pastExpiry) return expired;
     if (!input.hasLocalRecord) {
       // Without this browser's own record `claimAt` is only the gateway's word: an unpaid contract was
       // registered within the pay window of now, so an older start means a shorter dispute window
@@ -113,7 +119,7 @@ export function payPageStage(input: {
     return { kind: "pay", remainingMs: input.expiresAtMs - input.nowMs };
   }
 
-  if (input.status === "expired") return { kind: "expired" };
+  if (input.status === "expired") return expired;
   return { kind: "manage" };
 }
 

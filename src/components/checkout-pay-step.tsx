@@ -19,7 +19,7 @@ type Props = {
 
 type Kind = "ark" | "bip21";
 
-function CopyField({ label, value }: { label: string; value: string }) {
+export function CopyField({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false);
   async function copy() {
     await navigator.clipboard.writeText(value);
@@ -36,6 +36,24 @@ function CopyField({ label, value }: { label: string; value: string }) {
           <span aria-live="polite">{copied ? "Copied" : "Copy"}</span>
         </InputGroupButton>
       </InputGroup>
+    </div>
+  );
+}
+
+/** QR codes need dark-on-light with a quiet zone to scan reliably, in both themes. */
+export function QrBox({ value, title }: { value: string; title: string }) {
+  return (
+    <div className="mx-auto w-full max-w-64 rounded-md bg-white p-4">
+      <QRCodeSVG
+        value={value}
+        size={256}
+        level="M"
+        marginSize={0}
+        bgColor="#ffffff"
+        fgColor="#000000"
+        title={title}
+        className="block h-auto w-full"
+      />
     </div>
   );
 }
@@ -71,19 +89,7 @@ export function CheckoutPayStep({ verified, refundAddress }: Props) {
             { value: "bip21", label: "BIP21 (with amount)" },
           ]}
         />
-        {/* QR codes need dark-on-light with a quiet zone to scan reliably, in both themes. */}
-        <div className="mx-auto w-full max-w-64 rounded-md bg-white p-4">
-          <QRCodeSVG
-            value={value}
-            size={256}
-            level="M"
-            marginSize={0}
-            bgColor="#ffffff"
-            fgColor="#000000"
-            title="QR code of the payment request"
-            className="block h-auto w-full"
-          />
-        </div>
+        <QrBox value={value} title="QR code of the payment request" />
         <CopyField label="Contract address" value={address} />
         <CopyField label="Amount" value={String(params.amount)} />
 

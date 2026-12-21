@@ -1,0 +1,219 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import type { Wallet } from "@arkade-os/sdk";
+
+import { fetchView, viewKey } from "@/hooks/checkout";
+import { backend } from "@/lib/backend";
+import type { VerifiedPayment } from "@/lib/contract/verify";
+import type { SwapClient } from "@/lib/lightning/client";
+import { LIGHTNING_ENABLED } from "@/lib/lightning/config";
+import { forwardToContract } from "@/lib/lightning/forward";
+import {
+  currentSwap,
+  isLiveSwap,
+  LightningRefused,
+  lightningActivity,
+  lightningStage,
+  toLnSwap,
+  type LightningStage,
+  type LnSwap,
+} from "@/lib/lightning/stage";
+import { hasLightningRecords, readForward } from "@/lib/lightning/store";
+
+const loadClient = () => import("@/lib/lightning/client");
+const noop = () => {};
+
+/**
+ * Lightning payment of a verified checkout through the buyer's own wallet. Keep it mounted while
+ * the payment is unpaid: a paid swap is claimed only while its client is alive.
+ */
+export function useLightningPayment(input: {
+  paymentId: string;
+  /** Null disables everything (flag off, not verified, not this key's wallet, not unpaid). */
+  verified: VerifiedPayment | null;
+  /** The refund wallet's instance (`useRefundWallet(...).wallet`). */
+  wallet: Wallet | null;
+  walletSats: number | null;
+  /** Operator dust. */
+  dust: number;
+  nowMs: number;
+}): {
+  stage: LightningStage;
+  activity: "none" | "active" | "funds-waiting";
+  /** Opens the client and quotes the fee: call when the buyer opens the Lightning tab. */
+  prepare(): void;
+  createInvoice(): void;
+  /** The forward to the contract (also "Complete payment"). */
+  complete(): void;
+  completing: boolean;
+} {
+  const { paymentId, verified, wallet, walletSats, dust, nowMs } = input;
+  const enabled = LIGHTNING_ENABLED && verified !== null && wallet !== null;
+  const amount = verified?.params.amount ?? 0;
+  const queryClient = useQueryClient();
+
+  const clientRef = useRef<Promise<SwapClient> | null>(null);
+  const [swaps, setSwaps] = useState<{ wallet: Wallet; byId: Record<string, LnSwap> } | null>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
+
+  const getClient = useCallback((): Promise<SwapClient> => {
+    if (clientRef.current) return clientRef.current;
+    if (!wallet) return Promise.reject(new Error("No wallet"));
+    const opening: Promise<SwapClient> = loadClient()
+      .then((lib) => lib.openLightningClient({ wallet, paymentId }))
+      .then((client) => {
+        // Disposed while opening: the cleanup below disposes it.
+        if (clientRef.current !== opening) return client;
+        setOpenError(null);
+        client.onUpdate(({ swap }) =>
+          setSwaps((prev) => ({
+            wallet,
+            byId: { ...(prev?.wallet === wallet ? prev.byId : {}), [swap.id]: toLnSwap(swap) },
+          }))
+        );
+        return client;
+      });
+    opening.catch(() => {
+      if (clientRef.current === opening) clientRef.current = null;
+    });
+    clientRef.current = opening;
+    return opening;
+  }, [wallet, paymentId]);
+
+  useEffect(
+    () => () => {
+      const opened = clientRef.current;
+      clientRef.current = null;
+      void opened?.then((client) => client[Symbol.asyncDispose]()).catch(noop);
+    },
+    [wallet, paymentId]
+  );
+
+  // Resume after a reload: the client claims a paid swap by itself.
+  const hasRecords = enabled && hasLightningRecords(paymentId);
+  useEffect(() => {
+    if (!hasRecords) return;
+    getClient().catch((error: Error) => setOpenError(error.message));
+  }, [hasRecords, getClient]);
+
+  const quote = useMutation({
+    mutationKey: ["lightning", paymentId, "quote"],
+    mutationFn: async () => (await loadClient()).quoteLightning(await getClient(), amount),
+  });
+  const create = useMutation({
+    mutationKey: ["lightning", paymentId, "create"],
+    mutationFn: async () => {
+      await (await loadClient()).createInvoice(await getClient(), amount);
+    },
+  });
+  const forward = useMutation({
+    mutationKey: ["lightning", paymentId, "forward"],
+    mutationFn: async () => {
+      if (!verified || !wallet) throw new Error("The payment is not verified");
+      const view = await queryClient.fetchQuery({
+        queryKey: viewKey(paymentId),
+        queryFn: () => fetchView(paymentId),
+        staleTime: 0,
+      });
+      const nowSec = Math.floor(Date.now() / 1000);
+      return forwardToContract({ wallet, paymentId, verified, view, nowSec, dust });
+    },
+    onSuccess: async (result) => {
+      if (result.kind === "sent") {
+        await backend.post(`/pay/${paymentId}/sync`).catch(() => null);
+      }
+      queryClient.invalidateQueries({ queryKey: viewKey(paymentId) });
+      queryClient.invalidateQueries({ queryKey: ["refund-wallet"] });
+    },
+  });
+
+  const known = enabled && swaps?.wallet === wallet ? Object.values(swaps.byId) : [];
+  const current = currentSwap(known, amount);
+  const live = isLiveSwap(current, nowMs);
+  const sent =
+    forward.data?.kind === "sent" ? forward.data : enabled ? readForward(paymentId) : null;
+  // A failed forward always shows; a failed quote or invoice only when no swap is running.
+  const forwardProblem = forward.data?.kind === "refused" || forward.error !== null;
+  const problem = forward.error ?? (live ? null : (create.error ?? quote.error));
+  const refusal =
+    forward.data?.kind === "refused"
+      ? forward.data.reason
+      : problem instanceof LightningRefused
+        ? problem.reason
+        : null;
+
+  const stage: LightningStage = enabled
+    ? lightningStage({
+        action: forward.isPending
+          ? "forwarding"
+          : create.isPending
+            ? "creating"
+            : quote.isPending
+              ? "quoting"
+              : "none",
+        quote: quote.data ?? null,
+        error: problem?.message ?? (live ? null : openError),
+        refusal,
+        swap: current,
+        forward: sent,
+        walletSats,
+        amount,
+        nowMs,
+      })
+    : { kind: "idle" };
+
+  const claimed = current?.outcome === "claimed";
+  useEffect(() => {
+    if (claimed) queryClient.invalidateQueries({ queryKey: ["refund-wallet"] });
+  }, [claimed, queryClient]);
+
+  // Forward by itself, once per mount, only in the browser that started the swap, and once the
+  // wallet shows the coin (the claim can be ahead of the balance).
+  const autoForwarded = useRef(false);
+  const autoReady =
+    hasRecords && stage.kind === "claimed" && walletSats !== null && walletSats >= amount;
+  const { mutate: runForward } = forward;
+  useEffect(() => {
+    if (!autoReady || autoForwarded.current) return;
+    autoForwarded.current = true;
+    runForward();
+  }, [autoReady, runForward]);
+
+  if (!enabled) {
+    return {
+      stage,
+      activity: "none",
+      prepare: noop,
+      createInvoice: noop,
+      complete: noop,
+      completing: false,
+    };
+  }
+  return {
+    stage,
+    // The received sats still wait after a failed forward.
+    // Also without a swap here (another device): the balance says the sats are in the wallet.
+    activity:
+      forwardProblem && (claimed || (walletSats ?? 0) >= amount)
+        ? "funds-waiting"
+        : lightningActivity(stage),
+    prepare: () => {
+      if (quote.isPending || create.isPending) return;
+      create.reset();
+      forward.reset();
+      quote.mutate();
+    },
+    createInvoice: () => {
+      if (create.isPending || live) return;
+      quote.reset();
+      forward.reset();
+      create.mutate();
+    },
+    complete: () => {
+      if (!forward.isPending) forward.mutate();
+    },
+    completing: forward.isPending,
+  };
+}

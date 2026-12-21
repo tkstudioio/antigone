@@ -44,11 +44,22 @@ export function ReceiptRefundWalletCard({
   privateKey: string;
 }) {
   if (!refundsToBuyerKey(verified.params, operator)) return null;
-  return <RefundWalletBody privateKey={privateKey} />;
+  return <OwnRefundWallet privateKey={privateKey} />;
 }
 
-function RefundWalletBody({ privateKey }: { privateKey: string }) {
-  const wallet = useRefundWallet(privateKey);
+function OwnRefundWallet({ privateKey }: { privateKey: string }) {
+  return <RefundWalletBody wallet={useRefundWallet(privateKey)} />;
+}
+
+/** The card over an already started wallet: the pay page shares the one Lightning uses. */
+export function RefundWalletBody({
+  wallet,
+  completePayment,
+}: {
+  wallet: ReturnType<typeof useRefundWallet>;
+  /** A Lightning payment waits in this wallet: forward it to the contract. */
+  completePayment?: { amount: number; onComplete(): void; pending: boolean };
+}) {
   const [destination, setDestination] = useState("");
   const [amount, setAmount] = useState("");
   const [confirming, setConfirming] = useState(false);
@@ -82,6 +93,27 @@ function RefundWalletBody({ privateKey }: { privateKey: string }) {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        {completePayment && balance >= completePayment.amount && (
+          <Alert>
+            <AlertTitle>
+              This wallet holds your Lightning payment ({formatPrice(balance)})
+            </AlertTitle>
+            <AlertDescription className="space-y-3">
+              <p>
+                Complete the payment to send it to the merchant&apos;s contract, or send it to your
+                own wallet below.
+              </p>
+              <Button
+                size="sm"
+                disabled={completePayment.pending}
+                onClick={completePayment.onComplete}
+              >
+                {completePayment.pending && <Loader2 className="animate-spin" />}
+                Complete payment
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
         {wallet.failed ? (
           <Alert action="negative">
             <AlertTitle>The refund wallet could not be opened</AlertTitle>

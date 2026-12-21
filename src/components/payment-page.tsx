@@ -9,11 +9,12 @@ import { CheckoutPayStep } from "@/components/checkout-pay-step";
 import { DisputeChatThread } from "@/components/dispute-chat-thread";
 import { ExpiryBar } from "@/components/expiry-bar";
 import { Identicon } from "@/components/identicon";
+import { LightningPanel, PaymentMethods } from "@/components/lightning-panel";
 import { PaymentStatusBadge, STATUS_LABELS } from "@/components/payment-status-badge";
 import { ReceiptCodeCard } from "@/components/receipt-code-card";
 import { ReceiptCodeForm } from "@/components/receipt-code-form";
 import { ReceiptRefundOfferCard } from "@/components/receipt-refund-offer-card";
-import { ReceiptRefundWalletCard } from "@/components/receipt-refund-wallet-card";
+import { ReceiptRefundWalletCard, RefundWalletBody } from "@/components/receipt-refund-wallet-card";
 import { ReceiptReleaseCard } from "@/components/receipt-release-card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -30,14 +31,19 @@ import {
   useReceiptUnlock,
   type CheckoutView,
 } from "@/hooks/checkout";
+import { useLightningPayment } from "@/hooks/lightning";
+import { useRefundWallet } from "@/hooks/refund-wallet";
 import type { OperatorInfo } from "@/lib/ark/operator";
 import { samePubkey } from "@/lib/auth/verify-signed-action";
 import { findCheckoutKey, type CheckoutKeyRecord } from "@/lib/checkout-key";
 import { MISMATCH_LABELS, type VerifiedPayment } from "@/lib/contract/verify";
+import { LIGHTNING_ENABLED } from "@/lib/lightning/config";
+import { lightningOffered } from "@/lib/lightning/guards";
 import { payPageStage, type PayPageStage, type VerificationState } from "@/lib/pay-page-stage";
 import { linkTtlLabel } from "@/lib/payment-link";
 import { receiptActsOnCoin, type PaymentStatus } from "@/lib/payment-status";
 import { receiptCodeCardData } from "@/lib/receipt-pdf";
+import { refundsToBuyerKey } from "@/lib/refund-wallet";
 import { formatPrice } from "@/lib/utils";
 
 /** "6 days 23 hours", "45 minutes": the time left until `ms`, or null when it has passed. */
@@ -125,6 +131,31 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   const timing = gateway.data?.config.timing;
   const v = view.data;
   const startPayment = useStartPayment(id, { operator: operator.data });
+
+  // Lightning lives at page level: the swap client must survive `pay` -> `lightning-late`. Its wallet
+  // is off once the payment has a coin, before `ManageCards` starts its own for the same key.
+  const unpaid =
+    Boolean(contract) &&
+    (v?.status === "awaiting_payment" || v?.status === "expired") &&
+    v.paidAmount === null;
+  const lnKey =
+    LIGHTNING_ENABLED &&
+    key &&
+    verified &&
+    operator.data &&
+    unpaid &&
+    refundsToBuyerKey(verified.params, operator.data)
+      ? key.privateKey
+      : null;
+  const lnWallet = useRefundWallet(lnKey);
+  const lightning = useLightningPayment({
+    paymentId: id,
+    verified: lnKey ? verified : null,
+    wallet: lnWallet.wallet,
+    walletSats: lnWallet.balance.data?.available ?? null,
+    dust: operator.data?.dust ?? 0,
+    nowMs,
+  });
   const stage: PayPageStage = payPageStage({
     viewError: view.isError
       ? isAxiosError(view.error) && view.error.response?.status === 404
@@ -152,6 +183,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
         : null,
     disputeWindowSec: timing?.disputeWindowSec ?? 0,
     payWindowSec: timing?.payWindowSec ?? 0,
+    lightning: lightning.activity,
   });
 
   // Building the card data re-verifies the payout signature: once per input, not per poll.
@@ -161,6 +193,17 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
         ? receiptCodeCardData(v, verified, stored, window.location.origin)
         : null,
     [v, verified, stored]
+  );
+
+  const lnFunds = lightning.activity === "funds-waiting" && verified && (
+    <RefundWalletBody
+      wallet={lnWallet}
+      completePayment={{
+        amount: verified.params.amount,
+        onComplete: lightning.complete,
+        pending: lightning.completing,
+      }}
+    />
   );
 
   const merchantName = verified?.displayName ?? v?.merchant.displayName ?? "the merchant";
@@ -297,6 +340,30 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
             </AlertDescription>
           </Alert>
         ))
+        .with({ kind: "lightning-late" }, () => (
+          <div className="space-y-6">
+            <Alert action="muted">
+              <Clock />
+              <AlertTitle>The pay window ended</AlertTitle>
+              <AlertDescription>
+                If you already paid the Lightning invoice, keep this page open: the payment
+                completes here. Do not pay again.
+              </AlertDescription>
+            </Alert>
+            <LightningPanel
+              stage={lightning.stage}
+              amount={verified?.params.amount ?? 0}
+              nowMs={nowMs}
+              late
+              fundsWaiting={lightning.activity === "funds-waiting"}
+              onCreate={lightning.createInvoice}
+              onComplete={lightning.complete}
+              completing={lightning.completing}
+            />
+            {lnFunds}
+            {codeCard && <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />}
+          </div>
+        ))
         .with({ kind: "locked" }, ({ unpaid }) => (
           <div className="space-y-3">
             <Alert action="muted">
@@ -359,7 +426,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
             </AlertDescription>
           </Alert>
         ))
-        .with({ kind: "pay" }, () =>
+        .with({ kind: "pay" }, ({ remainingMs }) =>
           // Built only from the verified result (re-derived address, verified amount).
           v && verified && contract && timing ? (
             stored?.code && !codeCard ? (
@@ -374,7 +441,24 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
             ) : (
               <div className="space-y-6">
                 <ExpiryBar expiresAt={v.expiresAt} ttlSec={timing.payWindowSec} nowMs={nowMs} />
-                <CheckoutPayStep verified={verified} refundAddress={contract.buyerRefundAddress} />
+                <PaymentMethods
+                  lightning={lightning}
+                  // The wallet must be ready: a swap cannot be quoted before.
+                  offered={lightningOffered({
+                    enabled: lnKey !== null && lnWallet.ready,
+                    amount: verified.params.amount,
+                    remainingMs,
+                  })}
+                  amount={verified.params.amount}
+                  nowMs={nowMs}
+                  arkade={
+                    <CheckoutPayStep
+                      verified={verified}
+                      refundAddress={contract.buyerRefundAddress}
+                    />
+                  }
+                />
+                {lnFunds}
                 {codeCard && <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />}
               </div>
             )
