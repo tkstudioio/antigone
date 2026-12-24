@@ -26,7 +26,7 @@ export function Screenshot({ screen, alt, preload, className }: Props) {
   return (
     <div
       className={cn(
-        "w-64 shrink-0 overflow-hidden rounded-[2.25rem] border-4 border-foreground/80 bg-background shadow-[0_24px_60px_-24px_var(--primary)]",
+        "w-64 shrink-0 overflow-hidden rounded-[2.25rem] border-4 border-foreground/80 bg-background shadow-[0_24px_60px_-24px_var(--chart-1)]",
         className
       )}
     >

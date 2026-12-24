@@ -35,7 +35,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
         <aside className="relative isolate hidden flex-col justify-between overflow-hidden border-r border-border bg-card p-12 lg:flex">
           <div
             aria-hidden
-            className="pointer-events-none absolute -top-32 -left-32 -z-10 size-[32rem] rounded-full bg-primary/20 blur-3xl"
+            className="pointer-events-none absolute -top-32 -left-32 -z-10 size-[32rem] rounded-full bg-glow-primary blur-3xl"
           />
           <Link
             href="/"

@@ -35,7 +35,7 @@ export function Protection() {
     >
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(50%_70%_at_12%_0%,color-mix(in_oklch,var(--primary)_40%,transparent),transparent_70%),radial-gradient(45%_60%_at_95%_100%,color-mix(in_oklch,var(--chart-3)_25%,transparent),transparent_70%)]"
+        className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(50%_70%_at_12%_0%,color-mix(in_oklch,var(--chart-1)_40%,transparent),transparent_70%),radial-gradient(45%_60%_at_95%_100%,var(--glow-accent),transparent_70%)]"
       />
 
       <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 sm:px-8 lg:grid-cols-[1fr_auto] lg:gap-24">

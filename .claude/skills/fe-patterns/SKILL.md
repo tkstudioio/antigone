@@ -44,8 +44,8 @@ implementation: `../antigone/src/components/*-table.tsx`, `../antigone/src/hooks
   `AppShell` column (`max-w-6xl`, `gap-6`); forms sit in a `max-w-2xl` column of `Card`s. Lists are one
   `Card` with a toolbar, the `Table`, `TableSkeleton` / `EmptyState` and `DataPagination`
   (`src/components/common/`).
-- Typography (loaded with `next/font` in `src/app/layout.tsx`): Noto Sans for the UI (`font-sans`),
-  Noto Sans Mono for pubkeys/addresses/txids (`font-mono`), Cinzel for display headings only (the
+- Typography (loaded with `next/font` in `src/app/layout.tsx`): Geist for the UI (`font-sans`),
+  Geist Mono for pubkeys/addresses/txids (`font-mono`), Cinzel for display headings only (the
   design system's `h1` / `h2` variants). Never use Cinzel for numbers, amounts or body text (it has
   no true lowercase). Weights: `font-sans-medium|semibold|bold` utilities.
 - Aliases: `@/components`, `@/lib`, `@/hooks`.
