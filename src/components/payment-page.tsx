@@ -20,16 +20,14 @@ import {
   MismatchList,
 } from "@/components/checkout-stage-notices";
 import { DisputeChatThread } from "@/components/dispute-chat-thread";
-import { DownloadReceiptButton } from "@/components/download-receipt-button";
 import { ExpiryBar } from "@/components/expiry-bar";
 import { LightningPanel, PaymentMethods } from "@/components/lightning-panel";
 import { ReceiptCodeCard } from "@/components/receipt-code-card";
-import { ReceiptFacts } from "@/components/receipt-facts";
-import { ReceiptHero } from "@/components/receipt-hero";
 import { formatWhen, receiptHeroText } from "@/components/receipt-presentation";
 import { ReceiptRefundOfferCard } from "@/components/receipt-refund-offer-card";
 import { ReceiptRefundWalletCard, RefundWalletBody } from "@/components/receipt-refund-wallet-card";
-import { ReceiptReleaseCard } from "@/components/receipt-release-card";
+import { ReceiptOrderSection, ReceiptReleaseCard } from "@/components/receipt-release-card";
+import { ReceiptTicket } from "@/components/receipt-ticket";
 import { Button, Skeleton } from "@tkstudio/design-system";
 import { refundBreakdown } from "@/lib/payment-items";
 import {
@@ -445,7 +443,15 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
         .with({ kind: "manage" }, () =>
           v && verified && contract && key && operator.data ? (
             <div className="space-y-4">
-              <ReceiptHero
+              {v.refundOffer && (v.status === "paid" || v.status === "disputed") && (
+                <ReceiptRefundOfferCard
+                  view={v}
+                  verified={verified}
+                  privateKey={key.privateKey}
+                  merchant={merchantName}
+                />
+              )}
+              <ReceiptTicket
                 hero={receiptHeroText({
                   status: v.status,
                   amount: verified.params.amount,
@@ -457,24 +463,40 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
                   nowMs,
                 })}
                 status={v.status}
-                amount={verified.params.amount}
-                merchant={merchantName}
-                dateLabel={record ? formatWhen(record.registeredAt * 1000) : null}
                 celebrate={paidLive}
                 notice={notice ? NOTICE_TEXT(merchantName)[notice] : null}
+                merchant={merchantName}
+                description={v.description}
+                items={v.items}
+                refundedItems={
+                  v.status === "refunded"
+                    ? refundBreakdown(v.items, v.refundedItems, v.refundedAmount)
+                    : null
+                }
+                amount={verified.params.amount}
+                fee={verified.params.fee}
+                refundedAmount={v.refundedAmount}
+                dateLabel={record ? formatWhen(record.registeredAt * 1000) : null}
+                reference={v.reference}
+                paymentId={v.id}
+                code={codeCard?.code ?? null}
+                refundAddress={contract.buyerRefundAddress}
+                startedHere={stored !== null}
               >
-                {v.successUrl && (
-                  <Button asChild>
-                    <a href={withPaymentId(v.successUrl, v.id)}>Return to {merchantName}</a>
-                  </Button>
-                )}
-                {codeCard && (
-                  <DownloadReceiptButton
-                    data={codeCard.pdfData}
-                    variant={v.successUrl ? "outline" : "solid"}
-                  />
-                )}
-              </ReceiptHero>
+                <ReceiptOrderSection
+                  view={v}
+                  verified={verified}
+                  privateKey={key.privateKey}
+                  merchant={merchantName}
+                  nowMs={nowMs}
+                  pdfData={codeCard?.pdfData ?? null}
+                />
+              </ReceiptTicket>
+              {v.successUrl && (
+                <Button asChild className="sm:self-center">
+                  <a href={withPaymentId(v.successUrl, v.id)}>Return to {merchantName}</a>
+                </Button>
+              )}
               <ReceiptBody
                 view={v}
                 verified={verified}
@@ -482,10 +504,6 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
                 operator={operator.data}
                 merchant={merchantName}
                 nowMs={nowMs}
-                startedHere={stored !== null}
-                refundAddress={contract.buyerRefundAddress}
-                dateMs={record ? record.registeredAt * 1000 : null}
-                codeCard={codeCard}
                 typedCode={unlock.source === "code"}
                 onLock={unlock.lock}
               />
@@ -543,9 +561,8 @@ function ReceiptSections({
 }
 
 /**
- * Under the hero: a refund offer (top card), the chat once a problem was reported, "Keep your
- * receipt", the facts, the two choices while protected, the refund wallet only when it matters, and
- * how to lock a receipt opened with a typed code.
+ * Under the paper receipt: the chat once a problem was reported, "Report a problem" while
+ * protected, the refund wallet only when it matters, and how to lock a receipt opened with a typed code.
  */
 function ReceiptBody({
   view,
@@ -554,10 +571,6 @@ function ReceiptBody({
   operator,
   merchant,
   nowMs,
-  startedHere,
-  refundAddress,
-  dateMs,
-  codeCard,
   typedCode,
   onLock,
 }: {
@@ -567,23 +580,11 @@ function ReceiptBody({
   operator: OperatorInfo;
   merchant: string;
   nowMs: number;
-  startedHere: boolean;
-  refundAddress: string;
-  dateMs: number | null;
-  codeCard: ReturnType<typeof receiptCodeCardData>;
   typedCode: boolean;
   onLock: () => void;
 }) {
   return (
     <>
-      {view.refundOffer && (view.status === "paid" || view.status === "disputed") && (
-        <ReceiptRefundOfferCard
-          view={view}
-          verified={verified}
-          privateKey={privateKey}
-          merchant={merchant}
-        />
-      )}
       {view.disputeOpened && (
         <DisputeChatThread
           paymentId={view.id}
@@ -592,24 +593,6 @@ function ReceiptBody({
           buyer={verified.params.buyerPk}
         />
       )}
-      {codeCard && <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />}
-      <ReceiptFacts
-        merchant={merchant}
-        description={view.description}
-        items={view.items}
-        refundedItems={
-          view.status === "refunded"
-            ? refundBreakdown(view.items, view.refundedItems, view.refundedAmount)
-            : null
-        }
-        amount={verified.params.amount}
-        fee={verified.params.fee}
-        dateLabel={dateMs === null ? null : formatWhen(dateMs)}
-        reference={view.reference}
-        paymentId={view.id}
-        refundAddress={refundAddress}
-        startedHere={startedHere}
-      />
       <ReceiptSections
         view={view}
         verified={verified}

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { canActOnOrder, receiptHeroText, timeLeftLabel } from "./receipt-presentation";
+import {
+  canActOnOrder,
+  hoursMinutesLeft,
+  receiptHeroText,
+  timeLeftLabel,
+} from "./receipt-presentation";
 
 const NOW = Date.UTC(2026, 11, 19, 12, 0, 0);
 const base = {
@@ -65,6 +70,20 @@ describe("receiptHeroText", () => {
     expect(receiptHeroText({ ...base, status: "resolved" }).line).toContain(
       "Caffè Roma has been paid"
     );
+  });
+});
+
+describe("hoursMinutesLeft", () => {
+  it("counts whole hours past a day and pads the minutes", () => {
+    const at = (h: number, m: number) => NOW + (h * 60 + m) * 60_000;
+    expect(hoursMinutesLeft(at(143, 5), NOW)).toBe("143h 05m");
+    expect(hoursMinutesLeft(at(0, 42), NOW)).toBe("0h 42m");
+    expect(hoursMinutesLeft(NOW + 10_000, NOW)).toBe("0h 01m");
+  });
+
+  it("is null once the time has passed or is not a number", () => {
+    expect(hoursMinutesLeft(NOW, NOW)).toBeNull();
+    expect(hoursMinutesLeft(Number.NaN, NOW)).toBeNull();
   });
 });
 

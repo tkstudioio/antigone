@@ -21,6 +21,13 @@ export function timeLeftLabel(untilMs: number, nowMs: number): string | null {
   return `${unit(Math.max(1, Math.floor(seconds / 60)), "minute")} left`;
 }
 
+/** "143h 05m" until `untilMs` (at least "0h 01m"); null once it has passed. */
+export function hoursMinutesLeft(untilMs: number, nowMs: number): string | null {
+  if (!Number.isFinite(untilMs) || !Number.isFinite(nowMs) || untilMs <= nowMs) return null;
+  const minutes = Math.max(1, Math.floor((untilMs - nowMs) / 60_000));
+  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
+}
+
 export type ReceiptTone = "positive" | "primary" | "warning" | "muted";
 
 export type ReceiptHeroText = {

@@ -7,7 +7,7 @@ description: Every status, every path from created to a terminal state, and what
 
 | Status             | Meaning                                                                                                                 | Webhook            | Terminal |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------- | ------------------ | -------- |
-| `created`          | Created with the API. No contract yet: the buyer has not clicked **Pay \{amount\}** yet.                                           | none               | no       |
+| `created`          | Created with the API. No contract yet: the buyer has not clicked **Pay \{amount\}** yet.                                | none               | no       |
 | `awaiting_payment` | The buyer registered a key (and its refund address); the contract address exists; nothing paid yet.                     | none               | no       |
 | `paid`             | A coin carrying the whole `amount` sits at the contract address.                                                        | `payment.paid`     | no       |
 | `disputed`         | The buyer moved the coin into the dispute contract before `claimAt`.                                                    | `payment.disputed` | no       |
@@ -96,9 +96,9 @@ three moments, each with one obvious thing to do:
   window. Nothing is shown to pay until the buyer's browser has verified the payment. Where the
   gateway enables Lightning, an **Arkade** / **Lightning** switch lets the buyer pay from a Lightning
   wallet instead (they pay the Lightning provider's fee on top); for you it is the same payment.
-- **Paid.** When the payment arrives the page says **Payment received** with the amount, your name
-  and the date, and offers **Download receipt** (a PDF) and, if you set a `successUrl`, **Return to
-  \{your shop\}**. A short "Keep your receipt" block shows the receipt code.
+- **Paid.** When the payment arrives the page prints a receipt, **Payment received**, with your name,
+  the items, the total and the date, and offers **Download receipt** (a PDF) and, if you set a `successUrl`, **Return to
+  \{your shop\}**. Its "Keep your receipt" part shows the receipt code.
 - **Receipt.** The same page afterwards. It reads, by status: `paid` "Protected until \{date\}" with
   the days left, `released` "Completed, you have been paid", `disputed` "Under review, an independent
   reviewer decides by \{date\}", `refunded` the amount that is back with the buyer, `resolved` the

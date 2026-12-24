@@ -46,8 +46,11 @@ export function ReceiptDisputeDialog({
   outpoint,
   privateKey,
   merchant,
+  timeLeft,
 }: {
   merchant: string;
+  /** Time left to report, shown in the button ("143h 05m"). */
+  timeLeft: string | null;
   paymentId: string;
   verified: VerifiedPayment;
   coin: VirtualCoin;
@@ -75,8 +78,9 @@ export function ReceiptDisputeDialog({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button action="muted" variant="ghost" className="w-full sm:w-auto">
+        <Button action="muted" variant="link">
           <Scale /> Report a problem
+          {timeLeft && <span className="font-mono text-xs tabular-nums">{timeLeft}</span>}
         </Button>
       </DialogTrigger>
       <DialogContent>

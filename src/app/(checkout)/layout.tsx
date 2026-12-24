@@ -11,9 +11,6 @@ export default function CheckoutLayout({ children }: { children: React.ReactNode
         </span>
       </header>
       {children}
-      <footer className="mt-auto pt-4 text-center text-xs text-muted-foreground">
-        Powered by Antigone Pay
-      </footer>
     </main>
   );
 }

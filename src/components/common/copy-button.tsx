@@ -13,6 +13,7 @@ export function CopyButton({
   label,
   successText = "Copied",
   showLabel = false,
+  text = "Copy",
   className,
 }: {
   value: string;
@@ -21,6 +22,8 @@ export function CopyButton({
   successText?: string;
   /** Show "Copy" / "Copied" next to the icon instead of a toast. */
   showLabel?: boolean;
+  /** The visible label with `showLabel`. */
+  text?: string;
   className?: string;
 }) {
   const [copied, setCopied] = useState(false);
@@ -53,7 +56,7 @@ export function CopyButton({
       onClick={copy}
     >
       {copied ? <CheckIcon className="text-positive-text" /> : <CopyIcon />}
-      {showLabel && <span aria-live="polite">{copied ? successText : "Copy"}</span>}
+      {showLabel && <span aria-live="polite">{copied ? successText : text}</span>}
     </Button>
   );
 }
