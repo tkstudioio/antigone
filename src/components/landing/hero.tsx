@@ -1,15 +1,9 @@
 import Link from "next/link";
-import { ArrowRight } from "lucide-react";
+import { BookOpen } from "lucide-react";
 
 import { Button, H1, Lead } from "@tkstudio/design-system";
-import { Phone, PhoneAmount, PhoneButton, PhoneRow } from "./phone";
+import { Screenshot } from "./screenshot";
 import { Eyebrow } from "./section";
-
-const audiences = [
-  { label: "I pay with my phone", href: "#buyers" },
-  { label: "I run a café, a stall, a shop", href: "#pos" },
-  { label: "I sell online or build software", href: "#integrate" },
-];
 
 export function Hero() {
   return (
@@ -19,79 +13,47 @@ export function Hero() {
         className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(42%_52%_at_82%_34%,color-mix(in_oklch,var(--primary)_22%,transparent),transparent_70%),radial-gradient(28%_32%_at_6%_10%,color-mix(in_oklch,var(--chart-2)_18%,transparent),transparent_70%)]"
       />
 
-      <div className="mx-auto max-w-6xl px-4 sm:px-8">
-        <div className="grid items-center gap-12 py-20 md:py-28 lg:grid-cols-[1.3fr_1fr]">
-          <div>
-            <Eyebrow>
-              01 <span aria-hidden>—</span> Antigone Pay
-            </Eyebrow>
-            <H1 className="mt-4 text-balance sm:text-5xl">
-              Pay in bitcoin like with a card.{" "}
-              <span className="underline decoration-primary decoration-dashed decoration-[3px] underline-offset-[0.18em]">
-                With nobody in between.
-              </span>
-            </H1>
-            <Lead className="mt-6 max-w-[48ch] text-pretty text-muted-foreground">
-              Scan a code, confirm with your face, done. The money goes through no bank and not
-              through us, yet if what you bought is not as promised you can dispute it and get it
-              back.
-            </Lead>
-            <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-4">
-              <Button size="lg" asChild>
-                <Link href="/create">Create an account</Link>
-              </Button>
-              <Button variant="ghost" action="primary" size="md" asChild>
-                <a href="#safety">
-                  How the money is protected <ArrowRight aria-hidden />
-                </a>
-              </Button>
-            </div>
-            <p className="mt-8 max-w-[60ch] border-l-2 border-primary pl-4 text-sm text-pretty text-muted-foreground">
-              Antigone Pay is in preview: today it runs on a test network, with bitcoin of no value,
-              and the iPhone app is available by invitation.
-            </p>
+      <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-16 sm:px-8 md:py-24 lg:grid-cols-[1.1fr_1fr]">
+        <div>
+          <Eyebrow>Bitcoin payments for shops and websites</Eyebrow>
+          <H1 className="mt-4 text-balance sm:text-5xl">
+            Get paid in bitcoin, straight to your own wallet.
+          </H1>
+          <Lead className="mt-6 max-w-[48ch] text-pretty text-muted-foreground">
+            Charge from your phone or from your website. Customers pay with the Antigone app or a
+            Lightning wallet, and have 7 days to report a problem before the money is yours.
+          </Lead>
+          <div className="mt-8 flex flex-wrap items-center gap-4">
+            <Button size="lg" asChild>
+              <Link href="/create">Create a merchant account</Link>
+            </Button>
+            <Button variant="outline" action="primary" size="lg" asChild>
+              <Link href="/docs">
+                <BookOpen aria-hidden />
+                Read the docs
+              </Link>
+            </Button>
           </div>
-
-          <div className="flex flex-col items-center gap-2">
-            <Phone>
-              <Eyebrow className="text-primary-text">You are paying</Eyebrow>
-              <p className="mt-1 text-lg font-semibold">Central Café</p>
-              <p className="text-xs text-muted-foreground">
-                Verified shop · 2 coffees, 1 croissant
-              </p>
-              <PhoneAmount sats={4200} className="my-6" />
-              <div>
-                <PhoneRow label="Fee" value="already included" />
-                <PhoneRow label="You can dispute until" value="Dec 25" />
-                <PhoneRow label="Time to pay" value="9:41" />
-              </div>
-              <PhoneButton>Pay with Face ID</PhoneButton>
-            </Phone>
-            <Eyebrow className="text-[0.65rem]">Illustrative screen</Eyebrow>
-          </div>
+          <p className="mt-8 max-w-[56ch] border-l-2 border-primary pl-4 text-sm text-pretty text-muted-foreground">
+            Antigone Pay is in preview. It runs on a test network with bitcoin of no value, and the
+            iPhone app is by invitation.
+          </p>
         </div>
 
-        <nav aria-label="Who is it for" className="border-y border-dashed bg-background/60">
-          <ul className="grid sm:grid-cols-3">
-            {audiences.map((audience) => (
-              <li
-                key={audience.href}
-                className="border-b border-dashed last:border-b-0 sm:border-r sm:border-b-0 sm:last:border-r-0"
-              >
-                <a
-                  href={audience.href}
-                  className="group flex items-center justify-between gap-2 px-4 py-4 text-sm font-semibold transition-colors hover:bg-muted"
-                >
-                  {audience.label}
-                  <ArrowRight
-                    aria-hidden
-                    className="size-4 text-primary-text transition-transform group-hover:translate-x-0.5"
-                  />
-                </a>
-              </li>
-            ))}
-          </ul>
-        </nav>
+        <div className="flex items-start justify-center">
+          <Screenshot
+            screen="app-pos-qr"
+            preload
+            alt="The merchant's phone: a charge of 6,100 sats with its QR code, waiting for the customer."
+            className="w-40 sm:w-60"
+          />
+          <Screenshot
+            screen="app-pay"
+            preload
+            alt="The customer's phone: 2 coffees and a brioche from Shop SRL, marked as a protected payment, with the button Pay 6,100 sats."
+            className="mt-16 -ml-6 w-40 sm:-ml-10 sm:w-60"
+          />
+        </div>
       </div>
     </section>
   );

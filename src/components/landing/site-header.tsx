@@ -5,10 +5,11 @@ import { Button } from "@tkstudio/design-system";
 import { Logo } from "@/components/logo";
 
 const sections = [
-  { label: "Paying", href: "#buyers" },
-  { label: "Safety", href: "#safety" },
   { label: "Point of sale", href: "#pos" },
-  { label: "Integrate", href: "#integrate" },
+  { label: "Lightning", href: "#lightning" },
+  { label: "Online", href: "#integrate" },
+  { label: "Protection", href: "#protection" },
+  { label: "FAQ", href: "#faq" },
 ];
 
 /** Top bar of the public landing page: in-page links, the docs, sign in and create account. */
