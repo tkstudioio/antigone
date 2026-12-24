@@ -2,53 +2,17 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import {
-  Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-  Skeleton,
-} from "@tkstudio/design-system";
+import { Button, Skeleton } from "@tkstudio/design-system";
 import { Plus } from "lucide-react";
 
 import { CreatePaymentDialog } from "@/components/create-payment-dialog";
+import { MerchantSetup } from "@/components/merchant-setup";
 import { PageHeader } from "@/components/page-header";
 import { rowNeedsAttention } from "@/components/payment-status-badge";
-import { QuickSetupFields } from "@/components/quick-setup";
-import { useMerchantPayments, useQuickSetup } from "@/hooks/payments";
+import { PaymentsTable } from "@/components/payments-table";
+import { useMerchantSettingsQuery } from "@/hooks/merchant";
+import { useMerchantPayments } from "@/hooks/payments";
 import { cn } from "@/lib/utils";
-
-/** First run: name the shop, confirm where the money goes, and land straight in "New payment". */
-function FirstRunCard({ onReady }: { onReady: () => void }) {
-  const setup = useQuickSetup();
-
-  return (
-    <Card className="max-w-2xl">
-      <CardHeader>
-        <CardTitle>Start accepting payments</CardTitle>
-        <CardDescription>You are one click from your first payment.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <QuickSetupFields setup={setup} />
-      </CardContent>
-      <CardFooter>
-        <Button
-          size="lg"
-          loading={setup.saving}
-          disabled={!setup.canSave}
-          onClick={async () => {
-            if (await setup.submit()) onReady();
-          }}
-        >
-          <Plus /> Create your first payment
-        </Button>
-      </CardFooter>
-    </Card>
-  );
-}
 
 function Tile({
   label,
@@ -129,13 +93,37 @@ function Summary() {
 }
 
 /**
- * The top of the dashboard. A merchant with no settings sees one card that sets the shop up and
- * opens "New payment"; afterwards the summary and the New payment action. Navigation and the
- * account key live in the sidebar and the user menu.
+ * The payments page. Until the account is set up it is only the setup wizard: no list, no other
+ * action. Afterwards the summary, the New payment action and the list.
  */
-export function DashboardWelcome() {
-  const setup = useQuickSetup();
+export function PaymentsHome() {
+  const settings = useMerchantSettingsQuery();
   const [creating, setCreating] = useState(false);
+  // The settings exist as soon as the wizard saves them: this keeps its last step on screen.
+  const [inSetup, setInSetup] = useState(false);
+  const needsSetup = settings.isSuccess && settings.data.merchant === null;
+
+  if (settings.isPending) {
+    return (
+      <div className="flex flex-col gap-6" aria-hidden>
+        <Skeleton className="h-16 w-full max-w-sm" />
+        <Skeleton className="h-64 w-full" />
+      </div>
+    );
+  }
+
+  if (needsSetup || inSetup) {
+    return (
+      <MerchantSetup
+        onSaving={() => setInSetup(true)}
+        onClose={() => setInSetup(false)}
+        onCreatePayment={() => {
+          setInSetup(false);
+          setCreating(true);
+        }}
+      />
+    );
+  }
 
   return (
     <>
@@ -143,21 +131,14 @@ export function DashboardWelcome() {
         title="Payments"
         description="Take a payment, then follow it until it reaches your wallet."
         actions={
-          !setup.needsSetup && !setup.settingsLoading ? (
-            <Button onClick={() => setCreating(true)}>
-              <Plus /> New payment
-            </Button>
-          ) : undefined
+          <Button onClick={() => setCreating(true)}>
+            <Plus /> New payment
+          </Button>
         }
       />
-      {setup.settingsLoading ? (
-        <Skeleton className="h-[74px] w-full" aria-hidden />
-      ) : setup.needsSetup ? (
-        <FirstRunCard onReady={() => setCreating(true)} />
-      ) : (
-        <Summary />
-      )}
-      <CreatePaymentDialog open={creating} onOpenChange={setCreating} hideTrigger />
+      <Summary />
+      <PaymentsTable />
+      <CreatePaymentDialog open={creating} onOpenChange={setCreating} />
     </>
   );
 }

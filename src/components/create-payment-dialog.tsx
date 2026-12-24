@@ -15,7 +15,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
   Field,
   FieldDescription,
   FieldError,
@@ -40,7 +39,6 @@ import { Controller, useFieldArray, useWatch } from "react-hook-form";
 import { CancelPaymentLinkButton } from "@/components/cancel-payment-link-button";
 import { CopyButton } from "@/components/common/copy-button";
 import { StatusHero } from "@/components/common/status-hero";
-import { QuickSetupFields } from "@/components/quick-setup";
 import { useMerchantSettingsQuery } from "@/hooks/merchant";
 import {
   emptyItem,
@@ -50,9 +48,9 @@ import {
   useCreatePayment,
   useCreatePaymentForm,
   useMerchantPayment,
-  useQuickSetup,
   wasCancelled,
   type CreatePaymentFormValues,
+  type PaymentDefaults,
   type PaymentDto,
 } from "@/hooks/payments";
 import { LINK_TTL_PRESETS, linkTtlLabel } from "@/lib/payment-link";
@@ -308,38 +306,10 @@ function ItemsEditor({
   );
 }
 
-/** The counter flow: amount first, one button, then the live payment. */
+/** Waits for the merchant's defaults, which the form starts from. */
 function CounterFlow({ onClose }: { onClose: () => void }) {
   const settings = useMerchantSettingsQuery();
-  const setup = useQuickSetup();
-  const defaultTtl =
-    settings.data?.merchant?.defaultLinkTtlMinutes ??
-    settings.data?.gatewayDefaultLinkTtlMinutes ??
-    30;
-  const [created, setCreated] = useState<PaymentDto | null>(null);
-  const [moreOpen, setMoreOpen] = useState(false);
-  const form = useCreatePaymentForm(defaultTtl);
-  const items = useFieldArray({ control: form.control, name: "items" });
-  const hasItems = items.fields.length > 0;
-  const create = useCreatePayment();
-  // The merchant's default may be outside the presets (set through the API).
-  const presets = LINK_TTL_PRESETS.some((p) => p.minutes === defaultTtl)
-    ? LINK_TTL_PRESETS
-    : [...LINK_TTL_PRESETS, { minutes: defaultTtl, label: linkTtlLabel(defaultTtl) }];
-
-  function createAnother() {
-    // Each new payment starts empty, with the merchant's current default lifetime.
-    form.reset(emptyPaymentForm(defaultTtl));
-    setMoreOpen(false);
-    setCreated(null);
-  }
-
-  async function onSubmit(values: CreatePaymentFormValues) {
-    const payment = await create.mutateAsync(values).catch(() => null);
-    if (payment) setCreated(payment);
-  }
-
-  if (settings.isPending || setup.settingsLoading) {
+  if (settings.isPending) {
     return (
       <div className="flex flex-col gap-4" aria-hidden>
         <DialogHeader>
@@ -350,28 +320,44 @@ function CounterFlow({ onClose }: { onClose: () => void }) {
       </div>
     );
   }
+  const merchant = settings.data?.merchant;
+  return (
+    <CounterForm
+      onClose={onClose}
+      defaults={{
+        linkTtlMinutes:
+          merchant?.defaultLinkTtlMinutes ?? settings.data?.gatewayDefaultLinkTtlMinutes ?? 30,
+        successUrl: merchant?.defaultSuccessUrl ?? "",
+        cancelUrl: merchant?.defaultCancelUrl ?? "",
+      }}
+    />
+  );
+}
 
-  // No settings yet: the one missing step happens right here, never as an error.
-  if (setup.needsSetup) {
-    return (
-      <div className="flex flex-col gap-6">
-        <DialogHeader>
-          <DialogTitle>Start accepting payments</DialogTitle>
-        </DialogHeader>
-        <QuickSetupFields setup={setup} />
-        <DialogFooter>
-          <Button
-            size="lg"
-            className="w-full"
-            loading={setup.saving}
-            disabled={!setup.canSave}
-            onClick={() => void setup.submit()}
-          >
-            Continue
-          </Button>
-        </DialogFooter>
-      </div>
-    );
+/** The counter flow: amount first, one button, then the live payment. */
+function CounterForm({ onClose, defaults }: { onClose: () => void; defaults: PaymentDefaults }) {
+  const defaultTtl = defaults.linkTtlMinutes;
+  const [created, setCreated] = useState<PaymentDto | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const form = useCreatePaymentForm(defaults);
+  const items = useFieldArray({ control: form.control, name: "items" });
+  const hasItems = items.fields.length > 0;
+  const create = useCreatePayment();
+  // The merchant's default may be outside the presets (set through the API).
+  const presets = LINK_TTL_PRESETS.some((p) => p.minutes === defaultTtl)
+    ? LINK_TTL_PRESETS
+    : [...LINK_TTL_PRESETS, { minutes: defaultTtl, label: linkTtlLabel(defaultTtl) }];
+
+  function createAnother() {
+    // Each new payment starts empty, with the merchant's current defaults.
+    form.reset(emptyPaymentForm(defaults));
+    setMoreOpen(false);
+    setCreated(null);
+  }
+
+  async function onSubmit(values: CreatePaymentFormValues) {
+    const payment = await create.mutateAsync(values).catch(() => null);
+    if (payment) setCreated(payment);
   }
 
   if (created) {
@@ -497,37 +483,20 @@ function CounterFlow({ onClose }: { onClose: () => void }) {
 }
 
 /**
- * Take a payment at the counter: amount, one button, QR, and a live "Paid". Controlled when the
- * parent passes `open` (the dashboard's first-run card opens it after setting the shop up);
- * otherwise it brings its own "New payment" button. The content mounts fresh on every open.
+ * Take a payment at the counter: amount, one button, QR, and a live "Paid". Only opened once the
+ * account is set up (`PaymentsHome`). The content mounts fresh on every open.
  */
 export function CreatePaymentDialog({
-  open: openProp,
+  open,
   onOpenChange,
-  hideTrigger = false,
 }: {
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
-  hideTrigger?: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }) {
-  const [inner, setInner] = useState(false);
-  const open = openProp ?? inner;
-  const setOpen = (next: boolean) => {
-    setInner(next);
-    onOpenChange?.(next);
-  };
-
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      {!hideTrigger && (
-        <DialogTrigger asChild>
-          <Button>
-            <Plus /> New payment
-          </Button>
-        </DialogTrigger>
-      )}
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent aria-describedby={undefined}>
-        <CounterFlow onClose={() => setOpen(false)} />
+        <CounterFlow onClose={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   );

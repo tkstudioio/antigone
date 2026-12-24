@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { isArkadeAddress } from "@/lib/ark/address";
-import { linkTtlMinutesSchema } from "@/lib/payment-link";
+import { linkTtlMinutesSchema, returnUrlSchema } from "@/lib/payment-link";
 
 export const MIN_PASSPHRASE_LENGTH = 8;
 
@@ -79,12 +79,15 @@ export const merchantWebhookSchema = z.object({ webhookUrl: webhookUrlSchema.nul
 export type MerchantWebhook = z.infer<typeof merchantWebhookSchema>;
 
 /**
- * Body of the signed `PUT /api/merchant/checkout-settings`: the default lifetime of new payment
- * links in minutes, null for the gateway default. Its own action: the payout body the checkout
+ * Body of the signed `PUT /api/merchant/checkout-settings`: the defaults of new payments. The link
+ * lifetime in minutes (null: the gateway default) and where the pay page links back to after a
+ * payment or without one (null: no link). Every save sends all three. Its own action: the payout body the checkout
  * verifies must stay exactly `{ displayName, payoutAddress }`.
  */
 export const merchantCheckoutSettingsSchema = z.object({
   defaultLinkTtlMinutes: linkTtlMinutesSchema.nullable(),
+  defaultSuccessUrl: returnUrlSchema.nullable(),
+  defaultCancelUrl: returnUrlSchema.nullable(),
 });
 
 export type MerchantCheckoutSettings = z.infer<typeof merchantCheckoutSettingsSchema>;

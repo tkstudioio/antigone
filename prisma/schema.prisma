@@ -73,6 +73,9 @@ model Merchant {
   // PUT /api/merchant/checkout-settings that set it.
   defaultLinkTtlMinutes  Int?      @map("default_link_ttl_minutes")
   defaultLinkTtlActionId Int?      @map("default_link_ttl_action_id")
+  // Default return URLs of a new payment (null = none), set by the same signed PUT.
+  defaultSuccessUrl      String?   @map("default_success_url")
+  defaultCancelUrl       String?   @map("default_cancel_url")
   suspendedAt            DateTime? @map("suspended_at") @db.Timestamp(6)
   createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
   updatedAt              DateTime  @updatedAt @map("updated_at") @db.Timestamp(6)

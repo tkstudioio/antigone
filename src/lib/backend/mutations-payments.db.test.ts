@@ -184,6 +184,29 @@ describe("createPayment", () => {
     expect(row.cancelUrl).toBeNull();
   });
 
+  it("falls back to the merchant's default return URLs; null means none", async () => {
+    const pubkey = await merchant();
+    await db.merchant.update({
+      where: { pubkey },
+      data: {
+        defaultSuccessUrl: "https://shop.example/default-ok",
+        defaultCancelUrl: "https://shop.example/default-no",
+      },
+    });
+    const urls = async (input: Parameters<typeof mutations.createPayment>[1]) => {
+      const { payment } = await mutations.createPayment(pubkey, input);
+      const row = await db.payment.findUniqueOrThrow({ where: { id: payment.id } });
+      return [row.successUrl, row.cancelUrl];
+    };
+    const counter = { amount: 100_000, description: "At the counter" };
+    expect(await urls(counter)).toEqual([
+      "https://shop.example/default-ok",
+      "https://shop.example/default-no",
+    ]);
+    expect(await urls({ ...counter, successUrl: null, cancelUrl: null })).toEqual([null, null]);
+    expect(await urls(INPUT)).toEqual([INPUT.successUrl, INPUT.cancelUrl]);
+  });
+
   it("uses the dust as the fee floor", async () => {
     const pubkey = await merchant();
     const { payment } = await mutations.createPayment(pubkey, { ...INPUT, amount: 10_000 });

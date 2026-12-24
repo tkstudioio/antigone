@@ -118,38 +118,34 @@ describe("saveMerchantWebhook", () => {
 
 describe("saveCheckoutSettings", () => {
   const PATH = "/api/merchant/checkout-settings";
+  const NONE = { defaultLinkTtlMinutes: null, defaultSuccessUrl: null, defaultCancelUrl: null };
+  const DEFAULTS = {
+    defaultLinkTtlMinutes: 1440,
+    defaultSuccessUrl: "https://shop.example/thanks",
+    defaultCancelUrl: "https://shop.example/cart",
+  };
 
   it("refuses when the merchant has no settings yet", async () => {
     const { pubkey, newAction } = await setup();
-    expect(
-      await mutations.saveCheckoutSettings(
-        pubkey,
-        { defaultLinkTtlMinutes: 60 },
-        await newAction(PATH)
-      )
-    ).toBe(false);
+    expect(await mutations.saveCheckoutSettings(pubkey, DEFAULTS, await newAction(PATH))).toBe(
+      false
+    );
   });
 
-  it("stores the default link lifetime with its evidence; null clears it", async () => {
+  it("stores the defaults of new payments with their evidence; null clears them", async () => {
     const { pubkey, newAction } = await setup();
     await mutations.saveMerchantSettings(pubkey, SETTINGS, await newAction());
     const id = await newAction(PATH);
-    expect(await mutations.saveCheckoutSettings(pubkey, { defaultLinkTtlMinutes: 1440 }, id)).toBe(
-      true
-    );
+    expect(await mutations.saveCheckoutSettings(pubkey, DEFAULTS, id)).toBe(true);
     let row = await db.merchant.findUniqueOrThrow({ where: { pubkey } });
-    expect(row.defaultLinkTtlMinutes).toBe(1440);
+    expect(row).toMatchObject(DEFAULTS);
     expect(row.defaultLinkTtlActionId).toBe(id);
     const { merchant } = await queries.getMerchantSettings(pubkey);
-    expect(merchant?.defaultLinkTtlMinutes).toBe(1440);
+    expect(merchant).toMatchObject(DEFAULTS);
 
-    await mutations.saveCheckoutSettings(
-      pubkey,
-      { defaultLinkTtlMinutes: null },
-      await newAction(PATH)
-    );
+    await mutations.saveCheckoutSettings(pubkey, NONE, await newAction(PATH));
     row = await db.merchant.findUniqueOrThrow({ where: { pubkey } });
-    expect(row.defaultLinkTtlMinutes).toBeNull();
+    expect(row).toMatchObject(NONE);
   });
 });
 

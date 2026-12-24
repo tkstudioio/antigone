@@ -3,7 +3,7 @@ import { saveCheckoutSettings } from "@/lib/backend/mutations-merchant";
 import { getMerchantSettings } from "@/lib/backend/query-merchant";
 import { merchantCheckoutSettingsSchema } from "@/validators";
 
-// The default lifetime of new payment links. Its own signed action: the payout settings body the
+// The defaults of new payments: link lifetime and return URLs. Its own signed action: the payout settings body the
 // checkout verifies must stay exactly `{ displayName, payoutAddress }`.
 export const PUT = signedRoute({
   schema: merchantCheckoutSettingsSchema,

@@ -91,7 +91,12 @@ export async function createPayment(
 
   const merchant = await db.merchant.findUnique({
     where: { pubkey: merchantPubkey },
-    select: { pubkey: true, defaultLinkTtlMinutes: true },
+    select: {
+      pubkey: true,
+      defaultLinkTtlMinutes: true,
+      defaultSuccessUrl: true,
+      defaultCancelUrl: true,
+    },
   });
   if (!merchant) throw new MerchantNotReadyError();
 
@@ -126,8 +131,9 @@ export async function createPayment(
         description: input.description ?? summarizeItems(input.items ?? []),
         items: input.items ? JSON.stringify(input.items) : null,
         metadata: "metadata" in input && input.metadata ? JSON.stringify(input.metadata) : null,
-        successUrl: input.successUrl ?? null,
-        cancelUrl: input.cancelUrl ?? null,
+        // Left out: the merchant's default. Null: none, even with a default.
+        successUrl: input.successUrl === undefined ? merchant.defaultSuccessUrl : input.successUrl,
+        cancelUrl: input.cancelUrl === undefined ? merchant.defaultCancelUrl : input.cancelUrl,
         artifact: artifacts.artifact,
         disputedArtifact: artifacts.disputedArtifact,
         // The link's deadline; registering moves it to the pay window (registerBuyer).

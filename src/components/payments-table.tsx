@@ -31,7 +31,6 @@ import { parseAsInteger, parseAsString, parseAsStringLiteral, useQueryStates } f
 import { match } from "ts-pattern";
 import { useDebounceValue } from "usehooks-ts";
 
-import { CreatePaymentDialog } from "@/components/create-payment-dialog";
 import { DataPagination } from "@/components/common/data-pagination";
 import { EmptyState } from "@/components/common/empty-state";
 import { formatDateTime } from "@/components/common/format";
@@ -104,6 +103,8 @@ function PaymentsContent() {
   const serverStatus = query.status === "attention" ? "all" : query.status;
   const payments = useMerchantPayments({ ...query, status: serverStatus, page });
   const filtered = query.search !== "" || query.status !== "all";
+  // Nothing to search or filter before the first payment.
+  const noPayments = payments.isSuccess && payments.data.total === 0 && !filtered;
 
   function clearFilters() {
     setInputValue("");
@@ -112,40 +113,42 @@ function PaymentsContent() {
 
   return (
     <>
-      <div className="flex flex-col gap-2 border-b border-border p-4 sm:flex-row">
-        <InputGroup className="sm:flex-1">
-          <InputGroupAddon>
-            <Search aria-hidden />
-          </InputGroupAddon>
-          <InputGroupInput
-            placeholder="Search by id, reference or description"
-            aria-label="Search payments"
-            value={inputValue}
-            onChange={(e) => setInputValue(e.target.value)}
-          />
-        </InputGroup>
-        <Select
-          value={query.status}
-          onValueChange={(status) =>
-            setQuery({ status: status as (typeof STATUS_FILTERS)[number], page: 1 })
-          }
-        >
-          <SelectTrigger className="sm:w-52" aria-label="Status">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {STATUS_FILTERS.map((status) => (
-              <SelectItem key={status} value={status}>
-                {status === "all"
-                  ? "All payments"
-                  : status === "attention"
-                    ? "Needs attention"
-                    : paymentStatusLabel(status, "merchant")}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+      {!noPayments && (
+        <div className="flex flex-col gap-2 border-b border-border p-4 sm:flex-row">
+          <InputGroup className="sm:flex-1">
+            <InputGroupAddon>
+              <Search aria-hidden />
+            </InputGroupAddon>
+            <InputGroupInput
+              placeholder="Search by id, reference or description"
+              aria-label="Search payments"
+              value={inputValue}
+              onChange={(e) => setInputValue(e.target.value)}
+            />
+          </InputGroup>
+          <Select
+            value={query.status}
+            onValueChange={(status) =>
+              setQuery({ status: status as (typeof STATUS_FILTERS)[number], page: 1 })
+            }
+          >
+            <SelectTrigger className="sm:w-52" aria-label="Status">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {STATUS_FILTERS.map((status) => (
+                <SelectItem key={status} value={status}>
+                  {status === "all"
+                    ? "All payments"
+                    : status === "attention"
+                      ? "Needs attention"
+                      : paymentStatusLabel(status, "merchant")}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
 
       {match(payments)
         .with({ isPending: true }, () => <Rows />)
@@ -232,8 +235,7 @@ function PaymentsContent() {
               <EmptyState
                 icon={<Inbox aria-hidden />}
                 title="No payments yet"
-                description="Create a payment link: the customer scans it and pays. Payments from your website show up here too."
-                action={<CreatePaymentDialog />}
+                description="Press New payment, enter an amount and let your customer scan the QR code. Payments from your website show up here too."
               />
             );
           }

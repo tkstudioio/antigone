@@ -59,6 +59,11 @@ payout address: payouts and refunds land here and you can spend them right away.
   address (`tb1…`) with a QR code.
 - **Send** pays an Arkade address, an on-chain address (a collaborative exit, settled in the next
   batch) or a BIP21 URI.
+- With Lightning enabled by the gateway, **Send** also pays a Lightning invoice or a Lightning address
+  (`name@domain`), and **Receive → Lightning** creates an invoice for an exact amount (330 to 5,000,000
+  sats). Whoever pays bears a small swap fee, shown before anything is sent. Keep the app open and
+  unlocked until an incoming Lightning payment is in your wallet: unclaimed after about two hours, it goes
+  back to the payer.
 
 Keep the app open from time to time: the wallet renews coins that are close to their batch expiry
 only while it runs with your key unlocked (see [When is the money mine?](/docs/funds#coins-in-your-wallet-batch-expiry-and-renewal)).
@@ -68,20 +73,25 @@ only while it runs with your key unlocked (see [When is the money mine?](/docs/f
 
 ### Choose where payments go
 
-The first time you open the dashboard it shows **Start accepting payments**: your business name
-(your username, editable) and **Paid into your Antigone wallet**, with one button that saves both
-and opens your first payment. You only need **Settings** (`/settings`) to change them later or to
-pay out to another address:
+The first time you open the dashboard it asks two questions, one at a time, before anything else:
+**What is your business called?** (your username is suggested) and **Where should your money
+arrive?** (your Antigone wallet is selected for you). **Finish setup** saves both, then the last
+step explains how a payment works and offers to create the first one. Change them later in
+**Settings** (`/settings`):
 
 - **Business name**: shown to buyers on the checkout (pre-filled with your username).
 - **Where payments go**: **Into your Antigone wallet** (recommended, selected for you) or
   **Another Arkade address** to pay out somewhere else; it must be an Arkade address on the same
   operator.
 - **Payment link lifetime**: how long a new payment link can be opened (optional).
+- **After a payment** and **Cancelled payment**: where the payment page links customers back to, once
+  they paid (**Return to \{your shop\}**) or if they do not (**Back to \{your shop\}**). Optional; the
+  page never redirects on its own. They fill in the return URLs of payments you create from the
+  dashboard; the API still takes `successUrl` and `cancelUrl` with each payment.
 
-Click **Save**. The values are saved as a request **signed by your key**: buyers' browsers
+**Finish setup** (and **Save** in Settings) sends the values as a request **signed by your key**: buyers' browsers
 check that signature before they pay, so a tampered server cannot swap your payout address. Until
-this step is done, creating a payment answers 403 (the dashboard does it for you on first use).
+this step is done, creating a payment answers 403 (the dashboard shows only the setup until then).
 
 If the page warns that **these details were changed outside your account** or that it **couldn't
 confirm they are yours**, the server's copy differs from what you saved: re-check the values and
@@ -100,7 +110,7 @@ save again.
    to turn webhooks off. Click **Save**.
 2. A **Signing secret** (`whsec_…`) is created by the first save and then shows in the same card. Use the eye button to reveal it
    and the copy button to copy it into your shop's environment (`ANTIGONE_WEBHOOK_SECRET`).
-3. **Rotate secret** replaces it right after you confirm: update your shop at the same time,
+3. **Rotate** replaces it right after you confirm: update your shop at the same time,
    or deliveries signed with the new secret will fail your check.
 
 The **Deliveries** table lists every event and each attempt: **Pending**, **Delivered**, **Failed**,
@@ -123,12 +133,12 @@ to 10 active keys; **Revoke** stops a key immediately and cannot be undone.
 
 ## Take a payment without code
 
-Once your payout address is saved (the dashboard's first-run card does it in one click) you can take
+Once your payout address is saved (the dashboard's setup does it) you can take
 payments from the dashboard, no API key needed (for example at a counter):
 
 1. **Dashboard → New payment**: type the **amount in sats** and press **Create payment link**. A
    description is optional (it defaults to "Payment"); the reference, the **link lifetime** and the
-   return URLs are under **More options**.
+   return URLs (your defaults from Settings are filled in) are under **More options**.
 2. The dialog shows a **QR code of the payment link**. Let the customer scan it with their phone.
    **Do not open the link on your own device**: its **Pay \{amount\}** button would make your browser the payer.
 3. The dialog follows the payment live: **Waiting for the customer…**, then **Customer is paying…**
@@ -171,9 +181,10 @@ when something is wrong. Depending on its state the page offers:
   buyer-only): receive the money now instead of after the review period. For current payments the
   customer's release pays you directly and no action exists;
 - **Cancel link** for a link nobody has opened, with the QR and link to show the customer again;
-- **Refund…**: refund everything, or part of it by agreement with the customer (they accept it from their
+- **Refund…**, at the top of the page: refund everything, or part of it by agreement with the customer (they accept it from their
   receipt); this is also how you concede a review;
 - the conversation with the customer when a payment is **Under review**, end-to-end encrypted;
+- **Progress**: the steps of the payment with their dates, and when the money reaches you;
 - **Customer's receipt**: the link and QR of the customer's own page, to hand over (do not open it on your
   device);
 - a collapsed **Technical details** section: the coins, **Claim now** and **Renew now** (the gateway does

@@ -144,7 +144,7 @@ export const ROUTES: readonly RouteEntry[] = [
     method: "PUT",
     audience: "merchant-dashboard",
     auth: "signed: session",
-    summary: "Save the default payment link lifetime",
+    summary: "Save the default payment link lifetime and return URLs",
   },
   {
     path: "/api/merchant/webhook-secret",

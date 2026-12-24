@@ -7,6 +7,8 @@ import {
   linkTtlLabel,
   linkTtlMinutesSchema,
   resolveLinkTtlMinutes,
+  returnUrlFieldSchema,
+  returnUrlSchema,
 } from "./payment-link";
 
 describe("resolveLinkTtlMinutes", () => {
@@ -36,6 +38,21 @@ describe("linkTtlMinutesSchema", () => {
   it("every preset is valid", () => {
     for (const p of LINK_TTL_PRESETS)
       expect(linkTtlMinutesSchema.safeParse(p.minutes).success).toBe(true);
+  });
+});
+
+describe("return URLs", () => {
+  it("accepts absolute http(s) URLs only", () => {
+    expect(returnUrlSchema.safeParse("https://shop.example/thanks").success).toBe(true);
+    expect(returnUrlSchema.safeParse("http://localhost:4000").success).toBe(true);
+    for (const bad of ["", "shop.example", "/thanks", "javascript:alert(1)"]) {
+      expect(returnUrlSchema.safeParse(bad).success).toBe(false);
+    }
+  });
+
+  it("lets a form field be empty", () => {
+    expect(returnUrlFieldSchema.safeParse("").success).toBe(true);
+    expect(returnUrlFieldSchema.safeParse("shop.example").success).toBe(false);
   });
 });
 

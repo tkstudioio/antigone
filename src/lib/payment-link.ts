@@ -11,6 +11,26 @@ export const linkTtlMinutesSchema = z
   .min(LINK_TTL_MIN_MINUTES)
   .max(LINK_TTL_MAX_MINUTES);
 
+function isHttpUrl(value: string): boolean {
+  try {
+    const { protocol } = new URL(value);
+    return protocol === "https:" || protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+/** Where the pay page's link back to the shop goes (`successUrl`, `cancelUrl`). */
+export const returnUrlSchema = z
+  .string()
+  .max(2048)
+  .refine(isHttpUrl, "Must be an absolute http(s) URL");
+
+/** A return URL typed in a form: empty means none. */
+export const returnUrlFieldSchema = z.union([z.literal(""), returnUrlSchema], {
+  error: "Use a full address, like https://shop.example/thanks",
+});
+
 export const LINK_TTL_PRESETS: readonly { minutes: number; label: string }[] = [
   10, 30, 60, 1_440, 10_080, 43_200,
 ].map((minutes) => ({ minutes, label: linkTtlLabel(minutes) }));

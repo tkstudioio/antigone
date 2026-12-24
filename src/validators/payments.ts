@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { PAYMENT_STATUSES } from "@/lib/payment-status";
-import { linkTtlMinutesSchema } from "@/lib/payment-link";
+import { linkTtlMinutesSchema, returnUrlSchema } from "@/lib/payment-link";
 import {
   itemRefundsSchema,
   itemsTotal,
@@ -14,17 +14,6 @@ export const MAX_PAYMENT_AMOUNT = 2_000_000_000;
 export const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
 export const MAX_METADATA_KEYS = 20;
 
-function isHttpUrl(value: string): boolean {
-  try {
-    const { protocol } = new URL(value);
-    return protocol === "https:" || protocol === "http:";
-  } catch {
-    return false;
-  }
-}
-
-const redirectUrlSchema = z.string().max(2048).refine(isHttpUrl, "Must be an absolute http(s) URL");
-
 const createPaymentFields = {
   amount: z.number().int().positive().max(MAX_PAYMENT_AMOUNT),
   reference: z.string().max(128).optional(),
@@ -36,8 +25,8 @@ const createPaymentFields = {
     .record(z.string().max(40), z.string().max(500))
     .refine((m) => Object.keys(m).length <= MAX_METADATA_KEYS, `At most ${MAX_METADATA_KEYS} keys`)
     .optional(),
-  successUrl: redirectUrlSchema,
-  cancelUrl: redirectUrlSchema,
+  successUrl: returnUrlSchema,
+  cancelUrl: returnUrlSchema,
   /** Minutes the payment link can be opened; default: the merchant's, else the gateway's. */
   linkTtlMinutes: linkTtlMinutesSchema.optional(),
 };
@@ -69,14 +58,14 @@ export type CreatePaymentInput = z.infer<typeof createPaymentSchema>;
 
 /**
  * Body of the dashboard's signed `POST /api/merchant/payments`: the API's fields without metadata,
- * the return URLs optional (a payment taken at the counter has no site to return to).
+ * the return URLs optional: left out is the merchant's default, null is none.
  */
 export const merchantCreatePaymentSchema = z
   .object(createPaymentFields)
   .omit({ metadata: true })
   .extend({
-    successUrl: redirectUrlSchema.optional(),
-    cancelUrl: redirectUrlSchema.optional(),
+    successUrl: returnUrlSchema.nullable().optional(),
+    cancelUrl: returnUrlSchema.nullable().optional(),
   })
   .superRefine(checkItems);
 

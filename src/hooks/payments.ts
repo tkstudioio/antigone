@@ -4,19 +4,13 @@ import { SingleKey } from "@arkade-os/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSession } from "next-auth/react";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "@tkstudio/design-system";
 import { isAxiosError } from "axios";
 import { z } from "zod";
 import { signingKey, useMerchantKey } from "@/hooks/accounts";
 import { useGatewayConfig, useOperatorInfo } from "@/hooks/checkout";
-import {
-  useMerchantSettingsQuery,
-  useOwnArkadeAddress,
-  useSaveMerchantSettings,
-} from "@/hooks/merchant";
-import useProfileStore from "@/stores/profile";
 import { postSigned } from "@/lib/auth/signed-request";
 import { backend } from "@/lib/backend";
 import type {
@@ -45,6 +39,7 @@ import {
   MAX_PAYMENT_ITEMS,
   type ItemRefund,
 } from "@/lib/payment-items";
+import { returnUrlFieldSchema } from "@/lib/payment-link";
 import { computeVerdictSplit } from "@/lib/verdict";
 import {
   MAX_PAYMENT_AMOUNT,
@@ -522,8 +517,8 @@ const createPaymentFormSchema = z
     description: z.string().trim().max(500),
     reference: z.string().trim().max(128),
     linkTtlMinutes: z.string(),
-    successUrl: z.union([z.literal(""), z.url("Must be an absolute http(s) URL")]),
-    cancelUrl: z.union([z.literal(""), z.url("Must be an absolute http(s) URL")]),
+    successUrl: z.string().trim().pipe(returnUrlFieldSchema),
+    cancelUrl: z.string().trim().pipe(returnUrlFieldSchema),
   })
   .superRefine((v, ctx) => {
     if (v.items.length > 0) {
@@ -544,25 +539,28 @@ export type CreatePaymentFormValues = z.infer<typeof createPaymentFormSchema>;
 /** What a payment is called when the merchant types nothing (the API requires a description). */
 export const DEFAULT_DESCRIPTION = "Payment";
 
-/** The empty form, with the merchant's default link lifetime. */
-export const emptyPaymentForm = (defaultLinkTtlMinutes: number): CreatePaymentFormValues => ({
+/** The merchant's defaults for a new payment; an empty URL is none. */
+export type PaymentDefaults = { linkTtlMinutes: number; successUrl: string; cancelUrl: string };
+
+/** The empty form, with the merchant's defaults. */
+export const emptyPaymentForm = (defaults: PaymentDefaults): CreatePaymentFormValues => ({
   amount: "",
   items: [],
   description: "",
   reference: "",
-  linkTtlMinutes: String(defaultLinkTtlMinutes),
-  successUrl: "",
-  cancelUrl: "",
+  linkTtlMinutes: String(defaults.linkTtlMinutes),
+  successUrl: defaults.successUrl,
+  cancelUrl: defaults.cancelUrl,
 });
 
-export function useCreatePaymentForm(defaultLinkTtlMinutes: number) {
+export function useCreatePaymentForm(defaults: PaymentDefaults) {
   return useForm<CreatePaymentFormValues>({
-    defaultValues: emptyPaymentForm(defaultLinkTtlMinutes),
+    defaultValues: emptyPaymentForm(defaults),
     resolver: zodResolver(createPaymentFormSchema),
   });
 }
 
-/** The signed body of `POST /api/merchant/payments` from the form's values (empty = omitted). */
+/** The signed body of `POST /api/merchant/payments` from the form's values. */
 export function createPaymentBody(v: CreatePaymentFormValues): MerchantCreatePaymentInput {
   const items = v.items.map((item) => ({
     name: item.name.trim(),
@@ -581,8 +579,9 @@ export function createPaymentBody(v: CreatePaymentFormValues): MerchantCreatePay
     ...(hasItems ? { items } : {}),
     linkTtlMinutes: Number(v.linkTtlMinutes),
     ...(v.reference ? { reference: v.reference } : {}),
-    ...(v.successUrl ? { successUrl: v.successUrl } : {}),
-    ...(v.cancelUrl ? { cancelUrl: v.cancelUrl } : {}),
+    // The form starts from the merchant's defaults: an emptied field means none (null).
+    successUrl: v.successUrl || null,
+    cancelUrl: v.cancelUrl || null,
   };
 }
 
@@ -616,51 +615,4 @@ export function useCancelPayment(id: string) {
     },
     onError: (err) => toast.error(errorText(err, "Could not cancel")),
   });
-}
-
-/**
- * The first-run step: a merchant with no settings saves the display name (the username, editable)
- * and the payout (the built-in wallet's own address, derived in this browser) in one action. The
- * save is the same signed `PUT /api/merchant/settings` the Settings page makes.
- */
-export function useQuickSetup() {
-  const settings = useMerchantSettingsQuery();
-  const key = useMerchantKey();
-  const username = useProfileStore((s) => s.account?.username);
-  const address = useOwnArkadeAddress();
-  const save = useSaveMerchantSettings();
-  const [typed, setTyped] = useState<string | null>(null);
-  const displayName = typed ?? username ?? "";
-  const trimmed = displayName.trim();
-  const nameError =
-    typed !== null && trimmed.length === 0
-      ? "Enter a name"
-      : trimmed.length > 64
-        ? "At most 64 characters"
-        : null;
-
-  return {
-    /** Settings loaded and none saved yet. */
-    needsSetup: settings.isSuccess && settings.data.merchant === null,
-    settingsLoading: settings.isPending,
-    displayName,
-    setDisplayName: setTyped,
-    nameError,
-    /** The wallet address is still being derived. */
-    addressLoading: address.isPending && address.fetchStatus !== "idle",
-    addressFailed: address.isError || (address.isSuccess && !address.data),
-    retryAddress: () => void address.refetch(),
-    locked: key === null,
-    saving: save.isPending,
-    canSave: key !== null && Boolean(address.data) && trimmed.length > 0 && trimmed.length <= 64,
-    /** Save the settings; true when they are saved (the error toast comes from the mutation). */
-    submit: async (): Promise<boolean> => {
-      if (!address.data || trimmed.length === 0 || trimmed.length > 64) return false;
-      const saved = await save
-        .mutateAsync({ displayName: trimmed, payoutAddress: address.data })
-        .then(() => true)
-        .catch(() => false);
-      return saved;
-    },
-  };
 }

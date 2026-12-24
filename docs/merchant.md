@@ -12,9 +12,9 @@ webhook), webhooks and API keys.
 
 | Route            | Page                     | Component                                                                                                                                          |
 | ---------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/dashboard`     | `dashboard/page.tsx`     | `DashboardWelcome` (first-run card or summary + **New payment**) + `PaymentsTable` (`?page`, `?status`, `?search`)                                 |
+| `/dashboard`     | `dashboard/page.tsx`     | `PaymentsHome`: `MerchantSetup` until the settings exist, then summary + **New payment** + `PaymentsTable` (`?page`, `?status`, `?search`)         |
 | `/payments/[id]` | `payments/[id]/page.tsx` | `PaymentDetail` behind `Suspense` (`use(params)`): status hero, details, refund, customer's receipt, technical details                             |
-| `/settings`      | `settings/page.tsx`      | `MerchantSettingsForm`: business name, where payments go and the default link lifetime behind one **Save** (see below)                             |
+| `/settings`      | `settings/page.tsx`      | `MerchantSettingsForm`: the business and the defaults of new payments behind one **Save** (see below)                                              |
 | `/webhooks`      | `webhooks/page.tsx`      | `WebhookSettingsCard`: one "Endpoint" card (URL, signing secret: reveal, rotate); `WebhookDeliveriesTable`: events and delivery attempts (`?page`) |
 | `/api-keys`      | `api-keys/page.tsx`      | `ApiKeysTable` + `CreateApiKeyDialog` (key, copy-paste curl, close guard), revoke via `AlertDialog`                                                |
 
@@ -22,10 +22,10 @@ webhook), webhooks and API keys.
 
 `Merchant` (`merchant` table): `pubkey` (PK, FK `Account`), `displayName`, `payoutAddress` (Arkade
 address), `webhookUrl?`, `webhookSecretEnc?`, `settingsActionId` (FK `SignedAction`),
-`webhookActionId?` (FK `SignedAction`), `defaultLinkTtlMinutes?` + `defaultLinkTtlActionId?` (default lifetime of new payment links, minutes, null = the gateway's `CHECKOUT_TTL_MINUTES`; set by its own signed `PUT /api/merchant/checkout-settings`, never part of the settings body the checkout verifies), `suspendedAt?`. The row is created by the first settings
+`webhookActionId?` (FK `SignedAction`), `defaultLinkTtlMinutes?` + `defaultLinkTtlActionId?` (default lifetime of new payment links, minutes, null = the gateway's `CHECKOUT_TTL_MINUTES`), `defaultSuccessUrl?` + `defaultCancelUrl?` (default return URLs of new payments, null = none); these defaults are set together by their own signed `PUT /api/merchant/checkout-settings` (`defaultLinkTtlActionId` is the evidence of all three), never part of the settings body the checkout verifies), `suspendedAt?`. The row is created by the first settings
 `PUT` (upsert); a merchant with no row sees an empty form and a hint that a payout address is
-required before accepting payments. The dashboard and the New payment dialog do that first save themselves
-(`useQuickSetup`, see Payments dashboard).
+required before accepting payments. The dashboard's setup wizard does that first save
+(`MerchantSetup`, see Payments dashboard).
 
 ## Signed settings, signed webhook and the integrity check
 
@@ -94,17 +94,23 @@ session `GET` and replaced by a signed `POST` (rotate, refused with 409 when no 
 
 ## Settings page
 
-One calm form and one **Save** (`MerchantSettingsForm`, `payment-link-settings-card.tsx` holds the lifetime field `LinkLifetimeField`):
+One form and one **Save changes** (`MerchantSettingsForm`), in two cards as wide as the page with one row per setting (`common/setting-row.tsx`, shared with the Webhooks page).
+
+**Business**
 
 - **Business name** (shown to customers on the payment page).
 - **Where payments go**, a choice: _Into your Antigone wallet (Recommended)_, the default, which always means the Arkade address derived in the browser from the unlocked key (`useOwnArkadeAddress`); or _Another Arkade address_, which reveals a mono input. A merchant whose verified stored payout differs from the wallet address opens on the second choice.
-- **Payment link lifetime**: _Standard (the gateway's default)_ or a preset; each payment can still choose its own.
 
-The name and address are one signed body (`PUT /api/merchant/settings`) and the lifetime another (`PUT /api/merchant/checkout-settings`, 409 before the settings row exists). `useSaveSettingsPage` signs only what changed, settings first, one after the other, updates the settings cache after each step and shows one toast. Save is disabled while nothing changed (a `mismatch` / `unverified` / first-run state always counts as changed, so confirming is possible). There is no first-run warning: a fresh account sees the prefilled form (username, wallet address) with Save as the obvious action, and after the first save a success line links "Create your first payment" → `/dashboard` (later saves link "Back to payments"). `useSaveMerchantSettings` and `useSaveCheckoutSettings` still exist for other callers (the dashboard's first-run setup).
+**New payments** (defaults; each payment can still choose its own)
+
+- **Payment link lifetime** (`LinkLifetimeSelect`): _Standard (the gateway's default)_ or a preset.
+- **After a payment** (`defaultSuccessUrl`) and **Cancelled payment** (`defaultCancelUrl`): where the pay page's "Return to {merchant}" button and "Back to {merchant}" link lead; empty means none. Absolute http(s) URLs (`returnUrlSchema`, `src/lib/payment-link.ts`). They are links the customer clicks, never automatic redirects. `createPayment` copies them into a payment whose request leaves the field out (`null` means none), so a later change does not touch existing payments. `POST /api/v1/payments` still requires both URLs. Like the lifetime, they are display settings the browser does not re-verify.
+
+The name and address are one signed body (`PUT /api/merchant/settings`) and the defaults another (all three in every body, `PUT /api/merchant/checkout-settings`, 409 before the settings row exists). `useSaveSettingsPage` signs only what changed, settings first, one after the other, updates the settings cache after each step and shows one toast. Save is disabled while nothing changed (a `mismatch` / `unverified` / first-run state always counts as changed, so confirming is possible). There is no first-run warning: a fresh account sees the prefilled form (username, wallet address) with Save as the obvious action, and after the first save a success line links "Create your first payment" → `/dashboard` (later saves link "Back to payments"). `useSaveMerchantSettings` and `useSaveCheckoutSettings` still exist for other callers (the dashboard's setup wizard).
 
 ## Webhooks page
 
-`WebhookSettingsCard` is one "Endpoint" card: the URL field, then the signing secret (`SecretRow`: masked, reveal + copy, **Rotate secret** behind an `AlertDialog`), with one **Save** (`PUT /api/merchant/webhook`). Before the first save, where the secret does not exist yet, one line says that saving creates it and what it is for. A merchant without a settings row sees one line with a "Go to setup" link to `/dashboard` (no dead end). `WebhookDeliveriesTable` links each payment to `/payments/{id}`, and replaces the retry-schedule paragraph with one line ("Failed events are retried up to 6 times", linking `/docs/webhooks#delivery-and-retries`); status names are unchanged (Pending, Delivered, Failed, No endpoint); load errors have a retry button.
+`WebhookSettingsCard` is one "Endpoint" card, as wide as the deliveries below, with an On / Off badge and one row per setting (`SettingRow`: what it is on the left, the control and its button on the right, stacked below `lg`): the URL with **Save** (`PUT /api/merchant/webhook`, disabled while nothing changed), then the signing secret (`SecretRow`: masked, reveal + copy, **Rotate** behind an `AlertDialog`). Before the first save, where the secret does not exist yet, one line says that saving creates it and what it is for. A merchant without a settings row sees one line with a "Go to setup" link to `/dashboard` (no dead end). `WebhookDeliveriesTable` (event, payment, status, last response with the attempts and the next one under it, created) links each payment to `/payments/{id}`, and replaces the retry-schedule paragraph with one line ("Failed events are retried up to 6 times", linking `/docs/webhooks#delivery-and-retries`); status names are unchanged (Pending, Delivered, Failed, No endpoint); load errors have a retry button.
 
 ## Webhook events and deliveries
 
@@ -123,30 +129,30 @@ retries, the verification helper and its code sample: [merchant/webhooks.md](mer
 
 ## Resource to endpoint to backend
 
-| Resource              | Hook (`src/hooks/merchant.ts`)                                                                                         | Endpoint                                                                | Backend                                                                                                                                                |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Read settings         | `useMerchantSettings` (`useMerchantSettingsQuery`)                                                                     | `GET /api/merchant/settings` (session)                                  | `getMerchantSettings` (`query-merchant.ts`)                                                                                                            |
-| Save settings         | `useSaveMerchantSettings` (`requestSigned("PUT", …)`); the mobile app's POS wallet picker                              | `PUT /api/merchant/settings` (signed, signer `merchant`)                | `saveMerchantSettings` (`mutations-merchant.ts`)                                                                                                       |
-| Save settings page    | `useSaveSettingsPage` (two `requestSigned("PUT", …)` in sequence: settings, then checkout settings; only what changed) | `PUT /api/merchant/settings`, `PUT /api/merchant/checkout-settings`     | as the two rows above and below                                                                                                                        |
-| Save webhook          | `useSaveMerchantWebhook` (`requestSigned("PUT", …)`)                                                                   | `PUT /api/merchant/webhook` (signed)                                    | `saveMerchantWebhook` (`mutations-merchant.ts`)                                                                                                        |
-| Default link lifetime | `useSaveCheckoutSettings` (`requestSigned("PUT", …)`)                                                                  | `PUT /api/merchant/checkout-settings` (signed; 409 before the settings) | `saveCheckoutSettings` (`mutations-merchant.ts`); `GET /api/merchant/settings` also answers `defaultLinkTtlMinutes` and `gatewayDefaultLinkTtlMinutes` |
-| Reveal secret         | `useRevealWebhookSecret`                                                                                               | `GET /api/merchant/webhook-secret`                                      | `getWebhookSecret` (`query-merchant.ts`)                                                                                                               |
-| Rotate secret         | `useRotateWebhookSecret` (`postSigned`)                                                                                | `POST /api/merchant/webhook-secret`                                     | `rotateWebhookSecret` (`mutations-merchant.ts`)                                                                                                        |
-| Deliveries            | `useWebhookDeliveries({ page })`                                                                                       | `GET /api/merchant/webhook-deliveries?page=N` (session)                 | `listWebhookDeliveries` (`query-webhooks.ts`)                                                                                                          |
-| Payments              | `useMerchantPayments` (`src/hooks/payments.ts`)                                                                        | `GET /api/merchant/payments?page&status&search`                         | `listMerchantPayments` (`query-payments.ts`)                                                                                                           |
-| Payments (app)        | the mobile app (signed read, no hook)                                                                                  | `POST /api/merchant/payments/read` (signed, `merchant`)                 | `listMerchantPayments` (`query-payments.ts`)                                                                                                           |
-| One payment (app)     | the mobile app (signed read, no hook)                                                                                  | `POST /api/merchant/payments/[id]/read` (signed, `merchant`)            | `getMerchantPaymentDetail` (`query-payments.ts`)                                                                                                       |
-| Wallet payout labels  | `useWalletActivity` (`src/hooks/wallet.ts`)                                                                            | `GET /api/merchant/wallet/payments?txids=a,b,c` (session; ≤ 100 ids)    | `lookupMerchantPaymentsByTxids` (`query-wallet.ts`); [wallet.md](wallet.md#activity)                                                                   |
-| New payment           | `useCreatePayment` (`requestSigned("POST", …)`)                                                                        | `POST /api/merchant/payments` (signed, `session`)                       | `createMerchantPayment` (`mutations-payments.ts`)                                                                                                      |
-| Cancel link           | `useCancelPayment` (`postSigned`)                                                                                      | `POST /api/merchant/payments/[id]/cancel` (signed, `session`)           | `cancelPayment` (`mutations-payments.ts`)                                                                                                              |
-| One payment           | `useMerchantPayment`, `useMerchantVerification`                                                                        | `GET /api/merchant/payments/[id]` (session)                             | `getMerchantPaymentDetail` (`query-payments.ts`)                                                                                                       |
-| Refund                | `useRefundCoin` (merchant key, in the browser)                                                                         | the operator (`submitTx`/`finalizeTx`), then `/sync`                    | `submitRefund` (`src/lib/contract/spend.ts`)                                                                                                           |
-| Co-sign               | `useCosignRelease` (merchant key, in the browser)                                                                      | the operator, then `/sync`                                              | `cosignRelease` (`spend.ts`)                                                                                                                           |
-| Renew now             | `useRenewCoin` (no key, in the browser)                                                                                | the operator (intent), then `/sync`                                     | `submitUnsigned` (`spend.ts`)                                                                                                                          |
-| Offer partial refund  | `useOfferPartialRefund` (merchant key, in the browser)                                                                 | `POST /api/merchant/payments/[id]/refund-offer` (signed, `merchant`)    | `storeRefundOffer` (`mutations-refund-offer.ts`), `presignPartialRefund` (`spend.ts`)                                                                  |
-| List keys             | `useApiKeysQuery` (`src/hooks/api-keys.ts`)                                                                            | `GET /api/merchant/api-keys` (session)                                  | `listApiKeys` (`query-api-keys.ts`)                                                                                                                    |
-| Create key            | `useCreateApiKey` (`postSigned`)                                                                                       | `POST /api/merchant/api-keys` (signed)                                  | `createApiKey` (`mutations-api-keys.ts`)                                                                                                               |
-| Revoke key            | `useRevokeApiKey` (`postSigned`)                                                                                       | `POST /api/merchant/api-keys/[id]/revoke` (signed)                      | `revokeApiKey` (`mutations-api-keys.ts`)                                                                                                               |
+| Resource             | Hook (`src/hooks/merchant.ts`)                                                                                         | Endpoint                                                                | Backend                                                                                                                                                                                         |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Read settings        | `useMerchantSettings` (`useMerchantSettingsQuery`)                                                                     | `GET /api/merchant/settings` (session)                                  | `getMerchantSettings` (`query-merchant.ts`)                                                                                                                                                     |
+| Save settings        | `useSaveMerchantSettings` (`requestSigned("PUT", …)`); the mobile app's POS wallet picker                              | `PUT /api/merchant/settings` (signed, signer `merchant`)                | `saveMerchantSettings` (`mutations-merchant.ts`)                                                                                                                                                |
+| Save settings page   | `useSaveSettingsPage` (two `requestSigned("PUT", …)` in sequence: settings, then checkout settings; only what changed) | `PUT /api/merchant/settings`, `PUT /api/merchant/checkout-settings`     | as the two rows above and below                                                                                                                                                                 |
+| Save webhook         | `useSaveMerchantWebhook` (`requestSigned("PUT", …)`)                                                                   | `PUT /api/merchant/webhook` (signed)                                    | `saveMerchantWebhook` (`mutations-merchant.ts`)                                                                                                                                                 |
+| New payment defaults | `useSaveCheckoutSettings` (`requestSigned("PUT", …)`)                                                                  | `PUT /api/merchant/checkout-settings` (signed; 409 before the settings) | `saveCheckoutSettings` (`mutations-merchant.ts`); `GET /api/merchant/settings` also answers `defaultLinkTtlMinutes`, `defaultSuccessUrl`, `defaultCancelUrl` and `gatewayDefaultLinkTtlMinutes` |
+| Reveal secret        | `useRevealWebhookSecret`                                                                                               | `GET /api/merchant/webhook-secret`                                      | `getWebhookSecret` (`query-merchant.ts`)                                                                                                                                                        |
+| Rotate secret        | `useRotateWebhookSecret` (`postSigned`)                                                                                | `POST /api/merchant/webhook-secret`                                     | `rotateWebhookSecret` (`mutations-merchant.ts`)                                                                                                                                                 |
+| Deliveries           | `useWebhookDeliveries({ page })`                                                                                       | `GET /api/merchant/webhook-deliveries?page=N` (session)                 | `listWebhookDeliveries` (`query-webhooks.ts`)                                                                                                                                                   |
+| Payments             | `useMerchantPayments` (`src/hooks/payments.ts`)                                                                        | `GET /api/merchant/payments?page&status&search`                         | `listMerchantPayments` (`query-payments.ts`)                                                                                                                                                    |
+| Payments (app)       | the mobile app (signed read, no hook)                                                                                  | `POST /api/merchant/payments/read` (signed, `merchant`)                 | `listMerchantPayments` (`query-payments.ts`)                                                                                                                                                    |
+| One payment (app)    | the mobile app (signed read, no hook)                                                                                  | `POST /api/merchant/payments/[id]/read` (signed, `merchant`)            | `getMerchantPaymentDetail` (`query-payments.ts`)                                                                                                                                                |
+| Wallet payout labels | `useWalletActivity` (`src/hooks/wallet.ts`)                                                                            | `GET /api/merchant/wallet/payments?txids=a,b,c` (session; ≤ 100 ids)    | `lookupMerchantPaymentsByTxids` (`query-wallet.ts`); [wallet.md](wallet.md#activity)                                                                                                            |
+| New payment          | `useCreatePayment` (`requestSigned("POST", …)`)                                                                        | `POST /api/merchant/payments` (signed, `session`)                       | `createMerchantPayment` (`mutations-payments.ts`)                                                                                                                                               |
+| Cancel link          | `useCancelPayment` (`postSigned`)                                                                                      | `POST /api/merchant/payments/[id]/cancel` (signed, `session`)           | `cancelPayment` (`mutations-payments.ts`)                                                                                                                                                       |
+| One payment          | `useMerchantPayment`, `useMerchantVerification`                                                                        | `GET /api/merchant/payments/[id]` (session)                             | `getMerchantPaymentDetail` (`query-payments.ts`)                                                                                                                                                |
+| Refund               | `useRefundCoin` (merchant key, in the browser)                                                                         | the operator (`submitTx`/`finalizeTx`), then `/sync`                    | `submitRefund` (`src/lib/contract/spend.ts`)                                                                                                                                                    |
+| Co-sign              | `useCosignRelease` (merchant key, in the browser)                                                                      | the operator, then `/sync`                                              | `cosignRelease` (`spend.ts`)                                                                                                                                                                    |
+| Renew now            | `useRenewCoin` (no key, in the browser)                                                                                | the operator (intent), then `/sync`                                     | `submitUnsigned` (`spend.ts`)                                                                                                                                                                   |
+| Offer partial refund | `useOfferPartialRefund` (merchant key, in the browser)                                                                 | `POST /api/merchant/payments/[id]/refund-offer` (signed, `merchant`)    | `storeRefundOffer` (`mutations-refund-offer.ts`), `presignPartialRefund` (`spend.ts`)                                                                                                           |
+| List keys            | `useApiKeysQuery` (`src/hooks/api-keys.ts`)                                                                            | `GET /api/merchant/api-keys` (session)                                  | `listApiKeys` (`query-api-keys.ts`)                                                                                                                                                             |
+| Create key           | `useCreateApiKey` (`postSigned`)                                                                                       | `POST /api/merchant/api-keys` (signed)                                  | `createApiKey` (`mutations-api-keys.ts`)                                                                                                                                                        |
+| Revoke key           | `useRevokeApiKey` (`postSigned`)                                                                                       | `POST /api/merchant/api-keys/[id]/revoke` (signed)                      | `revokeApiKey` (`mutations-api-keys.ts`)                                                                                                                                                        |
 
 ## Payments dashboard
 
@@ -155,14 +161,15 @@ payment's contract and builds, signs and submits every spend straight to the Ark
 server learns the outcome from the next sync (the page calls `POST /api/pay/<id>/sync` after each
 action, and the watcher runs every 15 minutes).
 
-**First run** (`DashboardWelcome`, `QuickSetupFields`, `useQuickSetup` in `src/hooks/payments.ts`). A merchant
-with no settings row sees one card, "Start accepting payments": the business name prefilled from the username
-(editable in place), and "Paid into your Antigone wallet" (the payout address is the Arkade address of the key
-held in this browser, `useOwnArkadeAddress`, with a quiet **Change** link to `/settings`). One button saves
-them with the same signed `PUT /api/merchant/settings` as the Settings page and then opens New payment. While the
-wallet address is derived the card shows a skeleton; if it cannot be derived, a "Try again" link. The New payment
-dialog does the same step inline when settings are missing, so creating a payment never fails with "Set a payout
-address". The account's public key is no longer on the dashboard (it stays in the user menu).
+**Setup** (`PaymentsHome` → `MerchantSetup`, `src/components/merchant-setup.tsx`). A merchant with no settings row
+sees only a three-step wizard: no list, no New payment button. (1) _What is your business called?_, prefilled from the
+username. (2) _Where should your money arrive?_, the same choice as Settings (`PayoutAddressField`: this browser's
+wallet address from `useOwnArkadeAddress`, with "Try again" when it cannot be derived, or another Arkade address);
+**Finish setup** saves both answers with one signed `PUT /api/merchant/settings` (`useSaveMerchantSettings`), and is
+disabled while the key is locked. (3) _You're ready to get paid_: how a payment works, with the hold period from
+`GET /api/public/config`, then **Create your first payment** (opens New payment) or **Go to payments**. Nothing is saved
+before step 2 ends, so a reload starts again from step 1. The stepper and the step frame (`common/step-wizard.tsx`)
+are shared with the account creation wizard.
 
 **Summary** (once settings exist). Four tiles from the newest page of the payments list (the same query the table
 uses, one request): needs your attention (an actionable flag, a customer who confirmed, a review; links to
@@ -183,9 +190,9 @@ marked "offered back" and those of a settled refund "Refunded" / "X refunded".
 
 **New payment** (`CreatePaymentDialog`, the counter flow). The amount is first, large and focused; an optional
 "What is it for?" (empty is sent as "Payment": the API requires a description); everything else (reference, link
-lifetime preselected from the merchant's default, return URLs) is under "More options". One button, "Create payment
+lifetime and return URLs, filled in with the merchant's defaults) is under "More options". One button, "Create payment
 link". `POST /api/merchant/payments` (`signedRoute`, signer `session`, `merchantCreatePaymentSchema`: the API's
-fields without metadata, `successUrl`/`cancelUrl` optional) runs `createMerchantPayment` (`mutations-payments.ts`):
+fields without metadata, `successUrl`/`cancelUrl` optional: left out is the merchant's default, `null` is none) runs `createMerchantPayment` (`mutations-payments.ts`):
 403 for a suspended merchant (the API-key check does not run on a session) or one without settings, 422 with
 `minimum` for an amount too small, 503 when the gateway is not configured, 429 past 30 creations a minute per
 merchant (`rateLimit`, keyed by pubkey). The dialog then shows the amount, the QR of `checkoutUrl` and Copy, and is
@@ -243,7 +250,7 @@ header (`PaymentVerificationPill`; "Verified" only on `ok`). The full alert (`Pa
 when something is wrong or the merchant must act: locked account, identity mismatch, could not be checked, or the
 payment did not pass the check (one plain headline; the list of mismatches is collapsed under "What did not match").
 Once verified the page shows the contract's terms from the verified parameters, not from the row. **Refund, the
-customer-confirmed payout and the technical Renew are disabled unless verified**, and the refund section says so once.
+customer-confirmed payout and the technical Renew are disabled unless verified**; the alert says why.
 
 **Detail layout** (`PaymentDetail`, organised by task). A status hero (`PaymentHero` on `common/status-hero.tsx`: tone,
 icon, title, one line on what happens next, the amount) answers "did I get paid, how much do I receive (amount minus the
@@ -254,16 +261,18 @@ plus **Cancel link**; `paid` shows "Paid" and the date it reaches the wallet (`c
 when less than was paid); `disputed` says "Under review" with the chat right underneath. Under the hero: the
 verification alert if needed, the flags the merchant can act on (`PaymentFlags only="actionable"`: underpaid, paid
 twice, renewal overdue, recovery needed; `FLAG_TEXT`, [lifecycle.md](lifecycle.md#flags)), the pending refund offer,
-the dispute chat, a **Details** list (amount, service fee, you receive, created, paid, paid out), **Refund the
-customer**, **Customer's receipt** (QR + copy link of the buyer's page; not a click-through, the merchant's own browser
-must not open it) and a collapsed **Technical details** (`PaymentTechnicalDetails`: the payment's coin and extra coins
+an **Extra payment** row with its own refund for each extra coin, the dispute chat and one **Summary** (the line items,
+amount, service fee and, while it is certain, what you receive). Beside them (`lg` and up; under them on smaller
+screens): **Progress** (`PaymentTimeline`: the payment's steps with their dates, the current one marked) and
+**Customer's receipt** (QR + copy link of the buyer's page; not a click-through, the merchant's own browser must not
+open it). **Refund…** is the page header's action, shown while the coin is live. Last, a collapsed **Technical details** (`PaymentTechnicalDetails`: the payment's coin and extra coins
 with outpoints, **Claim now** and **Renew now**, the contract's deadlines and address, the customer's refund address,
 transactions with explorer links, and the flags nobody can act on). Claim now is disabled with its date until the
 review period ends; Renew now is disabled with the date its window opens. Both show an inline "done" line after a
-success. Every action ends on a persistent trace: the hero and details update after the post-action sync, and the
+success. Every action ends on a persistent trace: the hero and the progress update after the post-action sync, and the
 refund dialog ends on its own "Refund sent" / "Refund offered" screen.
 
-**Refund the customer** (`RefundDialog`): one "Refund…" button on the payment's coin (and "Refund" on each extra coin)
+**Refund the customer** (`RefundDialog`): one "Refund…" button in the page header for the payment's coin (and "Refund extra" on each extra coin)
 opens one dialog. Everything: the whole coin to the customer's refund address, no fee, then a "Refund sent" screen.
 Part of it (status `paid` or `disputed` and `partialRefundSupported`): see Partial refund below. Every action first
 reads the coin from the operator's indexer by outpoint (`readContractCoin`, `src/lib/contract/spend.ts`): spent

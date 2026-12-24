@@ -1,17 +1,10 @@
 import type { Metadata } from "next";
 
-import { DashboardWelcome } from "@/components/dashboard-welcome";
-import { PaymentsTable } from "@/components/payments-table";
+import { PaymentsHome } from "@/components/payments-home";
 
 export const metadata: Metadata = { title: "Payments" };
 
-// Landing page after login: the work surface (first-run card or summary + New payment), then the
-// payments. The account key stays in the user menu.
+// Landing page after login: the account setup until it is done, then the payments.
 export default function DashboardPage() {
-  return (
-    <>
-      <DashboardWelcome />
-      <PaymentsTable />
-    </>
-  );
+  return <PaymentsHome />;
 }

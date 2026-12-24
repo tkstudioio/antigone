@@ -12,6 +12,7 @@ import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { postSigned, requestSigned } from "@/lib/auth/signed-request";
 import { arkadeAddressForPubkey, fetchOperatorInfo } from "@/lib/ark/address";
 import { backend } from "@/lib/backend";
+import { returnUrlFieldSchema } from "@/lib/payment-link";
 import {
   settingsFormPrefill,
   webhookFormPrefill,
@@ -30,6 +31,8 @@ type StoredMerchant = MerchantSettings &
     hasWebhookSecret: boolean;
     suspendedAt: string | null;
     defaultLinkTtlMinutes: number | null;
+    defaultSuccessUrl: string | null;
+    defaultCancelUrl: string | null;
   };
 
 type MerchantSettingsResponse =
@@ -124,7 +127,7 @@ export function useSaveMerchantWebhook() {
   });
 }
 
-/** Save the default lifetime of new payment links (null: the gateway default), signed. */
+/** Save the defaults of new payments (link lifetime, return URLs), signed. */
 export function useSaveCheckoutSettings() {
   const key = useMerchantKey();
   const queryClient = useQueryClient();
@@ -140,16 +143,16 @@ export function useSaveCheckoutSettings() {
       ),
     onSuccess: (data) => {
       queryClient.setQueryData(SETTINGS_KEY, data);
-      toast.success("Link lifetime saved");
+      toast.success("Payment defaults saved");
     },
     onError: (err) => toast.error(err instanceof Error ? err.message : "Could not save"),
   });
 }
 
 /**
- * The whole settings page behind one button: the business settings and/or the default link
- * lifetime are two signed endpoints, saved one after the other (settings first: the lifetime needs
- * the merchant row), with one toast. Each step updates the cache as soon as it succeeds, so a
+ * The whole settings page behind one button: the business settings and/or the defaults of
+ * new payments are two signed endpoints, saved one after the other (settings first: the defaults
+ * need the merchant row), with one toast. Each step updates the cache as soon as it succeeds, so a
  * failure on the second step does not hide the first. Pass `settings: null` to skip a step.
  */
 export function useSaveSettingsPage() {
@@ -211,6 +214,21 @@ export function useMerchantProfileForm(current: MerchantSettings | null) {
     defaultValues: { displayName: "", payoutAddress: "" },
     values: current ?? undefined,
     resolver: zodResolver(merchantSettingsSchema),
+  });
+}
+
+// The defaults of new payments on the settings page; empty URLs mean none.
+const checkoutFormSchema = z.object({
+  linkTtl: z.string(),
+  successUrl: z.string().trim().pipe(returnUrlFieldSchema),
+  cancelUrl: z.string().trim().pipe(returnUrlFieldSchema),
+});
+export type CheckoutFormValues = z.infer<typeof checkoutFormSchema>;
+
+export function useCheckoutSettingsForm(stored: CheckoutFormValues) {
+  return useForm<CheckoutFormValues>({
+    values: stored,
+    resolver: zodResolver(checkoutFormSchema),
   });
 }
 
