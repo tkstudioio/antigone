@@ -74,7 +74,7 @@ export function RefundDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger asChild>
-        <Button size="sm" variant="outline" action="negative" disabled={!verified}>
+        <Button size="sm" variant="outline" action="muted" disabled={!verified}>
           <Undo2 />
           {label}
         </Button>

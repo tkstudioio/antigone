@@ -121,16 +121,3 @@ export function PaymentVerificationPill({ verification }: { verification: Mercha
     ))
     .exhaustive();
 }
-
-/** Why refunds are paused, in one sentence; null once verified. */
-export function verificationBlockReason(verification: MerchantVerification): string | null {
-  return match(verification)
-    .with({ status: "verified" }, () => null)
-    .with({ status: "loading" }, () => "this payment is still being checked")
-    .with({ status: "no-contract" }, () => "the customer has not started paying yet")
-    .with({ status: "locked" }, () => "unlock your account so this browser can check it")
-    .with({ status: "identity-mismatch" }, () => "you are signed in with a different account")
-    .with({ status: "blocked" }, () => "it did not pass the safety check")
-    .with({ status: "error" }, () => "it could not be checked yet")
-    .exhaustive();
-}

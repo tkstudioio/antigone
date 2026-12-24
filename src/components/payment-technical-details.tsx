@@ -92,7 +92,7 @@ export function PaymentTechnicalDetails({
 
   return (
     <Collapsible defaultOpen={defaultOpen}>
-      <Card>
+      <Card className="gap-0">
         <CardHeader>
           <CollapsibleTrigger asChild>
             <Button
@@ -107,7 +107,9 @@ export function PaymentTechnicalDetails({
           </CollapsibleTrigger>
         </CardHeader>
         <CollapsibleContent>
-          <CardContent className="flex flex-col gap-6">
+          {/* `relative` keeps the absolutely positioned `sr-only` labels inside the collapsed area:
+              without it they escape its overflow and stretch the page. */}
+          <CardContent className="relative flex flex-col gap-6 pt-6">
             {(coin || payment.extraCoins.length > 0) && (
               <div className="flex flex-col gap-3">
                 <p className="text-sm text-muted-foreground">

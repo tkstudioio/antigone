@@ -54,6 +54,22 @@ export function PaymentHero({
   const gross = formatPrice(terms.amount);
   const arrives = day(terms.claimAt);
 
+  // A short coin leaves the payment unpaid, before and after the pay window ends.
+  if (
+    payment.paidAmount !== null &&
+    (payment.status === "awaiting_payment" || payment.status === "expired")
+  ) {
+    return (
+      <StatusHero
+        tone="warning"
+        icon={<Hourglass />}
+        title="Paid less than asked"
+        description={`${formatPrice(payment.paidAmount)} of ${gross} arrived. Refund it, or keep it as it is once the review period ends.`}
+        amount={gross}
+      />
+    );
+  }
+
   switch (payment.status) {
     case "created":
       return (
@@ -94,17 +110,8 @@ export function PaymentHero({
         </StatusHero>
       );
 
-    case "awaiting_payment": {
-      const short = payment.paidAmount !== null && payment.paidAmount < payment.amount;
-      return short ? (
-        <StatusHero
-          tone="warning"
-          icon={<Hourglass />}
-          title="Paid less than asked"
-          description={`${formatPrice(payment.paidAmount!)} of ${gross} arrived. Refund it below, or keep it as it is once the review period ends.`}
-          amount={gross}
-        />
-      ) : (
+    case "awaiting_payment":
+      return (
         <StatusHero
           tone="warning"
           icon={<Spinner />}
@@ -113,7 +120,6 @@ export function PaymentHero({
           amount={gross}
         />
       );
-    }
 
     case "paid":
       if (payment.buyerRelease && coin) {
