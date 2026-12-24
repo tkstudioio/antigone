@@ -23,11 +23,25 @@ export function Hero() {
             Charge from your phone or from your website. Customers pay with the Antigone app or a
             Lightning wallet, and have 7 days to report a problem before the money is yours.
           </Lead>
-          <div className="mt-8 flex flex-wrap items-center gap-4">
-            <Button size="lg" asChild>
-              <Link href="/create">Create a merchant account</Link>
+          <div className="mt-8 flex items-center gap-3 sm:gap-4">
+            <Button
+              size="lg"
+              className="max-sm:order-last max-sm:flex-auto max-sm:px-3 max-sm:text-sm"
+              asChild
+            >
+              <Link href="/create">
+                <span>
+                  Create <span className="max-sm:hidden">a merchant </span>account
+                </span>
+              </Link>
             </Button>
-            <Button variant="outline" action="primary" size="lg" asChild>
+            <Button
+              variant="outline"
+              action="primary"
+              size="lg"
+              className="max-sm:flex-auto max-sm:px-3 max-sm:text-sm"
+              asChild
+            >
               <Link href="/docs">
                 <BookOpen aria-hidden />
                 Read the docs

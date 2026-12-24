@@ -1,18 +1,20 @@
 import Link from "next/link";
-import { BookOpen, LogIn } from "lucide-react";
+import { LogIn } from "lucide-react";
 
 import { Button } from "@tkstudio/design-system";
+import { SiteMenu, type SiteLink } from "@/components/landing/site-menu";
 import { Logo } from "@/components/logo";
 
-const sections = [
+const links: SiteLink[] = [
   { label: "Point of sale", href: "#pos" },
   { label: "Lightning", href: "#lightning" },
   { label: "Online", href: "#integrate" },
   { label: "Protection", href: "#protection" },
   { label: "FAQ", href: "#faq" },
+  { label: "Docs", href: "/docs" },
 ];
 
-/** Top bar of the public landing page: in-page links, the docs, sign in and create account. */
+/** Top bar of the public landing page: the menu (a sheet below `lg`), sign in and create account. */
 export function SiteHeader() {
   return (
     <header className="sticky top-0 z-40 border-b bg-background/85 backdrop-blur-md">
@@ -21,37 +23,38 @@ export function SiteHeader() {
           <Logo className="h-6 sm:h-8" />
         </Link>
 
-        <nav aria-label="On this page" className="hidden lg:block">
+        <nav aria-label="Main" className="hidden lg:block">
           <ul className="flex items-center gap-1">
-            {sections.map((section) => (
-              <li key={section.href}>
-                <a
-                  href={section.href}
+            {links.map((link) => (
+              <li key={link.href}>
+                <Link
+                  href={link.href}
                   className="rounded-sm px-3 py-2 text-sm whitespace-nowrap font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                 >
-                  {section.label}
-                </a>
+                  {link.label}
+                </Link>
               </li>
             ))}
           </ul>
         </nav>
 
-        <div className="ml-auto flex items-center gap-1 sm:gap-2">
-          <Button variant="outline" action="primary" size="md" asChild>
-            <Link href="/docs">
-              <BookOpen />
-              Docs
-            </Link>
-          </Button>
-          <Button variant="ghost" action="muted" size="md" asChild>
+        <div className="ml-auto flex items-center gap-2">
+          <Button
+            variant="ghost"
+            action="muted"
+            size="md"
+            className="hidden sm:inline-flex"
+            asChild
+          >
             <Link href="/login">
               <LogIn />
-              <span className="sr-only sm:not-sr-only">Sign in</span>
+              Sign in
             </Link>
           </Button>
           <Button size="md" className="hidden sm:inline-flex" asChild>
             <Link href="/create">Create account</Link>
           </Button>
+          <SiteMenu links={links} />
         </div>
       </div>
     </header>
