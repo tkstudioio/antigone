@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Controller } from "react-hook-form";
-import { Check, Eye, EyeOff, TriangleAlert } from "lucide-react";
+import { Eye, EyeOff, TriangleAlert } from "lucide-react";
 
 import {
   Alert,
@@ -19,7 +19,6 @@ import {
   InputGroupAddon,
   InputGroupInput,
   Muted,
-  Typography,
 } from "@tkstudio/design-system";
 
 import {
@@ -27,13 +26,19 @@ import {
   useCreatePassphraseForm,
   useCreateUsernameForm,
 } from "@/hooks/accounts";
-import { cn, generateMnemonic } from "@/lib/utils";
+import { generateMnemonic } from "@/lib/utils";
 
+import { AccountCreatedScene } from "@/components/account-created-scene";
+import { StepFooter, StepFrame, Stepper } from "@/components/common/step-wizard";
+import { KeyCoin } from "@/components/key-coin";
 import { SeedPhraseVerify } from "@/components/seed-phrase-verify";
+import useCreateStage, { type CreateStage } from "@/stores/create-stage";
 
 type Step = "username" | "backup" | "verify" | "passphrase";
 
 const STEP_LABELS = ["Username", "Seed phrase", "Check", "Passphrase"] as const;
+
+const STEP_NUMBER: Record<Step, CreateStage> = { username: 1, backup: 2, verify: 3, passphrase: 4 };
 
 /** Number of seed words the user re-types to prove the backup. */
 const VERIFY_WORD_COUNT = 3;
@@ -42,6 +47,7 @@ const VERIFY_WORD_COUNT = 3;
  * Account creation wizard: username → seed phrase backup → backup check → passphrase → signed in.
  * The mnemonic is generated here and only lives in memory; the account is registered, stored
  * (encrypted vault) and signed in at the last step, since the key depends on the passphrase.
+ * The coin (`KeyCoin`, in the brand panel on desktop, next to the stepper on mobile) follows the step.
  */
 export function CreateAccountWizard() {
   const [step, setStep] = useState<Step>("username");
@@ -49,11 +55,23 @@ export function CreateAccountWizard() {
   const [mnemonic, setMnemonic] = useState("");
   const [positions, setPositions] = useState<number[]>([]);
 
-  const words = mnemonic.split(" ");
+  const [created, setCreated] = useState(false);
 
-  switch (step) {
-    case "username":
-      return (
+  const words = mnemonic.split(" ");
+  const current = STEP_NUMBER[step];
+  const stage: CreateStage = created ? 5 : current;
+
+  const setStage = useCreateStage((s) => s.setStage);
+  useEffect(() => setStage(stage), [setStage, stage]);
+  useEffect(() => () => setStage(1), [setStage]);
+
+  return (
+    <div className="flex w-full flex-col gap-8">
+      <div className="flex items-center gap-4">
+        <KeyCoin stage={stage} className="w-14 shrink-0 lg:hidden" />
+        <Stepper labels={STEP_LABELS} current={current} ariaLabel="Account creation progress" />
+      </div>
+      {step === "username" && (
         <UsernameStep
           initial={username}
           onSubmit={(value) => {
@@ -63,9 +81,8 @@ export function CreateAccountWizard() {
             setStep("backup");
           }}
         />
-      );
-    case "backup":
-      return (
+      )}
+      {step === "backup" && (
         <BackupStep
           words={words}
           onBack={() => setStep("username")}
@@ -75,10 +92,9 @@ export function CreateAccountWizard() {
             setStep("verify");
           }}
         />
-      );
-    case "verify":
-      return (
-        <StepFrame current={3} title="Check your copy" description="Type the highlighted words.">
+      )}
+      {step === "verify" && (
+        <StepFrame title="Check your copy" description="Type the highlighted words.">
           <SeedPhraseVerify
             words={words}
             positions={positions}
@@ -87,12 +103,18 @@ export function CreateAccountWizard() {
             onSkip={() => setStep("passphrase")}
           />
         </StepFrame>
-      );
-    case "passphrase":
-      return (
-        <PassphraseStep username={username} mnemonic={mnemonic} onBack={() => setStep("verify")} />
-      );
-  }
+      )}
+      {step === "passphrase" && (
+        <PassphraseStep
+          username={username}
+          mnemonic={mnemonic}
+          onBack={() => setStep("verify")}
+          onCreated={() => setCreated(true)}
+        />
+      )}
+      {created && <AccountCreatedScene username={username} />}
+    </div>
+  );
 }
 
 function UsernameStep({
@@ -105,11 +127,7 @@ function UsernameStep({
   const form = useCreateUsernameForm(initial);
 
   return (
-    <StepFrame
-      current={1}
-      title="Choose a username"
-      description="It is shown in your merchant dashboard."
-    >
+    <StepFrame title="Choose a username" description="It is shown in your merchant dashboard.">
       <form
         className="flex w-full flex-col gap-8"
         onSubmit={form.handleSubmit((values) => onSubmit(values.username))}
@@ -156,7 +174,6 @@ function BackupStep({
 }) {
   return (
     <StepFrame
-      current={2}
       title="Write down your seed phrase"
       description="These 12 words, in order, on paper."
     >
@@ -164,7 +181,9 @@ function BackupStep({
         {words.map((word, i) => (
           <li
             key={i}
-            className="flex items-baseline gap-2 rounded-md bg-card px-3 py-2 font-mono text-sm"
+            // Struck one after the other, in step with the coin's beads.
+            style={{ animationDelay: `${150 + i * 60}ms` }}
+            className="flex items-baseline gap-2 rounded-md bg-card px-3 py-2 font-mono text-sm duration-500 fill-mode-both motion-safe:animate-in motion-safe:blur-in-sm motion-safe:fade-in-0 motion-safe:zoom-in-95"
           >
             <span className="w-5 text-right text-xs text-muted-foreground tabular-nums select-none">
               {i + 1}
@@ -204,10 +223,12 @@ function PassphraseStep({
   username,
   mnemonic,
   onBack,
+  onCreated,
 }: {
   username: string;
   mnemonic: string;
   onBack: () => void;
+  onCreated: () => void;
 }) {
   const form = useCreatePassphraseForm();
   const mutation = useCreateAccountMutation();
@@ -231,14 +252,13 @@ function PassphraseStep({
 
   return (
     <StepFrame
-      current={4}
       title="Set a passphrase"
       description="You will enter it every time you sign in. It cannot be reset."
     >
       <form
         className="flex w-full flex-col gap-8"
         onSubmit={form.handleSubmit(({ passphrase }) =>
-          mutation.mutate({ username, mnemonic, passphrase })
+          mutation.mutate({ username, mnemonic, passphrase }, { onSuccess: onCreated })
         )}
       >
         <FieldGroup className="gap-6">
@@ -316,97 +336,6 @@ function PassphraseStep({
         </StepFooter>
       </form>
     </StepFrame>
-  );
-}
-
-/** Back on the left, the primary action on the right; stacked (primary first) on mobile. */
-function StepFooter({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between [&>button:only-child]:sm:ml-auto [&>button:last-child]:max-sm:w-full [&>div]:max-sm:w-full">
-      {children}
-    </div>
-  );
-}
-
-/** Stepper: done / current / upcoming, `aria-current="step"` on the current one. */
-function Stepper({ current }: { current: number }) {
-  return (
-    <nav aria-label="Account creation progress">
-      <ol className="flex items-center gap-2">
-        {STEP_LABELS.map((label, i) => {
-          const n = i + 1;
-          const done = n < current;
-          const active = n === current;
-          return (
-            <li
-              key={label}
-              aria-current={active ? "step" : undefined}
-              className={cn("flex items-center gap-2", n < STEP_LABELS.length && "flex-1")}
-            >
-              <span
-                className={cn(
-                  "flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold tabular-nums",
-                  done && "bg-primary text-primary-foreground",
-                  active && "bg-primary/10 text-primary-text ring-1 ring-primary",
-                  !done && !active && "bg-muted text-muted-foreground"
-                )}
-              >
-                {done ? <Check className="size-3.5" aria-hidden /> : n}
-              </span>
-              <span
-                className={cn(
-                  "text-xs",
-                  active ? "font-semibold text-heading" : "hidden text-muted-foreground sm:inline"
-                )}
-              >
-                {label}
-                <span className="sr-only">
-                  {done ? " (done)" : active ? " (current step)" : ""}
-                </span>
-              </span>
-              {n < STEP_LABELS.length && (
-                <span
-                  aria-hidden
-                  className={cn("hidden h-px flex-1 sm:block", done ? "bg-primary" : "bg-border")}
-                />
-              )}
-            </li>
-          );
-        })}
-      </ol>
-    </nav>
-  );
-}
-
-/** Same frame for every step: progress, a one-line title and hint, then the body. */
-function StepFrame({
-  current,
-  title,
-  description,
-  children,
-}: {
-  current: number;
-  title: string;
-  description: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex w-full flex-col gap-8">
-      <Stepper current={current} />
-      {/* Keyed by step: each one eases in. */}
-      <div
-        key={current}
-        className="flex flex-col gap-8 duration-300 animate-in fade-in-0 slide-in-from-bottom-2 motion-reduce:animate-none"
-      >
-        <div className="flex flex-col gap-2">
-          <Typography as="h1" variant="h2" className="text-balance">
-            {title}
-          </Typography>
-          <Muted className="text-pretty">{description}</Muted>
-        </div>
-        {children}
-      </div>
-    </div>
   );
 }
 

@@ -19,10 +19,18 @@ The seed phrase is validated on restore (`src/lib/auth/seed-phrase.ts`: word cou
 checksum). Restore signs in first: when the server knows the key, the account and its username come back and
 nothing is registered or overwritten; only an unknown key (`AccountNotFoundError`, NextAuth error
 "Account not found") offers "Create it anyway", which asks for a username and registers. The brand panel of
-`(auth)/layout.tsx` is a headline plus three short benefits.
+`(auth)/layout.tsx` (`AuthPanel`, `src/components/auth-panel.tsx`) is a headline plus three short benefits.
+
+**The coin.** On `/create` the panel shows a coin struck as the wizard advances (`KeyCoin`,
+`src/components/key-coin.tsx`): each finished step engraves a quarter of its Greek key border and fills the
+medallion, and its 12 beads light with the 12 words. On mobile a small one sits next to the stepper. The wizard
+reports its step through `src/stores/create-stage.ts` (a number only, never the username or the words). When the
+account exists, `AccountCreatedScene` completes the coin over the full screen and then opens `/dashboard`
+(2.6 s; 1.2 s without motion): `useCreateAccountMutation` itself does not navigate. All motion is CSS, off under
+`prefers-reduced-motion`.
 
 `(auth)/layout.tsx` also redirects signed-in users to `/dashboard`. After login the user lands on
-`/dashboard` (`(merchant)/dashboard`: `DashboardWelcome` (first-run card or summary), then the merchant's `PaymentsTable`, see [merchant.md](./merchant.md); sign out
+`/dashboard` (`(merchant)/dashboard`: `PaymentsHome`: the account setup (`MerchantSetup`) until it is done, then the summary and the merchant's `PaymentsTable`, see [merchant.md](./merchant.md); sign out
 lives in the user menu of the `AppShell`). `UnlockDialog` (global, in `AppProviders`) restores the in-memory key after a
 reload; see [auth/keys-vault.md](./auth/keys-vault.md).
 
@@ -36,7 +44,8 @@ reload; see [auth/keys-vault.md](./auth/keys-vault.md).
 | Sign out        | `AppShell` user menu (`clear()` + `signOut`) | NextAuth `signout`                                                           |
 
 Local accounts (`useAccountsList`, `useRemoveAccount`) only touch `localStorage`. Login signs
-`loginChallengeMessage(nonce, pubkey)` (domain-tagged).
+`loginChallengeMessage(nonce, pubkey)` (domain-tagged). A sign-in NextAuth drops for a stale CSRF cookie (HTTP 200,
+`csrf=true` in the URL, no session) is sent once more with the same unused challenge (`signInWithKey`).
 
 ## Server pieces
 

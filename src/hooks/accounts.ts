@@ -97,12 +97,15 @@ async function signInWithKey(privateKey: string): Promise<string> {
     { pubkey }
   );
   const signature = signMessage(loginChallengeMessage(data.nonce, pubkey), privateKey);
-  const result = await signIn("credentials", {
-    redirect: false,
-    pubkey,
-    signature,
-    nonce: data.nonce,
-  });
+  const attempt = () =>
+    signIn("credentials", { redirect: false, pubkey, signature, nonce: data.nonce });
+  // A slow session request from the page load can replace the CSRF cookie mid sign-in. NextAuth
+  // then answers 200 with this URL, no error and no session; the challenge is still unused.
+  const csrfRejected = (r: Awaited<ReturnType<typeof attempt>>) =>
+    r?.url?.includes("csrf=true") ?? false;
+  let result = await attempt();
+  if (csrfRejected(result)) result = await attempt();
+  if (csrfRejected(result)) throw new Error("Could not sign in. Try again.");
   if (result?.error) {
     if (result.error === "Account not found") throw new AccountNotFoundError();
     throw new Error("Could not sign in. Try again.");
@@ -168,8 +171,8 @@ export type CreateAccountInput = {
   passphrase: string;
 };
 
+/** Registers, stores and signs in. The caller opens the dashboard (after the closing scene). */
 export function useCreateAccountMutation() {
-  const router = useRouter();
   const setAccount = useProfileStore((s) => s.setAccount);
   const [accounts, setAccounts] = useLocalStorage<StoredAccount[]>(ACCOUNTS_STORAGE_KEY, []);
 
@@ -195,7 +198,6 @@ export function useCreateAccountMutation() {
       await signInWithKey(privateKey);
       setAccount({ username, pubkey, privateKey });
     },
-    onSuccess: () => router.push("/dashboard"),
   });
 }
 
