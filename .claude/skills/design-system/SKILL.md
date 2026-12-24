@@ -46,14 +46,14 @@ SegmentedControl, Select, Separator, Sheet, Sidebar, Skeleton, Spinner, Switch, 
 Textarea, Toast (`Toaster`, `toast`), Typography (`Typography`, `Heading`, `H1`..`H4`, `P`, `Lead`,
 `Small`, `Muted`, `Eyebrow`, `Quote`, `Code`, `Amount`).
 
-Not in the design system (0.2.0): Slider (the verdict form uses a native `input type="range"`),
+Not in the design system (0.5.0): Slider (the verdict form uses a native `input type="range"`),
 Pagination (`DataPagination` in `src/components/common/`), Tooltip, Progress, a stepper, a labelled
 divider.
 
 ## Rules
 
 - `Button`: `variant` solid | outline | ghost | link, `action` primary | positive | negative |
-  warning | muted, `size` sm | md | lg | icon | icon-sm, `loading` (never a hand-made spinner or a
+  warning | muted, `size` sm | md | lg | icon | icon-sm | stacked, `loading` (never a hand-made spinner or a
   "Saving…" label swap), `asChild`.
 - `Badge`: `variant` solid | soft | outline + `action`. Status pills in lists are `soft`.
 - `Alert`: `action` + the `icon` prop.

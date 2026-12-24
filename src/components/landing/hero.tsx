@@ -10,7 +10,7 @@ export function Hero() {
     <section className="relative isolate">
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(42%_52%_at_82%_34%,color-mix(in_oklch,var(--primary)_22%,transparent),transparent_70%),radial-gradient(28%_32%_at_6%_10%,color-mix(in_oklch,var(--chart-2)_18%,transparent),transparent_70%)]"
+        className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(42%_52%_at_82%_34%,color-mix(in_oklch,var(--chart-1)_22%,transparent),transparent_70%),radial-gradient(28%_32%_at_6%_10%,var(--glow-accent),transparent_70%)]"
       />
 
       <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-16 sm:px-8 md:py-24 lg:grid-cols-[1.1fr_1fr]">

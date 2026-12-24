@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
-import { Cinzel, Noto_Sans, Noto_Sans_Mono } from "next/font/google";
+import { Cinzel, Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { cn } from "@/lib/utils";
 import { AppProviders } from "@/providers";
 
-// Brand typography: Noto Sans for the UI, Noto Sans Mono for keys/addresses, Cinzel for display
+// Brand typography: Geist for the UI, Geist Mono for keys/addresses, Cinzel for display
 // headings. globals.css maps them onto --font-sans / --font-mono / --font-serif.
-const notoSans = Noto_Sans({ subsets: ["latin"], variable: "--font-noto-sans" });
-const notoSansMono = Noto_Sans_Mono({ subsets: ["latin"], variable: "--font-noto-sans-mono" });
+const geist = Geist({ subsets: ["latin"], variable: "--font-geist" });
+const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
 const cinzel = Cinzel({ subsets: ["latin"], variable: "--font-cinzel" });
 
 export const metadata: Metadata = {
@@ -25,8 +25,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={cn(
         "h-full",
         "antialiased",
-        notoSans.variable,
-        notoSansMono.variable,
+        geist.variable,
+        geistMono.variable,
         cinzel.variable,
         "font-sans"
       )}
