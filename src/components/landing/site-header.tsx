@@ -18,7 +18,7 @@ export function SiteHeader() {
     <header className="sticky top-0 z-40 border-b bg-background/85 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-4 sm:px-8">
         <Link href="/" aria-label="Antigone Pay, home" className="shrink-0">
-          <Logo className="h-5 sm:h-6" />
+          <Logo className="h-6 sm:h-8" />
         </Link>
 
         <nav aria-label="On this page" className="hidden lg:block">

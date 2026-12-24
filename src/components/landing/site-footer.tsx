@@ -15,7 +15,7 @@ export function SiteFooter() {
     <footer className="border-t border-dashed">
       <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-10 sm:flex-row sm:items-center sm:justify-between sm:px-8">
         <div className="space-y-2">
-          <Logo className="h-5 text-muted-foreground" />
+          <Logo className="h-7" />
           <p className="font-mono text-xs text-muted-foreground">
             Running on mutinynet (Bitcoin signet): test sats only.
           </p>

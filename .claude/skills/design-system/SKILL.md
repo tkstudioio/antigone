@@ -73,6 +73,8 @@ divider.
 
 - `app-shell.tsx` (`AppShell`): the signed-in shell (collapsible sidebar from `lg`, top bar + left
   sheet below, user menu). `merchant-shell.tsx` / `admin-shell.tsx` hold each area's navigation.
+- `logo.tsx` (`Logo`): `variant` wordmark | lockup | stacked | mark. Letters in `currentColor`,
+  medallion and "Pay" box in the primary token; never recolour it with a hex.
 - `page-header.tsx` (`PageHeader`): the `h1`, description, actions and back link of every signed-in page.
 - `common/`: `EmptyState`, `DataPagination`, `TableSkeleton`, `CopyButton`, `CopyText`,
   `DetailList` / `DetailRow`, `formatDateTime`.
