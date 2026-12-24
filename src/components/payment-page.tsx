@@ -197,6 +197,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
 
   const lnFunds = lightning.activity === "funds-waiting" && verified && (
     <RefundWalletBody
+      paymentId={id}
       wallet={lnWallet}
       completePayment={{
         amount: verified.params.amount,
@@ -591,7 +592,12 @@ function ManageCards({
           nothing to sign with this receipt.
         </p>
       )}
-      <ReceiptRefundWalletCard verified={verified} operator={operator} privateKey={privateKey} />
+      <ReceiptRefundWalletCard
+        paymentId={view.id}
+        verified={verified}
+        operator={operator}
+        privateKey={privateKey}
+      />
       {view.disputeOpened && (
         <DisputeChatThread
           paymentId={view.id}

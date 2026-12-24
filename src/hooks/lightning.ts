@@ -8,7 +8,7 @@ import { fetchView, viewKey } from "@/hooks/checkout";
 import { backend } from "@/lib/backend";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import type { SwapClient } from "@/lib/lightning/client";
-import { LIGHTNING_ENABLED } from "@/lib/lightning/config";
+import { LIGHTNING_ENABLED, sendStoreId } from "@/lib/lightning/config";
 import { forwardToContract } from "@/lib/lightning/forward";
 import {
   currentSwap,
@@ -20,6 +20,7 @@ import {
   type LightningStage,
   type LnSwap,
 } from "@/lib/lightning/stage";
+import { planSend, toSendSwap, type SendPlan, type SendSwap } from "@/lib/lightning/send";
 import { hasLightningRecords, readForward } from "@/lib/lightning/store";
 
 const loadClient = () => import("@/lib/lightning/client");
@@ -215,5 +216,110 @@ export function useLightningPayment(input: {
       if (!forward.isPending) forward.mutate();
     },
     completing: forward.isPending,
+  };
+}
+
+type SendQuote = Awaited<ReturnType<Awaited<ReturnType<typeof loadClient>>["quoteSend"]>>;
+export type LightningSendPlan = SendPlan<SendQuote>;
+
+/**
+ * Sends the refund wallet's sats to a Lightning invoice or address. The swap records live in
+ * localStorage (`ln:<paymentId>:send`): a send that never completes comes back only through a
+ * client reopened over them, so the hook reopens it whenever records exist.
+ */
+export function useLightningSend(input: {
+  paymentId: string;
+  /** The refund wallet's instance (`useRefundWallet(...).wallet`). */
+  wallet: Wallet | null;
+  /** The wallet's spendable sats. */
+  balance: number;
+}) {
+  const { paymentId, wallet, balance } = input;
+  const storeId = sendStoreId(paymentId);
+  const enabled = LIGHTNING_ENABLED && wallet !== null;
+  const queryClient = useQueryClient();
+
+  const clientRef = useRef<Promise<SwapClient> | null>(null);
+  const [swaps, setSwaps] = useState<{ wallet: Wallet; byId: Record<string, SendSwap> } | null>(
+    null
+  );
+  const [openError, setOpenError] = useState<string | null>(null);
+
+  const getClient = useCallback((): Promise<SwapClient> => {
+    if (clientRef.current) return clientRef.current;
+    if (!wallet) return Promise.reject(new Error("No wallet"));
+    const opening: Promise<SwapClient> = loadClient()
+      .then((lib) => lib.openLightningClient({ wallet, paymentId: storeId }))
+      .then((client) => {
+        // Disposed while opening: the cleanup below disposes it.
+        if (clientRef.current !== opening) return client;
+        setOpenError(null);
+        client.onUpdate(({ swap }) => {
+          const send = toSendSwap(swap);
+          if (!send) return;
+          setSwaps((prev) => ({
+            wallet,
+            byId: { ...(prev?.wallet === wallet ? prev.byId : {}), [send.id]: send },
+          }));
+        });
+        return client;
+      });
+    opening.catch(() => {
+      if (clientRef.current === opening) clientRef.current = null;
+    });
+    clientRef.current = opening;
+    return opening;
+  }, [wallet, storeId]);
+
+  useEffect(
+    () => () => {
+      const opened = clientRef.current;
+      clientRef.current = null;
+      void opened?.then((client) => client[Symbol.asyncDispose]()).catch(noop);
+    },
+    [wallet, storeId]
+  );
+
+  // Resume after a reload: the client takes back a send that never completed.
+  const hasRecords = enabled && hasLightningRecords(storeId);
+  useEffect(() => {
+    if (!hasRecords) return;
+    getClient().catch((error: Error) => setOpenError(error.message));
+  }, [hasRecords, getClient]);
+
+  const review = useMutation({
+    mutationKey: ["lightning", paymentId, "send-review"],
+    mutationFn: async (text: string): Promise<LightningSendPlan> => {
+      const [lib, client] = await Promise.all([loadClient(), getClient()]);
+      return planSend({
+        text,
+        balance,
+        nowSec: Math.floor(Date.now() / 1000),
+        price: (bolt11) => lib.quoteSend(client, bolt11),
+      });
+    },
+  });
+  const send = useMutation({
+    mutationKey: ["lightning", paymentId, "send"],
+    mutationFn: async (plan: LightningSendPlan) =>
+      (await loadClient()).acceptSend(await getClient(), plan.quote),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["refund-wallet"] }),
+  });
+
+  const list = enabled && swaps?.wallet === wallet ? Object.values(swaps.byId) : [];
+  // The balance moves when a send is funded, paid or comes back.
+  const outcomes = list.map((swap) => `${swap.id}:${swap.outcome}`).join(" ");
+  useEffect(() => {
+    if (outcomes) queryClient.invalidateQueries({ queryKey: ["refund-wallet"] });
+  }, [outcomes, queryClient]);
+
+  return {
+    enabled,
+    /** Newest first. */
+    swaps: list.sort((a, b) => b.createdAtSec - a.createdAtSec),
+    /** The stored sends could not be reopened (their sats cannot come back until they are). */
+    openError: hasRecords ? openError : null,
+    review,
+    send,
   };
 }

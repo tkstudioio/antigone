@@ -11,3 +11,8 @@ export const LN_MAX_SATS = 5_000_000;
 export const LN_MIN_WINDOW_MS = 120_000;
 /** No forward this close to `claimAt` (the end of the dispute window). */
 export const LN_FORWARD_MARGIN_SEC = 3600;
+/** The solver's fee for a Lightning send, as its card states it: only to suggest an amount. */
+export const LN_SEND_FEE_FLAT = 50;
+export const LN_SEND_FEE_BPS = 30;
+/** The swap records of sends from a payment's refund wallet: `ln:<this>` in localStorage. */
+export const sendStoreId = (paymentId: string) => `${paymentId}:send`;

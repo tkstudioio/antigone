@@ -15,6 +15,7 @@
     "contract:compile": "tsx scripts/compile-contract.ts",
     "e2e:happy": "tsx scripts/e2e-happy-path.ts",
     "spike:lightning": "tsx scripts/spike-lightning.ts",
+    "spike:lightning:out": "tsx scripts/spike-lightning-out.ts",
     "e2e:dispute": "tsx scripts/e2e-dispute.ts",
     "db:start": "tsx scripts/db-start.ts",
     "db:generate": "prisma generate",

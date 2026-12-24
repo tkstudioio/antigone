@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { LightningSend } from "@/components/lightning-send";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useRefundWallet } from "@/hooks/refund-wallet";
 import type { OperatorInfo } from "@/lib/ark/operator";
@@ -35,27 +36,32 @@ const errorMessage = (err: unknown, fallback: string) =>
  * contract whose refund script is that address; the wallet starts only then and lives in memory.
  */
 export function ReceiptRefundWalletCard({
+  paymentId,
   verified,
   operator,
   privateKey,
 }: {
+  paymentId: string;
   verified: VerifiedPayment;
   operator: OperatorInfo;
   privateKey: string;
 }) {
   if (!refundsToBuyerKey(verified.params, operator)) return null;
-  return <OwnRefundWallet privateKey={privateKey} />;
+  return <OwnRefundWallet paymentId={paymentId} privateKey={privateKey} />;
 }
 
-function OwnRefundWallet({ privateKey }: { privateKey: string }) {
-  return <RefundWalletBody wallet={useRefundWallet(privateKey)} />;
+function OwnRefundWallet({ paymentId, privateKey }: { paymentId: string; privateKey: string }) {
+  return <RefundWalletBody paymentId={paymentId} wallet={useRefundWallet(privateKey)} />;
 }
 
 /** The card over an already started wallet: the pay page shares the one Lightning uses. */
 export function RefundWalletBody({
+  paymentId,
   wallet,
   completePayment,
 }: {
+  /** The payment whose receipt key this wallet is: its Lightning sends are stored under it. */
+  paymentId: string;
   wallet: ReturnType<typeof useRefundWallet>;
   /** A Lightning payment waits in this wallet: forward it to the contract. */
   completePayment?: { amount: number; onComplete(): void; pending: boolean };
@@ -249,6 +255,9 @@ export function RefundWalletBody({
               </AlertDialogContent>
             </AlertDialog>
           </>
+        )}
+        {wallet.ready && wallet.balance.isSuccess && (
+          <LightningSend paymentId={paymentId} wallet={wallet} />
         )}
       </CardContent>
     </Card>
