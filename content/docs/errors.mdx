@@ -84,7 +84,7 @@ page unlocked with the buyer's receipt code, can continue; create a new payment 
 4. `Redirect not followed`: your URL answers 3xx (for example a trailing-slash redirect). Use the
    final URL.
 5. `HTTP 400` from your endpoint: your signature check fails. Verify the **raw** body, use the
-   current secret (after **Rotate secret** the old one stops working), and check your server clock
+   current secret (after **Rotate** the old one stops working), and check your server clock
    (300 s tolerance).
 
 **A payment stays `paid` for days.** Normal: the money moves at `claimAt` (7 days after the buyer

@@ -1,4 +1,5 @@
 import { Button } from "@tkstudio/design-system";
+import { cn } from "@/lib/utils";
 
 /**
  * The footer row of a paginated card: "Page x of y" (with the total when given), and Previous / Next.
@@ -11,6 +12,7 @@ export function DataPagination({
   noun,
   hideOnSinglePage = false,
   onPageChange,
+  className,
 }: {
   page: number;
   totalPages: number;
@@ -20,12 +22,17 @@ export function DataPagination({
   /** Render nothing when there is a single page. */
   hideOnSinglePage?: boolean;
   onPageChange: (page: number) => void;
+  /** E.g. another horizontal padding, to line up with the card's own. */
+  className?: string;
 }) {
   if (hideOnSinglePage && totalPages <= 1) return null;
   return (
     <nav
       aria-label="Pagination"
-      className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3"
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3",
+        className
+      )}
     >
       <p className="text-sm text-muted-foreground tabular-nums">
         Page {page} of {Math.max(1, totalPages)}

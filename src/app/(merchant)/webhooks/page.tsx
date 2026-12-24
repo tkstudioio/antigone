@@ -13,9 +13,7 @@ export default function WebhooksPage() {
         title="Webhooks"
         description="Get a call on your server whenever a payment changes."
       />
-      <div className="flex max-w-2xl flex-col gap-6">
-        <WebhookSettingsCard />
-      </div>
+      <WebhookSettingsCard />
       <WebhookDeliveriesTable />
     </>
   );

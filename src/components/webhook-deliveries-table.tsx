@@ -44,10 +44,20 @@ function lastResponse(row: WebhookDeliveryRow): string {
   return parts.filter(Boolean).join(" · ") || "—";
 }
 
+/** How many times it was sent, and when it is sent again. */
+function attemptsLine(row: WebhookDeliveryRow): string | null {
+  const parts = [
+    row.attempts > 0 &&
+      `${row.attempts.toLocaleString("en-US")} ${row.attempts === 1 ? "attempt" : "attempts"}`,
+    row.status === "pending" && row.nextAttemptAt && `next ${formatDateTime(row.nextAttemptAt)}`,
+  ];
+  return parts.filter(Boolean).join(" · ") || null;
+}
+
 /** Loading placeholder. */
 function Rows() {
   return (
-    <div className="flex flex-col gap-3 p-4" aria-hidden>
+    <div className="flex flex-col gap-3 border-t border-border p-5" aria-hidden>
       {Array.from({ length: 5 }).map((_, i) => (
         <div key={i} className="flex items-center gap-4">
           <div className="flex flex-1 flex-col gap-1.5">
@@ -64,8 +74,8 @@ function Rows() {
 /** The merchant's webhook events with their delivery state, newest first, paginated by `?page`. */
 export function WebhookDeliveriesTable() {
   return (
-    <Card size="sm" className="gap-0 pb-0">
-      <CardHeader className="pb-4">
+    <Card size="sm" className="gap-0 py-0">
+      <CardHeader className="py-5">
         <CardTitle>Deliveries</CardTitle>
         <CardDescription>
           Failed events are retried up to 6 times.{" "}
@@ -89,7 +99,7 @@ function DeliveriesContent() {
   return match(deliveries)
     .with({ isPending: true }, () => <Rows />)
     .with({ isError: true }, () => (
-      <div className="p-4">
+      <div className="border-t border-border p-5">
         <Alert action="negative">
           <AlertTitle>Could not load the webhook deliveries</AlertTitle>
           <AlertDescription>
@@ -124,27 +134,21 @@ function DeliveriesContent() {
 
       return (
         <>
-          <Table aria-label="Webhook deliveries" className="min-w-208 border-t border-border">
+          <Table aria-label="Webhook deliveries" className="min-w-200 border-t border-border">
             <TableHeader>
               <TableRow>
-                <TableHead className="pl-4">Event</TableHead>
+                <TableHead className="pl-5">Event</TableHead>
                 <TableHead>Payment</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead align="right">Attempts</TableHead>
                 <TableHead>Last response</TableHead>
-                <TableHead className="pr-4">Next attempt</TableHead>
+                <TableHead className="pr-5">Created</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {rows.map((row) => (
                 <TableRow key={row.id}>
-                  <TableCell className="pl-4">
-                    <div className="flex flex-col">
-                      <span className="font-sans-medium text-foreground">{row.type}</span>
-                      <span className="text-xs text-muted-foreground">
-                        {formatDateTime(row.createdAt)}
-                      </span>
-                    </div>
+                  <TableCell className="pl-5 font-sans-medium whitespace-nowrap text-foreground">
+                    {row.type}
                   </TableCell>
                   <TableCell className="font-mono text-xs whitespace-nowrap">
                     <Link
@@ -159,23 +163,23 @@ function DeliveriesContent() {
                       {STATUS[row.status].label}
                     </Badge>
                   </TableCell>
-                  <TableCell align="right" className="tabular-nums">
-                    {row.attempts.toLocaleString("en-US")}
+                  <TableCell className="max-w-64" title={lastResponse(row)}>
+                    <span className="block truncate">{lastResponse(row)}</span>
+                    {attemptsLine(row) && (
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {attemptsLine(row)}
+                      </span>
+                    )}
                   </TableCell>
-                  <TableCell
-                    className="max-w-64 truncate text-muted-foreground"
-                    title={lastResponse(row)}
-                  >
-                    {lastResponse(row)}
-                  </TableCell>
-                  <TableCell className="pr-4 whitespace-nowrap text-muted-foreground">
-                    {formatDateTime(row.status === "pending" ? row.nextAttemptAt : null)}
+                  <TableCell className="pr-5 whitespace-nowrap text-muted-foreground">
+                    {formatDateTime(row.createdAt)}
                   </TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
           <DataPagination
+            className="px-5"
             page={query.page}
             totalPages={totalPages}
             total={total}
