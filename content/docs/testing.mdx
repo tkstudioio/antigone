@@ -86,12 +86,12 @@ Mutinynet coins are free and worthless.
 ## Pay a test checkout
 
 1. Create a payment ([Quickstart](/docs/quickstart)) and open `checkoutUrl` in a private window.
-2. Copy the receipt code shown next to the QR (the refund goes to the buyer key's own wallet, shown on the payment page).
+2. Click **Pay \{amount\}**: the QR appears. The receipt code is shown after payment (a refund goes to the buyer key's own wallet, shown on the payment page).
 3. In the buyer account's wallet, **Send**: paste the checkout's address or its `bitcoin:?ark=…`
    URI (the amount comes from the URI).
 4. The page moves to its paid state within seconds; `GET /api/v1/payments/{id}` says
    `paid`; run the tick to deliver `payment.paid`.
-5. Release: on the same `/pay/<id>` page (in another browser, enter the receipt code) click **Release now** (no merchant action needed). Or shorten `DISPUTE_WINDOW_DAYS` and run the tick after `claimAt` to see the
+5. Release: on the same `/pay/<id>` page (in another browser, enter the receipt code) click **Confirm the order** (no merchant action needed). Or shorten `DISPUTE_WINDOW_DAYS` and run the tick after `claimAt` to see the
    automatic `claim`. Either way: `released`, and `payment.released`.
 
 ## Receive webhooks on localhost

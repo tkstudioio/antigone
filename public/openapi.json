@@ -827,7 +827,7 @@
     "payment.release_signed": {
       "post": {
         "summary": "payment.release_signed",
-        "description": "Legacy, only for payments created before `release` became buyer-only (never sent for a current payment, whose release pays you with no action). Not a status change (`data.status` stays `paid`): the buyer signed **Release now** on the receipt. Open the payment in the dashboard and **Co-sign and release** to collect now; otherwise the coin is claimed for you after `claimAt`. Sent again if the buyer re-signs (e.g. after a renewal).\n\nSent by the tick (every 15 minutes) to your webhook URL; retried after 1 m, 5 m, 30 m, 2 h and 12 h (6 attempts, at the first tick after each wait) until a 2xx. Redirects are not followed; the timeout is 10 s. Verify `x-gateway-signature` on the raw body, then deduplicate on `id`.",
+        "description": "Legacy, only for payments created before `release` became buyer-only (never sent for a current payment, whose release pays you with no action). Not a status change (`data.status` stays `paid`): the buyer clicked **Confirm the order** on the receipt. Open the payment in the dashboard and click **Get paid now** to collect now; otherwise the coin is claimed for you after `claimAt`. Sent again if the buyer re-signs (e.g. after a renewal).\n\nSent by the tick (every 15 minutes) to your webhook URL; retried after 1 m, 5 m, 30 m, 2 h and 12 h (6 attempts, at the first tick after each wait) until a 2xx. Redirects are not followed; the timeout is 10 s. Verify `x-gateway-signature` on the raw body, then deduplicate on `id`.",
         "operationId": "webhook-payment-release_signed",
         "tags": [
           "Webhooks"
@@ -926,7 +926,7 @@
           "expiresAt": {
             "type": "string",
             "format": "date-time",
-            "description": "While `created`: the link's deadline (creation + `linkTtlMinutes`, else the merchant's default, else `CHECKOUT_TTL_MINUTES`). Once the buyer clicks Pay now (registers): the pay deadline, registration + `PAY_WINDOW_MINUTES`. Not a contract deadline: a late payment still counts."
+            "description": "While `created`: the link's deadline (creation + `linkTtlMinutes`, else the merchant's default, else `CHECKOUT_TTL_MINUTES`). Once the buyer clicks Pay (registers): the pay deadline, registration + `PAY_WINDOW_MINUTES`. Not a contract deadline: a late payment still counts."
           },
           "contractAddress": {
             "description": "Arkade address of the payment contract. Null until the buyer opens the checkout.",

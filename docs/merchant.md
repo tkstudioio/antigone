@@ -65,7 +65,7 @@ never trusts the stored columns **nor the pubkey the server reports**:
 - `SettingsIntegrityBanner` is silent for `none` / `ok`. For every other state it shows one plain headline (locked, signed in to another account, "changed outside your account", "couldn't confirm these details are yours"), an optional action (`Save to confirm` re-signs the signed values) and the technical reason plus the untrusted claimed values folded under "Details". Used on the Settings, Webhooks and admin Settings pages. The unlock flow is the global `UnlockDialog` (not dismissable, opens by itself when the session is authenticated and the key is locked), so the banner has no unlock button of its own.
 - `UnlockDialog` compares the pubkey derived from the unlocked key with the session pubkey; when
   they differ it shows an "Identity mismatch" dialog (unlock the right account, or sign out) instead
-  of proceeding. The dashboard's `AccountPubkeyCard` shows the browser's key.
+  of proceeding.
 
 **The mobile app.** The app has no session cookie: it signs with the account key and the header
 `x-request-pubkey` (signer `merchant`, [auth/flows.md](auth/flows.md)). Its first
@@ -94,7 +94,7 @@ session `GET` and replaced by a signed `POST` (rotate, refused with 409 when no 
 
 ## Settings page
 
-One calm form and one **Save** (`MerchantSettingsForm`, `PaymentLinkSettingsCard.tsx` holds the lifetime field `LinkLifetimeField`):
+One calm form and one **Save** (`MerchantSettingsForm`, `payment-link-settings-card.tsx` holds the lifetime field `LinkLifetimeField`):
 
 - **Business name** (shown to customers on the payment page).
 - **Where payments go**, a choice: _Into your Antigone wallet (Recommended)_, the default, which always means the Arkade address derived in the browser from the unlocked key (`useOwnArkadeAddress`); or _Another Arkade address_, which reveals a mono input. A merchant whose verified stored payout differs from the wallet address opens on the second choice.
@@ -192,13 +192,13 @@ merchant (`rateLimit`, keyed by pubkey). The dialog then shows the amount, the Q
 **live**: it polls the payment every 2.5 s while open. "Waiting for the customer…" becomes "Customer is paying…"
 when the customer starts paying (`awaiting_payment`) and flips to a "Paid" status hero with **View payment** and
 **New payment**; a cancelled or expired link shows that instead. The footer while waiting is a quiet **Cancel link**
-and **Done**. One muted line under the QR says not to open the link on this device ("Pay now" there would make this
+and **Done**. One muted line under the QR says not to open the link on this device (paying from it would make this
 browser the payer).
 
 **Cancel link** (the payment detail's hero and the dialog, behind an `AlertDialog`): `POST
 /api/merchant/payments/[id]/cancel` (signed, `session`, empty body) → `cancelPayment`: `created → expired`
 by compare-and-set (`transition`, so `payment.expired` is written like the tick's). 404 for another
-merchant's payment, 409 once the buyer clicked "Pay now" (a coin may be on its way; it expires by itself).
+merchant's payment, 409 once the buyer clicked "Pay {amount}" (a coin may be on its way; it expires by itself).
 A link is single-use: a customer who started paying and let the pay window lapse needs a new payment.
 The API has no "cancelled" status: the UI shows **Cancelled** (`wasCancelled`) for an `expired` payment with no
 contract whose checkout window had not passed, and "Expired" otherwise.
@@ -269,204 +269,6 @@ Part of it (status `paid` or `disputed` and `partialRefundSupported`): see Parti
 reads the coin from the operator's indexer by outpoint (`readContractCoin`, `src/lib/contract/spend.ts`): spent
 (`isCoinSpent`, the watcher's rule), swept or past its expiry, unknown, or not at the verified open or disputed
 script → refused with a message, nothing signed.
-
-| Action   | Endpoint                     | Signed body (schema)                                                                                                          | Evidence           |
-| -------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------ |
-| Settings | `PUT /api/merchant/settings` | `{ displayName, payoutAddress }` (`merchantSettingsSchema`: name 1..64, Arkade address of the configured network)             | `settingsActionId` |
-| Webhook  | `PUT /api/merchant/webhook`  | `{ webhookUrl: string \| null }` (`merchantWebhookSchema`: `https:`, or `http:` only for `localhost`/`127.0.0.1`; null = off) | `webhookActionId`  |
-
-They are split because the settings evidence is what the checkout (Phase 2) shows buyers to prove
-the payout address; it must never reveal the webhook URL. The webhook `PUT` answers 409 when the
-merchant has no settings row yet. Each handler stores its columns and points its evidence column at
-the request's `SignedAction` row.
-
-An API-key leak or a malicious server must not be able to redirect payouts unnoticed, so the client
-never trusts the stored columns **nor the pubkey the server reports**:
-
-- `GET /api/merchant/settings` returns the stored columns **and** both signed records
-  (`settingsAction`, `webhookAction`).
-- The expected signer is the key held in **this browser**: `useMerchantKey()` (`src/hooks/accounts.ts`)
-  returns `{ pubkey, privateKey }` with the pubkey **derived from the private key**, or `null` when
-  no key is unlocked. The session pubkey is only compared with it.
-- `settingsFormPrefill` / `webhookFormPrefill(stored, record, { browserPubkey, sessionPubkey })`
-  (`src/lib/merchant/settings.ts`, no server-only imports) decide what may pre-fill each form:
-  - `locked` (no unlocked key) → nothing pre-filled, banner "Unlock your key to verify";
-  - `identity-mismatch` (session pubkey ≠ browser pubkey) → nothing pre-filled, destructive
-    "Identity mismatch" banner, save disabled;
-  - `none` → empty form (no settings row; for the webhook: no URL and no action);
-  - otherwise `verifyMerchantSettings` / `verifyMerchantWebhook` re-verify the record against the
-    browser pubkey (method `PUT`, path, body hash, Schnorr signature, body parses with the schema):
-    `ok` pre-fills the signed body; `mismatch` (stored columns differ) pre-fills the **signed** body
-    and says so (saving re-signs it and overwrites the tampered row); `unverified` (forged or
-    missing record, e.g. a stored URL without a webhook action) pre-fills nothing and lists the
-    stored values read-only as untrusted "what the server claims".
-- `SettingsIntegrityBanner` is silent for `none` / `ok`. For every other state it shows one plain headline (locked, signed in to another account, "changed outside your account", "couldn't confirm these details are yours"), an optional action (`Save to confirm` re-signs the signed values) and the technical reason plus the untrusted claimed values folded under "Details". Used on the Settings, Webhooks and admin Settings pages. The unlock flow is the global `UnlockDialog` (not dismissable, opens by itself when the session is authenticated and the key is locked), so the banner has no unlock button of its own.
-- `UnlockDialog` compares the pubkey derived from the unlocked key with the session pubkey; when
-  they differ it shows an "Identity mismatch" dialog (unlock the right account, or sign out) instead
-  of proceeding. The dashboard's `AccountPubkeyCard` shows the browser's key.
-
-**Known limit (rollback):** the browser cannot detect the server serving an **older**, validly
-signed settings or webhook record. This is a residual known limit, left for Phase 3 or later.
-
-The checkout applies the same rule to the payout address: it verifies the payout action against the
-contract's merchant key in the buyer's browser and never sees a settings body that also carries the
-webhook URL (see [checkout.md](checkout.md)).
-
-## Webhook secret
-
-`whsec_` + 32 random bytes (base64url), created by the first webhook `PUT` that sets a URL, stored
-only encrypted (`webhookSecretEnc`, AES-256-GCM with `AT_REST_KEY`, `src/lib/crypto/symmetric.ts`).
-A webhook `PUT` with `null` keeps the secret (no surprise rotation). It is revealed only by the
-session `GET` and replaced by a signed `POST` (rotate, refused with 409 when no URL is set).
-
-## Settings page
-
-One calm form and one **Save** (`MerchantSettingsForm`, `PaymentLinkSettingsCard.tsx` holds the lifetime field `LinkLifetimeField`):
-
-- **Business name** (shown to customers on the payment page).
-- **Where payments go**, a choice: _Into your Antigone wallet (Recommended)_, the default, which always means the Arkade address derived in the browser from the unlocked key (`useOwnArkadeAddress`); or _Another Arkade address_, which reveals a mono input. A merchant whose verified stored payout differs from the wallet address opens on the second choice.
-- **Payment link lifetime**: _Standard (the gateway's default)_ or a preset; each payment can still choose its own.
-
-The name and address are one signed body (`PUT /api/merchant/settings`) and the lifetime another (`PUT /api/merchant/checkout-settings`, 409 before the settings row exists). `useSaveSettingsPage` signs only what changed, settings first, one after the other, updates the settings cache after each step and shows one toast. Save is disabled while nothing changed (a `mismatch` / `unverified` / first-run state always counts as changed, so confirming is possible). There is no first-run warning: a fresh account sees the prefilled form (username, wallet address) with Save as the obvious action, and after the first save a success line links "Create your first payment" → `/dashboard` (later saves link "Back to payments"). `useSaveMerchantSettings` and `useSaveCheckoutSettings` still exist for other callers (the dashboard's first-run setup).
-
-## Webhooks page
-
-`WebhookSettingsCard` is one "Endpoint" card: the URL field, then the signing secret (`SecretRow`: masked, reveal + copy, **Rotate secret** behind an `AlertDialog`), with one **Save** (`PUT /api/merchant/webhook`). Before the first save, where the secret does not exist yet, one line says that saving creates it and what it is for. A merchant without a settings row sees one line with a "Go to setup" link to `/dashboard` (no dead end). `WebhookDeliveriesTable` links each payment to `/payments/{id}`, and replaces the retry-schedule paragraph with one line ("Failed events are retried up to 6 times", linking `/docs/webhooks#delivery-and-retries`); status names are unchanged (Pending, Delivered, Failed, No endpoint); load errors have a retry button.
-
-## Webhook events and deliveries
-
-Every status change of a payment (`payment.paid`, `.disputed`, `.released`, `.refunded`,
-`.resolved`, `.expired`) writes a `WebhookEvent` in the same transaction as the change (the
-outbox), and so does the buyer storing a signed release on a legacy contract version
-(`payment.release_signed`, status still `paid`: co-sign to collect now; the current version's buyer
-releases alone and you are paid with no action, so no such event); the tick `POST`s it to the webhook URL signed with this secret
-(`x-gateway-signature: t=…,v1=HMAC-SHA256`), retrying after at least 1 m, 5 m, 30 m, 2 h and 12 h
-(at the next tick after each wait). Events carry the payment's contract (`params`, `nonce`,
-`contractVersion`, `contractAddress`); `verifyPaymentEvent` requires the merchant's own key,
-accepted payout scripts and pins (arbiter key, highest fee, timing), checks the contract against
-them, and recomputes the `paymentRef` and the address, instead of trusting the gateway (which holds
-the HMAC secret). Events of a merchant without a URL are stored as `no_endpoint`. Entities, payload,
-retries, the verification helper and its code sample: [merchant/webhooks.md](merchant/webhooks.md).
-
-## Resource to endpoint to backend
-
-| Resource              | Hook (`src/hooks/merchant.ts`)                                                                                         | Endpoint                                                                | Backend                                                                                                                                                |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Read settings         | `useMerchantSettings` (`useMerchantSettingsQuery`)                                                                     | `GET /api/merchant/settings` (session)                                  | `getMerchantSettings` (`query-merchant.ts`)                                                                                                            |
-| Save settings         | `useSaveMerchantSettings` (`requestSigned("PUT", …)`); the mobile app's POS wallet picker                              | `PUT /api/merchant/settings` (signed, signer `merchant`)                | `saveMerchantSettings` (`mutations-merchant.ts`)                                                                                                       |
-| Save settings page    | `useSaveSettingsPage` (two `requestSigned("PUT", …)` in sequence: settings, then checkout settings; only what changed) | `PUT /api/merchant/settings`, `PUT /api/merchant/checkout-settings`     | as the two rows above and below                                                                                                                        |
-| Save webhook          | `useSaveMerchantWebhook` (`requestSigned("PUT", …)`)                                                                   | `PUT /api/merchant/webhook` (signed)                                    | `saveMerchantWebhook` (`mutations-merchant.ts`)                                                                                                        |
-| Default link lifetime | `useSaveCheckoutSettings` (`requestSigned("PUT", …)`)                                                                  | `PUT /api/merchant/checkout-settings` (signed; 409 before the settings) | `saveCheckoutSettings` (`mutations-merchant.ts`); `GET /api/merchant/settings` also answers `defaultLinkTtlMinutes` and `gatewayDefaultLinkTtlMinutes` |
-| Reveal secret         | `useRevealWebhookSecret`                                                                                               | `GET /api/merchant/webhook-secret`                                      | `getWebhookSecret` (`query-merchant.ts`)                                                                                                               |
-| Rotate secret         | `useRotateWebhookSecret` (`postSigned`)                                                                                | `POST /api/merchant/webhook-secret`                                     | `rotateWebhookSecret` (`mutations-merchant.ts`)                                                                                                        |
-| Deliveries            | `useWebhookDeliveries({ page })`                                                                                       | `GET /api/merchant/webhook-deliveries?page=N` (session)                 | `listWebhookDeliveries` (`query-webhooks.ts`)                                                                                                          |
-| Payments              | `useMerchantPayments` (`src/hooks/payments.ts`)                                                                        | `GET /api/merchant/payments?page&status&search`                         | `listMerchantPayments` (`query-payments.ts`)                                                                                                           |
-| Wallet payout labels  | `useWalletActivity` (`src/hooks/wallet.ts`)                                                                            | `GET /api/merchant/wallet/payments?txids=a,b,c` (session; ≤ 100 ids)    | `lookupMerchantPaymentsByTxids` (`query-wallet.ts`); [wallet.md](wallet.md#activity)                                                                   |
-| New payment           | `useCreatePayment` (`requestSigned("POST", …)`)                                                                        | `POST /api/merchant/payments` (signed, `session`)                       | `createMerchantPayment` (`mutations-payments.ts`)                                                                                                      |
-| Cancel link           | `useCancelPayment` (`postSigned`)                                                                                      | `POST /api/merchant/payments/[id]/cancel` (signed, `session`)           | `cancelPayment` (`mutations-payments.ts`)                                                                                                              |
-| One payment           | `useMerchantPayment`, `useMerchantVerification`                                                                        | `GET /api/merchant/payments/[id]` (session)                             | `getMerchantPaymentDetail` (`query-payments.ts`)                                                                                                       |
-| Refund                | `useRefundCoin` (merchant key, in the browser)                                                                         | the operator (`submitTx`/`finalizeTx`), then `/sync`                    | `submitRefund` (`src/lib/contract/spend.ts`)                                                                                                           |
-| Co-sign               | `useCosignRelease` (merchant key, in the browser)                                                                      | the operator, then `/sync`                                              | `cosignRelease` (`spend.ts`)                                                                                                                           |
-| Renew now             | `useRenewCoin` (no key, in the browser)                                                                                | the operator (intent), then `/sync`                                     | `submitUnsigned` (`spend.ts`)                                                                                                                          |
-| Offer partial refund  | `useOfferPartialRefund` (merchant key, in the browser)                                                                 | `POST /api/merchant/payments/[id]/refund-offer` (signed, `merchant`)    | `storeRefundOffer` (`mutations-refund-offer.ts`), `presignPartialRefund` (`spend.ts`)                                                                  |
-| List keys             | `useApiKeysQuery` (`src/hooks/api-keys.ts`)                                                                            | `GET /api/merchant/api-keys` (session)                                  | `listApiKeys` (`query-api-keys.ts`)                                                                                                                    |
-| Create key            | `useCreateApiKey` (`postSigned`)                                                                                       | `POST /api/merchant/api-keys` (signed)                                  | `createApiKey` (`mutations-api-keys.ts`)                                                                                                               |
-| Revoke key            | `useRevokeApiKey` (`postSigned`)                                                                                       | `POST /api/merchant/api-keys/[id]/revoke` (signed)                      | `revokeApiKey` (`mutations-api-keys.ts`)                                                                                                               |
-
-## Payments dashboard
-
-The server never signs and is never trusted about funds: the merchant's **browser** verifies each
-payment's contract and builds, signs and submits every spend straight to the Arkade operator. The
-server learns the outcome from the next sync (the page calls `POST /api/pay/<id>/sync` after each
-action, and the watcher runs every 15 minutes).
-
-**First run** (`DashboardWelcome`, `QuickSetupFields`, `useQuickSetup` in `src/hooks/payments.ts`). A merchant
-with no settings row sees one card, "Start accepting payments": the business name prefilled from the username
-(editable in place), and "Paid into your Antigone wallet" (the payout address is the Arkade address of the key
-held in this browser, `useOwnArkadeAddress`, with a quiet **Change** link to `/settings`). One button saves
-them with the same signed `PUT /api/merchant/settings` as the Settings page and then opens New payment. While the
-wallet address is derived the card shows a skeleton; if it cannot be derived, a "Try again" link. The New payment
-dialog does the same step inline when settings are missing, so creating a payment never fails with "Set a payout
-address". The account's public key is no longer on the dashboard (it stays in the user menu).
-
-**Summary** (once settings exist). Four tiles from the newest page of the payments list (the same query the table
-uses, one request): needs your attention (an actionable flag, a customer who confirmed, a review; links to
-`?status=attention`), waiting for customers (`created` + `awaiting_payment`), paid · on hold, paid out. With more
-than one page of payments a caption says the numbers cover the latest 20. The primary action is **New payment**
-in the page header.
-
-**New payment** (`CreatePaymentDialog`, the counter flow). The amount is first, large and focused; an optional
-"What is it for?" (empty is sent as "Payment": the API requires a description); everything else (reference, link
-lifetime preselected from the merchant's default, return URLs) is under "More options". One button, "Create payment
-link". `POST /api/merchant/payments` (`signedRoute`, signer `session`, `merchantCreatePaymentSchema`: the API's
-fields without metadata, `successUrl`/`cancelUrl` optional) runs `createMerchantPayment` (`mutations-payments.ts`):
-403 for a suspended merchant (the API-key check does not run on a session) or one without settings, 422 with
-`minimum` for an amount too small, 503 when the gateway is not configured, 429 past 30 creations a minute per
-merchant (`rateLimit`, keyed by pubkey). The dialog then shows the amount, the QR of `checkoutUrl` and Copy, and is
-**live**: it polls the payment every 2.5 s while open. "Waiting for the customer…" becomes "Customer is paying…"
-when the customer starts paying (`awaiting_payment`) and flips to a "Paid" status hero with **View payment** and
-**New payment**; a cancelled or expired link shows that instead. The footer while waiting is a quiet **Cancel link**
-and **Done**. One muted line under the QR says not to open the link on this device ("Pay now" there would make this
-browser the payer).
-
-**Cancel link** (the payment detail's hero and the dialog, behind an `AlertDialog`): `POST
-/api/merchant/payments/[id]/cancel` (signed, `session`, empty body) → `cancelPayment`: `created → expired`
-by compare-and-set (`transition`, so `payment.expired` is written like the tick's). 404 for another
-merchant's payment, 409 once the buyer clicked "Pay now" (a coin may be on its way; it expires by itself).
-A link is single-use: a customer who started paying and let the pay window lapse needs a new payment.
-The API has no "cancelled" status: the UI shows **Cancelled** (`wasCancelled`) for an `expired` payment with no
-contract whose checkout window had not passed, and "Expired" otherwise.
-
-**List** (`PaymentsTable`, fe-patterns): one `useQueryStates` for `page`, `status` and `search` (debounced 350 ms,
-matches id, reference and description, case-insensitive); 20 per page, newest first. The filter is "All payments",
-**Needs attention** (first), then one entry per status in the merchant's words. "Needs attention" is not a status
-the API knows, so it filters the rows of the page on screen (`rowNeedsAttention`) and says so; the other filters are
-server-side. The whole row is clickable (and its description is a real link for the keyboard). Each row:
-description and reference, status badge (merchant labels, below), "Customer confirmed" when the buyer stored a release
-that parses (`parseBuyerRelease`; legacy contract versions only), the flags the merchant can act on, amount (with
-"received X" under it only when `paidAmount` differs) and created. The list refreshes every 10 s while any row
-is `created` or `awaiting_payment`. A hand-edited `?page` is clamped to 1..10,000 before the request; a page past the
-last one shows "No payments on page N" with **Go to page 1**. `GET /api/merchant/payments`
-(`merchantPaymentsQuerySchema`) answers `{ data, total, pageSize }`; 422 for a bad query.
-
-**Status words** (`PaymentStatusBadge`, `audience` = `merchant` | `buyer` | `admin`; the API values never change).
-Merchant: `created` Link not opened, `awaiting_payment` Customer is paying, `paid` Paid · on hold, `released` Paid
-out, `refunded` Refunded (Partially refunded when `refundedAmount < paidAmount`), `disputed` Under review, `resolved`
-Review closed, `expired` Expired (Cancelled in the detail when the merchant cancelled it). Buyer: Not paid yet,
-Paid · protected, Completed, Refunded, Under review, Review closed, Expired. Admin keeps the plain names.
-
-**Detail** (`GET /api/merchant/payments/[id]`, 404 for another merchant's): the API's `PaymentDto`
-plus what verification needs: `description`, `nonce`, `feeBps`, `buyerPubkey`,
-`buyerRefundAddress`, `contractParams`, `claimAt`, `arbitrateBy`, `coinOutpoint`,
-`vtxoExpiresAt`, the frozen fee action (`feeAddressAction`), **every** signed settings change of
-the merchant (`payoutActions`, newest first, at most 50: the contract may pay a payout address the
-merchant has changed since), the payment's `contractVersion` (a label for the browser's bundled registry:
-verification, refund, claim and renewal use that version's artifacts, [contract.md](contract.md#contract-versions))
-and the buyer's stored release (legacy, `buyerRelease`, see
-[checkout.md](checkout.md)).
-
-**Verification** (`useMerchantVerification` → `verifyMerchantPayment`, `src/lib/contract/verify.ts`):
-the same checks as the buyer's checkout ([contract.md](contract.md#how-the-buyers-browser-verifies-a-contract))
-except two: `merchantScript` must be the payout address of one of `payoutActions` **signed by the key
-held in this browser** (`useMerchantKey()`, never the session pubkey; a session for another key is
-"Identity mismatch"), and `claimAt` must equal the one shown. `amount`, `buyerPk` and the buyer's
-refund address are compared with the values shown, so what the page shows is the contract's; the
-arbiter and fee address are checked against this browser's arbiter pin (`useGatewayConfig`), the
-operator's numbers are fetched from the operator. When all is well verification is only a quiet "Verified" pill in the
-header (`PaymentVerificationPill`; "Verified" only on `ok`). The full alert (`PaymentVerificationBadge`) appears only
-when something is wrong or the merchant must act: locked account, identity mismatch, could not be checked, or the
-payment did not pass the check (one plain headline; the list of mismatches is collapsed under "What did not match").
-Once verified the page shows the contract's terms from the verified parameters, not from the row. **Refund, the
-customer-confirmed payout and the technical Renew are disabled unless verified**, and the refund section says so once.
-
-**Flags and coins.** `PaymentFlags` lists every flag with a short explanation (`FLAG_TEXT`,
-`src/components/payment-status-badge.tsx`; [lifecycle.md](lifecycle.md#flags)). The Coins card
-shows the payment's coin (`coinOutpoint`, while the payment is `awaiting_payment`, `expired`, `paid`
-or `disputed`) and each extra coin labeled "last seen" (the watcher's list can name a coin spent
-since); each has **Refund** and **Renew now**. Every action first reads the coin from the operator's
-indexer by outpoint (`readContractCoin`, `src/lib/contract/spend.ts`): spent (`isCoinSpent`, the
-watcher's rule), swept or past its expiry, unknown, or not at the verified open or disputed script →
-refused with a message, nothing signed.
 
 | Action                                 | Who signs                     | How (`src/lib/contract/spend.ts`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | -------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -616,7 +418,7 @@ address are needed: the checkout registers them, see [checkout.md](checkout.md))
 creation the gateway freezes `feeBps` and the signed fee settings action itself (`feeActionId`:
 the contract later gets its fee address, and the checkout verifies that record), computes `fee =
 computeFee(amount, feeBps, dust)` with the operator's dust, sets `expiresAt = now + link lifetime`
-(`linkTtlMinutes`, else the merchant's default, else `CHECKOUT_TTL_MINUTES`; the buyer's "Pay now" moves
+(`linkTtlMinutes`, else the merchant's default, else `CHECKOUT_TTL_MINUTES`; the buyer's "Pay {amount}" click moves
 it to the pay window, [lifecycle.md](lifecycle.md)), draws a 32-byte `nonce` and stores both contract artifacts (PaymentOpen and
 PaymentDisputed) as the compiler's file text, which pins the contract version of this payment.
 `metadata` and `txids` are stored as JSON text. `APP_URL` is the base of `checkoutUrl` (`appUrl()`,

@@ -130,14 +130,14 @@ payments from the dashboard, no API key needed (for example at a counter):
    description is optional (it defaults to "Payment"); the reference, the **link lifetime** and the
    return URLs are under **More options**.
 2. The dialog shows a **QR code of the payment link**. Let the customer scan it with their phone.
-   **Do not open the link on your own device**: its **Pay now** would make your browser the payer.
+   **Do not open the link on your own device**: its **Pay \{amount\}** button would make your browser the payer.
 3. The dialog follows the payment live: **Waiting for the customer…**, then **Customer is paying…**
-   once they tap **Pay now** (they have **10 minutes** to pay), then a green **Paid**. From there
+   once they tap **Pay \{amount\}** (they have **10 minutes** to pay), then a green **Paid**. From there
    **View payment** opens the payment page and **New payment** starts the next one.
 
-The link lifetime is how long the link can be opened before the customer taps **Pay now** (10 minutes
-to 30 days). Set a default under **Settings → Payment links**; each payment, and the API's
-`linkTtlMinutes`, can override it. A link is single-use: if the customer taps **Pay now** and does
+The link lifetime is how long the link can be opened before the customer taps **Pay \{amount\}** (10 minutes
+to 30 days). Set a default under **Settings → Payment link lifetime**; each payment, and the API's
+`linkTtlMinutes`, can override it. A link is single-use: if the customer taps **Pay \{amount\}** and does
 not pay in time, create a new payment. **Cancel link** (in the dialog or on the payment page)
 invalidates a link nobody opened yet; the payment then shows as **Cancelled**.
 

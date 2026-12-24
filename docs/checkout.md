@@ -166,8 +166,8 @@ this browser did not register unless the buyer types the receipt code, which unl
 ### Pay from another device
 
 Typing the receipt code on another device unlocks the page (`useReceiptUnlock`, source `code`). That
-browser has no checkout record, so `claimAt` is only the gateway's word (`receiptPayGate`,
-`src/lib/receipt-pay-gate.ts`, inside `payPageStage`). The QR is shown only when `claimAt −
+browser has no checkout record, so `claimAt` is only the gateway's word (the
+`pay-blocked` check in `payPageStage`). The QR is shown only when `claimAt −
 disputeWindowSec ≥ now − payWindowSec − CLAIM_AT_TOLERANCE_SEC` (this browser's clock;
 `payWindowSec` from `GET /api/public/config`): an unpaid contract was registered within the pay window, so an
 older start means a dispute window shorter than published. Otherwise the stage is `pay-blocked` with
@@ -220,8 +220,9 @@ before receipt codes (a stored private key) still unlock; legacy `#k=<key>` link
 5. **The two choices** (`ReceiptReleaseCard`, only while the payment is `paid` and protected,
    `canActOnOrder`): **Confirm the order** and **Report a problem**.
 6. **Refund wallet** (`ReceiptRefundWalletCard`), only when its balance is above 0 or the payment is
-   `refunded`, `resolved` or `disputed` (and a failed load only then): the card is not drawn at a
-   zero balance on a happy payment.
+   `refunded`, `resolved` or `disputed` (and a failed load only then), or this browser stored a
+   Lightning send of it ([checkout/lightning.md](checkout/lightning.md#send-to-lightning-refund-wallet)):
+   the card is not drawn at a zero balance on a happy payment.
 7. **Lock this receipt**, only for a receipt opened with a typed code: a labelled secondary action
    with its explanation (it forgets the typed code on this device; the local record stays).
 
@@ -277,7 +278,7 @@ before receipt codes (a stored private key) still unlock; legacy `#k=<key>` link
   what is shown"; `ReleaseStaleCoinError`: "needs to send the offer again"); nothing is signed. After a
   problem report the same offer settles it without the reviewer. Once settled, the hero shows what
   went back to the buyer (`refundedAmount`).
-- **Refund wallet** (`ReceiptRefundWalletCard`, `useRefundWallet`, [wallet.md](wallet.md#refund-wallet-on-the-pay-page)): shown only for a verified contract whose refund script is the key's own wallet address, and only when it holds money or a refund is expected; **Send to my wallet** and **Refresh now** for coins close to expiry.
+- **Refund wallet** (`ReceiptRefundWalletCard`, `useRefundWallet`, [wallet.md](wallet.md#refund-wallet-on-the-pay-page-buyer)): shown only for a verified contract whose refund script is the key's own wallet address, and only when it holds money, a refund is expected or this browser stored a Lightning send; **Send to my wallet** and **Refresh now** for coins close to expiry.
 - **Report a problem** (`ReceiptDisputeDialog`, `useOpenDispute`): offered only while the status is
   `paid`, the contract is verified, the key is the buyer's and this browser's clock is before
   `claimAt`. The dialog says in one sentence that it cannot be undone (the whole payment is put on

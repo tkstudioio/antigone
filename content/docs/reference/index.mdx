@@ -75,7 +75,7 @@ them. Items are display data: the contract only holds the total, `amount`.
 
 What the gateway does at creation: freezes the fee rate and the admin's signed fee settings (a
 later fee change does not affect this payment), computes `fee = max(dust, ceil(amount × feeBps /
-10000))`, sets `expiresAt = now + link lifetime` (moved to the pay deadline when the buyer clicks **Pay now**), draws a random 32-byte nonce and pins the
+10000))`, sets `expiresAt = now + link lifetime` (moved to the pay deadline when the buyer clicks **Pay \{amount\}**), draws a random 32-byte nonce and pins the
 contract version. No webhook is sent.
 
 **Idempotency.** With `Idempotency-Key` (1..255 characters, scoped to your merchant account), the
@@ -110,7 +110,7 @@ polling fallback (every 30–60 seconds is plenty; the state changes at most onc
 | `status`          | See [Payment lifecycle](/docs/payment-lifecycle).                                                              |
 | `checkoutUrl`     | `${APP_URL}/pay/<id>`: send the buyer here.                                                                    |
 | `amount`, `fee`   | Sats. You receive `amount − fee` when it is released.                                                          |
-| `expiresAt`       | While `created`: the link's deadline. From **Pay now** on: the pay deadline (10 min). Not a contract deadline. |
+| `expiresAt`       | While `created`: the link's deadline. From **Pay \{amount\}** on: the pay deadline (10 min). Not a contract deadline. |
 | `contractAddress` | The contract's Arkade address; `null` until the buyer registers.                                               |
 | `paidAt`          | When the paying coin was created.                                                                              |
 | `paidAmount`      | The coin's value: above `amount` if overpaid, below it if underpaid (`underpaid` flag; status stays unpaid).   |
@@ -147,7 +147,7 @@ them; your shop may too.
 
 | Page         | Who       | What it does                                                                                                                                                                                                                                                                                                                                                                           |
 | ------------ | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/pay/{id}`  | the buyer | **Pay now** (nothing is registered before the click) → contract verified in the browser → QR code with countdown and the receipt code. Polls every 10 s while awaiting payment. After payment it follows the payment (unlocked by this browser's key or the receipt code): **Release now**, **Open a dispute** (before `claimAt`), **Renew now**, the refund wallet, the dispute chat. |
+| `/pay/{id}`  | the buyer | **Pay \{amount\}** (nothing is registered before the click) → contract verified in the browser → QR code with countdown. Polls every 10 s while awaiting payment. After payment it follows the payment (unlocked by this browser's key or the receipt code): the receipt code, **Confirm the order**, **Report a problem** (before `claimAt`), **Accept refund** for a refund you offered, the refund wallet, the dispute chat. |
 | `successUrl` | your shop | Linked as **Return to (shop name)** (with `?payment_id=pay_…`) once the payment is received. No automatic redirect.                                                                                                                                                                                                                                                                    |
 | `cancelUrl`  | your shop | Linked as **Back to** the merchant's name while the payment is being prepared, waiting for payment, expired, or started on another device. Nothing is recorded.                                                                                                                                                                                                                        |
 

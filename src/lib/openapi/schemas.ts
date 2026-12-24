@@ -95,7 +95,7 @@ export const paymentSchema = z
     }),
     expiresAt: isoDate.meta({
       description:
-        "While `created`: the link's deadline (creation + `linkTtlMinutes`, else the merchant's default, else `CHECKOUT_TTL_MINUTES`). Once the buyer clicks Pay now (registers): the pay deadline, registration + `PAY_WINDOW_MINUTES`. Not a contract deadline: a late payment still counts.",
+        "While `created`: the link's deadline (creation + `linkTtlMinutes`, else the merchant's default, else `CHECKOUT_TTL_MINUTES`). Once the buyer clicks Pay (registers): the pay deadline, registration + `PAY_WINDOW_MINUTES`. Not a contract deadline: a late payment still counts.",
     }),
     contractAddress: z.string().nullable().meta({
       description:

@@ -29,12 +29,12 @@ sequenceDiagram
   S->>G: POST /api/v1/payments (API key, Idempotency-Key: 1042)
   G-->>S: { id, checkoutUrl, status: created }
   S-->>B: Redirect to checkoutUrl
-  B->>G: Hosted pay page: verify contract, show QR and receipt code
+  B->>G: Hosted pay page: verify contract, show QR
   B->>O: Pay the contract address (Arkade wallet)
   G->>O: Watcher reads the coin (every 15 min, or sooner from the open checkout)
   G->>S: Webhook payment.paid (signed)
   S->>B: Order confirmed, ship
-  Note over G,O: After the dispute window: release (buyer + you) or claim (automatic)
+  Note over G,O: After the dispute window: release (buyer) or claim (automatic)
   G->>S: Webhook payment.released: amount − fee is in your wallet
 ```
 

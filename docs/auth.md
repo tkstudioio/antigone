@@ -22,8 +22,7 @@ nothing is registered or overwritten; only an unknown key (`AccountNotFoundError
 `(auth)/layout.tsx` is a headline plus three short benefits.
 
 `(auth)/layout.tsx` also redirects signed-in users to `/dashboard`. After login the user lands on
-`/dashboard` (`(merchant)/dashboard`: `DashboardWelcome` (the page header) with `AccountPubkeyCard`, the key unlocked
-in this browser, then the merchant's `PaymentsTable`, see [merchant.md](./merchant.md); sign out
+`/dashboard` (`(merchant)/dashboard`: `DashboardWelcome` (first-run card or summary), then the merchant's `PaymentsTable`, see [merchant.md](./merchant.md); sign out
 lives in the user menu of the `AppShell`). `UnlockDialog` (global, in `AppProviders`) restores the in-memory key after a
 reload; see [auth/keys-vault.md](./auth/keys-vault.md).
 

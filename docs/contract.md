@@ -261,7 +261,7 @@ Notes:
   `claimAt − disputeWindowSec ≥ now − payWindowSec − CLAIM_AT_TOLERANCE_SEC` (this browser's
   clock; `payWindowSec` is the published pay window): an unpaid contract was registered within it, so an
   older start means a shorter dispute window than published, and the pay step is blocked as a
-  `claimAt` mismatch (`receiptPayGate`, [checkout.md](checkout.md#pay-from-another-device)). Signing on an
+  `claimAt` mismatch (the `pay-blocked` stage, [checkout.md](checkout.md#pay-from-another-device)). Signing on an
   existing coin is unchanged: the funds are already in that contract.
 - **Trust limit (merchant identity):** the merchant's identity (`merchantPk`) reaches the buyer through the gateway.
   The browser checks that the payout address is signed by that key and that the page shows that

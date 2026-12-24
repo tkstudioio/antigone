@@ -155,7 +155,7 @@ const WEBHOOK_WHEN: Record<(typeof PAYMENT_EVENT_TYPES)[number], string> = {
   "payment.expired":
     "The checkout expired unpaid (`created`/`awaiting_payment` past `expiresAt`). A late payment can still move it to `paid`.",
   "payment.release_signed":
-    "Legacy, only for payments created before `release` became buyer-only (never sent for a current payment, whose release pays you with no action). Not a status change (`data.status` stays `paid`): the buyer signed **Release now** on the receipt. Open the payment in the dashboard and **Co-sign and release** to collect now; otherwise the coin is claimed for you after `claimAt`. Sent again if the buyer re-signs (e.g. after a renewal).",
+    "Legacy, only for payments created before `release` became buyer-only (never sent for a current payment, whose release pays you with no action). Not a status change (`data.status` stays `paid`): the buyer clicked **Confirm the order** on the receipt. Open the payment in the dashboard and click **Get paid now** to collect now; otherwise the coin is claimed for you after `claimAt`. Sent again if the buyer re-signs (e.g. after a renewal).",
 };
 
 function webhooks(): Json {

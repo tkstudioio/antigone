@@ -430,7 +430,7 @@ webhook (or the polling job) still updates the order.
 ## 8. Refunds and disputes in your order lifecycle
 
 - **Refunds are not an API call.** A refund is signed with your merchant key, which only exists in
-  your browser: open the payment in the dashboard and click **Refund**. Your shop learns about it
+  your browser: open the payment in the dashboard and click **Refund…**. Your shop learns about it
   from `payment.refunded` (order → `refunded`). A full refund returns the whole coin, without a
   fee; a [partial refund](/docs/partial-refund) (agreed with the buyer, who co-signs) returns part
   of it. Read `data.refundAmount` to know how much went back.
@@ -439,7 +439,7 @@ webhook (or the polling job) still updates the order.
   (arbiter split, or fallback to the buyer after the deadline). The event does not say how the coin
   was split: check the payment page (its transactions) before you close the order.
 - **Funds collected**: `payment.released`. Until then a `paid` order can still be disputed (before
-  `claimAt`) or refunded. If the buyer clicks **Release now** on their payment page, the money moves
+  `claimAt`) or refunded. If the buyer clicks **Confirm the order** on their payment page, the money moves
   at once with no action from you (an old payment needs your co-signature in the dashboard); otherwise
   the gateway claims it for you after `claimAt` (see
   [When is the money mine?](/docs/funds)).

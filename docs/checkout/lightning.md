@@ -8,15 +8,15 @@ or contract change. Design and trust analysis: [../lightning-design.md](../light
 
 ## Code
 
-| Piece                             | Path                                                                                                                  |
-| --------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Hook (client, quote, forward)     | `useLightningPayment` (`src/hooks/lightning.ts`)                                                                      |
-| Swap client (lazy `import()`)     | `src/lib/lightning/client.ts`: the only module that loads `@arkade-os/swap`                                           |
-| Stage machine                     | `src/lib/lightning/stage.ts` (`lightningStage`, `lightningActivity`)                                                  |
-| Limits, fee ceiling, forward gate | `src/lib/lightning/guards.ts`, `config.ts`                                                                            |
-| Forward                           | `src/lib/lightning/forward.ts` (`forwardToContract`)                                                                  |
-| Storage                           | `src/lib/lightning/store.ts` (`LocalSwapRepository`)                                                                  |
-| UI                                | `src/components/lightning-panel.tsx` (`PaymentMethods`, `LightningPanel`), `payment-page.tsx`, the refund wallet card |
+| Piece                             | Path                                                                                                                                                                                                                            |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hook (client, quote, forward)     | `useLightningPayment` (`src/hooks/lightning.ts`)                                                                                                                                                                                |
+| Swap client (lazy `import()`)     | `src/lib/lightning/client.ts`: the only module that loads `@arkade-os/swap`                                                                                                                                                     |
+| Stage machine                     | `src/lib/lightning/stage.ts` (`lightningStage`, `lightningActivity`)                                                                                                                                                            |
+| Limits, fee ceiling, forward gate | `src/lib/lightning/guards.ts`, `config.ts`                                                                                                                                                                                      |
+| Forward                           | `src/lib/lightning/forward.ts` (`forwardToContract`)                                                                                                                                                                            |
+| Storage                           | `src/lib/lightning/store.ts` (`LocalSwapRepository`)                                                                                                                                                                            |
+| UI                                | `src/components/lightning-panel.tsx` (`PaymentMethods`, `LightningPanel`), `lightning-send.tsx` (`LightningSend`), `CheckoutLightningLate` (`checkout-stage-notices.tsx`), `payment-page.tsx`, `receipt-refund-wallet-card.tsx` |
 
 ## When it is there
 
@@ -24,7 +24,7 @@ or contract change. Design and trust analysis: [../lightning-design.md](../light
 **verified**, unpaid payment whose refund script is the receipt key's own wallet address
 (`refundsToBuyerKey`). The pay page then starts that wallet (`useRefundWallet`) and the hook over
 it, at page level, so a swap survives the change from `pay` to `lightning-late`. Once the payment has
-a coin both stop, before the management cards start their own wallet of the same key.
+a coin both stop, before the receipt sections start their own wallet of the same key.
 
 The "Arkade" | "Lightning" tab is offered once the wallet is ready, for amounts of 330..5,000,000
 sats and with at least 2 minutes of the pay window left. A started swap keeps its tab after that, and
@@ -46,17 +46,18 @@ sats. The swap client claims `amount` into the receipt key's wallet, the browser
 | `idle`, `quoting` | "Getting the Lightning fee…" (`idle` shows nothing once the window ended)             |
 | `quoted`          | fee, total, **Get Lightning invoice**                                                 |
 | `creating`        | spinner                                                                               |
-| `invoice`         | QR of `lightning:<bolt11>`, copy field, total, invoice expiry countdown               |
+| `invoice`         | QR of `lightning:<bolt11>`, copy row, total, invoice expiry countdown                 |
 | `settling`        | "Payment received, completing…"                                                       |
 | `claimed`         | **Complete payment**                                                                  |
-| `forwarding`      | "Sending the payment to the contract…"                                                |
+| `forwarding`      | "Completing your payment…"                                                            |
 | `forwarded`       | "Payment sent, confirming…" and the txid                                              |
 | `invoice-expired` | "Nothing was paid", **New invoice**                                                   |
 | `refused`         | the reason (fee, unavailable, a forward guard); **Try again** only for `insufficient` |
 | `failed`          | the error; **Try again** unless the sats already wait in the wallet                   |
 
 After the pay window the page shows `lightning-late` instead of `expired` while a payment is `active`
-(invoice, settling, forwarding, forwarded) or `funds-waiting`: the panel only, no new invoice.
+(invoice, settling, forwarding, forwarded) or `funds-waiting`: "The time to pay has ended" and the
+panel only, no Arkade QR and no new invoice.
 
 ## Forward
 
@@ -128,8 +129,8 @@ again"): the swap record is stored first, then the wallet funds the solver's loc
 neither flow sees the other's swaps. A send that never completes is taken back by the swap client
 after the lockup's refund time (about 3.5 hours after the send), and only by a client opened over
 its record: `useLightningSend` reopens it whenever that key holds records, so reopening the payment
-page **in the same browser** is the recovery. The section stays on the card while there is a send
-to show, also at a balance of 0.
+page **in the same browser** is the recovery. The card therefore stays on the page while this browser
+holds a send of the payment, also at a balance of 0 (`hasLightningRecords(sendStoreId(paymentId))`).
 
 ## Known limits
 
@@ -141,7 +142,6 @@ to show, also at a balance of 0.
 - Only a Lightning address is resolved, not a raw `lnurl1…` string; the invoice's description hash
   is not checked against the address's metadata (the amount is). No Lightning address was resolved
   live (none known on mutinynet): only the "cannot be reached" path ran in a browser.
-
 - The page must stay open (or be reopened) for the claim: no executor is used.
 - A swap resumes only in the browser that created it (the salt is in `ln:<id>`).
 - Refund of an unclaimed swap is untested: the payer getting their sats back after the HTLC refund

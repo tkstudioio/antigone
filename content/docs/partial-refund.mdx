@@ -31,13 +31,13 @@ release.
 1. **Agree with the buyer** on the amount (by e-mail, support chat, or the dispute chat of a
    disputed payment).
 2. **You**: open the payment in the dashboard (`/payments/<id>`). The contract must show
-   **Verified**. Click **Partial refund**, enter the amount to return to the buyer, check the
-   preview (to you, back to the buyer, fee), **Review**, then **Sign and offer**. Your browser
+   **Verified**. Click **Refund…**, choose **Part of it** (**Some items** when the payment has
+   items), enter what goes back to the buyer, click **Review offer**, check the exact amounts, then **Offer refund**. Your browser
    builds and signs the transaction from the verified contract; the gateway only stores your
    signatures.
-3. **The buyer**: opens the payment page (`/pay/<id>`; this browser unlocks it by itself, any other device with the receipt code). The page shows "The merchant
-   offered a partial refund" with the exact outputs. **Accept partial refund**, then **Sign and
-   accept**: the buyer's browser rebuilds the transaction itself, checks it is exactly the one you
+3. **The buyer**: opens the payment page (`/pay/<id>`; this browser unlocks it by itself, any other device with the receipt code). The page shows
+   "(your shop) offered you a refund" with the exact amounts. **Accept refund**, and once more to
+   confirm: the buyer's browser rebuilds the transaction itself, checks it is exactly the one you
    signed, co-signs and submits it to the Arkade operator.
 4. The gateway sees the spend at the next sync: the payment becomes **`refunded`** and you receive
    `payment.refunded` with `data.refundAmount` = the buyer's leg.
@@ -81,7 +81,7 @@ first, the buyer accepts from the receipt), with the choice stored next to the o
 - **An offer cannot be withdrawn**, only replaced by a new one: your signature stays valid until the
   coin moves. Offer only what you agreed to.
 - **A renewal invalidates the offer.** If the coin is renewed (or disputed) before the buyer accepts,
-  the offer is dropped and the buyer sees "The merchant must sign again".
+  the offer is dropped and you must offer it again.
 - **Until the buyer accepts, nothing changes**: the payment keeps its status, the dispute window
   keeps running, and after `claimAt` the coin is still claimed for you in full.
 - **Older payments**: payments whose contract was created before partial refunds existed do not

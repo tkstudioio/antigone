@@ -27,9 +27,11 @@ merchant payments UI, watcher/tick/renewal jobs, webhooks and the mutinynet e2e 
 `docs/contract/spike-findings.md`; SDK pinned to 0.5.20). Phase 3 (admin UI: fee, merchants, disputes) and Phase 4 (disputes: buyer opens, E2E chat,
 signed arbiter verdict, `pnpm e2e:dispute`) are built; all four phases are merged into `main`. Payment links
 (dashboard "New payment" with a QR, link lifetime per merchant/payment, a 10-minute pay window from the
-buyer's "Pay now" click, cancel an unopened link) are on `feat/payment-links`. Lightning for
-buyers on the pay page (behind `NEXT_PUBLIC_LIGHTNING_ENABLED`: paying with Lightning, and sending
-the refund wallet to Lightning) is built. The app is built by porting from Antigone (see below).
+buyer's "Pay {amount}" click, cancel an unopened link) are merged too, and so are the UI rebuilt on
+`@tkstudio/design-system`, line items with per-item refunds, the signed API for the mobile app (signer
+`merchant`), the landing page, and Lightning for buyers on the pay page (behind
+`NEXT_PUBLIC_LIGHTNING_ENABLED`: paying with Lightning, and sending the refund wallet to Lightning;
+the latter never run with funds yet). The app is built by porting from Antigone (see below).
 
 ### Planned structure
 

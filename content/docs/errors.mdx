@@ -55,7 +55,7 @@ Checked in this order: API key, `Idempotency-Key` header, JSON, fields, then the
 **Creating a payment answers 403 "Set a payout address".** Open Settings, check the payout address
 and click **Save**. The API key alone is not enough.
 
-**The payment page says "This payment link has expired".** Either nobody clicked **Pay now** before
+**The payment page says "This payment link has expired".** Either nobody clicked **Pay \{amount\}** before
 the link's lifetime ended (`linkTtlMinutes`, your default, else 30 minutes), or the buyer clicked and
 did not pay within the pay window (10 minutes). A link is single-use: create a new payment (a new
 `Idempotency-Key`: the old key returns the expired payment).
@@ -64,12 +64,12 @@ did not pay within the pay window (10 minutes). A link is single-use: create a n
 payment (409), typically because the contract was upgraded after the link was created. Create a new
 payment.
 
-**The checkout says "Payment blocked: the contract failed verification".** The buyer's browser
+**The payment page says "Don't pay — this payment didn't pass our safety check".** The buyer's browser
 found a contract that does not match the signed evidence: do not pay. A common legitimate cause:
 merchant settings saved before the payout/webhook split; sign your settings again.
 
-**The checkout says "Started on another device".** The page registers the buyer's key as soon as it
-is opened, and the key lives in the browser that first opened it. Only that browser, or the same
+**The payment page says "This payment was started on another device".** The page registers the
+buyer's key when they click **Pay \{amount\}**, and the key lives in that browser. Only that browser, or the same
 page unlocked with the buyer's receipt code, can continue; create a new payment for a fresh checkout.
 
 **The checkout cannot register the buyer.** The buyer's refund goes to the Arkade address of their own key, so there is no refund address to get wrong; if registration is refused, the operator the browser sees differs from the gateway's, or the payment is no longer open. Reload, or create a new payment.

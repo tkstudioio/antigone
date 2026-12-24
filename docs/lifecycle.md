@@ -30,7 +30,7 @@ outputs the script fixes ([Keyless spends](#keyless-spends-srclibbackendmutation
 `released`, `refunded` and `resolved` are terminal.
 
 **`expiresAt` follows the status.** While `created` it is the payment link's deadline (the link
-lifetime chosen at creation, [merchant.md](merchant.md)); when the buyer clicks "Pay now"
+lifetime chosen at creation, [merchant.md](merchant.md)); when the buyer clicks "Pay {amount}"
 (`registerBuyer`) it becomes registration + the pay window (`PAY_WINDOW_MINUTES`, default 10). Both
 expiries emit `payment.expired`; neither binds the contract, so a coin after either is still paid.
 
@@ -139,7 +139,7 @@ reports `isSpent`, `spentBy`, `arkTxId`, `settledBy` or `isUnrolled` (`isCoinSpe
 - **settled by a batch** (`settledBy`, a renewal): the new coin with the same script in that
   commitment, at most `maxRenewFee` smaller, becomes `coinOutpoint` (`vtxoExpiresAt`,
   `lastRenewedAt` updated; the status stays). The buyer's stored release spent the old coin, so
-  `buyerReleasePsbt` and `merchantRefundOffer` are cleared with it: the pay page offers "Release now"
+  `buyerReleasePsbt` and `merchantRefundOffer` are cleared with it: the pay page offers "Confirm the order"
   again, and the merchant must offer the partial refund again. When an extra coin was renewed in the same
   commitment, each old coin is paired with its own renewal (`renewalOf`: a candidate is kept only
   if the other renewed coins can still be paired; equal values are interchangeable). Only batch
@@ -233,7 +233,7 @@ contract (`contractParams`, the open script from `contractAddress`, `disputeScri
 artifacts) with `buildSpend` ([contract.md](contract.md#spend-builders)) and submit it with no key
 (`submitUnsigned`): the operator runs the script and cosigns, so the script, not the gateway,
 decides who is paid. The public `/sync` lists spends but never submits them. A `claim` can also be
-submitted from a browser (**Claim now** on the merchant's payment page, **Settle now** on the pay page,
+submitted from a browser (**Claim now** on the merchant's payment page, **Pay the merchant now** under Advanced on the pay page,
 `useClaimCoin`), so collecting does not depend on the tick.
 
 - **Fresh coin first.** Each coin is read again from the indexer by outpoint

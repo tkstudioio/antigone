@@ -155,8 +155,9 @@ once the contract is **verified**) renders only when that holds, and only then d
 **in-memory repositories only** (nothing in IndexedDB or localStorage), separate from the global
 wallet store, disposed when the key is locked, the card unmounts or the key changes.
 
-The card ("Your refund") is drawn only when the balance is above 0 or the payment is `refunded`,
-`resolved` or `disputed` (the wallet still starts to read the balance); it shows the balance (30 s
+The card ("Your refund") is drawn only when the balance is above 0, the payment is `refunded`,
+`resolved` or `disputed`, or (with Lightning enabled) this browser stored a Lightning send of the
+payment (the wallet still starts to read the balance); it shows the balance (30 s
 refresh; at 0: "Nothing to collect yet. Your refund will show up here."), **Send to my wallet** (an Arkade or on-chain address or BIP21 URI, parsed by
 `parseDestination`; the amount defaults to the whole balance; a confirmation lists destination and
 amount; the send is `sendFromWallet(wallet, …)`, `src/lib/ark/send.ts`, shared with
@@ -174,9 +175,12 @@ hides refunds made to it. The receipt code still controls those funds; recoverin
 **Lightning** (`NEXT_PUBLIC_LIGHTNING_ENABLED`, [checkout/lightning.md](checkout/lightning.md)): on an
 unpaid, verified payment the pay page also starts this wallet, to receive the swap and forward it to
 the contract. When the sats wait in it after a failed forward, the card (`RefundWalletBody`, over
-the wallet already started) offers **Complete payment**, which sends them to the merchant's contract.
+the wallet already started, titled "Your payment wallet") offers **Complete payment**, which sends
+them to the merchant's contract.
 With the same flag the card also has **Send to Lightning** (`LightningSend`): the buyer pastes an
 invoice made for the amount the card states (the balance minus the Lightning fee), or enters a
 Lightning address that the page asks for that amount, and a swap from the browser pays it
 ([checkout/lightning.md](checkout/lightning.md#send-to-lightning-refund-wallet)). `RefundWalletBody`
-takes the `paymentId` for that: the sends are stored per payment in this browser.
+takes the `paymentId` for that: the sends are stored per payment in this browser, and while there are
+any the card stays visible at a balance of 0, because a send that fails is taken back only while
+`LightningSend` is mounted.
