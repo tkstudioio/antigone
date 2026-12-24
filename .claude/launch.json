@@ -2,6 +2,24 @@
   "version": "0.0.1",
   "configurations": [
     {
+      "name": "antigone-local",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "DATABASE_URL=postgresql://postgres:postgres@localhost:5433/antigone_pay",
+        "DATABASE_URL_UNPOOLED=postgresql://postgres:postgres@localhost:5433/antigone_pay",
+        "APP_URL=http://localhost:3000",
+        "NEXTAUTH_URL=http://localhost:3000",
+        "NEXT_PUBLIC_ARK_OPERATOR_URL=https://mutinynet.arkade.sh",
+        "pnpm",
+        "exec",
+        "next",
+        "dev",
+        "-p",
+        "3000"
+      ],
+      "port": 3000
+    },
+    {
       "name": "tkstudio-website",
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["-C", "../website", "dev", "--port", "3111"],

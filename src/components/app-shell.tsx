@@ -242,7 +242,7 @@ function AppSidebar({
       <SidebarHeader className="h-12 px-1">
         {open && (
           <Link href={home} aria-label="Antigone Pay home" className="flex items-center px-2">
-            <Logo className="h-5" />
+            <Logo className="h-7" />
           </Link>
         )}
         <SidebarTrigger />
@@ -277,7 +277,7 @@ function MobileNav({ areaLabel, sections }: { areaLabel: string; sections: AppSh
         <SheetHeader>
           <SheetTitle className="sr-only">Navigation</SheetTitle>
           <SheetDescription className="sr-only">{areaLabel} navigation</SheetDescription>
-          <Logo className="h-5" />
+          <Logo className="h-7" />
         </SheetHeader>
         <nav aria-label={areaLabel} className="flex flex-col gap-6">
           <Suspense fallback={null}>
@@ -324,7 +324,7 @@ export function AppShell({
             <div className="flex h-14 items-center gap-2 px-4 sm:px-6">
               <MobileNav areaLabel={areaLabel} sections={sections} />
               <Link href={home} aria-label="Antigone Pay home" className="flex items-center">
-                <Logo className="h-5" />
+                <Logo className="h-7" />
               </Link>
             </div>
           </header>

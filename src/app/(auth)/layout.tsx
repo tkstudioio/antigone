@@ -41,7 +41,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
             href="/"
             className="w-fit rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
           >
-            <Logo />
+            <Logo variant="lockup" className="h-20" />
           </Link>
           <div className="flex max-w-md flex-col gap-10">
             <Typography as="p" variant="h2" className="text-balance">
