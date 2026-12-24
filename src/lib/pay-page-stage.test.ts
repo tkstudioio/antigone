@@ -25,6 +25,7 @@ const base: Parameters<typeof payPageStage>[0] = {
   claimAtSec: nowSec + DISPUTE_WINDOW,
   disputeWindowSec: DISPUTE_WINDOW,
   payWindowSec: 900,
+  lightning: "none",
 };
 
 const stage = (o: Partial<typeof base>) => payPageStage({ ...base, ...o });
@@ -151,6 +152,21 @@ describe("payPageStage", () => {
   });
   it("expired without a coin", () => {
     expect(stage({ status: "expired" })).toEqual({ kind: "expired" });
+  });
+  it.each(["active", "funds-waiting"] as const)("Lightning %s past the window", (lightning) => {
+    expect(stage({ lightning, nowMs: base.expiresAtMs })).toEqual({ kind: "lightning-late" });
+    expect(stage({ lightning, status: "expired" })).toEqual({ kind: "lightning-late" });
+  });
+  it("Lightning none past the window stays expired", () => {
+    expect(stage({ lightning: "none", status: "expired" })).toEqual({ kind: "expired" });
+  });
+  it("never lightning-late without a verified contract", () => {
+    const late = { lightning: "active", nowMs: base.expiresAtMs } as const;
+    expect(stage({ ...late, verification: { kind: "pending" } })).toEqual({ kind: "verifying" });
+    expect(stage({ ...late, ...fresh })).toEqual({ kind: "expired" });
+  });
+  it("Lightning within the window stays pay", () => {
+    expect(stage({ lightning: "active" })).toMatchObject({ kind: "pay" });
   });
 });
 

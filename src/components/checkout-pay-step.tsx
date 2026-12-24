@@ -25,7 +25,7 @@ type Props = {
 };
 
 /** One labelled value with its copy button (the common icon button, which toasts "Copied"). */
-function CopyRow({ label, value }: { label: string; value: string }) {
+export function CopyRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-center gap-2 rounded-md bg-muted px-3 py-1.5">
       <div className="min-w-0 flex-1">
@@ -35,6 +35,24 @@ function CopyRow({ label, value }: { label: string; value: string }) {
         </p>
       </div>
       <CopyButton value={value} label={`Copy ${label.toLowerCase()}`} />
+    </div>
+  );
+}
+
+/** QR codes need dark-on-light with a quiet zone to scan reliably, in both themes. */
+export function QrBox({ value, title }: { value: string; title: string }) {
+  return (
+    <div className="mx-auto w-full max-w-56 rounded-lg bg-white p-3 shadow-sm ring-1 ring-border">
+      <QRCodeSVG
+        value={value}
+        size={256}
+        level="M"
+        marginSize={0}
+        bgColor="#ffffff"
+        fgColor="#000000"
+        title={title}
+        className="block h-auto w-full"
+      />
     </div>
   );
 }
@@ -55,21 +73,12 @@ export function CheckoutPayStep({ verified, refundAddress }: Props) {
     <Card>
       <CardContent className="space-y-5">
         <div className="space-y-3">
-          {/* QR codes need dark-on-light with a quiet zone to scan reliably, in both themes. */}
-          <div className="mx-auto w-full max-w-56 rounded-lg bg-white p-3 shadow-sm ring-1 ring-border">
-            <QRCodeSVG
-              value={qrValue}
-              size={256}
-              level="M"
-              marginSize={0}
-              bgColor="#ffffff"
-              fgColor="#000000"
-              title={
-                addressOnly ? "QR code of the payment address" : "QR code of the payment request"
-              }
-              className="block h-auto w-full"
-            />
-          </div>
+          <QrBox
+            value={qrValue}
+            title={
+              addressOnly ? "QR code of the payment address" : "QR code of the payment request"
+            }
+          />
           <p className="text-center text-sm text-muted-foreground" aria-live="polite">
             {addressOnly
               ? "Address only: enter the amount in your wallet"

@@ -166,6 +166,19 @@ export function CheckoutExpired({ merchant }: { merchant: string }) {
   );
 }
 
+/** The window ended while a Lightning payment is under way: its panel follows this notice. */
+export function CheckoutLightningLate() {
+  return (
+    <Alert action="muted" icon={<Clock />}>
+      <AlertTitle>The time to pay has ended</AlertTitle>
+      <AlertDescription>
+        If you already paid the Lightning invoice, keep this page open: the payment completes here.
+        Do not pay again.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 /** Preparing / checking: a quiet line with a spinner. */
 export function CheckoutWorking({ children }: { children: React.ReactNode }) {
   return (

@@ -10,6 +10,7 @@ import { CheckoutPayStep } from "@/components/checkout-pay-step";
 import {
   CheckoutBlocked,
   CheckoutExpired,
+  CheckoutLightningLate,
   CheckoutLoadError,
   CheckoutLocked,
   CheckoutRegisterFailed,
@@ -21,12 +22,13 @@ import {
 import { DisputeChatThread } from "@/components/dispute-chat-thread";
 import { DownloadReceiptButton } from "@/components/download-receipt-button";
 import { ExpiryBar } from "@/components/expiry-bar";
+import { LightningPanel, PaymentMethods } from "@/components/lightning-panel";
 import { ReceiptCodeCard } from "@/components/receipt-code-card";
 import { ReceiptFacts } from "@/components/receipt-facts";
 import { ReceiptHero } from "@/components/receipt-hero";
 import { formatWhen, receiptHeroText } from "@/components/receipt-presentation";
 import { ReceiptRefundOfferCard } from "@/components/receipt-refund-offer-card";
-import { ReceiptRefundWalletCard } from "@/components/receipt-refund-wallet-card";
+import { ReceiptRefundWalletCard, RefundWalletBody } from "@/components/receipt-refund-wallet-card";
 import { ReceiptReleaseCard } from "@/components/receipt-release-card";
 import { Button, Skeleton } from "@tkstudio/design-system";
 import { refundBreakdown } from "@/lib/payment-items";
@@ -42,15 +44,20 @@ import {
   type BuyerActionNotice,
   type CheckoutView,
 } from "@/hooks/checkout";
+import { useLightningPayment } from "@/hooks/lightning";
+import { useRefundWallet } from "@/hooks/refund-wallet";
 import type { OperatorInfo } from "@/lib/ark/operator";
 import { samePubkey } from "@/lib/auth/verify-signed-action";
 import { findCheckoutKey, type CheckoutKeyRecord } from "@/lib/checkout-key";
 import type { VerifiedPayment } from "@/lib/contract/verify";
+import { LIGHTNING_ENABLED } from "@/lib/lightning/config";
+import { lightningOffered } from "@/lib/lightning/guards";
 import { payPageStage, type PayPageStage, type VerificationState } from "@/lib/pay-page-stage";
 import { linkTtlLabel } from "@/lib/payment-link";
 import { receiptActsOnCoin, type PaymentStatus } from "@/lib/payment-status";
 import { codeHex } from "@/lib/receipt-code";
 import { receiptCodeCardData } from "@/lib/receipt-pdf";
+import { refundsToBuyerKey } from "@/lib/refund-wallet";
 import { formatPrice } from "@/lib/utils";
 
 function withPaymentId(url: string, id: string): string {
@@ -132,6 +139,31 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   const timing = gateway.data?.config.timing;
   const v = view.data;
   const startPayment = useStartPayment(id, { operator: operator.data });
+
+  // Lightning lives at page level: the swap client must survive `pay` -> `lightning-late`. Its wallet
+  // is off once the payment has a coin, before the receipt starts its own for the same key.
+  const unpaid =
+    Boolean(contract) &&
+    (v?.status === "awaiting_payment" || v?.status === "expired") &&
+    v.paidAmount === null;
+  const lnKey =
+    LIGHTNING_ENABLED &&
+    key &&
+    verified &&
+    operator.data &&
+    unpaid &&
+    refundsToBuyerKey(verified.params, operator.data)
+      ? key.privateKey
+      : null;
+  const lnWallet = useRefundWallet(lnKey);
+  const lightning = useLightningPayment({
+    paymentId: id,
+    verified: lnKey ? verified : null,
+    wallet: lnWallet.wallet,
+    walletSats: lnWallet.balance.data?.available ?? null,
+    dust: operator.data?.dust ?? 0,
+    nowMs,
+  });
   const stage: PayPageStage = payPageStage({
     viewError: view.isError
       ? isAxiosError(view.error) && view.error.response?.status === 404
@@ -159,15 +191,17 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
         : null,
     disputeWindowSec: timing?.disputeWindowSec ?? 0,
     payWindowSec: timing?.payWindowSec ?? 0,
+    lightning: lightning.activity,
   });
 
-  // The success moment plays only when this page watched the payment arrive (pay → manage); a
-  // returning buyer gets the calm receipt.
+  // The success moment plays only when this page watched the payment arrive (from `pay` or
+  // `lightning-late` to `manage`); a returning buyer gets the calm receipt.
   const [paidLive, setPaidLive] = useState(false);
   const [lastStage, setLastStage] = useState<PayPageStage["kind"]>(stage.kind);
   if (lastStage !== stage.kind) {
     setLastStage(stage.kind);
-    if (lastStage === "pay" && stage.kind === "manage") setPaidLive(true);
+    const paying = lastStage === "pay" || lastStage === "lightning-late";
+    if (paying && stage.kind === "manage") setPaidLive(true);
   }
 
   // The PDF needs the receipt code: the one this browser saved at checkout, or the one typed on
@@ -187,6 +221,19 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
         ? receiptCodeCardData(v, verified, pdfRecord, window.location.origin)
         : null,
     [v, verified, pdfRecord]
+  );
+
+  const lnFunds = lightning.activity === "funds-waiting" && verified && (
+    <RefundWalletBody
+      paymentId={id}
+      wallet={lnWallet}
+      expected
+      completePayment={{
+        amount: verified.params.amount,
+        onComplete: lightning.complete,
+        pending: lightning.completing,
+      }}
+    />
   );
 
   const notice = useBuyerActionNotice(id);
@@ -263,6 +310,23 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           />
         ))
         .with({ kind: "expired" }, () => <CheckoutExpired merchant={merchantName} />)
+        .with({ kind: "lightning-late" }, () => (
+          <div className="space-y-4">
+            <CheckoutLightningLate />
+            <LightningPanel
+              stage={lightning.stage}
+              amount={verified?.params.amount ?? 0}
+              nowMs={nowMs}
+              late
+              fundsWaiting={lightning.activity === "funds-waiting"}
+              onCreate={lightning.createInvoice}
+              onComplete={lightning.complete}
+              completing={lightning.completing}
+            />
+            {lnFunds}
+            {codeCard && <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />}
+          </div>
+        ))
         .with({ kind: "locked" }, ({ unpaid }) => (
           <CheckoutLocked
             unpaid={unpaid}
@@ -292,7 +356,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
             details={<p>The check in this browser did not complete.</p>}
           />
         ))
-        .with({ kind: "pay" }, () =>
+        .with({ kind: "pay" }, ({ remainingMs }) =>
           // Built only from the verified result (re-derived address, verified amount).
           v && verified && contract && timing ? (
             stored?.code && !codeCard ? (
@@ -309,8 +373,29 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
             ) : (
               <div className="space-y-4">
                 <ExpiryBar expiresAt={v.expiresAt} ttlSec={timing.payWindowSec} nowMs={nowMs} />
-                <CheckoutPayStep verified={verified} refundAddress={contract.buyerRefundAddress} />
-                {codeCard && (
+                <PaymentMethods
+                  lightning={lightning}
+                  // The wallet must be ready: a swap cannot be quoted before.
+                  offered={lightningOffered({
+                    enabled: lnKey !== null && lnWallet.ready,
+                    amount: verified.params.amount,
+                    remainingMs,
+                  })}
+                  amount={verified.params.amount}
+                  nowMs={nowMs}
+                  arkade={
+                    <CheckoutPayStep
+                      verified={verified}
+                      refundAddress={contract.buyerRefundAddress}
+                    />
+                  }
+                />
+                {lnFunds}
+                {/* The code is the only key to money waiting in the payment wallet. */}
+                {codeCard && lnFunds && (
+                  <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />
+                )}
+                {codeCard && !lnFunds && (
                   <p className="text-center text-xs text-muted-foreground">
                     Your receipt code is saved in this browser. You can download your receipt right
                     after you pay.
@@ -447,6 +532,7 @@ function ReceiptSections({
         />
       )}
       <ReceiptRefundWalletCard
+        paymentId={view.id}
         verified={verified}
         operator={operator}
         privateKey={privateKey}

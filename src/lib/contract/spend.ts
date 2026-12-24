@@ -619,6 +619,14 @@ export async function connectSpendClient(
   });
 }
 
+/** The unspent coins at `script` (a payment's verified open script), from the indexer. */
+export async function readOpenCoins(script: string): Promise<VirtualCoin[]> {
+  const client = await connectSpendClient();
+  if (!client.indexer) throw new Error("No Arkade indexer");
+  const { vtxos } = await client.indexer.getVtxos({ scripts: [script], spendableOnly: true });
+  return vtxos;
+}
+
 /**
  * A coin the indexer reports as spent in any way: by an Arkade transaction (`spentBy`, `arkTxId`),
  * settled into a batch (`settledBy`, e.g. renewed) or unrolled onchain. The one rule shared by the

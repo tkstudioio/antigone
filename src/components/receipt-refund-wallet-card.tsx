@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { RefreshCw, TimerReset, Wallet } from "lucide-react";
+import { RefreshCw, TimerReset, Wallet, Zap } from "lucide-react";
 
 import {
   Alert,
@@ -28,10 +28,13 @@ import {
   Input,
   Skeleton,
 } from "@tkstudio/design-system";
+import { LightningSend } from "@/components/lightning-send";
 import { useRefundWallet } from "@/hooks/refund-wallet";
 import type { OperatorInfo } from "@/lib/ark/operator";
 import { parseDestination } from "@/lib/ark/payment-uri";
 import type { VerifiedPayment } from "@/lib/contract/verify";
+import { LIGHTNING_ENABLED, sendStoreId } from "@/lib/lightning/config";
+import { hasLightningRecords } from "@/lib/lightning/store";
 import { refundsToBuyerKey } from "@/lib/refund-wallet";
 import { formatPrice } from "@/lib/utils";
 
@@ -46,25 +49,64 @@ const REFUND_EXPECTED = new Set(["refunded", "resolved", "disputed"]);
  * receipt key, so the receipt code is also the key to that money. Shown only for a VERIFIED
  * contract whose refund script is that address; the wallet starts only then and lives in memory.
  * It stays out of the way (renders nothing) until it holds money, or the payment is refunded,
- * resolved or under review.
+ * resolved or under review, or this browser sent some of it over Lightning.
  */
 export function ReceiptRefundWalletCard({
+  paymentId,
   verified,
   operator,
   privateKey,
   status,
 }: {
+  paymentId: string;
   verified: VerifiedPayment;
   operator: OperatorInfo;
   privateKey: string;
   status: string;
 }) {
   if (!refundsToBuyerKey(verified.params, operator)) return null;
-  return <RefundWalletBody privateKey={privateKey} expected={REFUND_EXPECTED.has(status)} />;
+  return (
+    <OwnRefundWallet
+      paymentId={paymentId}
+      privateKey={privateKey}
+      expected={REFUND_EXPECTED.has(status)}
+    />
+  );
 }
 
-function RefundWalletBody({ privateKey, expected }: { privateKey: string; expected: boolean }) {
-  const wallet = useRefundWallet(privateKey);
+function OwnRefundWallet({
+  paymentId,
+  privateKey,
+  expected,
+}: {
+  paymentId: string;
+  privateKey: string;
+  expected: boolean;
+}) {
+  return (
+    <RefundWalletBody
+      paymentId={paymentId}
+      wallet={useRefundWallet(privateKey)}
+      expected={expected}
+    />
+  );
+}
+
+/** The card over an already started wallet: the pay page shares the one Lightning uses. */
+export function RefundWalletBody({
+  paymentId,
+  wallet,
+  expected,
+  completePayment,
+}: {
+  /** The payment whose receipt key this wallet is: its Lightning sends are stored under it. */
+  paymentId: string;
+  wallet: ReturnType<typeof useRefundWallet>;
+  /** Money is on its way here: show the card even while the balance is still 0. */
+  expected: boolean;
+  /** A Lightning payment waits in this wallet: send it on to pay the merchant. */
+  completePayment?: { amount: number; onComplete(): void; pending: boolean };
+}) {
   const [destination, setDestination] = useState("");
   const [amount, setAmount] = useState("");
   const [confirming, setConfirming] = useState(false);
@@ -75,11 +117,15 @@ function RefundWalletBody({ privateKey, expected }: { privateKey: string; expect
   const valid = !!parsed && Number.isSafeInteger(sats) && sats > 0 && sats <= balance;
   const expiring = wallet.expiring.data;
 
-  // Nothing to show until there is money, a refund is expected, or something just went out.
+  // A Lightning send that does not complete comes back only while `LightningSend` is mounted, so its
+  // stored records keep the card on screen even at a balance of 0.
+  const hasSends = LIGHTNING_ENABLED && hasLightningRecords(sendStoreId(paymentId));
+  // Nothing to show until there is money, a refund is expected, or something went out.
+  const wanted = expected || hasSends;
   const hidden = wallet.failed
-    ? !expected
+    ? !wanted
     : !wallet.sendState.isSuccess &&
-      !(wallet.ready && wallet.balance.isSuccess && (balance > 0 || expected));
+      !(wallet.ready && wallet.balance.isSuccess && (balance > 0 || wanted));
 
   async function confirmSend() {
     try {
@@ -98,13 +144,33 @@ function RefundWalletBody({ privateKey, expected }: { privateKey: string; expect
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Wallet className="size-4" />
-          Your refund
+          {completePayment ? "Your payment wallet" : "Your refund"}
         </CardTitle>
         <CardDescription>
-          Refunds of this payment arrive here. Send them to your own wallet whenever you like.
+          {completePayment
+            ? "Your Lightning payment arrived here, but the merchant has not received it yet."
+            : "Refunds of this payment arrive here. Send them to your own wallet whenever you like."}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        {completePayment && balance >= completePayment.amount && (
+          <Alert action="warning" icon={<Zap />}>
+            <AlertTitle>Your Lightning payment is here ({formatPrice(balance)})</AlertTitle>
+            <AlertDescription className="space-y-3">
+              <p>
+                Complete the payment to pay the merchant, or send the money to your own wallet
+                below.
+              </p>
+              <Button
+                size="sm"
+                loading={completePayment.pending}
+                onClick={completePayment.onComplete}
+              >
+                Complete payment
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
         {wallet.failed ? (
           <Alert action="negative">
             <AlertTitle>Your refund could not be loaded</AlertTitle>
@@ -129,7 +195,9 @@ function RefundWalletBody({ privateKey, expected }: { privateKey: string; expect
           <p className="text-sm text-muted-foreground">
             {wallet.sendState.isSuccess
               ? "Sent. Nothing is left to collect."
-              : "Nothing to collect yet. Your refund will show up here."}
+              : hasSends
+                ? "Nothing is left to collect right now."
+                : "Nothing to collect yet. Your refund will show up here."}
           </p>
         ) : (
           <>
@@ -237,6 +305,9 @@ function RefundWalletBody({ privateKey, expected }: { privateKey: string; expect
               </AlertDialogContent>
             </AlertDialog>
           </>
+        )}
+        {wallet.ready && wallet.balance.isSuccess && (
+          <LightningSend paymentId={paymentId} wallet={wallet} />
         )}
       </CardContent>
     </Card>

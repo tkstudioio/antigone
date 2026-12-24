@@ -47,6 +47,7 @@ import {
   cosignPartialRefund,
   presignRelease,
   readContractCoin,
+  readOpenCoins,
   receiptCoins,
   submitDispute,
   submitRelease,
@@ -71,14 +72,14 @@ type PublicConfig = {
   timing: GatewayTiming;
 };
 
-const viewKey = (id: string) => ["checkout", id] as const;
+export const viewKey = (id: string) => ["checkout", id] as const;
 
 /**
  * The public checkout view; polled while the payment waits for funds. `pastExpiry` is this
  * browser's clock at fetch time: a `created` checkout past `expiresAt` is shown as expired even
  * before the tick marks it (the server refuses the registration with 410 anyway).
  */
-async function fetchView(id: string) {
+export async function fetchView(id: string) {
   const view = (await backend.get<CheckoutView>(`/pay/${id}`)).data;
   return { ...view, pastExpiry: Date.parse(view.expiresAt) <= Date.now() };
 }
@@ -423,12 +424,7 @@ export function useReceiptCoin(verified: VerifiedPayment | null, coinOutpoint: s
     queryKey: ["receipt-coin", verified?.derived.script, coinOutpoint],
     enabled: Boolean(verified),
     queryFn: async (): Promise<{ coin: VirtualCoin | null; funded: VirtualCoin[] }> => {
-      const client = await connectSpendClient();
-      if (!client.indexer) throw new Error("No Arkade indexer");
-      const { vtxos } = await client.indexer.getVtxos({
-        scripts: [verified!.derived.script],
-        spendableOnly: true,
-      });
+      const vtxos = await readOpenCoins(verified!.derived.script);
       return receiptCoins(vtxos, verified!.params, coinOutpoint);
     },
     refetchInterval: 60_000,
