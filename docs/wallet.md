@@ -93,3 +93,8 @@ hides refunds made to it. The receipt code still controls those funds; recoverin
 unpaid, verified payment the pay page also starts this wallet, to receive the swap and forward it to
 the contract. When the sats wait in it after a failed forward, the card (`RefundWalletBody`, over
 the wallet already started) offers **Complete payment**, which sends them to the merchant's contract.
+With the same flag the card also has **Send to Lightning** (`LightningSend`): the buyer pastes an
+invoice made for the amount the card states (the balance minus the Lightning fee), or enters a
+Lightning address that the page asks for that amount, and a swap from the browser pays it
+([checkout/lightning.md](checkout/lightning.md#send-to-lightning-refund-wallet)). `RefundWalletBody`
+takes the `paymentId` for that: the sends are stored per payment in this browser.

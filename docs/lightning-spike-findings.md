@@ -157,6 +157,71 @@ bypassed. Unrelated: `pnpm tsc` shows pre-existing errors in `src/lib/backend/mu
 `mutations-payments.ts`, `query-merchant.ts` and two db tests (`defaultLinkTtlMinutes`…), apparently a
 stale generated Prisma client; none in the spike.
 
+## Outbound spike (2026-12-23)
+
+Can the refund wallet pay a Lightning invoice (Arkade → Lightning)? `pnpm spike:lightning:out`
+(`scripts/spike-lightning-out.ts`): a fresh receiver wallet mints invoices with `receive`, a sender
+wallet quotes and pays them with `quote({ to: bolt11 })` + `accept`. The sender's key and swap
+records are kept in a state file (`SPIKE_STATE`, default `<tmp>/spike-lightning-out-state.json`) so
+a funded sender and an unfinished swap survive between runs. Result: **the solver serves the route
+and quotes it; no payment was made**, because no funded mutinynet wallet was available (there is no
+`spike/.keys.json` here and the faucet needs a GitHub login). Two runs, same numbers.
+
+| Env                  | Default           | Meaning                                                                 |
+| -------------------- | ----------------- | ----------------------------------------------------------------------- |
+| `SPIKE_AMOUNTS`      | `330,…,100000`    | what the receiver takes; its invoices are what the sender quotes        |
+| `SPIKE_PAY_AMOUNT`   | `1000`            | the invoice a funded sender pays (step e)                               |
+| `SPIKE_FAIL`         | unset             | `1`: also pay an invoice nobody can claim (step f, the refund path)     |
+| `SPIKE_WAIT_SECONDS` | `180`             | how long steps e and f wait for a final outcome                         |
+| `SPIKE_SENDER_KEY`   | random, then kept | the sender's private key (hex) for a new state file                     |
+| `SPIKE_STATE`        | `<tmp>/…`         | sender key + swap records (the app's `LocalSwapRepository` over a file) |
+
+Market: the same card, `ln-solver-mutinynet`, key `arkade:…/bolt11:…`, limits 330..5,000,000 on both
+legs. Quotes (`give` = what leaves the wallet, `take` = the invoice):
+
+| Invoice (sats) | Give    | Fee | Quote ms | Quote valid | Refund locktime |
+| -------------- | ------- | --- | -------- | ----------- | --------------- |
+| 381            | 433     | 52  | 568      | ~119 s      | ~12,598 s       |
+| 1,053          | 1,107   | 54  | 527–567  | ~118 s      | ~12,598 s       |
+| 2,056          | 2,113   | 57  | 531–534  | ~119 s      | ~12,598 s       |
+| 10,076         | 10,157  | 81  | 757      | ~118 s      | ~12,597 s       |
+| 100,301        | 100,653 | 352 | 867      | ~118 s      | ~12,597 s       |
+
+- **Take-exact on the invoice**: `take` = the invoice amount, `give` = invoice + fee, the fee in
+  Arkade BTC. All five fees equal `50 + ceil(give × 0.3 %)` (the card's `fee_flat` 50 + `fee_bps`
+  30, on the give side; on the invoice side the last row would be 351).
+- **Max sendable from a balance B**: `B − (50 + ceil(B × 0.3 %))` never costs more than B under
+  that formula and leaves at most a sat or two; the app uses it only as a suggestion and takes the
+  real quote before anything moves.
+- The quote is valid about **2 minutes**; the refund locktime of a send is about **3.5 hours**
+  (a receive: 2 hours).
+- `quote({ to: bolt11 })` is enough (the give leg defaults to the wallet's BTC). An amount beside an
+  invoice is `AmountMismatch`; a send without an invoice is refused ("a lightning send is quoted
+  against the amountful invoice it pays"), so there is no give-exact quote: "send everything" must
+  compute the invoice amount first.
+- `accept` with an empty wallet throws `InsufficientFunds: funding needs 1107 … wallet holds 0`
+  **before** anything is stored (0 swaps before and after). The same in the browser: the review
+  dialog showed a real quote (4,061-sat invoice, fee 63) and **Send** on an empty wallet answered
+  "The wallet no longer holds enough", with nothing in `localStorage`.
+- Upper limit not probed: the receiver could not mint a 5,000,000-sat invoice (its own
+  `amount_out_of_range`).
+
+| Claim                                                                         | Status                           |
+| ----------------------------------------------------------------------------- | -------------------------------- |
+| The solver quotes Arkade → Lightning on mutinynet; fees and validity as above | verified                         |
+| Fee formula, max sendable amount                                              | verified against five quotes     |
+| Unfunded `accept` refuses before storing                                      | verified (script and browser)    |
+| A real payment: funding, time to `paid`, the receiver's coin                  | **untested** (no funded wallet)  |
+| What a send that cannot complete does, and the refund after the locktime      | **untested**                     |
+| Whether the solver gives up early on an unroutable invoice                    | **untested**                     |
+| Sub-dust change of the funding send (operator `vtxoMinAmount` is 1)           | **untested**                     |
+| A Lightning address resolved from a browser (CORS)                            | **untested** (none on mutinynet) |
+
+To finish it: send a few thousand sats to the sender address the script prints (`a_wallets`), then
+run it again (step e pays `SPIKE_PAY_AMOUNT`'s invoice), and once more with `SPIKE_FAIL=1` (step f
+pays an invoice whose receiver is gone; re-run after the refund locktime with the same
+`SPIKE_STATE` to watch the resumed client take the sats back).
+
 ## Finish the spike
 
 What remains:

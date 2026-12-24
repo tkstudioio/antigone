@@ -1,6 +1,7 @@
 # Paying with Lightning (design, not built)
 
-Status: **phases 1 and 2 built** (what exists: [checkout/lightning.md](checkout/lightning.md)). Measurements and what is verified:
+Status: **phases 1 and 2 built**, plus the reverse direction, **Send to Lightning** from the refund
+wallet (what exists: [checkout/lightning.md](checkout/lightning.md)). Measurements and what is verified:
 [lightning-spike-findings.md](lightning-spike-findings.md) (`pnpm spike:lightning`). Each statement
 below is marked **(verified)** when the spike measured it, otherwise it is a design decision or an
 **assumption** to retire in phase 0.

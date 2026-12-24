@@ -28,7 +28,8 @@ merchant payments UI, watcher/tick/renewal jobs, webhooks and the mutinynet e2e 
 signed arbiter verdict, `pnpm e2e:dispute`) are built; all four phases are merged into `main`. Payment links
 (dashboard "New payment" with a QR, link lifetime per merchant/payment, a 10-minute pay window from the
 buyer's "Pay now" click, cancel an unopened link) are on `feat/payment-links`. Lightning for
-buyers on the pay page (behind `NEXT_PUBLIC_LIGHTNING_ENABLED`) is built. The app is built by porting from Antigone (see below).
+buyers on the pay page (behind `NEXT_PUBLIC_LIGHTNING_ENABLED`: paying with Lightning, and sending
+the refund wallet to Lightning) is built. The app is built by porting from Antigone (see below).
 
 ### Planned structure
 

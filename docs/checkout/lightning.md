@@ -81,7 +81,66 @@ the preimage salt: the receipt code alone cannot resume a swap). A reload with r
 client, which claims a paid swap. The records are **not** cleared after payment, so an older unpaid
 invoice stays claimable.
 
+## Send to Lightning (refund wallet)
+
+The reverse direction, for sats that sit in the receipt key's wallet (a refund, a partial refund, a
+Lightning payment that was never forwarded): **Send to Lightning** on the refund wallet card
+(`LightningSend` in `src/components/lightning-send.tsx`, mounted by `RefundWalletBody`; hook
+`useLightningSend`; library `src/lib/lightning/send.ts`; same flag). Again only the buyer's browser,
+the solver and the operator take part: the gateway never sees the invoice, the address or the swap.
+Measurements: [../lightning-spike-findings.md](../lightning-spike-findings.md#outbound-spike-2026-12-23).
+
+An invoice pins its amount and the fee comes on top, so "send everything" needs the amount first:
+
+- **The amount to invoice.** The card states it with a copy button: `maxInvoiceSats(balance)` =
+  `balance − (50 + ceil(balance × 0.3 %))`, the solver's card formula (`LN_SEND_FEE_FLAT`,
+  `LN_SEND_FEE_BPS`), capped at 5,000,000; nothing is offered below an invoice of 330 sats (a
+  balance of 382). It is only a suggestion: the quote of the real invoice decides.
+- **A pasted invoice** (`lntbs…`, with or without `lightning:`) is paid as it is. Refused before
+  any quote: no amount (or a fraction of a sat), expired or expiring within a minute, outside
+  330..5,000,000, at or above the balance. Then the solver's binding quote (`quoteSend`: the take
+  must be the invoice amount, the give exactly invoice + fee, the fee at most `100 + ceil(1 %)`);
+  an invoice whose cost is above the balance is refused with the amount that fits. A smaller
+  invoice is fine: the confirmation says what stays in the wallet.
+- **A Lightning address** (`name@domain`, LNURL-pay, LUD-16): the browser fetches
+  `https://<domain>/.well-known/lnurlp/<name>`, then the callback with `amount` =
+  `maxInvoiceSats(balance)` (within the address's own limits), and accepts only an invoice of
+  **exactly** that amount (`requestAddressInvoice`). If the real fee is above the estimate it asks
+  once more for that much less. A domain that cannot be reached (network, or CORS: a page cannot
+  tell them apart), answers an error or returns another amount stops there, with a message that
+  says to paste an invoice instead. The domain sees the buyer's IP address and the amount.
+
+**Review Lightning payment** runs that (`planSend`, pure and tested) and opens a confirmation: the
+recipient gets, the Lightning fee, what leaves the wallet, what stays in it. **Send** accepts
+**that quote** (`acceptSend`; a quote lasts about 2 minutes, an expired one says "review it
+again"): the swap record is stored first, then the wallet funds the solver's lockup.
+
+| Send (`sendStatus`) | Package outcome                 | The card shows                                                                |
+| ------------------- | ------------------------------- | ----------------------------------------------------------------------------- |
+| `sending`           | `accepted`, `funding`, `funded` | "Sending N sats…", what left the wallet and from when it comes back otherwise |
+| `paid`              | `paid`                          | "Sent N sats over Lightning (fee F)"                                          |
+| `returning`         | `refunding`                     | "did not go through", the sats are coming back, keep the page open            |
+| `returned`          | `refunded`                      | "did not go through: N sats came back to this wallet"                         |
+| `stuck`             | `failed`, `needs_recovery`      | the swap's failure text; reopen this page after the refund time               |
+
+**Storage and recovery.** Sends have their own store, `localStorage` key `ln:<paymentId>:send`
+(`sendStoreId`, the same `LocalSwapRepository`), separate from the pay-side `ln:<paymentId>` so
+neither flow sees the other's swaps. A send that never completes is taken back by the swap client
+after the lockup's refund time (about 3.5 hours after the send), and only by a client opened over
+its record: `useLightningSend` reopens it whenever that key holds records, so reopening the payment
+page **in the same browser** is the recovery. The section stays on the card while there is a send
+to show, also at a balance of 0.
+
 ## Known limits
+
+- **Send to Lightning was never run with funds.** Quotes, the review and the refusal of an
+  unfunded send are verified (script and browser); the payment itself, the `paid` outcome and the
+  refund of a send that fails are not: the texts for those states follow the package's types.
+- A send that fails is refundable only from the browser that made it (the record), like a swap.
+- The few sats an "everything" send may leave (the estimate can be a sat off) stay in the wallet.
+- Only a Lightning address is resolved, not a raw `lnurl1…` string; the invoice's description hash
+  is not checked against the address's metadata (the amount is). No Lightning address was resolved
+  live (none known on mutinynet): only the "cannot be reached" path ran in a browser.
 
 - The page must stay open (or be reopened) for the claim: no executor is used.
 - A swap resumes only in the browser that created it (the salt is in `ln:<id>`).
