@@ -1,30 +1,32 @@
 import type { Metadata } from "next";
 
-import { Buyers } from "@/components/landing/buyers";
+import { Faq } from "@/components/landing/faq";
 import { Hero } from "@/components/landing/hero";
 import { Integrate } from "@/components/landing/integrate";
+import { Lightning } from "@/components/landing/lightning";
 import { Pos } from "@/components/landing/pos";
-import { Safety } from "@/components/landing/safety";
+import { Protection } from "@/components/landing/protection";
 import { SiteFooter } from "@/components/landing/site-footer";
 import { SiteHeader } from "@/components/landing/site-header";
 
 export const metadata: Metadata = {
-  title: { absolute: "Antigone Pay" },
+  title: { absolute: "Antigone Pay: bitcoin and Lightning payments for merchants" },
   description:
-    "Pay and get paid in bitcoin with nobody in between: an app for those who pay, a point of sale on your phone for cafés and shops, an API for those who sell online. With disputes and refunds guaranteed by the rules of the payment.",
+    "Take bitcoin payments from your phone or your website, straight to your own wallet. Customers can pay with Lightning and have 7 days to report a problem.",
 };
 
-/** Public landing page: what Antigone Pay is, for buyers, shops and developers. */
+/** Public landing page. It addresses merchants, and its one action is opening an account. */
 export default function Home() {
   return (
     <div className="min-h-screen overflow-x-clip">
       <SiteHeader />
       <main>
         <Hero />
-        <Buyers />
-        <Safety />
         <Pos />
+        <Lightning />
         <Integrate />
+        <Protection />
+        <Faq />
       </main>
       <SiteFooter />
     </div>
