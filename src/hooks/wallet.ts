@@ -8,6 +8,8 @@ import { toast } from "@tkstudio/design-system";
 import { useAccountsList, useMerchantKey } from "@/hooks/accounts";
 import { arkadeAddressForPubkey } from "@/lib/ark/address";
 import { sendFromWallet } from "@/lib/ark/send";
+import { lightningMoves } from "@/lib/lightning/wallet-swaps";
+import { useWalletSwaps } from "@/hooks/wallet-lightning";
 import { backend } from "@/lib/backend";
 import {
   activityTxids,
@@ -224,16 +226,18 @@ export function useWalletActivity({ lookupPayments }: { lookupPayments: boolean 
   });
   const txids = useMemo(() => [...new Set((txs.data ?? []).flatMap(activityTxids))], [txs.data]);
   const lookup = useWalletPaymentLookup(txids, lookupPayments);
+  const swaps = useWalletSwaps();
 
   const activities: Activity[] = useMemo(() => {
     if (!txs.data) return [];
     return classifyHistory(txs.data, {
       ownPubkey: pubkey,
       sendLog: sendLog.data ?? [],
+      lightning: lightningMoves(swaps.data ?? []),
       accountNames: new Map(accounts.map((a) => [a.pubkey, a.username])),
       payments: new Map((lookup.data ?? []).map((row) => [row.txid, row])),
     });
-  }, [txs.data, sendLog.data, accounts, lookup.data, pubkey]);
+  }, [txs.data, sendLog.data, accounts, lookup.data, swaps.data, pubkey]);
 
   return {
     activities,

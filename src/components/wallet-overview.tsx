@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { CloudOff, KeyRound, RefreshCw, TimerReset } from "lucide-react";
 import { parseAsString, useQueryStates } from "nuqs";
 import {
@@ -12,6 +12,8 @@ import {
   Card,
   CardContent,
   Muted,
+  SegmentedControl,
+  SegmentedControlItem,
   Skeleton,
 } from "@tkstudio/design-system";
 
@@ -19,6 +21,8 @@ import { PageHeader } from "@/components/page-header";
 import { ReceiveDialog } from "@/components/receive-dialog";
 import { SendDialog } from "@/components/send-dialog";
 import { WalletActivity } from "@/components/wallet-activity";
+import { WalletLightning } from "@/components/wallet-lightning";
+import { WalletBalanceChart } from "@/components/wallet-balance-chart";
 import { useMerchantKey } from "@/hooks/accounts";
 import {
   useRenewWalletCoins,
@@ -27,12 +31,9 @@ import {
   useWalletExpiringCoins,
 } from "@/hooks/wallet";
 import { formatPrice } from "@/lib/utils";
+import type { Activity } from "@/lib/wallet/activity";
+import { balanceHistory, type BalanceRange } from "@/lib/wallet/balance-history";
 import { useWalletStore } from "@/stores/wallet";
-
-const DESCRIPTION: Record<"merchant" | "admin", string> = {
-  merchant: "Your Bitcoin balance, and everything that came in or went out.",
-  admin: "Gateway fees land here, and you can move them out.",
-};
 
 /**
  * Warns about wallet funds close to their batch expiry: the operator sweeps a coin at expiry, so it
@@ -70,49 +71,112 @@ function ExpiringCoinsAlert() {
   );
 }
 
-function BalanceCard() {
+const RANGES: Record<BalanceRange, { label: string; period: string | null }> = {
+  "7d": { label: "7D", period: "in the last 7 days" },
+  "30d": { label: "30D", period: "in the last 30 days" },
+  "90d": { label: "90D", period: "in the last 90 days" },
+  all: { label: "All", period: null },
+};
+
+/** The spendable balance and how it moved over the chosen period. */
+function BalanceCard({ activities }: { activities: Activity[] }) {
   const balance = useWalletBalance();
-  const incoming = balance.data?.boarding.total ?? 0;
-  return (
-    <Card>
-      <CardContent className="flex flex-col gap-1">
-        <Muted>Balance</Muted>
-        {balance.isLoading ? (
-          <Skeleton className="h-9 w-56" />
-        ) : balance.isError ? (
+  const [range, setRange] = useState<BalanceRange>("30d");
+  const { data, dataUpdatedAt } = balance;
+  const points = useMemo(
+    () =>
+      data && activities.length > 0
+        ? // Everything off-chain, not only what is spendable this second: that is what the history adds up to.
+          // A Lightning send still locked in its swap has left in the history: it is left out.
+          balanceHistory(
+            activities,
+            data.total - data.boarding.total - data.contractLocked,
+            range,
+            dataUpdatedAt
+          )
+        : null,
+    [activities, data, dataUpdatedAt, range]
+  );
+
+  if (balance.isLoading) return <Skeleton className="h-36 w-full" />;
+  if (!data) {
+    return (
+      <Alert action="negative">
+        <AlertTitle>Could not load your balance</AlertTitle>
+        <AlertDescription>
           <div className="flex flex-col items-start gap-3">
-            <p className="text-sm text-muted-foreground">
-              We could not load your balance. It refreshes by itself, or you can try now.
-            </p>
+            <p>It refreshes by itself, or you can try now.</p>
             <Button
               size="sm"
               variant="outline"
-              action="muted"
+              action="negative"
+              loading={balance.isFetching}
               onClick={() => void balance.refetch()}
             >
               Try again
             </Button>
           </div>
-        ) : (
-          <>
-            <Amount>{formatPrice(balance.data?.available ?? 0)}</Amount>
+        </AlertDescription>
+      </Alert>
+    );
+  }
+
+  const incoming = data.boarding.total;
+  const change = points ? points[points.length - 1].balance - points[0].balance : 0;
+  const { period } = RANGES[range];
+
+  return (
+    <Card size="sm">
+      <CardContent className="flex flex-col gap-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex flex-col gap-1">
+            <Muted>Available balance</Muted>
+            <Amount>{formatPrice(data.available)}</Amount>
+            {points && period && (
+              <Muted>
+                {change === 0
+                  ? `No change ${period}`
+                  : `${change > 0 ? "+" : "−"}${formatPrice(Math.abs(change))} ${period}`}
+              </Muted>
+            )}
             {incoming > 0 && (
               <Muted>
                 + {formatPrice(incoming)}{" "}
                 <span className="text-warning-text">Incoming · confirming</span>
               </Muted>
             )}
-          </>
-        )}
+          </div>
+          {points && (
+            <SegmentedControl
+              aria-label="Chart period"
+              className="self-start"
+              value={range}
+              onValueChange={(v) => setRange(v as BalanceRange)}
+            >
+              {(Object.keys(RANGES) as BalanceRange[]).map((r) => (
+                <SegmentedControlItem key={r} value={r}>
+                  {RANGES[r].label}
+                </SegmentedControlItem>
+              ))}
+            </SegmentedControl>
+          )}
+        </div>
+        {points && <WalletBalanceChart points={points} />}
       </CardContent>
     </Card>
   );
 }
 
+const DESCRIPTION = {
+  merchant: "Your payouts and refunds land here.",
+  admin: "Gateway fees land here.",
+};
+
 /**
- * Balance, Send / Receive and the activity of the wallet of the unlocked key. The same key signs
- * in, receives payouts and refunds, and owns this wallet; it works for merchants and the admin
- * alike (`area`: the admin has no payments to link activity to).
+ * The wallet of the unlocked key as a dashboard: Receive and Send in the header, the balance with
+ * its chart, then the activity. The same key signs in, receives payouts and refunds, and owns this
+ * wallet; it works for merchants and the admin alike (`area`: the admin has no payments to link
+ * activity to).
  */
 export function WalletOverview({ area = "merchant" }: { area?: "merchant" | "admin" }) {
   const key = useMerchantKey();
@@ -122,12 +186,10 @@ export function WalletOverview({ area = "merchant" }: { area?: "merchant" | "adm
   const [{ tx }, setQuery] = useQueryStates({ tx: parseAsString });
   const [retrying, setRetrying] = useState(false);
 
-  const header = <PageHeader title="Wallet" description={DESCRIPTION[area]} />;
-
   if (!key) {
     return (
       <>
-        {header}
+        <PageHeader title="Wallet" description={DESCRIPTION[area]} />
         <Alert action="warning" icon={<KeyRound />}>
           <AlertTitle>Your wallet is locked</AlertTitle>
           <AlertDescription>
@@ -140,7 +202,7 @@ export function WalletOverview({ area = "merchant" }: { area?: "merchant" | "adm
   if (!wallet) {
     return (
       <>
-        {header}
+        <PageHeader title="Wallet" description={DESCRIPTION[area]} />
         <Alert action="muted" icon={<CloudOff />}>
           <AlertTitle>Connecting to your wallet…</AlertTitle>
           <AlertDescription>
@@ -161,7 +223,6 @@ export function WalletOverview({ area = "merchant" }: { area?: "merchant" | "adm
             </div>
           </AlertDescription>
         </Alert>
-        <Skeleton className="h-48 w-full" />
       </>
     );
   }
@@ -175,13 +236,14 @@ export function WalletOverview({ area = "merchant" }: { area?: "merchant" | "adm
         description={DESCRIPTION[area]}
         actions={
           <>
-            <ReceiveDialog onViewTransaction={viewTransaction} />
             <SendDialog onViewTransaction={viewTransaction} />
+            <ReceiveDialog onViewTransaction={viewTransaction} />
           </>
         }
       />
       <ExpiringCoinsAlert />
-      <BalanceCard />
+      <BalanceCard activities={activity.activities} />
+      <WalletLightning />
       <WalletActivity
         activities={activity.activities}
         isLoading={activity.isLoading}
@@ -189,7 +251,6 @@ export function WalletOverview({ area = "merchant" }: { area?: "merchant" | "adm
         onRetry={() => void activity.refetch()}
         selectedTx={tx}
         onSelectTx={(txid) => void setQuery({ tx: txid })}
-        receiveAction={<ReceiveDialog onViewTransaction={viewTransaction} />}
       />
     </>
   );

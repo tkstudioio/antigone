@@ -132,6 +132,17 @@ What this means for you:
   the next time the wallet runs, it asks the operator to include the swept coin in a new batch
   (recovery). That step relies on the operator, so do not leave funds unattended.
 
+## Lightning payments of your wallet
+
+When the gateway enables Lightning, a swap that runs in your browser moves the sats; the gateway takes no
+part in it. The **Wallet** page lists unfinished ones under **Lightning in progress**.
+
+- **Receiving**: the payment is collected only while the app is open with your key unlocked, in the browser
+  that made the invoice. If it is not collected in about two hours it goes back to the payer.
+- **Sending**: a payment that does not go through comes back to your wallet after about three and a half
+  hours, the next time the app is open and unlocked **in the same browser**. Do not clear that browser's
+  data while a payment is in progress.
+
 ## What can go wrong
 
 | Situation                                               | Effect                                                  | What to do                                                                                                                            |

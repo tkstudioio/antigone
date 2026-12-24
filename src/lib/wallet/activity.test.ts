@@ -9,6 +9,7 @@ import {
   type ActivityPayment,
   type ClassifyContext,
 } from "./activity";
+import type { LightningMove } from "@/lib/lightning/wallet-swaps";
 import type { SendLogEntry } from "./send-log";
 
 const tx = (
@@ -199,6 +200,34 @@ describe("classifyTransaction", () => {
 describe("classifyHistory and grouping", () => {
   const now = new Date(2026, 11, 19, 15, 0).getTime();
   const at = (days: number) => now - days * 24 * 60 * 60 * 1000;
+
+  it("names the transactions of Lightning swaps", () => {
+    const move = { sats: 2056, feeSats: 57, bolt11: "lntbs1invoice" };
+    const lightning = new Map<string, LightningMove>([
+      ["out", { ...move, role: "sent", status: "sending" }],
+      ["back", { ...move, role: "returned", status: "returned" }],
+      ["in", { ...move, role: "received", status: "received" }],
+    ]);
+    const classify = (over: Parameters<typeof tx>[0], sendLog: SendLogEntry[] = []) =>
+      classifyTransaction(tx(over), { ...ctx, lightning, sendLog });
+
+    const log = sent({ txid: "out", kind: "lightning", destination: "alice@example.com" });
+    expect(classify({ type: "SENT" as never, key: { arkTxid: "out" } }, [log])).toMatchObject({
+      kind: "lightning-out",
+      counterparty: "alice@example.com",
+      lightning: { sats: 2056, feeSats: 57 },
+      pending: true,
+      directTransfer: false,
+    });
+    expect(classify({ key: { arkTxid: "back" } }).kind).toBe("lightning-returned");
+    expect(classify({ key: { arkTxid: "in" } }).kind).toBe("lightning-in");
+    // Without the swap record the send log still says it was Lightning.
+    const alone = sent({ txid: "gone", kind: "lightning", destination: "alice@example.com" });
+    expect(classify({ type: "SENT" as never, key: { arkTxid: "gone" } }, [alone])).toMatchObject({
+      kind: "lightning-out",
+      pending: false,
+    });
+  });
 
   it("sorts newest first", () => {
     const list = classifyHistory(

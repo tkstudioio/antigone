@@ -11,7 +11,7 @@ export type DestinationContext = {
 };
 
 export type ResolvedDestination = {
-  kind: SendLogKind;
+  kind: Exclude<SendLogKind, "lightning">;
   /** The address the funds go to (the Arkade part of a BIP21 URI wins). */
   address: string;
   /** `arkade`: an instant off-chain send. `onchain`: a collaborative exit, settled in a batch. */

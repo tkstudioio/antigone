@@ -5,16 +5,22 @@
  * a cleared browser or a restore: such sends still show, just as "Sent" without a destination.
  */
 
-export type SendLogKind = "self" | "external" | "onchain";
+export type SendLogKind = "self" | "external" | "onchain" | "lightning";
 
 export type SendLogEntry = {
   /** The id `wallet.send` / `Ramps.offboard` returned (Arkade txid, or the batch commitment txid). */
   txid: string;
   /** `out`: made from this account (default). `in`: written for the recipient account on this device. */
   direction?: "out" | "in";
-  /** The destination as typed, or (for `in`) the address of the sending account. */
+  /**
+   * The destination as typed, or (for `in`) the address of the sending account. For `lightning`: the
+   * Lightning address, or the invoice.
+   */
   destination: string;
-  /** `self`: an address of this account or of another account on this device. */
+  /**
+   * `self`: an address of this account or of another account on this device. `lightning`: `txid` is
+   * the transaction that funded the swap.
+   */
   kind: SendLogKind;
   /** For `self` + `out`: the destination account (this account's own pubkey for its own address). */
   toAccountPubkey?: string;
@@ -37,7 +43,10 @@ const isEntry = (value: unknown): value is SendLogEntry => {
   return (
     typeof v.txid === "string" &&
     typeof v.destination === "string" &&
-    (v.kind === "self" || v.kind === "external" || v.kind === "onchain") &&
+    (v.kind === "self" ||
+      v.kind === "external" ||
+      v.kind === "onchain" ||
+      v.kind === "lightning") &&
     typeof v.amount === "number" &&
     typeof v.createdAt === "number"
   );

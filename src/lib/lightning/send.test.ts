@@ -246,6 +246,31 @@ describe("planSend", () => {
     }) as unknown as typeof fetch;
   }
 
+  it("asks a Lightning address for the amount given, never for another one", async () => {
+    const asked: number[] = [];
+    const base = {
+      text: "alice@example.com",
+      nowSec: FRESH,
+      price: priced(57),
+      fetchImpl: addressFetch(asked),
+    };
+    expect(await planSend({ ...base, sats: 2056, balance: 5000 })).toMatchObject({
+      sats: 2056,
+      giveSats: 2113,
+      leftover: 2887,
+    });
+    // One sat short of the fee: refused, not lowered.
+    await expect(planSend({ ...base, sats: 2056, balance: 2112 })).rejects.toThrow(
+      /costs 2,113 sats.*up to 2,055 sats/
+    );
+    expect(asked).toEqual([2056, 2056]);
+    // Below the smallest swap: refused before asking for an invoice.
+    await expect(planSend({ ...base, sats: 100, balance: 5000 })).rejects.toThrow(
+      /can receive 330 sats to/
+    );
+    expect(asked).toHaveLength(2);
+  });
+
   it("asks a Lightning address for everything the wallet can send", async () => {
     const asked: number[] = [];
     // maxInvoiceSats(2113) = 2056: the fixture's amount.

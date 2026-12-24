@@ -1,4 +1,4 @@
-// Sending the refund wallet's sats to Lightning: destinations, amount math, LNURL-pay and the
+// Sending a wallet's sats to Lightning: destinations, amount math, LNURL-pay and the
 // status of a send swap. Pure apart from `requestAddressInvoice`'s fetch; nothing here loads the
 // swap package.
 import { decode } from "light-bolt11-decoder";
@@ -134,6 +134,19 @@ export function addressAmount(
   return sats;
 }
 
+/** Throws unless both the solver and the address accept exactly `sats`. */
+function assertAddressAmount(sats: number, limits: { minSats: number; maxSats: number }): void {
+  const min = Math.max(limits.minSats, LN_MIN_SATS);
+  const max = Math.min(limits.maxSats, LN_MAX_SATS);
+  if (!Number.isSafeInteger(sats) || sats < min || sats > max) {
+    throw new LightningSendError(
+      max < min
+        ? "This Lightning address does not accept an amount this wallet can send"
+        : `This Lightning address can receive ${fmt(min)} to ${fmt(max)}`
+    );
+  }
+}
+
 async function getJson(url: string, domain: string, fetchImpl: typeof fetch): Promise<unknown> {
   let response: Response;
   try {
@@ -239,14 +252,16 @@ export type SendPlan<Q extends Priced = Priced> = Q & {
 };
 
 /**
- * From what the buyer typed to a priced invoice the wallet can pay. A pasted invoice is paid as it
- * is; a Lightning address is asked for the most the wallet can send. Throws `LightningSendError`
+ * From what the user typed to a priced invoice the wallet can pay. A pasted invoice is paid as it
+ * is; a Lightning address is asked for `sats`, or for the most the wallet can send. Throws `LightningSendError`
  * (or whatever `price` throws) and never moves anything.
  */
 export async function planSend<Q extends Priced>(input: {
   text: string;
   /** The wallet's spendable sats. */
   balance: number;
+  /** What a Lightning address must receive; default: the most the wallet can send. */
+  sats?: number;
   nowSec: number;
   /** The solver's binding quote for an invoice. */
   price(bolt11: string): Promise<Q>;
@@ -298,9 +313,18 @@ export async function planSend<Q extends Priced>(input: {
 
   const address = `${destination.name}@${destination.domain}`;
   const limits = await fetchPayRequest(destination, fetchImpl);
-  let amount = addressAmount(balance, limits);
+  let amount = input.sats ?? addressAmount(balance, limits);
+  if (input.sats !== undefined) assertAddressAmount(input.sats, limits);
   let bolt11 = await requestAddressInvoice(destination, limits.callback, amount, fetchImpl);
   let quote = await price(bolt11);
+  if (quote.giveSats > balance && input.sats !== undefined) {
+    const most = maxInvoiceSats(balance);
+    throw new LightningSendError(
+      `This costs ${fmt(quote.giveSats)} with the ${fmt(quote.feeSats)} Lightning fee, and the wallet holds ${fmt(balance)}.${
+        most === null ? "" : ` You can send up to ${fmt(most)}.`
+      }`
+    );
+  }
   if (quote.giveSats > balance) {
     // The fee was above the estimate: ask once more for that much less.
     amount -= quote.giveSats - balance;

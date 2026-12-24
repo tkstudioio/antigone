@@ -46,6 +46,17 @@ export function invoiceSats(bolt11: string): number | null {
   }
 }
 
+/** The payment hash of a BOLT11 invoice (hex), or null when it cannot be read. */
+export function invoicePaymentHash(bolt11: string): string | null {
+  try {
+    const section = decode(bolt11).sections.find((s) => s.name === "payment_hash") as
+      { value?: string } | undefined;
+    return section?.value ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** What to send to the contract out of `balance`, or null when it does not cover `amount`. */
 export function forwardAmount({
   amount,

@@ -1,11 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowUpFromLine, CheckCircle2, ClipboardPaste, Link2, UserRound } from "lucide-react";
+import { ArrowUpRight, ClipboardPaste, Link2, UserRound, Zap } from "lucide-react";
 import {
   Alert,
   AlertDescription,
-  Amount,
   Badge,
   Button,
   Dialog,
@@ -24,16 +23,22 @@ import {
   InputGroupAddon,
   InputGroupInput,
   Muted,
+  Typography,
   toast,
 } from "@tkstudio/design-system";
 
-import { DetailList, DetailRow } from "@/components/common/detail-row";
+import { SHEET_DIALOG, Ticket, TicketRow, TicketSection } from "@/components/common/ticket";
+import { SendLightningProgress, SendLightningReview } from "@/components/send-lightning";
+import { WalletSuccess } from "@/components/wallet-success";
 import {
   useDestinationContext,
   useSendPayment,
   useWalletBalance,
   type SendResult,
 } from "@/hooks/wallet";
+import { useReviewLightning, type WalletLightningPlan } from "@/hooks/wallet-lightning";
+import { LIGHTNING_ENABLED } from "@/lib/lightning/config";
+import { maxInvoiceSats, parseLightningDestination } from "@/lib/lightning/send";
 import { normalizeScanned } from "@/lib/ark/payment-uri";
 import { formatPrice } from "@/lib/utils";
 import { shortenAddress } from "@/lib/wallet/activity";
@@ -80,6 +85,9 @@ export function SendDialog({
   const [destination, setDestination] = useState("");
   const [amount, setAmount] = useState("");
   const [result, setResult] = useState<SendResult | null>(null);
+  const [plan, setPlan] = useState<WalletLightningPlan | null>(null);
+  const [swapId, setSwapId] = useState<string | null>(null);
+  const reviewLightning = useReviewLightning();
   const send = useSendPayment();
   const balance = useWalletBalance();
   const context = useDestinationContext();
@@ -87,19 +95,31 @@ export function SendDialog({
 
   const available = balance.data?.available ?? 0;
   const typed = destination.trim();
-  const resolved = typed && context ? resolveDestination(typed, context) : null;
-  const unrecognized = !!typed && !resolved;
-  const sats = resolved?.uriAmount ?? (amount ? Number(amount) : 0);
+  const lightning = LIGHTNING_ENABLED && typed ? parseLightningDestination(typed) : null;
+  const resolved = typed && context && !lightning ? resolveDestination(typed, context) : null;
+  const unrecognized = !!typed && !resolved && !lightning;
+  // An invoice or a payment request states its own amount.
+  const fixedSats = lightning?.kind === "invoice" ? lightning.sats : (resolved?.uriAmount ?? null);
+  const sats = fixedSats ?? (amount ? Number(amount) : 0);
+  // An invoice without an amount cannot be paid: the review says so.
+  const amountless = lightning?.kind === "invoice" && lightning.sats === null;
+  // Over Lightning the fee comes on top of what the recipient gets.
+  const max = lightning ? (maxInvoiceSats(available) ?? 0) : available;
   const validSats = Number.isSafeInteger(sats) && sats > 0;
   const tooMuch = validSats && sats > available;
-  const canReview = !!resolved && !resolved.pointless && validSats && !tooMuch;
+  const canReview = lightning
+    ? (validSats || amountless) && !tooMuch
+    : !!resolved && !resolved.pointless && validSats && !tooMuch;
 
   function reset() {
     setStep("form");
     setDestination("");
     setAmount("");
     setResult(null);
+    setPlan(null);
+    setSwapId(null);
     send.reset();
+    reviewLightning.reset();
   }
 
   function onOpenChange(next: boolean) {
@@ -115,6 +135,28 @@ export function SendDialog({
     }
   }
 
+  function review() {
+    if (!lightning) return setStep("review");
+    reviewLightning.mutate(
+      {
+        text: typed,
+        sats: lightning.kind === "address" ? sats : undefined,
+        balance: available,
+      },
+      {
+        onSuccess: (priced) => {
+          setPlan(priced);
+          setStep("review");
+        },
+      }
+    );
+  }
+
+  function backToForm() {
+    setPlan(null);
+    setStep("form");
+  }
+
   async function confirm() {
     if (!resolved || !validSats) return;
     const done = await send.mutateAsync({ destination: resolved, amount: sats });
@@ -126,24 +168,28 @@ export function SendDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger asChild>
         {children ?? (
-          <Button variant="outline" action="muted">
-            <ArrowUpFromLine />
+          <Button size="lg" variant="outline" action="muted">
+            <ArrowUpRight />
             Send
           </Button>
         )}
       </DialogTrigger>
-      <DialogContent className="max-w-[calc(100%-2rem)] sm:max-w-md">
+      <DialogContent className={SHEET_DIALOG}>
         {step === "form" && (
           <>
             <DialogHeader>
               <DialogTitle>Send Bitcoin</DialogTitle>
-              <DialogDescription>To any Arkade or Bitcoin address.</DialogDescription>
+              <DialogDescription>
+                {LIGHTNING_ENABLED
+                  ? "To any Arkade, Bitcoin or Lightning wallet."
+                  : "To any Arkade or Bitcoin address."}
+              </DialogDescription>
             </DialogHeader>
             <form
               className="flex flex-col gap-6"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (canReview) setStep("review");
+                if (canReview) review();
               }}
             >
               <FieldGroup>
@@ -153,9 +199,14 @@ export function SendDialog({
                     <InputGroupInput
                       mono
                       autoFocus
-                      placeholder="Paste an address"
+                      placeholder={
+                        LIGHTNING_ENABLED ? "Address or Lightning invoice" : "Paste an address"
+                      }
                       value={destination}
-                      onChange={(e) => setDestination(e.target.value)}
+                      onChange={(e) => {
+                        setDestination(e.target.value);
+                        reviewLightning.reset();
+                      }}
                       autoComplete="off"
                       spellCheck={false}
                     />
@@ -174,8 +225,18 @@ export function SendDialog({
                   </InputGroup>
                   {unrecognized && (
                     <FieldError>
-                      That is not an Arkade or Bitcoin address. Check it and try again.
+                      That is not an Arkade or Bitcoin address
+                      {LIGHTNING_ENABLED && ", nor a Lightning invoice or address"}. Check it and
+                      try again.
                     </FieldError>
+                  )}
+                  {lightning && (
+                    <div className="flex">
+                      <Badge variant="soft" action="primary">
+                        <Zap />
+                        {lightning.kind === "invoice" ? "Lightning invoice" : "Lightning address"}
+                      </Badge>
+                    </div>
                   )}
                   {resolved && (
                     <div className="flex">
@@ -195,21 +256,24 @@ export function SendDialog({
                       inputMode="numeric"
                       placeholder="0"
                       min={1}
-                      value={resolved?.uriAmount ? String(resolved.uriAmount) : amount}
-                      readOnly={!!resolved?.uriAmount}
-                      onChange={(e) => setAmount(e.target.value)}
+                      value={amountless ? "" : fixedSats ? String(fixedSats) : amount}
+                      readOnly={!!fixedSats || amountless}
+                      onChange={(e) => {
+                        setAmount(e.target.value);
+                        reviewLightning.reset();
+                      }}
                       className="tabular-nums"
                     />
                     <InputGroupAddon>sats</InputGroupAddon>
-                    {!resolved?.uriAmount && (
+                    {!fixedSats && !amountless && (
                       <InputGroupAddon>
                         <Button
                           type="button"
                           size="sm"
                           variant="ghost"
                           action="muted"
-                          disabled={available <= 0}
-                          onClick={() => setAmount(String(available))}
+                          disabled={max <= 0}
+                          onClick={() => setAmount(String(max))}
                         >
                           Max
                         </Button>
@@ -219,7 +283,10 @@ export function SendDialog({
                   {tooMuch ? (
                     <FieldError>You have {formatPrice(available)} available.</FieldError>
                   ) : (
-                    <FieldDescription>Available: {formatPrice(available)}</FieldDescription>
+                    <FieldDescription>
+                      Available: {formatPrice(available)}
+                      {lightning && ". The recipient gets this amount; the Lightning fee is added."}
+                    </FieldDescription>
                   )}
                 </Field>
               </FieldGroup>
@@ -232,8 +299,22 @@ export function SendDialog({
                 </Alert>
               )}
 
+              {reviewLightning.error && (
+                <Alert action="negative">
+                  <AlertDescription>
+                    {reviewLightning.error.message || "The payment could not be prepared."}
+                  </AlertDescription>
+                </Alert>
+              )}
+
               <DialogFooter>
-                <Button type="submit" size="lg" className="w-full" disabled={!canReview}>
+                <Button
+                  type="submit"
+                  size="lg"
+                  className="w-full"
+                  disabled={!canReview}
+                  loading={reviewLightning.isPending}
+                >
                   Review
                 </Button>
               </DialogFooter>
@@ -241,41 +322,74 @@ export function SendDialog({
           </>
         )}
 
+        {step === "review" && plan && (
+          <SendLightningReview
+            plan={plan}
+            onBack={backToForm}
+            onReviewAgain={() => {
+              backToForm();
+              review();
+            }}
+            onPaid={(id) => {
+              setSwapId(id);
+              setStep("sent");
+            }}
+          />
+        )}
+
+        {step === "sent" && plan && swapId && (
+          <SendLightningProgress
+            swapId={swapId}
+            sats={plan.sats}
+            onViewTransaction={
+              onViewTransaction &&
+              ((txid) => {
+                onOpenChange(false);
+                onViewTransaction(txid);
+              })
+            }
+            onDone={() => onOpenChange(false)}
+          />
+        )}
+
         {step === "review" && resolved && (
-          <>
-            <DialogHeader>
-              <DialogTitle>Review</DialogTitle>
+          <Ticket icon={<ArrowUpRight />}>
+            <TicketSection className="items-center gap-1 text-center">
+              <DialogTitle className="leading-snug text-balance">
+                {resolved.toAccountName ?? toLabel(resolved)}
+              </DialogTitle>
+              <Typography variant="figure" className="text-4xl">
+                {formatPrice(sats)}
+              </Typography>
               <DialogDescription>{resolved.relation}</DialogDescription>
-            </DialogHeader>
-            <div className="flex flex-col items-center gap-1 py-2 text-center">
-              <Amount>{formatPrice(sats)}</Amount>
-            </div>
-            <DetailList>
-              <DetailRow label="From">Your wallet{username ? ` · ${username}` : ""}</DetailRow>
-              <DetailRow label="To">{toLabel(resolved)}</DetailRow>
-              {!resolved.toAccountName && (
-                <DetailRow label="Address" mono>
-                  {resolved.address}
-                </DetailRow>
+            </TicketSection>
+            <TicketSection>
+              <dl className="flex flex-col gap-3">
+                <TicketRow label="From">Your wallet{username ? ` · ${username}` : ""}</TicketRow>
+                <TicketRow label="To">{toLabel(resolved)}</TicketRow>
+                {!resolved.toAccountName && (
+                  <TicketRow label="Address">
+                    <span className="font-mono text-xs break-all">{resolved.address}</span>
+                  </TicketRow>
+                )}
+                <TicketRow label="Arrival">
+                  <ArrivalNote destination={resolved} />
+                </TicketRow>
+                {resolved.route === "onchain" && (
+                  <TicketRow label="Network fee">A small network fee applies</TicketRow>
+                )}
+              </dl>
+            </TicketSection>
+            <TicketSection>
+              {send.error && (
+                <Alert action="negative">
+                  <AlertDescription>
+                    {send.error.message || "The transfer did not go through."} You can try again.
+                  </AlertDescription>
+                </Alert>
               )}
-              <DetailRow label="Arrival">
-                <ArrivalNote destination={resolved} />
-              </DetailRow>
-              {resolved.route === "onchain" && (
-                <DetailRow label="Network fee">A small network fee applies</DetailRow>
-              )}
-            </DetailList>
-            {send.error && (
-              <Alert action="negative">
-                <AlertDescription>
-                  {send.error.message || "The transfer did not go through."} You can try again.
-                </AlertDescription>
-              </Alert>
-            )}
-            <DialogFooter className="sm:flex-col">
               <Button
                 size="lg"
-                className="w-full"
                 loading={send.isPending}
                 onClick={() => void confirm().catch(() => {})}
               >
@@ -284,7 +398,6 @@ export function SendDialog({
               <Button
                 variant="ghost"
                 action="muted"
-                className="w-full"
                 disabled={send.isPending}
                 onClick={() => {
                   send.reset();
@@ -293,36 +406,23 @@ export function SendDialog({
               >
                 Back
               </Button>
-            </DialogFooter>
-          </>
+            </TicketSection>
+          </Ticket>
         )}
 
         {step === "sent" && result && (
           <>
-            <DialogHeader>
-              <DialogTitle className="sr-only">Sent</DialogTitle>
-              <DialogDescription className="sr-only">The transfer was sent.</DialogDescription>
-            </DialogHeader>
-            <div className="flex flex-col items-center gap-3 py-4 text-center" role="status">
-              <span
-                aria-hidden
-                className="flex size-12 items-center justify-center rounded-full bg-positive/10 text-positive-text [&_svg]:size-6"
-              >
-                <CheckCircle2 />
-              </span>
-              <p className="text-sm text-muted-foreground">
-                {result.destination.route === "onchain" ? "On its way" : "Sent"}
-              </p>
-              <Amount>{formatPrice(result.amount)}</Amount>
-              <div className="flex flex-col gap-0.5">
-                <p className="text-sm text-foreground">{result.destination.relation}</p>
-                <Muted className="font-mono text-xs">{destinationText(result.destination)}</Muted>
-                <Muted className="text-xs">
-                  <ArrivalNote destination={result.destination} />
-                </Muted>
-              </div>
-              <Muted className="text-xs">Direct transfer · no receipt</Muted>
-            </div>
+            <WalletSuccess
+              title={result.destination.route === "onchain" ? "On its way" : "Sent"}
+              amount={result.amount}
+            >
+              <p className="mt-1 text-sm text-foreground">{result.destination.relation}</p>
+              <Muted className="font-mono text-xs">{destinationText(result.destination)}</Muted>
+              <Muted className="text-xs">
+                <ArrivalNote destination={result.destination} />
+              </Muted>
+              <Muted className="mt-2 text-xs">Direct transfer · no receipt</Muted>
+            </WalletSuccess>
             <DialogFooter className="sm:flex-col">
               {onViewTransaction && (
                 <Button

@@ -58,6 +58,8 @@ describe("send log", () => {
     storage.setItem(sendLogKey("02aa"), JSON.stringify([entry(1), { txid: 1 }, null]));
     expect(readSendLog(storage, "02aa")).toHaveLength(1);
     expect(readSendLog(undefined, "02aa")).toEqual([]);
+    appendSendLog(storage, "02aa", entry(2, { kind: "lightning" }));
+    expect(readSendLog(storage, "02aa").map((e) => e.kind)).toContain("lightning");
     expect(() => appendSendLog(undefined, "02aa", entry(1))).not.toThrow();
   });
 });

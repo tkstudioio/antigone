@@ -5,6 +5,7 @@ import type { CheckoutView } from "@/lib/backend/query-checkout";
 import { readOpenCoins, receiptCoins } from "@/lib/contract/spend";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import { forwardAmount, forwardRefusal, type ForwardRefusal } from "@/lib/lightning/guards";
+import { withLock } from "@/lib/lightning/lock";
 import { readForward, writeForward } from "@/lib/lightning/store";
 
 export type ForwardResult =
@@ -53,6 +54,5 @@ export async function forwardToContract({
     writeForward(paymentId, { txid, at: Date.now() });
     return { kind: "sent", txid };
   };
-  const locks = globalThis.navigator?.locks;
-  return locks ? locks.request(`ln-forward:${paymentId}`, run) : run();
+  return withLock(`ln-forward:${paymentId}`, run);
 }

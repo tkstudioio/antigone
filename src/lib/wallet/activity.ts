@@ -1,4 +1,5 @@
 import type { ArkTransaction } from "@arkade-os/sdk";
+import type { LightningMove } from "@/lib/lightning/wallet-swaps";
 import type { SendLogEntry } from "@/lib/wallet/send-log";
 
 /**
@@ -17,6 +18,12 @@ export type ActivityKind =
   | "self"
   | "external-out"
   | "external-in"
+  /** Paid out of this wallet to a Lightning invoice or address, through a swap. */
+  | "lightning-out"
+  /** Received from a Lightning wallet, through a swap. */
+  | "lightning-in"
+  /** A Lightning payment that did not go through, back in the wallet. */
+  | "lightning-returned"
   /** On-chain Bitcoin added to the wallet (boarding). */
   | "deposit"
   /** A send to an on-chain Bitcoin address (collaborative exit). */
@@ -35,6 +42,8 @@ export type ActivityPayment = {
 export type ClassifyContext = {
   /** Payments of this merchant by transaction id. Empty for the admin wallet. */
   payments?: ReadonlyMap<string, ActivityPayment>;
+  /** This wallet's transactions that belong to a Lightning swap (`lightningMoves`). */
+  lightning?: ReadonlyMap<string, LightningMove>;
   /** The local send log of this account (see `send-log.ts`). */
   sendLog?: readonly SendLogEntry[];
   /** Display names of the accounts saved on this device, by pubkey. */
@@ -56,6 +65,8 @@ export type Activity = {
   /** `counterparty` is an account of this device (then it is a name, not an address). */
   counterpartyIsAccount?: boolean;
   payment?: ActivityPayment;
+  /** A Lightning payment: what the recipient gets and the fee on top (sats). */
+  lightning?: { sats: number; feeSats: number };
   incoming: boolean;
   /** Net sats, always positive; `incoming` gives the sign. */
   amount: number;
@@ -89,6 +100,53 @@ export function activityTxids(tx: ArkTransaction): string[] {
 
 const paymentLabel = (payment: ActivityPayment) =>
   payment.description.trim() || payment.reference?.trim() || "a payment";
+
+/** The part of a row that a Lightning swap decides. Without `move` only the send log knows it. */
+function describeLightning(
+  move: LightningMove | undefined,
+  destination: string | undefined,
+  pending: boolean
+): Pick<Activity, "kind" | "title" | "subtitle" | "pending" | "directTransfer"> &
+  Partial<Activity> {
+  if (move?.role === "received") {
+    return {
+      kind: "lightning-in",
+      title: "Received over Lightning",
+      subtitle: "From a Lightning wallet",
+      pending,
+      directTransfer: false,
+    };
+  }
+  if (move?.role === "returned") {
+    return {
+      kind: "lightning-returned",
+      title: "Lightning payment came back",
+      subtitle: "It did not go through",
+      pending,
+      directTransfer: false,
+    };
+  }
+  const counterparty = destination ?? move?.bolt11 ?? undefined;
+  const to = counterparty ? shortenAddress(counterparty, 24, 6) : "To a Lightning wallet";
+  const status = move?.status;
+  const subtitle =
+    status === "sending"
+      ? `On its way · ${to}`
+      : status === "returning" || status === "stuck"
+        ? "Did not go through · not back yet"
+        : status === "returned"
+          ? "Did not go through · came back"
+          : to;
+  return {
+    kind: "lightning-out",
+    title: "Sent over Lightning",
+    subtitle,
+    counterparty,
+    lightning: move && { sats: move.sats, feeSats: move.feeSats },
+    pending: pending || status === "sending" || status === "returning" || status === "stuck",
+    directTransfer: false,
+  };
+}
 
 export function classifyTransaction(tx: ArkTransaction, context: ClassifyContext = {}): Activity {
   const ids = activityTxids(tx);
@@ -149,7 +207,13 @@ export function classifyTransaction(tx: ArkTransaction, context: ClassifyContext
         };
   }
 
-  // 3. A send recorded on this device.
+  // 3. Lightning swaps run in this browser.
+  const move = ids.map((txid) => context.lightning?.get(txid)).find((m) => !!m);
+  if (move || out?.kind === "lightning") {
+    return { ...base, ...describeLightning(move, out?.destination, base.pending) };
+  }
+
+  // 4. A send recorded on this device.
   if (out) {
     if (out.kind === "self") {
       const own = !out.toAccountPubkey || out.toAccountPubkey === context.ownPubkey;
@@ -184,7 +248,7 @@ export function classifyTransaction(tx: ArkTransaction, context: ClassifyContext
     };
   }
 
-  // 4. A receive recorded on this device (sent from another account saved here).
+  // 5. A receive recorded on this device (sent from another account saved here).
   if (incoming && inc) {
     const name = nameOf(inc.fromAccountPubkey);
     return {
@@ -198,7 +262,7 @@ export function classifyTransaction(tx: ArkTransaction, context: ClassifyContext
     };
   }
 
-  // 5. A spend through a batch with no recorded destination: a renewal fee, or an exit made
+  // 6. A spend through a batch with no recorded destination: a renewal fee, or an exit made
   // elsewhere.
   if (!incoming && !tx.key.arkTxid && (tx.key.commitmentTxid || tx.tag === "exit")) {
     if (tx.amount <= MAINTENANCE_MAX_SATS) {
@@ -219,7 +283,7 @@ export function classifyTransaction(tx: ArkTransaction, context: ClassifyContext
     };
   }
 
-  // 6. Everything else: a transfer with an outside wallet.
+  // 7. Everything else: a transfer with an outside wallet.
   return incoming
     ? {
         ...base,

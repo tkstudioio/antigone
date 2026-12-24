@@ -3,7 +3,8 @@
 A basic Arkade wallet for the unlocked key, for merchants and the admin alike: see the balance,
 **receive** (Arkade address, or on-chain boarding address) and **send** (to an Arkade address, or
 to an on-chain address) outside the gateway. Ported from Antigone's wallet, on SDK 0.5.20 (`Wallet`,
-`Ramps`), without Lightning, swaps or the camera QR scanner.
+`Ramps`), without the camera QR scanner. With `NEXT_PUBLIC_LIGHTNING_ENABLED` it also sends to and receives
+from Lightning wallets: [wallet/lightning.md](wallet/lightning.md).
 
 ## One key, one address
 
@@ -18,16 +19,26 @@ The server never sees the key or the wallet.
 
 | Route           | Page                            | Component                                                                     |
 | --------------- | ------------------------------- | ----------------------------------------------------------------------------- |
-| `/wallet`       | `(merchant)/wallet/page.tsx`    | `WalletOverview`: balance, Receive, Send, activity                            |
+| `/wallet`       | `(merchant)/wallet/page.tsx`    | `WalletOverview`: Send, Receive, balance with its chart, activity             |
 | `/admin/wallet` | `(admin)/admin/wallet/page.tsx` | the same component (`area="admin"`: gateway fees land here, no payment links) |
 
-Both are linked from their sidebar; `/wallet` is session-gated in `src/proxy.ts`. The overview shows
-one number (the spendable balance; "Incoming · confirming" appears under it only while on-chain
-funds wait for their batch), an alert "Part of your balance needs refreshing" with a single
+Both are linked from their sidebar; `/wallet` is session-gated in `src/proxy.ts`. The overview is a
+dashboard: **Send** and **Receive** in the page header, a card with the spendable balance ("Incoming ·
+confirming" appears under it only while on-chain funds wait for their batch), its change over the
+chosen period and the balance chart ([below](#balance-chart)), an alert "Part of your balance needs refreshing" with a single
 **Refresh balance** button when coins are within 3 days of expiry ([Coin expiry](#coin-expiry)), and
 the activity list. Locked and offline states say what to do (the unlock window is global and opens
 by itself; "Try now" retries the operator connection). `/wallet?tx=<txid>` scrolls to that
 transaction and opens its detail (a paid-out payment links here).
+
+### Balance chart
+
+`WalletBalanceChart` (`src/components/wallet-balance-chart.tsx`, plain SVG) draws the balance over 7, 30
+(default) or 90 days, or since the first transaction, as a stepped line; pointer or arrow keys read
+the balance at a moment. The SDK keeps no past balances, so `balanceHistory`
+(`src/lib/wallet/balance-history.ts`, unit-tested) walks the wallet history backwards from today's
+off-chain balance (`total − boarding − contractLocked`: sats locked in a Lightning send have already left in the history). Unconfirmed on-chain deposits are left out until they settle.
+Without any transaction there is no chart.
 
 ### Receive
 
@@ -112,8 +123,8 @@ fee income stays "Received".
 | Hooks                                        | `src/hooks/wallet.ts`: `useWalletAutoInit`, `useWalletNotifications`, `useWalletBalance`, `useWalletTransactions`, `useWalletActivity`, `useDestinationContext`, `useSendPayment` |
 | Mounted once                                 | `WalletRuntime` in `AppProviders` (`src/components/wallet-runtime.tsx`)                                                                                                           |
 | UI                                           | `wallet-overview.tsx`, `wallet-activity.tsx` (list + detail), `send-dialog.tsx`, `receive-dialog.tsx`; `CopyButton showLabel` (`common/copy-button.tsx`)                          |
-| Pure logic (tested)                          | `src/lib/wallet/{activity,destination,receive-uri,send-log}.ts`                                                                                                                   |
-| Destination parser                           | `src/lib/ark/payment-uri.ts` (`parseDestination`: Arkade, on-chain, BIP21; no Lightning)                                                                                          |
+| Pure logic (tested)                          | `src/lib/wallet/{activity,balance-history,destination,receive-uri,send-log}.ts`                                                                                                   |
+| Destination parser                           | `src/lib/ark/payment-uri.ts` (`parseDestination`: Arkade, on-chain, BIP21; Lightning is parsed first by `parseLightningDestination`)                                              |
 
 `useWalletAutoInit` builds the wallet when a key is unlocked (retrying with backoff while the operator
 is unreachable) and clears it when the key goes (sign out). Incoming funds refresh the queries

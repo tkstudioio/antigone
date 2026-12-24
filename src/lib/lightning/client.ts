@@ -1,14 +1,16 @@
 // The only module that loads `@arkade-os/swap` (and with it Nostr): import it with `import()`.
-import type { Wallet } from "@arkade-os/sdk";
+import { collectPages, type PageRequest, type Wallet } from "@arkade-os/sdk";
 import {
   createSwapClient,
   DiscoverySnapshotUnavailable,
+  IndexedDbAssetSwapRepository,
   InsufficientFunds,
   MaxFeeExceeded,
   QuoteExpired,
   SolverRoutesUnavailable,
   SwapRefusal,
   UnsupportedRoute,
+  type AssetSwapRepository,
   type Quote,
   type SwapClient,
 } from "@arkade-os/swap";
@@ -18,6 +20,7 @@ import { invoiceSats, maxLightningFee } from "@/lib/lightning/guards";
 import { LightningSendError } from "@/lib/lightning/send";
 import { LightningRefused } from "@/lib/lightning/stage";
 import { LocalSwapRepository } from "@/lib/lightning/store";
+import { toWalletSwap, walletLightningName, type WalletSwap } from "@/lib/lightning/wallet-swaps";
 
 export type { SwapClient };
 
@@ -33,9 +36,52 @@ export async function openLightningClient({
   /** The store id: a payment id, or `sendStoreId(paymentId)` for the sends. */
   paymentId: string;
 }): Promise<SwapClient> {
+  return openClient(wallet, new LocalSwapRepository(paymentId));
+}
+
+/** One connection per account for the life of the page: the client and the wallet page share it. */
+const walletRepositories = new Map<string, AssetSwapRepository>();
+
+function walletRepository(pubkey: string): AssetSwapRepository {
+  let repository = walletRepositories.get(pubkey);
+  if (!repository) {
+    repository = new IndexedDbAssetSwapRepository(walletLightningName(pubkey));
+    walletRepositories.set(pubkey, repository);
+  }
+  return repository;
+}
+
+/** The client over the swaps of a signed-in account (IndexedDB, one database per account). */
+export function openWalletLightningClient(wallet: Wallet, pubkey: string): Promise<SwapClient> {
+  return openClient(wallet, walletRepository(pubkey));
+}
+
+/**
+ * Every Lightning swap of the account, from storage: it works in a tab that does not run the client.
+ * `client` adds what the running one already knows.
+ */
+export async function readWalletSwaps(
+  pubkey: string,
+  client: SwapClient | null
+): Promise<WalletSwap[]> {
+  const repository = walletRepository(pubkey);
+  const records = await collectPages((page: PageRequest<string>) =>
+    repository.getSwapRecordsPage(page)
+  );
+  // Best effort: the client can be closed by another tab taking over.
+  const running = (await client?.swaps().catch(() => null)) ?? [];
+  const live = new Map(running.map((swap) => [swap.id as string, swap.outcome]));
+  const nowSec = Math.floor(Date.now() / 1000);
+  return records.flatMap((record) => {
+    if (record.family !== "rfq") return [];
+    return toWalletSwap(record, nowSec, live.get(`rfq:${record.id}`)) ?? [];
+  });
+}
+
+async function openClient(wallet: Wallet, repository: AssetSwapRepository): Promise<SwapClient> {
   const client = createSwapClient({
     wallet,
-    repository: new LocalSwapRepository(paymentId),
+    repository,
     discovery: LN_REGISTRY_URL ? { registryUrl: LN_REGISTRY_URL } : undefined,
   });
   try {

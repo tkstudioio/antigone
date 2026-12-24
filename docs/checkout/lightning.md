@@ -18,6 +18,10 @@ or contract change. Design and trust analysis: [../lightning-design.md](../light
 | Storage                           | `src/lib/lightning/store.ts` (`LocalSwapRepository`)                                                                                                                                                                            |
 | UI                                | `src/components/lightning-panel.tsx` (`PaymentMethods`, `LightningPanel`), `lightning-send.tsx` (`LightningSend`), `CheckoutLightningLate` (`checkout-stage-notices.tsx`), `payment-page.tsx`, `receipt-refund-wallet-card.tsx` |
 
+The signed-in wallet reuses the client, the quotes and the send planning with its own storage and
+runtime: [../wallet/lightning.md](../wallet/lightning.md). `planSend` takes an optional `sats` for it; the
+pay page never passes one, so a Lightning address is still asked for everything the wallet can send.
+
 ## When it is there
 
 `NEXT_PUBLIC_LIGHTNING_ENABLED=true` (default off: no wallet, no tab, no text), and for a

@@ -27,7 +27,8 @@ shows a QR code.
 When the gateway enables it, the pay page also offers the customer **Lightning**. The customer pays
 a small swap fee on top; you always receive the full amount as an ordinary Arkade coin. A customer
 you refund can likewise send the refund on to a Lightning wallet from the pay page, at their own
-swap fee. Nothing changes in the API or in webhooks.
+swap fee. Your own wallet can send to and receive from Lightning too. Nothing changes in the API or in
+webhooks.
 
 ## The three actors
 
@@ -81,7 +82,7 @@ flowchart TD
 | Name               | Default                                       | Meaning                                                                                             |
 | ------------------ | --------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | Link lifetime      | 30 minutes (`CHECKOUT_TTL_MINUTES`)           | How long the link can be opened (`linkTtlMinutes`, 10 min..30 days; or your default in Settings).   |
-| Pay window         | 10 minutes (`PAY_WINDOW_MINUTES`)             | From the buyer's **Pay \{amount\}** click: the QR and countdown. A late payment still counts.              |
+| Pay window         | 10 minutes (`PAY_WINDOW_MINUTES`)             | From the buyer's **Pay \{amount\}** click: the QR and countdown. A late payment still counts.       |
 | `claimAt` (T)      | registration + 7 days (`DISPUTE_WINDOW_DAYS`) | End of the dispute window: the buyer can dispute before it; anyone can `claim` after it.            |
 | `arbitrateBy` (T2) | `claimAt` + 3 days (`ARBITRATION_DAYS`)       | The arbiter's deadline; after it the disputed coin goes back to the buyer (minus the fee).          |
 | Renewal window     | 24 hours (`RENEW_WINDOW_HOURS`)               | A contract coin can be renewed only in the last 24 h before its batch expires.                      |
