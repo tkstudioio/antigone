@@ -213,6 +213,16 @@
               }
             }
           },
+          "409": {
+            "description": "Idempotent replay of a payment that is no longer the one you created (its merchant, amount or order was changed): do not use it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Invalid fields (`issues`); bad `Idempotency-Key`; the key reused with another body; amount too small (`minimum`).",
             "content": {
@@ -315,6 +325,16 @@
               }
             }
           },
+          "409": {
+            "description": "The stored payment is not the one you created (its merchant, amount or order was changed): do not use it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "429": {
             "description": "More than 600 `/api/v1` calls per minute from one IP address.",
             "content": {
@@ -361,6 +381,16 @@
           },
           "404": {
             "description": "Unknown or malformed id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The payment's record was changed after its creation: it cannot be paid.",
             "content": {
               "application/json": {
                 "schema": {
@@ -951,7 +981,7 @@
           },
           "checkoutUrl": {
             "type": "string",
-            "description": "Hosted checkout page to send the buyer to: `${APP_URL}/pay/<id>`."
+            "description": "Hosted checkout page to send the buyer to: `${APP_URL}/pay/<id>#c=<check>`. Use it exactly as returned: the part after `#` lets the buyer's page refuse the payment if its merchant, amount or order is changed later."
           },
           "amount": {
             "type": "integer",

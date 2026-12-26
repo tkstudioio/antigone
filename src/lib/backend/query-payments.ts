@@ -7,6 +7,8 @@ import type { ExtraCoin } from "@/lib/backend/mutations-sync";
 import { getSettingsRow } from "@/lib/backend/query-settings";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
 import { appUrl } from "@/lib/config";
+import { assertPaymentTerms, referenceIndexes } from "@/lib/crypto/payment-seal";
+import { paymentLink } from "@/lib/link-pin";
 import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
 import { parseFlags, type PaymentFlag } from "@/lib/payment-flags";
 import {
@@ -46,14 +48,27 @@ export type PaymentDto = {
   txids: string[];
 };
 
+const linkTermsOf = ({
+  id,
+  merchantPubkey,
+  amount,
+  description,
+  reference,
+  successUrl,
+  cancelUrl,
+}: Payment) => ({ id, merchantPubkey, amount, description, reference, successUrl, cancelUrl });
+
 const iso = (date: Date | null) => (date ? date.toISOString() : null);
 
+/** Throws `PaymentAlteredError` for a row that is not the one created: no link is made from it. */
 export function toPaymentDto(row: Payment): PaymentDto {
+  assertPaymentTerms(row);
+  const items = parseItems(row.items);
   return {
     id: row.id,
     reference: row.reference,
     status: row.status,
-    checkoutUrl: `${appUrl()}/pay/${row.id}`,
+    checkoutUrl: paymentLink(appUrl(), { ...linkTermsOf(row), items }),
     amount: row.amount,
     fee: row.fee,
     expiresAt: row.expiresAt.toISOString(),
@@ -63,7 +78,7 @@ export function toPaymentDto(row: Payment): PaymentDto {
     flags: parseFlags(row.flags),
     extraCoins: row.extraCoins ? (JSON.parse(row.extraCoins) as ExtraCoin[]) : [],
     refundedAmount: row.refundedAmount === null ? null : Number(row.refundedAmount),
-    items: parseItems(row.items),
+    items,
     refundedItems: parseItemRefunds(row.refundedItems),
     settledAt: iso(row.settledAt),
     txids: row.txids ? (JSON.parse(row.txids) as string[]) : [],
@@ -89,21 +104,41 @@ export type MerchantPaymentRow = Pick<
   "id" | "reference" | "status" | "amount" | "paidAmount" | "flags" | "paidAt" | "settledAt"
 > & { description: string; createdAt: string; buyerRelease: boolean };
 
+/** What a row of the list needs: nothing else is read, so nothing else is decrypted. */
+const ROW_SELECT = {
+  id: true,
+  reference: true,
+  status: true,
+  amount: true,
+  paidAmount: true,
+  flags: true,
+  paidAt: true,
+  settledAt: true,
+  description: true,
+  createdAt: true,
+  buyerReleasePsbt: true,
+} satisfies Prisma.PaymentSelect;
+
 /**
- * The merchant's payments, newest first, paginated, optionally one status and a case-insensitive
- * search over id, reference and description (`GET /api/merchant/payments`).
+ * The merchant's payments, newest first, paginated, optionally one status and a search
+ * (`GET /api/merchant/payments`): any part of the id, or the whole reference, ignoring case. The
+ * database holds references and descriptions encrypted, so a part of them cannot be searched.
  */
 export async function listMerchantPayments(
   merchantPubkey: string,
   query: MerchantPaymentsQuery,
   pageSize = MERCHANT_PAYMENTS_PAGE_SIZE
 ): Promise<{ data: MerchantPaymentRow[]; total: number; pageSize: number }> {
-  const contains = { contains: query.search, mode: "insensitive" as const };
   const where: Prisma.PaymentWhereInput = {
     merchantPubkey,
     ...(query.status === "all" ? {} : { status: query.status }),
     ...(query.search
-      ? { OR: [{ id: contains }, { reference: contains }, { description: contains }] }
+      ? {
+          OR: [
+            { id: { contains: query.search, mode: "insensitive" } },
+            { referenceIndex: { in: referenceIndexes(merchantPubkey, query.search) } },
+          ],
+        }
       : {}),
   };
   const [rows, total] = await Promise.all([
@@ -112,27 +147,25 @@ export async function listMerchantPayments(
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       skip: (query.page - 1) * pageSize,
       take: pageSize,
+      select: ROW_SELECT,
     }),
     db.payment.count({ where }),
   ]);
   return {
-    data: rows.map((row) => {
-      const dto = toPaymentDto(row);
-      return {
-        id: dto.id,
-        reference: dto.reference,
-        status: dto.status,
-        amount: dto.amount,
-        paidAmount: dto.paidAmount,
-        flags: dto.flags,
-        paidAt: dto.paidAt,
-        settledAt: dto.settledAt,
-        description: row.description,
-        createdAt: row.createdAt.toISOString(),
-        // Same rule as the detail: a stored release that does not parse is no release.
-        buyerRelease: parseBuyerRelease(row.buyerReleasePsbt) !== null,
-      };
-    }),
+    data: rows.map((row) => ({
+      id: row.id,
+      reference: row.reference,
+      status: row.status,
+      amount: row.amount,
+      paidAmount: row.paidAmount === null ? null : Number(row.paidAmount),
+      flags: parseFlags(row.flags),
+      paidAt: iso(row.paidAt),
+      settledAt: iso(row.settledAt),
+      description: row.description,
+      createdAt: row.createdAt.toISOString(),
+      // Same rule as the detail: a stored release that does not parse is no release.
+      buyerRelease: parseBuyerRelease(row.buyerReleasePsbt) !== null,
+    })),
     total,
     pageSize,
   };

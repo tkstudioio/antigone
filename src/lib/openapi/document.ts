@@ -254,6 +254,9 @@ export function buildOpenApiDocument(): Json {
           responses: {
             "201": json(ref("Payment"), "Payment created."),
             "200": json(ref("Payment"), "Idempotent replay: the existing payment, as it is now."),
+            "409": error(
+              "Idempotent replay of a payment that is no longer the one you created (its merchant, amount or order was changed): do not use it."
+            ),
             "400": error("The body is not valid JSON."),
             "401": error("Missing, malformed, unknown or revoked API key."),
             "403": error(
@@ -289,6 +292,9 @@ export function buildOpenApiDocument(): Json {
             "401": error("Missing, malformed, unknown or revoked API key."),
             "403": error("The merchant is suspended, or is the arbiter's account."),
             "404": error("Unknown id, or another merchant's payment."),
+            "409": error(
+              "The stored payment is not the one you created (its merchant, amount or order was changed): do not use it."
+            ),
             "429": error("More than 600 `/api/v1` calls per minute from one IP address."),
           },
         },
@@ -304,6 +310,7 @@ export function buildOpenApiDocument(): Json {
           responses: {
             "200": json(ref("CheckoutView"), "The checkout view."),
             "404": error("Unknown or malformed id."),
+            "409": error("The payment's record was changed after its creation: it cannot be paid."),
             "429": error("More than 240 calls per minute from one IP address."),
           },
         },

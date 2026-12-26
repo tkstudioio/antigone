@@ -115,7 +115,7 @@ function PaymentsContent() {
               <Search aria-hidden />
             </InputGroupAddon>
             <InputGroupInput
-              placeholder="Search by id, reference or description"
+              placeholder="Payment id or full reference"
               aria-label="Search payments"
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}

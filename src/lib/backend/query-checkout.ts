@@ -19,6 +19,7 @@ import {
 import { getSettingsRow } from "@/lib/backend/query-settings";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
 import { config } from "@/lib/config";
+import { PAYMENT_TERMS_SELECT, assertPaymentTerms } from "@/lib/crypto/payment-seal";
 import { isPayoutOnlyAction } from "@/lib/merchant/settings";
 
 /**
@@ -106,26 +107,20 @@ export type CheckoutView = {
   } | null;
 };
 
-/** The public view of a payment, or null for an unknown id. */
+/**
+ * The public view of a payment, or null for an unknown id. Throws `PaymentAlteredError` when the row is not
+ * the one the merchant created: the buyer must not see another merchant's or another amount's.
+ */
 export async function getCheckoutView(id: string): Promise<CheckoutView | null> {
   if (!isPaymentId(id)) return null;
   const row = await db.payment.findUnique({
     where: { id },
     select: {
-      id: true,
+      ...PAYMENT_TERMS_SELECT,
       status: true,
-      amount: true,
-      fee: true,
-      feeBps: true,
-      description: true,
-      items: true,
-      reference: true,
-      nonce: true,
       artifact: true,
       disputedArtifact: true,
       expiresAt: true,
-      successUrl: true,
-      cancelUrl: true,
       buyerPubkey: true,
       buyerRefundAddress: true,
       contractAddress: true,
@@ -152,6 +147,7 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
     },
   });
   if (!row) return null;
+  assertPaymentTerms(row);
 
   // Frozen at registration; before it (or for rows from before the column) the current one.
   const payoutAction =

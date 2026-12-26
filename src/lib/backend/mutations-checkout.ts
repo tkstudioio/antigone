@@ -8,6 +8,12 @@ import { getAdminPubkey, isArbiterKey } from "@/lib/backend/admin-key";
 import { GatewayNotConfiguredError, getSettingsRow } from "@/lib/backend/query-settings";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
 import { config, gatewayTiming } from "@/lib/config";
+import {
+  PAYMENT_TERMS_SELECT,
+  PaymentAlteredError,
+  assertPaymentTerms,
+} from "@/lib/crypto/payment-seal";
+import type { PaymentTerms } from "@/lib/crypto/payment-seal";
 import { readContractArtifacts } from "@/lib/contract/artifacts";
 import { deriveContract } from "@/lib/contract/derive";
 import { findContractVersionOfTexts } from "@/lib/contract/versions";
@@ -59,6 +65,16 @@ function assertMerchantActive(merchant: { suspendedAt: Date | null }): void {
   }
 }
 
+/** Refuses (409) a payment whose merchant, amount or order is not the one it was created with. */
+function assertUnaltered(row: PaymentTerms & { termsMac: string | null }): void {
+  try {
+    assertPaymentTerms(row);
+  } catch (error) {
+    if (!(error instanceof PaymentAlteredError)) throw error;
+    throw new CheckoutConflictError(`${error.message}. Ask the merchant for a new payment link.`);
+  }
+}
+
 type PaymentRow = { status: string; expiresAt: Date };
 
 /** 410 when the checkout expired (by status or by time), 409 when it is not `created`. */
@@ -93,13 +109,9 @@ export async function registerBuyer(
   const payment = await db.payment.findUnique({
     where: { id: paymentId },
     select: {
+      ...PAYMENT_TERMS_SELECT,
       status: true,
       expiresAt: true,
-      amount: true,
-      fee: true,
-      feeBps: true,
-      reference: true,
-      nonce: true,
       artifact: true,
       disputedArtifact: true,
       feeAction: { select: SIGNED_ACTION_SELECT },
@@ -114,6 +126,7 @@ export async function registerBuyer(
     },
   });
   if (!payment) throw new CheckoutNotFoundError();
+  assertUnaltered(payment);
   assertRegistrable(payment, new Date());
   assertMerchantActive(payment.merchant);
 

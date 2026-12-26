@@ -86,9 +86,10 @@ export const paymentSchema = z
       .nullable()
       .meta({ description: "Your own reference (e.g. the order id), as sent at creation." }),
     status: paymentStatusSchema,
-    checkoutUrl: z
-      .string()
-      .meta({ description: "Hosted checkout page to send the buyer to: `${APP_URL}/pay/<id>`." }),
+    checkoutUrl: z.string().meta({
+      description:
+        "Hosted checkout page to send the buyer to: `${APP_URL}/pay/<id>#c=<check>`. Use it exactly as returned: the part after `#` lets the buyer's page refuse the payment if its merchant, amount or order is changed later.",
+    }),
     amount: sats.meta({ description: "Amount the buyer pays, integer sats." }),
     fee: sats.meta({
       description: "Gateway fee, sats, taken out of `amount` when the payment settles.",
