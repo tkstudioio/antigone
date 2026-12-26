@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { Prisma } from "@prisma/client";
-import { db } from "@/db";
+import { db, lenientDb } from "@/db";
 import { addressToScript } from "@/lib/ark/address";
 import { getIndexer, type IndexedCoin } from "@/lib/ark/indexer";
 import { readCoins, readOutpoints, type CoinView } from "@/lib/backend/read-coins";
@@ -178,7 +178,8 @@ async function refundedItemsOf(
   partial: boolean,
   received: number
 ): Promise<ItemRefund[] | null> {
-  const row = await db.payment.findUnique({
+  // Display data: items that do not open must not stop the refund from being recorded.
+  const row = await lenientDb.payment.findUnique({
     where: { id: paymentId },
     select: { items: true, merchantRefundOffer: true },
   });

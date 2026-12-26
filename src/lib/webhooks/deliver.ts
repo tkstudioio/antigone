@@ -2,9 +2,12 @@ import "server-only";
 
 import { Prisma } from "@prisma/client";
 import { db } from "@/db";
+import { addFlags } from "@/lib/backend/mutations-sync";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
+import { PAYMENT_TERMS_SELECT, hasSealedTerms } from "@/lib/crypto/payment-seal";
 import { AtRestError, decryptString, webhookSecretContext } from "@/lib/crypto/symmetric";
 import { verifyMerchantWebhook } from "@/lib/merchant/settings";
+import { buildHeldPayload, type OrderProblem } from "./events";
 import { webhookErrorCode, type WebhookErrorCode } from "./errors";
 import { sendWebhook, type WebhookRequest, type WebhookSender } from "./send";
 import { SIGNATURE_HEADER, signWebhook } from "./sign";
@@ -56,6 +59,9 @@ export const PAUSE_AFTER_FAILURES = 3;
 const FIRST_PAUSE_MS = 15 * MINUTE;
 const MAX_PAUSE_MS = 120 * MINUTE;
 
+/** When an event whose payment cannot be read, or was changed, is looked at again. */
+export const HOLD_RETRY_MS = 15 * MINUTE;
+
 export type DeliveryReport = {
   /** Attempts sent. */
   attempted: number;
@@ -66,7 +72,10 @@ export type DeliveryReport = {
   failed: number;
   /** Events found without a webhook URL: marked `no_endpoint`, not sent. */
   noEndpoint: number;
-  /** Events not sent, and left due, because the gateway cannot decrypt the merchant's secret. */
+  /**
+   * Events not sent, no attempt used, because the gateway cannot read the order or the merchant's endpoint,
+   * or because the payment was changed in the database.
+   */
   held: number;
 };
 
@@ -98,12 +107,14 @@ export type DeliveryRun = {
   /** Events this run failed to handle (a database error, or claimed by another run). */
   skipped: Set<string>;
   faultLogged: boolean;
+  heldLogged: boolean;
 };
 
 export const newDeliveryRun = (): DeliveryRun => ({
   merchants: new Map(),
   skipped: new Set(),
   faultLogged: false,
+  heldLogged: false,
 });
 
 type DueEvent = { id: string; nextAttemptAt: Date | null; attempts: number };
@@ -213,8 +224,10 @@ export async function deliverDue(
         if (outcome === "skipped") run.skipped.add(event.id);
         else if (outcome === "no_endpoint") report.noEndpoint++;
         else if (outcome === "abandoned") report.failed++;
-        else if (outcome === "held") report.held++;
-        else {
+        else if (outcome === "held") {
+          report.held++;
+          run.skipped.add(event.id);
+        } else {
           report.attempted++;
           report[outcome]++;
         }
@@ -379,34 +392,50 @@ type Outcome =
   | "held"
   | "skipped";
 
+const MERCHANT_SELECT = {
+  pubkey: true,
+  webhookUrl: true,
+  webhookSecretEnc: true,
+  webhookActionId: true,
+  webhookFailures: true,
+  webhookPausedUntil: true,
+  webhookResponsive: true,
+  webhookAction: { select: SIGNED_ACTION_SELECT },
+} satisfies Prisma.MerchantSelect;
+
 /**
- * Everything encrypted that an attempt needs, before it is claimed: the payload, the signed URL and the
- * secret. Throws `AtRestError` when one of them does not open.
+ * What the event says, or why it cannot be sent. The payment must still be the one created, so that an event
+ * is not sent to whoever the payment was made to belong to since.
  */
-async function openEvent(id: string) {
-  const { payload, payment } = await db.webhookEvent.findUniqueOrThrow({
-    where: { id },
-    select: {
-      payload: true,
-      payment: {
-        select: {
-          merchant: {
-            select: {
-              pubkey: true,
-              webhookUrl: true,
-              webhookSecretEnc: true,
-              webhookActionId: true,
-              webhookFailures: true,
-              webhookPausedUntil: true,
-              webhookResponsive: true,
-              webhookAction: { select: SIGNED_ACTION_SELECT },
-            },
-          },
-        },
-      },
-    },
+async function openPayload(
+  event: DueRow
+): Promise<{ payload: string; merchantPubkey: string } | OrderProblem> {
+  try {
+    const terms = await db.payment.findUniqueOrThrow({
+      where: { id: event.paymentId },
+      select: PAYMENT_TERMS_SELECT,
+    });
+    if (!hasSealedTerms(terms)) return "altered";
+    const { payload } = await db.webhookEvent.findUniqueOrThrow({
+      where: { id: event.id },
+      select: { payload: true },
+    });
+    const { merchantPubkey } = terms;
+    if (payload !== null) return { payload, merchantPubkey };
+    const built = await buildHeldPayload(db, event.id);
+    return typeof built === "string" ? built : { ...built, merchantPubkey };
+  } catch (error) {
+    if (!(error instanceof AtRestError)) throw error;
+    return error.missingKey ? "unreadable" : "altered";
+  }
+}
+
+/** The merchant's endpoint: its signed URL and secret. Throws `AtRestError` when they do not open. */
+async function openEndpoint(pubkey: string) {
+  const merchant = await db.merchant.findUniqueOrThrow({
+    where: { pubkey },
+    select: MERCHANT_SELECT,
   });
-  const { merchant } = payment;
   const target = signedTarget(merchant);
   let secret: string | null = null;
   if (target && merchant.webhookSecretEnc) {
@@ -417,7 +446,7 @@ async function openEvent(id: string) {
       throw new AtRestError((error as Error).message, context);
     }
   }
-  return { payload, target, secret, merchant };
+  return { target, secret, merchant };
 }
 
 async function deliverOne(
@@ -444,9 +473,25 @@ async function deliverOne(
     return (await close("failed")) ? "abandoned" : "skipped";
   }
 
-  let opened: Awaited<ReturnType<typeof openEvent>>;
+  // Everything encrypted is read before the claim, so an event that cannot be sent uses no attempt.
+  const opened = await openPayload(event);
+  if (typeof opened === "string") {
+    // Only this event: the merchant's others go out. Out of the way for a while, then looked at again.
+    await db.webhookEvent.updateMany({
+      where: asRead,
+      data: { nextAttemptAt: new Date(now.getTime() + HOLD_RETRY_MS) },
+    });
+    if (opened === "altered") await addFlags(event.paymentId, ["altered"]);
+    if (!run.heldLogged) {
+      run.heldLogged = true;
+      console.error(`[webhooks] event held, its payment is ${opened}. First one:`, event.id);
+    }
+    return "held";
+  }
+  const { payload } = opened;
+  let endpoint: Awaited<ReturnType<typeof openEndpoint>>;
   try {
-    opened = await openEvent(event.id);
+    endpoint = await openEndpoint(opened.merchantPubkey);
   } catch (error) {
     if (!(error instanceof AtRestError)) throw error;
     // The gateway's fault (keyring, or a value moved between rows), not the endpoint's: before any
@@ -455,7 +500,7 @@ async function deliverOne(
     if (!run.faultLogged) {
       run.faultLogged = true;
       console.error(
-        "[webhooks] cannot decrypt a webhook secret, URL or event: it waits until it is fixed" +
+        "[webhooks] cannot decrypt a webhook secret or URL: its events wait until it is fixed" +
           " (AT_REST_KEY, AT_REST_KEY_PREVIOUS, `pnpm secrets:reencrypt`). First merchant:",
         event.merchantPubkey,
         error.message
@@ -463,7 +508,7 @@ async function deliverOne(
     }
     return "held";
   }
-  const { payload, target, secret, merchant } = opened;
+  const { target, secret, merchant } = endpoint;
   const { webhookActionId, webhookSecretEnc } = merchant;
   if (!target || !secret) return (await close("no_endpoint")) ? "no_endpoint" : "skipped";
   if (

@@ -9,6 +9,11 @@ import { CONTRACT_VERSIONS } from "@/lib/contract/versions";
 import { deriveContract, offlineClient, type DeriveOperator } from "@/lib/contract/derive";
 import { OPERATOR, PAYMENT_PARAMS } from "@/lib/contract/fixtures";
 import type { PaymentParams } from "@/lib/contract/params";
+import {
+  PAYMENT_TERMS_FIELDS,
+  paymentTermsMac,
+  type PaymentTerms,
+} from "@/lib/crypto/payment-seal";
 import { sealValue } from "@/lib/crypto/symmetric";
 import { buildSpend, buildUnsignedTx } from "@/lib/contract/spend";
 import { DELIVERY_BATCH } from "@/lib/webhooks/deliver";
@@ -624,7 +629,7 @@ describe("syncPayment: funding (Review Focus 2)", () => {
       expect((await queries.getPaymentForMerchant(merchantPubkey, id))?.flags).toEqual(["late"]);
       const [event] = await db.webhookEvent.findMany({ where: { paymentId: id } });
       expect(event.type).toBe("payment.paid");
-      expect(JSON.parse(event.payload).data.flags).toEqual(["late"]);
+      expect(JSON.parse(event.payload!).data.flags).toEqual(["late"]);
     }
   );
 
@@ -2429,18 +2434,26 @@ describe("syncPayment: partial refund and refunded amounts", () => {
       });
       const [event] = await db.webhookEvent.findMany({ where: { paymentId: id } });
       expect(event.type).toBe("payment.refunded");
-      expect(JSON.parse(event.payload).data).toMatchObject({
+      expect(JSON.parse(event.payload!).data).toMatchObject({
         status: "refunded",
         refundAmount: PAYMENT_PARAMS.amount - PAYMENT_PARAMS.fee - 60_000,
       });
     });
   }
 
+  const terms = (row: PaymentTerms) =>
+    Object.fromEntries(
+      ["id", ...PAYMENT_TERMS_FIELDS].map((f) => [f, row[f as "id"]])
+    ) as unknown as PaymentTerms;
+
   /** Items on an existing row: the app never changes them, so past the app's client. */
   async function giveItems(id: string, items: object[]) {
     const { rawDb } = await import("@/db");
-    const stored = sealValue(JSON.stringify(items), ["payment", id, "items"]);
-    await rawDb.payment.update({ where: { id }, data: { items: stored } });
+    const { merchantPubkey } = await rawDb.payment.findUniqueOrThrow({ where: { id } });
+    const stored = sealValue(JSON.stringify(items), ["payment", merchantPubkey, id, "items"]);
+    const row = await db.payment.findUniqueOrThrow({ where: { id } });
+    const termsMac = paymentTermsMac({ ...terms(row), items: JSON.stringify(items) });
+    await rawDb.payment.update({ where: { id }, data: { items: stored, termsMac } });
   }
 
   it("records which items a partial refund gave back when the offer's breakdown adds up", async () => {
@@ -2466,7 +2479,7 @@ describe("syncPayment: partial refund and refunded amounts", () => {
       refundedItems: JSON.stringify([{ index: 0, amount: buyerLeg }]),
     });
     const [event] = await db.webhookEvent.findMany({ where: { paymentId: good.id } });
-    expect(JSON.parse(event.payload).data).toMatchObject({
+    expect(JSON.parse(event.payload!).data).toMatchObject({
       items,
       refundedItems: [{ index: 0, amount: buyerLeg }],
     });
@@ -2505,7 +2518,7 @@ describe("syncPayment: partial refund and refunded amounts", () => {
       refundedAmount: BigInt(f.coin.value),
     });
     const [event] = await db.webhookEvent.findMany({ where: { paymentId: id } });
-    expect(JSON.parse(event.payload).data.refundAmount).toBe(f.coin.value);
+    expect(JSON.parse(event.payload!).data.refundAmount).toBe(f.coin.value);
   });
 
   it("a payment settled by another function has no refunded amount", async () => {
@@ -2515,7 +2528,7 @@ describe("syncPayment: partial refund and refunded amounts", () => {
     await sync.syncPayment(id);
     expect(await row(id)).toMatchObject({ status: "released", refundedAmount: null });
     const [event] = await db.webhookEvent.findMany({ where: { paymentId: id } });
-    expect(JSON.parse(event.payload).data.refundAmount).toBeNull();
+    expect(JSON.parse(event.payload!).data.refundAmount).toBeNull();
   });
 
   it("drops the merchant's offer when the coin is disputed or renewed (it signed the old coin)", async () => {

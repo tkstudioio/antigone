@@ -21,6 +21,7 @@ export async function GET(request: Request) {
     transitions: report.transitions.length,
     pending: report.pending.length,
     spends,
+    unreadable: report.unreadable,
     webhooks: report.webhooks,
   });
 }
