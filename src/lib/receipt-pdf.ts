@@ -2,6 +2,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf
 
 import type { CheckoutView } from "@/hooks/checkout";
 import type { VerifiedPayment } from "@/lib/contract/verify";
+import { paymentLink } from "@/lib/link-pin";
 import { recordPrivateKey, type CheckoutKeyRecord } from "@/lib/checkout-key";
 import { encodeContractBackup, type ContractBackup } from "@/lib/contract-backup";
 import { verifyPayoutAction } from "@/lib/merchant/settings";
@@ -28,7 +29,7 @@ export type ReceiptPdfData = {
   network: string;
   /** The formatted receipt code (groups joined with dashes). */
   code: string;
-  /** `<origin>/pay/<id>`, without the secret. */
+  /** `<origin>/pay/<id>#c=<pin>`: the page and the order's check (`link-pin.ts`), no secret. */
   receiptUrl: string;
   /** The verified contract as one line (`encodeContractBackup`); null when it could not be built. */
   recovery: string | null;
@@ -318,7 +319,11 @@ export function receiptPdfData(
     arbitrateBy: new Date(params.arbitrateBy * 1000),
     network: view.network,
     code,
-    receiptUrl: `${origin}/pay/${view.id}`,
+    receiptUrl: paymentLink(origin, {
+      ...view,
+      merchantPubkey: params.merchantPk,
+      amount: params.amount,
+    }),
     recovery,
   };
 }

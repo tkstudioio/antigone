@@ -79,19 +79,28 @@ export function PaymentDetail({ params }: { params: Promise<{ id: string }> }) {
       </>
     ))
     .with({ isError: true }, ({ error, refetch, isRefetching }) => {
-      const notFound = isAxiosError(error) && error.response?.status === 404;
+      const status = isAxiosError(error) ? error.response?.status : undefined;
+      const notFound = status === 404;
+      // The gateway refuses the record: somebody changed it in its database.
+      const altered = status === 409;
       return (
         <>
           <PageHeader title="Payment" back={BACK} />
           <Alert action="negative">
             <AlertTitle>
-              {notFound ? "Payment not found" : "Could not load this payment"}
+              {notFound
+                ? "Payment not found"
+                : altered
+                  ? "This payment's record was changed"
+                  : "Could not load this payment"}
             </AlertTitle>
             <AlertDescription className="flex flex-wrap items-center gap-3">
               {notFound
                 ? "It does not exist, or it belongs to another merchant."
-                : "Check your connection and try again."}
-              {!notFound && (
+                : altered
+                  ? "It is not the one you created, so it is not shown. Don't hand over the goods for it, and tell whoever runs the gateway."
+                  : "Check your connection and try again."}
+              {!notFound && !altered && (
                 <Button
                   variant="outline"
                   action="muted"
@@ -149,7 +158,7 @@ function PaymentView({
         arbitrateBy: payment.arbitrateBy,
         address: payment.contractAddress,
       };
-  const checkoutUrl = `${typeof window === "undefined" ? "" : window.location.origin}/pay/${payment.id}`;
+  const { checkoutUrl } = payment;
   const urgent = actionableFlags(payment);
   const quietFlags = payment.flags.filter((flag) => !urgent.includes(flag));
   const partialRefund =

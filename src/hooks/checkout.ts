@@ -11,6 +11,7 @@ import { z } from "zod";
 import { checkArbiter, trustedArbiter, type ArbiterCheck } from "@/lib/arbiter-pin";
 import { getOperatorInfo, type OperatorInfo } from "@/lib/ark/operator";
 import { SignedRequestError, postSigned } from "@/lib/auth/signed-request";
+import { checkLinkPin, type LinkPinState } from "@/lib/link-pin";
 import { registerFailure } from "@/lib/pay-page-stage";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { backend } from "@/lib/backend";
@@ -142,6 +143,24 @@ export function useOperatorInfo() {
     queryFn: () => getOperatorInfo(),
     staleTime: 5 * 60_000,
   });
+}
+
+function subscribeHash(listener: () => void) {
+  window.addEventListener("hashchange", listener);
+  return () => window.removeEventListener("hashchange", listener);
+}
+
+/** What the page's own address says about the order the gateway shows; the fragment never leaves here. */
+export function useLinkPin(view: CheckoutView | undefined): LinkPinState {
+  const hash = useSyncExternalStore(
+    subscribeHash,
+    () => window.location.hash,
+    () => ""
+  );
+  return useMemo(
+    () => (view ? checkLinkPin(hash, { ...view, merchantPubkey: view.merchant.pubkey }) : "none"),
+    [hash, view]
+  );
 }
 
 // `localStorage` has no change event inside the same tab: writers below call `notify()`.

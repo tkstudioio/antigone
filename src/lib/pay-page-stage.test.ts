@@ -16,6 +16,7 @@ const base: Parameters<typeof payPageStage>[0] = {
   coinRead: "ok",
   everFunded: false,
   swapped: false,
+  linkPin: "ok",
   expiresAtMs: nowMs + 600_000,
   nowMs,
   hasContract: true,
@@ -37,6 +38,23 @@ const fresh = { status: "created", hasContract: false, key: null } as const;
 describe("payPageStage", () => {
   it("404", () => {
     expect(stage({ viewError: "not-found" })).toEqual({ kind: "error", reason: "not-found" });
+  });
+  it("a link made for another order: nothing to register, nothing to pay, whatever the status", () => {
+    expect(stage({ ...fresh, linkPin: "mismatch" })).toEqual({ kind: "altered" });
+    expect(stage({ ...fresh, linkPin: "mismatch", registerStarted: true })).toEqual({
+      kind: "altered",
+    });
+    for (const status of ["awaiting_payment", "paid", "expired"] as const) {
+      expect(stage({ status, linkPin: "mismatch" })).toEqual({ kind: "altered" });
+    }
+  });
+  it("the gateway refuses a changed record", () => {
+    expect(stage({ viewError: "altered", loaded: false })).toEqual({ kind: "altered" });
+  });
+  it("a link without the check goes on: old links and receipts keep working", () => {
+    expect(stage({ ...fresh, linkPin: "none" })).toEqual({ kind: "start" });
+    expect(stage({ linkPin: "none" }).kind).toBe("pay");
+    expect(stage({ status: "paid", linkPin: "none" })).toEqual({ kind: "manage" });
   });
   it("deps down", () => {
     expect(stage({ depsError: true })).toEqual({ kind: "error", reason: "cannot-verify" });

@@ -9,6 +9,7 @@ import { CheckoutOrderSummary } from "@/components/checkout-order-summary";
 import { CheckoutPayStep } from "@/components/checkout-pay-step";
 import {
   CheckoutAlreadyPaid,
+  CheckoutAltered,
   CheckoutArriving,
   CheckoutBlocked,
   CheckoutExpired,
@@ -21,6 +22,7 @@ import {
   CheckoutUnconfirmed,
   CheckoutUnderpaid,
   CheckoutWorking,
+  LinkNotChecked,
   MismatchList,
 } from "@/components/checkout-stage-notices";
 import { DisputeChatThread } from "@/components/dispute-chat-thread";
@@ -45,6 +47,7 @@ import {
   useCheckoutView,
   useContractVerification,
   useGatewayConfig,
+  useLinkPin,
   useOperatorInfo,
   useReceiptCoin,
   useReceiptUnlock,
@@ -85,6 +88,15 @@ function withPaymentId(url: string, id: string): string {
     return url;
   }
 }
+
+/** Why the payment could not be loaded: 409 is a record the gateway itself refuses. */
+function loadFailure(error: unknown): "not-found" | "altered" | "unreachable" {
+  const status = isAxiosError(error) ? error.response?.status : undefined;
+  return status === 404 ? "not-found" : status === 409 ? "altered" : "unreachable";
+}
+
+/** Stages in which the buyer is about to pay. */
+const PAYING: PayPageStage["kind"][] = ["start", "registering", "pay"];
 
 /** Stages that show the actions on the coin themselves; every other one gets them underneath. */
 const SHOWS_ACTIONS: PayPageStage["kind"][] = ["manage", "underpaid", "unconfirmed", "arriving"];
@@ -143,7 +155,10 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   // The contract this browser verified and kept is THE contract here, whatever the gateway shows now.
   const pinned = useMemo(() => pinnedAttempt(local.records), [local.records]);
   const rebuilt = useStoredContract(pinned);
-  const shownVerified = ours && verification.data?.ok ? verification.data : null;
+  // The link says which order this must be: another one is never payable, Lightning included.
+  const linkPin = useLinkPin(view.data);
+  const shownVerified =
+    ours && linkPin !== "mismatch" && verification.data?.ok ? verification.data : null;
   const {
     swapped,
     payable: verified,
@@ -218,12 +233,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   const stage: PayPageStage = payPageStage({
     // A refetch that fails keeps the last view: a gateway that goes silent does not take the page
     // (and its actions, which talk to the operator) away.
-    viewError:
-      view.isError && !v
-        ? isAxiosError(view.error) && view.error.response?.status === 404
-          ? "not-found"
-          : "unreachable"
-        : null,
+    viewError: view.isError && !v ? loadFailure(view.error) : null,
     depsError: (gateway.isError && !gateway.data) || (operator.isError && !operator.data),
     loaded: Boolean(v && gateway.data && operator.data && unlock.loaded && local.loaded),
     status: (v?.status ?? "created") as PaymentStatus,
@@ -233,6 +243,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     coinRead: coinQuery.isError ? "failed" : coinQuery.isPending ? "pending" : "ok",
     everFunded: coins?.everFunded ?? false,
     swapped,
+    linkPin,
     expiresAtMs: v ? Date.parse(v.expiresAt) : Number.NaN,
     nowMs,
     hasContract: Boolean(contract),
@@ -323,8 +334,8 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     stage.kind === "pay" ||
     stage.kind === "expired" ||
     (stage.kind === "locked" && stage.unpaid);
-  const summaryHidden =
-    stage.kind === "manage" || stage.kind === "loading" || stage.kind === "error";
+  // An altered order is not shown at all: its merchant and amount are not to be believed.
+  const summaryHidden = ["manage", "loading", "error", "altered"].includes(stage.kind);
 
   return (
     <div className="flex flex-col gap-4">
@@ -339,12 +350,18 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           checked={verified !== null}
         />
       )}
+      {v && linkPin === "none" && PAYING.includes(stage.kind) && (
+        <LinkNotChecked merchant={merchantName} amount={verified?.params.amount ?? v.amount} />
+      )}
       {match(stage)
         .with({ kind: "loading" }, () => <Skeleton className="h-64 w-full" />)
         .with({ kind: "error" }, ({ reason }) => (
           <div className="space-y-4">
             <CheckoutLoadError reason={reason} />
           </div>
+        ))
+        .with({ kind: "altered" }, () => (
+          <CheckoutAltered merchant={active?.displayName ?? "the merchant"} />
         ))
         .with({ kind: "swapped" }, () => (
           <div className="space-y-4">

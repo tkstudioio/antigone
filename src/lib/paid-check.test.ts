@@ -11,6 +11,8 @@ const sale: Sale = { amount: 100_000, startedAtMs: 1_800_000_000_000 };
 const base: Parameters<typeof checkSale>[0] = {
   sale,
   created: { id: "pay_a", amount: 100_000 },
+  linkMatches: true,
+  gone: false,
   detail: { id: "pay_a", status: "paid" },
   verification: { status: "verified", amount: 100_000 },
   received: { state: "held", old: false },
@@ -49,6 +51,14 @@ describe("checkSale", () => {
         verification: { status: "verified", amount: 1_000 },
       })
     ).toBe("problem");
+  });
+
+  it("never shows a link made for another order, nor waits for a payment that is gone", () => {
+    const waiting = { detail: { id: "pay_a", status: "created" } };
+    expect(kind(waiting)).toBe("waiting");
+    expect(kind({ ...waiting, linkMatches: false })).toBe("problem");
+    expect(kind({ detail: undefined, linkMatches: false })).toBe("problem");
+    expect(kind({ ...waiting, gone: true })).toBe("problem");
   });
 
   it("refuses another payment's answer", () => {

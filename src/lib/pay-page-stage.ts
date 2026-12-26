@@ -1,5 +1,6 @@
 import type { ReceiptKeySource } from "@/lib/checkout-key";
 import { CLAIM_AT_TOLERANCE_SEC } from "@/lib/contract/verify";
+import type { LinkPinState } from "@/lib/link-pin";
 import type { PaymentStatus, SeenCoin } from "@/lib/payment-status";
 
 /** Where the browser's own verification of the contract stands. */
@@ -21,6 +22,7 @@ export type PayPageStage =
   | { kind: "register-failed"; final: boolean } // final: refused (409), the link is dead
   | { kind: "expired" }
   | { kind: "lightning-late" } // the window ended while a Lightning payment is under way
+  | { kind: "altered" } // not the order the link was made for: nothing is registered or paid
   | { kind: "swapped" } // the gateway shows another contract than the one verified here (or none)
   | { kind: "already-paid" } // reported unpaid, but the money came and moved on: never a QR
   | { kind: "arriving" } // this browser sees the whole amount, the gateway has not counted it yet
@@ -36,7 +38,8 @@ export type PayPageStage =
   | { kind: "manage" }; // verified, a coin exists or the payment moved on
 
 export function payPageStage(input: {
-  viewError: "not-found" | "unreachable" | null;
+  /** "altered": the gateway itself refuses the payment, its record was changed (409). */
+  viewError: "not-found" | "unreachable" | "altered" | null;
   /** Gateway config or operator info failed. */
   depsError: boolean;
   /** View, gateway, operator and local storage all at hand. */
@@ -56,6 +59,8 @@ export function payPageStage(input: {
   everFunded: boolean;
   /** The gateway shows another contract than the one this browser verified and kept (`isSwapped`). */
   swapped: boolean;
+  /** The page's own address against the order the gateway shows (`checkLinkPin`). */
+  linkPin: LinkPinState;
   expiresAtMs: number;
   nowMs: number;
   hasContract: boolean;
@@ -78,10 +83,12 @@ export function payPageStage(input: {
   /** `useLightningPayment().activity`: anything but "none" must not read as a dead link. */
   lightning: "none" | "active" | "funds-waiting";
 }): PayPageStage {
+  if (input.viewError === "altered") return { kind: "altered" };
   if (input.viewError) return { kind: "error", reason: input.viewError };
   if (input.depsError) return { kind: "error", reason: "cannot-verify" };
   if (!input.loaded) return { kind: "loading" };
   if (input.swapped) return { kind: "swapped" };
+  if (input.linkPin === "mismatch") return { kind: "altered" };
   if (!input.arbiterTrusted) return { kind: "arbiter" };
 
   // Fail closed: a clock or expiry that is not a number counts as expired.

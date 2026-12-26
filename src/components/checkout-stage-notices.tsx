@@ -292,6 +292,33 @@ export function CheckoutSwapped({ merchant }: { merchant: string }) {
   );
 }
 
+/** The gateway shows another order than the one the link was made for, or a record that was changed. */
+export function CheckoutAltered({ merchant }: { merchant: string }) {
+  return (
+    <Alert action="negative" icon={<ShieldAlert />}>
+      <AlertTitle>Don&apos;t pay: this is not the order your link was made for</AlertTitle>
+      <AlertDescription>
+        The merchant, the amount or the order changed after the link was created, or part of the
+        link is missing. Open the full link again as you received it. If you still see this, ask{" "}
+        {merchant} for a new payment link, over a channel you already know.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/** Before paying from a link without the order's check: the buyer is the one who can compare. */
+export function LinkNotChecked({ merchant, amount }: { merchant: string; amount: number }) {
+  return (
+    <Alert action="warning" icon={<ShieldAlert />}>
+      <AlertTitle>Check who you are paying</AlertTitle>
+      <AlertDescription>
+        This link is missing the part that protects the order from changes. Make sure you want to
+        pay {formatPrice(amount)} to {merchant}. If in doubt, open the original link.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 /** The whole amount arrived, but in a form that does not count as paid (yet). */
 export function CheckoutUnconfirmed({ paid, merchant }: { paid: number; merchant: string }) {
   return (

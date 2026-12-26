@@ -9,6 +9,7 @@ import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelop
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import type { CheckoutView } from "@/hooks/checkout";
 import type { VerifiedPayment } from "@/lib/contract/verify";
+import { isLinkOf } from "@/lib/link-pin";
 import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
 import { formatPrice } from "@/lib/utils";
 import { testKey } from "@/test/sign-request";
@@ -183,6 +184,9 @@ describe("receiptPdfData", () => {
     description: "Two espressos",
     reference: "order-42",
     network: "mutinynet",
+    items: [],
+    successUrl: null,
+    cancelUrl: null,
     merchant: { pubkey: "02" + "f".repeat(64), displayName: "Evil", payoutAction: action },
     contract: { address: "tark1evil", claimAt: "2000-01-01T00:00:00Z" },
   } as unknown as CheckoutView;
@@ -205,8 +209,11 @@ describe("receiptPdfData", () => {
       contractAddress: "tark1verifiedaddress",
       network: "mutinynet",
       code: "0123-AAAA",
-      receiptUrl: "https://pay.example/pay/pay_x",
     });
+    // The printed page carries the check of the order this browser verified.
+    const order = { ...view, merchantPubkey: merchant.pubkey, amount: 100_000 };
+    expect(isLinkOf(data.receiptUrl, order)).toBe(true);
+    expect(isLinkOf(data.receiptUrl, { ...order, amount: view.amount })).toBe(false);
     expect(data.claimAt).toEqual(new Date(1_800_604_800_000));
     expect(data.arbitrateBy).toEqual(new Date(1_800_864_000_000));
   });
