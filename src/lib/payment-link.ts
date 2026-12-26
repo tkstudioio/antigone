@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { NOT_WELL_FORMED, isWellFormed } from "@/lib/payment-items";
 
 // How long a payment link may be opened (registered) before it expires. Once the customer clicks
 // "Pay now" the pay window applies instead (`config.payWindowMs`).
@@ -24,7 +25,8 @@ function isHttpUrl(value: string): boolean {
 export const returnUrlSchema = z
   .string()
   .max(2048)
-  .refine(isHttpUrl, "Must be an absolute http(s) URL");
+  .refine(isHttpUrl, "Must be an absolute http(s) URL")
+  .refine(isWellFormed, NOT_WELL_FORMED);
 
 /** A return URL typed in a form: empty means none. */
 export const returnUrlFieldSchema = z.union([z.literal(""), returnUrlSchema], {

@@ -1,9 +1,13 @@
 import "server-only";
 
 import type { Prisma } from "@prisma/client";
-import { db } from "@/db";
+import { db, lenientDb } from "@/db";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
-import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
+import {
+  SIGNED_ACTION_SELECT,
+  actionOf,
+  toSignedActionRecord,
+} from "@/lib/backend/signed-action-record";
 import { contractVersionOf } from "@/lib/contract/versions";
 import { parseFlags, type PaymentFlag } from "@/lib/payment-flags";
 
@@ -41,7 +45,7 @@ export async function listAdminDisputes(
   pageSize = ADMIN_DISPUTES_PAGE_SIZE
 ): Promise<{ data: AdminDisputeRow[]; total: number; pageSize: number }> {
   const [rows, total] = await Promise.all([
-    db.payment.findMany({
+    lenientDb.payment.findMany({
       where: WHERE[filter],
       orderBy: [{ arbitrateBy: { sort: "asc", nulls: "last" } }, { id: "asc" }],
       skip: (page - 1) * pageSize,
@@ -90,7 +94,7 @@ export type AdminDisputeDetail = AdminDisputeRow & {
 
 /** One disputed, swept or unrolled payment, or null (404). */
 export async function getAdminDispute(id: string): Promise<AdminDisputeDetail | null> {
-  const p = await db.payment.findFirst({
+  const p = await lenientDb.payment.findFirst({
     where: { id, ...DETAIL_WHERE },
     include: {
       merchant: { select: { displayName: true } },
@@ -121,7 +125,13 @@ export async function getAdminDispute(id: string): Promise<AdminDisputeDetail | 
     coinOutpoint: p.coinOutpoint,
     coinValue: p.paidAmount === null ? null : Number(p.paidAmount),
     disputeReason: p.disputeReason,
-    disputeAction: toSignedActionRecord(p.disputeAction),
-    verdictAction: toSignedActionRecord(p.verdictAction),
+    disputeAction: actionOf(toSignedActionRecord(p.disputeAction), {
+      method: "POST",
+      path: `/api/pay/${p.id}/dispute`,
+    }),
+    verdictAction: actionOf(toSignedActionRecord(p.verdictAction), {
+      method: "POST",
+      path: `/api/admin/disputes/${p.id}/verdict`,
+    }),
   };
 }

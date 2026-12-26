@@ -7,13 +7,15 @@ vi.mock("@/lib/ark/operator", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/ark/operator")>()),
   getOperatorInfo: vi.fn(async () => ({ dust: DUST })),
 }));
+// The id of a real signed action row (the FK target), set in beforeAll.
+const feeAction = vi.hoisted(() => ({ id: 0 }));
 vi.mock("@/lib/backend/query-settings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/backend/query-settings")>()),
   getFeeConfig: vi.fn(async () => ({
     feeBps: 250,
     feeAddress: "tark1fee",
     feeScript: "5120" + "ab".repeat(32),
-    feeAddressActionId: 1,
+    feeAddressActionId: feeAction.id,
   })),
 }));
 
@@ -38,6 +40,20 @@ beforeAll(async () => {
   one = await import("@/app/api/v1/payments/[id]/route");
   settings = await import("@/lib/backend/query-settings");
   ({ createApiKey } = await import("@/lib/backend/mutations-api-keys"));
+  feeAction.id = (
+    await db.signedAction.create({
+      data: {
+        pubkey: testKey().pubkey,
+        method: "PUT",
+        path: "/api/admin/settings",
+        ts: BigInt(Date.now()),
+        nonce: crypto.randomUUID(),
+        bodySha256: "00",
+        body: "{}",
+        signature: "00",
+      },
+    })
+  ).id;
 });
 
 beforeEach(async () => {
@@ -153,6 +169,7 @@ describe("POST /api/v1/payments", () => {
         "checkoutUrl",
         "contractAddress",
         "expiresAt",
+        "merchantPubkey",
         "extraCoins",
         "fee",
         "flags",
@@ -169,7 +186,7 @@ describe("POST /api/v1/payments", () => {
       ].sort()
     );
     expect(json).toMatchObject({ status: "created", amount: 100_000, fee: 2500 });
-    expect(json.checkoutUrl.endsWith(`/pay/${json.id}`)).toBe(true);
+    expect(json.checkoutUrl).toMatch(new RegExp(`/pay/${json.id}#c=[0-9a-f]{32}\\.[0-9a-f]{32}$`));
   });
 
   it("401 without a key, with garbage and with a revoked key", async () => {
@@ -263,6 +280,23 @@ describe("GET /api/v1/payments/[id]", () => {
     const created = await (await post(a.secret, BODY)).json();
     expect((await get(b.secret, created.id)).status).toBe(404);
     expect((await get(a.secret, "pay_" + "0".repeat(32))).status).toBe(404);
+  });
+
+  it("409, no link, for a payment whose amount was changed in the database; a replay too", async () => {
+    vi.spyOn(console, "error")
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {});
+    const { secret } = await merchant();
+    const { id } = await (await post(secret, BODY, { "idempotency-key": "k1" })).json();
+    const { rawDb } = await import("@/db");
+    await rawDb.payment.update({ where: { id }, data: { amount: 1_000_000 } });
+    for (const response of [
+      await get(secret, id),
+      await post(secret, BODY, { "idempotency-key": "k1" }),
+    ]) {
+      expect(response.status).toBe(409);
+      expect(Object.keys(await response.json())).toEqual(["error"]);
+    }
   });
 
   it("401 without a key", async () => {

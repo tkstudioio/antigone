@@ -8,9 +8,10 @@ import {
   MAX_CHECKOUT_ATTEMPTS,
   newBuyerKey,
   readCheckoutKeys,
+  readPaymentLink,
+  savePaymentLink,
   recordPrivateKey,
   pendingAttempt,
-  receiptUrl,
   pickReceiptKey,
   type CheckoutStorage,
 } from "@/lib/checkout-key";
@@ -112,9 +113,24 @@ describe("buyer checkout key", () => {
     expect(isStorageWritable(null)).toBe(false);
   });
 
-  it("builds the payment page URL with no fragment", () => {
-    expect(receiptUrl("https://x/", "pay_1")).toBe("https://x/pay/pay_1");
-    expect(receiptUrl("https://x", "pay_1")).not.toContain("#");
+  it("keeps the payment's link beside the keys, whichever is written first", () => {
+    const storage = memoryStorage();
+    const link = { pin: "a".repeat(32), token: "b".repeat(32) };
+    expect(savePaymentLink(ID, link, storage)).toBe(true);
+    const first = attempt("tark1a", 1_800_000_000);
+    addCheckoutAttempt(ID, first, storage);
+    expect(readPaymentLink(ID, storage)).toEqual(link);
+    expect(readCheckoutKeys(ID, storage)).toEqual([first]);
+    // The same link writes nothing; the token follows the gateway's key, the pin never changes.
+    expect(savePaymentLink(ID, link, storage)).toBe(false);
+    const rotated = { ...link, token: "c".repeat(32) };
+    expect(savePaymentLink(ID, rotated, storage)).toBe(true);
+    expect(savePaymentLink(ID, { ...link, pin: "d".repeat(32) }, storage)).toBe(false);
+    expect(readPaymentLink(ID, storage)).toEqual(rotated);
+    expect(readCheckoutKeys(ID, storage)).toEqual([first]);
+    storage.map.set(`pay:${ID}`, JSON.stringify({ keys: [], link: "damaged" }));
+    expect(readPaymentLink(ID, storage)).toBeNull();
+    expect(savePaymentLink(ID, link, null)).toBe(false);
   });
 });
 

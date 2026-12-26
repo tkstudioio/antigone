@@ -39,6 +39,7 @@ import { Controller, useFieldArray, useWatch } from "react-hook-form";
 import { CancelPaymentLinkButton } from "@/components/cancel-payment-link-button";
 import { CopyButton } from "@/components/common/copy-button";
 import { StatusHero } from "@/components/common/status-hero";
+import { useMerchantKey } from "@/hooks/accounts";
 import { useMerchantSettingsQuery } from "@/hooks/merchant";
 import {
   createPaymentBody,
@@ -46,6 +47,8 @@ import {
   emptyPaymentForm,
   errorText,
   formItemsTotal,
+  isGone,
+  isRequestedLink,
   useCreatePayment,
   useCreatePaymentForm,
   useMerchantPayment,
@@ -113,11 +116,14 @@ function TextField({
 function LivePayment({
   sale,
   payment,
+  linkMatches,
   onDone,
   onCreateAnother,
 }: {
   sale: Sale;
   payment: PaymentDto;
+  /** The answered link is the one of the typed order (`isRequestedLink`). */
+  linkMatches: boolean;
   onDone: () => void;
   onCreateAnother: () => void;
 }) {
@@ -142,6 +148,8 @@ function LivePayment({
   const check = checkSale({
     sale,
     created: payment,
+    linkMatches,
+    gone: isGone(live.error),
     detail: live.data,
     verification: verified
       ? { status: "verified", amount: verified.params.amount }
@@ -417,7 +425,12 @@ function CounterFlow({ onClose }: { onClose: () => void }) {
 /** The counter flow: amount first, one button, then the live payment. */
 function CounterForm({ onClose, defaults }: { onClose: () => void; defaults: PaymentDefaults }) {
   const defaultTtl = defaults.linkTtlMinutes;
-  const [created, setCreated] = useState<{ payment: PaymentDto; sale: Sale } | null>(null);
+  const key = useMerchantKey();
+  const [created, setCreated] = useState<{
+    payment: PaymentDto;
+    sale: Sale;
+    linkMatches: boolean;
+  } | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const form = useCreatePaymentForm(defaults);
   const items = useFieldArray({ control: form.control, name: "items" });
@@ -438,7 +451,10 @@ function CounterForm({ onClose, defaults }: { onClose: () => void; defaults: Pay
   async function onSubmit(values: CreatePaymentFormValues) {
     const sale = startSale(values);
     const payment = await create.mutateAsync(values).catch(() => null);
-    if (payment) setCreated({ payment, sale });
+    if (payment) {
+      const linkMatches = key !== null && isRequestedLink(payment, key.pubkey, values);
+      setCreated({ payment, sale, linkMatches });
+    }
   }
 
   if (created) {
@@ -447,6 +463,7 @@ function CounterForm({ onClose, defaults }: { onClose: () => void; defaults: Pay
         key={created.payment.id}
         sale={created.sale}
         payment={created.payment}
+        linkMatches={created.linkMatches}
         onDone={onClose}
         onCreateAnother={createAnother}
       />

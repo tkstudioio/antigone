@@ -31,6 +31,7 @@ export default defineConfig({
           include: ["**/*.db.test.ts"],
           exclude: ["**/node_modules/**", "**/.next/**", "**/.claude/**", "**/spike/**"],
           globalSetup: ["./src/test/db-global-setup.ts"],
+          setupFiles: ["./src/test/db-setup.ts"],
           // Tests share one database, so run files one at a time.
           fileParallelism: false,
         },

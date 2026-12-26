@@ -1,9 +1,13 @@
 import "server-only";
 
-import { db } from "@/db";
+import { db, lenientDb } from "@/db";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { getAdminPubkey } from "@/lib/backend/admin-key";
-import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
+import {
+  SIGNED_ACTION_SELECT,
+  actionOf,
+  toSignedActionRecord,
+} from "@/lib/backend/signed-action-record";
 import { CHAT_PAGE_SIZE } from "@/validators/chat";
 
 /**
@@ -96,7 +100,7 @@ export async function readChat(paymentId: string, after = 0): Promise<ChatReadDt
   });
   if (!payment) return null;
   const rows = payment.chat
-    ? await db.message.findMany({
+    ? await lenientDb.message.findMany({
         where: { chatId: payment.chat.id, id: { gt: after } },
         // Within a chat ids follow the chain: a message can only be stored once its predecessor is.
         orderBy: { id: "asc" },
@@ -111,7 +115,11 @@ export async function readChat(paymentId: string, after = 0): Promise<ChatReadDt
       id: m.id,
       senderPubkey: m.senderPubkey,
       sentAt: m.sentAt.toISOString(),
-      action: toSignedActionRecord(m.signedAction),
+      action: actionOf(toSignedActionRecord(m.signedAction), {
+        pubkey: m.senderPubkey,
+        method: "POST",
+        path: `/api/chat/${paymentId}/messages`,
+      }),
     })),
   };
 }

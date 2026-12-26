@@ -1,6 +1,6 @@
 import "server-only";
 
-import { db } from "@/db";
+import { db, lenientDb } from "@/db";
 import { signedActionHash } from "@/lib/auth/verify-signed-action";
 import { CHAT_CHAIN_CONFLICT_MESSAGE, chatGenesisHash, sealedForParties } from "@/lib/chat-chain";
 import { isChatWritable, isDisputeConfirmed, partiesOf } from "@/lib/backend/query-chat";
@@ -97,7 +97,8 @@ async function storeMessage(
       return db.chat.findUniqueOrThrow({ where: { paymentId }, select: { id: true } });
     });
 
-  const tail = await db.message.findFirst({
+  // Only the envelope is hashed: a body that does not open must not close the chat.
+  const tail = await lenientDb.message.findFirst({
     where: { chatId: chat.id },
     orderBy: { id: "desc" },
     select: { signedAction: { select: SIGNED_ACTION_SELECT } },

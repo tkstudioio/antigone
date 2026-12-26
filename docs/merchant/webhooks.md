@@ -178,6 +178,11 @@ the slowest request (`deliverDue`, `src/lib/webhooks/deliver.ts`).
 - **The gateway's own faults cost nothing.** When a secret cannot be decrypted (a missing key, a legacy
   value) nothing is sent, no attempt is used, the event stays due and the endpoint is not blamed. The run
   logs one error for the operator and counts the events as `held`.
+- An event whose **payment** does not open, or is not the one created (flag `altered`), is held too, on its own: the
+  merchant's other events go out. It uses no attempt and is looked at again after `HOLD_RETRY_MS` (15 minutes).
+  The status change never waits for it: the row is written without `payload`, with `facts`, what the payload says
+  besides the order, as of the change; the delivery run builds the payload once the order opens. The seal is
+  checked again before every send, so a payment repointed to another merchant is not sent to it.
 
 The **Deliveries** table on the Webhooks page lists every event of your payments, newest first:
 type, payment, status (Pending, Delivered, Failed, No endpoint), attempts, the last response (HTTP
@@ -365,7 +370,7 @@ page (`{ data, total, pageSize }`), never the payload nor the secret.
 
 `WebhookEvent` (`webhook_event`): `id` (`evt_…`), `paymentId` (FK, cascade), `type`, `sequence`
 (unique per payment, taken under the lock of the payment row), `payload` (the
-exact body sent on every attempt), `status` (`pending` | `delivered` | `failed` | `no_endpoint`),
+exact body sent on every attempt, encrypted; null while the event is held, then `facts` is set), `status` (`pending` | `delivered` | `failed` | `no_endpoint`),
 `attempts`, `nextAttemptAt` (null when nothing is left to do), `createdAt` (the status change).
 `WebhookDelivery` (`webhook_delivery`): one row per attempt, unique on `(eventId, attempt)` —
 `eventId`, `attempt` (1..6), `status`

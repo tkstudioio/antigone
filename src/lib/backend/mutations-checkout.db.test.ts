@@ -1,15 +1,18 @@
 import { ArkAddress } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { hex } from "@scure/base";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { addressToScript } from "@/lib/ark/address";
 import { currentAudience } from "@/lib/auth/audience";
 import { signMessage } from "@/lib/auth/signature";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
+import type { CheckoutView } from "@/lib/backend/query-checkout";
 import { deriveContract } from "@/lib/contract/derive";
 import { OPERATOR } from "@/lib/contract/fixtures";
 import type { PaymentParams } from "@/lib/contract/params";
 import { FEE_SETTINGS_PATH } from "@/lib/fee-address";
+import { PAYMENT_ACCESS_HEADER, checkLinkPin, linkOfHash, paymentLink } from "@/lib/link-pin";
+import { paymentAccessToken } from "@/lib/crypto/payment-seal";
 import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
 import { signedRequest, testKey } from "@/test/sign-request";
 
@@ -120,11 +123,23 @@ function register(id: string, buyer = testKey(), refundAddress = arkAddress()) {
     body: { pubkey: buyer.pubkey, buyerRefundAddress: refundAddress },
   });
   req.headers.set("x-forwarded-for", `192.0.2.${++ipCounter}`);
+  req.headers.set(PAYMENT_ACCESS_HEADER, paymentAccessToken(id));
   return { response: POST(req, ctx(id)), buyer, refundAddress };
 }
 
+/** What the pay page computes the pin from. */
+const termsOf = (v: Record<string, unknown>) => {
+  const shown = v as unknown as CheckoutView;
+  return { ...shown, merchantPubkey: shown.merchant.pubkey };
+};
+
 async function view(id: string) {
-  const res = await GET(new Request(`http://localhost/api/pay/${id}`), ctx(id));
+  const res = await GET(
+    new Request(`http://localhost/api/pay/${id}`, {
+      headers: { [PAYMENT_ACCESS_HEADER]: paymentAccessToken(id) },
+    }),
+    ctx(id)
+  );
   return { status: res.status, body: (await res.json()) as Record<string, unknown> };
 }
 
@@ -159,6 +174,92 @@ async function browserVerify(
     },
   });
 }
+
+// Somebody who can write to the database but does not have the server's key.
+describe("a payment rewritten in the database", () => {
+  const rewrite = async (id: string, data: object) => {
+    const { rawDb } = await import("@/db");
+    await rawDb.payment.update({ where: { id }, data });
+  };
+  beforeEach(() => void vi.spyOn(console, "error").mockImplementation(() => {}));
+  afterEach(() => vi.restoreAllMocks());
+
+  it("is refused when repointed to a look-alike merchant: no view, no contract, no link", async () => {
+    const shop = await merchant();
+    const id = await newPayment(shop.pubkey);
+    // Same name, its own validly signed payout settings: every other check would pass.
+    const thief = await merchant();
+    await rewrite(id, { merchantPubkey: thief.pubkey });
+
+    expect((await view(id)).status).toBe(409);
+    expect((await register(id).response).status).toBe(409);
+    const row = await db.payment.findUniqueOrThrow({ where: { id } });
+    expect(row).toMatchObject({ status: "created", contractAddress: null });
+
+    // Neither merchant gets a link of it.
+    const { getPaymentForMerchant } = await import("@/lib/backend/query-payments");
+    await expect(getPaymentForMerchant(thief.pubkey, id)).rejects.toThrow(/was changed/);
+    expect(await getPaymentForMerchant(shop.pubkey, id)).toBeNull();
+  });
+
+  it("would have passed the browser's contract check: only the seal and the link's pin catch it", async () => {
+    const shop = await merchant();
+    const id = await newPayment(shop.pubkey);
+    const { body: honest } = await view(id);
+    const link = paymentLink("https://pay.example", termsOf(honest), "ab".repeat(16));
+    const thief = await merchant();
+    // Somebody who has the server's key too makes the row over again for the attacker.
+    const row = await db.payment.findUniqueOrThrow({ where: { id } });
+    const data = { ...row, merchantPubkey: thief.pubkey };
+    const { sealArgs } = await import("@/db/sealed-columns");
+    await rewrite(id, sealArgs("Payment", "create", { data }).data as object);
+
+    const before = Math.floor(Date.now() / 1000);
+    const { response, buyer, refundAddress } = register(id);
+    expect((await response).status).toBe(200);
+    expect((await browserVerify(id, buyer.pubkey, refundAddress, before)).ok).toBe(true);
+
+    const { body: shown } = await view(id);
+    expect(checkLinkPin([linkOfHash(new URL(link).hash)], termsOf(honest))).toBe("ok");
+    expect(checkLinkPin([linkOfHash(new URL(link).hash)], termsOf(shown))).toBe("mismatch");
+  });
+
+  it("is refused when any frozen term, or the seal, changes", async () => {
+    const m = await merchant();
+    const changes = [
+      { amount: 1_000_000 },
+      { fee: 1 },
+      { nonce: "11".repeat(32) },
+      { successUrl: null },
+      { items: null, reference: null },
+      { termsMac: null },
+      { termsMac: "00" },
+    ];
+    for (const change of changes) {
+      const id = await newPayment(m.pubkey);
+      await rewrite(id, change);
+      expect((await view(id)).status, JSON.stringify(change)).toBe(409);
+      expect((await register(id).response).status, JSON.stringify(change)).toBe(409);
+    }
+    // The seal of another payment does not help.
+    const [a, b] = [await newPayment(m.pubkey), await newPayment(m.pubkey)];
+    const { termsMac } = await db.payment.findUniqueOrThrow({ where: { id: a } });
+    await rewrite(b, { termsMac });
+    expect((await view(b)).status).toBe(409);
+    await db.payment.deleteMany();
+  });
+
+  it("leaves the receipt of an untouched, registered payment alone", async () => {
+    const m = await merchant();
+    const id = await newPayment(m.pubkey);
+    const pin = paymentLink("https://pay.example", termsOf((await view(id)).body), "ab".repeat(16));
+    expect((await register(id).response).status).toBe(200);
+    await db.payment.update({ where: { id }, data: { status: "paid" } });
+    const { status, body } = await view(id);
+    expect(status).toBe(200);
+    expect(checkLinkPin([linkOfHash(new URL(pin).hash)], termsOf(body))).toBe("ok");
+  });
+});
 
 describe("POST /api/pay/[id]/contract (registerBuyer)", () => {
   it("freezes the contract, and the buyer's browser verifies it independently", async () => {

@@ -59,6 +59,11 @@ export type TickReport = {
   pending: PendingSpend[];
   /** What this run did with each claim, bounce and fallback (`submitPendingSpends`). */
   spends: SpendResult[];
+  /**
+   * Webhook events stored without a payload because their payment could not be read, or was changed in the
+   * database: above 0 somebody must look (docs/data.md#encryption-at-rest).
+   */
+  unreadable: number;
   /** The webhook deliveries this run attempted (every due event, not only this run's). */
   webhooks: DeliveryReport;
 };
@@ -68,8 +73,9 @@ export type TickReport = {
  * oldest first: at most `limit`, none started past `deadline` (epoch ms). One with a contract is
  * expired only once a sync has read its coins after its deadline (`lastSyncedAt`): until then a
  * payment may be there, unseen; but no longer than {@link EXPIRE_UNREAD_AFTER_MS}. Each is a
- * compare-and-set that writes its `payment.expired` event, so an overlapping run changes nothing. A
- * database error leaves that payment for the next run.
+ * compare-and-set that writes its `payment.expired` event, so an overlapping run changes nothing. An
+ * error leaves that payment for the next run and does not count towards `limit`: payments that fail every
+ * time stay at the head of the queue, and must not use up everybody's turn.
  */
 export async function expireStale(
   now: Date,
@@ -77,9 +83,9 @@ export async function expireStale(
 ): Promise<Transition[]> {
   const { deadline, limit } = options;
   const won: Transition[] = [];
-  let attempted = 0;
+  let done = 0;
   let after: { id: string; expiresAt: Date } | null = null;
-  while (attempted < limit && Date.now() < deadline) {
+  while (done < limit && Date.now() < deadline) {
     const page: { id: string; status: PaymentStatus; expiresAt: Date }[] =
       await db.payment.findMany({
         where: {
@@ -114,15 +120,16 @@ export async function expireStale(
         orderBy: [{ expiresAt: "asc" }, { id: "asc" }],
         take: EXPIRE_PAGE,
       });
-    const due = page.slice(0, limit - attempted);
-    for (let i = 0; i < due.length && Date.now() < deadline; i += EXPIRE_CONCURRENCY) {
+    for (let i = 0; i < page.length && done < limit && Date.now() < deadline;) {
+      const chunk = page.slice(i, i + Math.min(EXPIRE_CONCURRENCY, limit - done));
+      i += chunk.length;
       await Promise.all(
-        due.slice(i, i + EXPIRE_CONCURRENCY).map(async ({ id, status }) => {
-          attempted++;
+        chunk.map(async ({ id, status }) => {
           try {
             if (await transition(id, status, "expired", {}, {}, { at: now })) {
               won.push({ paymentId: id, from: status, to: "expired", at: now });
             }
+            done++;
           } catch (error) {
             console.error("[tick] cannot expire", id, error);
           }
@@ -226,8 +233,14 @@ export async function runTick(
   if (expired.length > 0) {
     await isolated("delivery", deliverUntil(now, deliveryDeadline, webhooks, delivery), undefined);
   }
+  const unreadable = await isolated(
+    "held events",
+    db.webhookEvent.count({ where: { status: "pending", payload: null } }),
+    0
+  );
   return {
     watched,
+    unreadable,
     covered: synced.synced,
     deferred: page.due - synced.synced,
     transitions: [...synced.transitions, ...expired],

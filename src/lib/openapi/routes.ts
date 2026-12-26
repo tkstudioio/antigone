@@ -59,8 +59,8 @@ export const ROUTES: readonly RouteEntry[] = [
     path: "/api/pay/{id}",
     method: "GET",
     audience: "public",
-    auth: "none",
-    summary: "Public checkout view of a payment (what the hosted page shows and verifies)",
+    auth: "the link's token (without it a limited view)",
+    summary: "Checkout view of a payment (what the hosted page shows and verifies)",
     openapi: true,
   },
   {
@@ -92,7 +92,7 @@ export const ROUTES: readonly RouteEntry[] = [
     path: "/api/pay/{id}/contract",
     method: "POST",
     audience: "hosted-checkout",
-    auth: "signed: body-pubkey (fresh buyer key)",
+    auth: "signed: body-pubkey (fresh buyer key) + the link's token",
     summary: "Register the buyer key and refund address; freezes the contract",
   },
   {
@@ -114,8 +114,22 @@ export const ROUTES: readonly RouteEntry[] = [
     path: "/api/pay/{id}/refund-offer",
     method: "GET",
     audience: "hosted-checkout",
-    auth: "none",
+    auth: "the link's token",
     summary: "The merchant's signed partial refund offer, for the buyer to verify and co-sign",
+  },
+  {
+    path: "/api/pay/{id}/refund-offer/read",
+    method: "POST",
+    audience: "hosted-checkout",
+    auth: "signed: payment-buyer",
+    summary: "The same offer, for the buyer without the link",
+  },
+  {
+    path: "/api/pay/{id}/read",
+    method: "POST",
+    audience: "hosted-checkout",
+    auth: "signed: payment-buyer",
+    summary: "The full checkout view, for the buyer without the link",
   },
   // Merchant dashboard
   {

@@ -188,7 +188,7 @@ describe("transition: the durable outbox", () => {
       createdAt: at,
     });
     expect(event.id).toMatch(/^evt_[0-9a-f]{32}$/);
-    expect(JSON.parse(event.payload)).toEqual({
+    expect(JSON.parse(event.payload!)).toEqual({
       id: event.id,
       type: "payment.paid",
       createdAt: at.toISOString(),
@@ -238,7 +238,7 @@ describe("transition: the durable outbox", () => {
     const id = await payment(pubkey, "paid", { flags: "swept" });
     await sync.transition(id, "paid", "refunded", {}, {}, { flags: ["bounced"] });
     const [event] = await events(id);
-    expect(JSON.parse(event.payload).data.flags).toEqual(["bounced", "swept"]);
+    expect(JSON.parse(event.payload!).data.flags).toEqual(["bounced", "swept"]);
     expect((await db.payment.findUniqueOrThrow({ where: { id } })).flags).toBe("bounced,swept");
   });
 
@@ -260,7 +260,7 @@ describe("transition: the durable outbox", () => {
     const [event] = await events(id);
     expect(event).toMatchObject({ type: "payment.expired", status: "no_endpoint" });
     expect(event.nextAttemptAt).toBeNull();
-    expect(JSON.parse(event.payload).data).toMatchObject({
+    expect(JSON.parse(event.payload!).data).toMatchObject({
       contractAddress: null,
       params: null,
       txids: [],
@@ -287,11 +287,13 @@ describe("deliverDue", () => {
     const [{ url, headers, body, timeoutMs }] = calls;
     expect(url).toBe(URL_OK);
     expect(timeoutMs).toBe(10_000);
-    expect(body).toBe(event.payload);
+    expect(body).toBe(event.payload!);
     expect(headers["content-type"]).toBe("application/json");
     const header = headers["x-gateway-signature"];
-    expect(header).toBe(sign.signWebhook(SECRET, event.payload, Math.floor(t0.getTime() / 1000)));
-    expect(() => sign.verifyWebhookSignature(event.payload, header, SECRET, 300, t0)).not.toThrow();
+    expect(header).toBe(sign.signWebhook(SECRET, event.payload!, Math.floor(t0.getTime() / 1000)));
+    expect(() =>
+      sign.verifyWebhookSignature(event.payload!, header, SECRET, 300, t0)
+    ).not.toThrow();
 
     expect(await db.webhookEvent.findUniqueOrThrow({ where: { id: event.id } })).toMatchObject({
       status: "delivered",
@@ -354,7 +356,7 @@ describe("deliverDue", () => {
     }
     expect(calls).toHaveLength(6);
     for (const { body } of calls) {
-      expect(body).toBe(event.payload);
+      expect(body).toBe(event.payload!);
       expect(JSON.parse(body).id).toBe(event.id);
     }
     const deliveries = await db.webhookDelivery.findMany({
@@ -436,7 +438,7 @@ describe("deliverDue", () => {
     const report = await deliver.deliverDue(new Date(lapse), { send });
     expect(report).toMatchObject({ attempted: 1, delivered: 1 });
     expect(calls).toHaveLength(1);
-    expect(calls[0].body).toBe(event.payload);
+    expect(calls[0].body).toBe(event.payload!);
     // The interrupted attempt counts: this one is attempt 2.
     expect(await db.webhookEvent.findUniqueOrThrow({ where: { id: event.id } })).toMatchObject({
       status: "delivered",
@@ -523,8 +525,30 @@ describe("deliverDue", () => {
     expect(error).toBe("url_not_signed");
   });
 
+  it("holds an event whose payload it cannot decrypt, without using an attempt", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const t0 = new Date();
+    const { event } = await pendingEvent(t0);
+    const { rawDb } = await import("@/db");
+    const where = { id: event.id };
+    const { payload } = await rawDb.webhookEvent.findUniqueOrThrow({ where });
+    await rawDb.webhookEvent.update({ where, data: { payload: payload!.slice(0, -8) } });
+    const { send, calls } = endpoint(200);
+    expect(await deliver.deliverDue(t0, { send })).toMatchObject({ attempted: 0, held: 1 });
+    expect(calls).toEqual([]);
+    await rawDb.webhookEvent.update({ where, data: { payload } });
+    const later = new Date(t0.getTime() + deliver.HOLD_RETRY_MS);
+    expect(await deliver.deliverDue(later, { send })).toMatchObject({ delivered: 1 });
+  });
+
   it("holds the events of a secret it cannot decrypt: no attempt used, no pause, one log", async () => {
-    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = vi
+      .spyOn(console, "error")
+      .mockImplementation((...a) =>
+        process.stdout.write(
+          "LOG " + a.map((x) => (x instanceof Error ? x.stack : String(x))).join(" ") + "\n"
+        )
+      );
     const t0 = new Date();
     const { pubkey, event } = await pendingEvent(t0);
     const second = await pendingEvent(t0);

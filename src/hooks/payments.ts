@@ -34,6 +34,7 @@ import {
   readContractHistory,
   receivedState,
 } from "@/lib/contract/history";
+import { isLinkOf, requestedTerms } from "@/lib/link-pin";
 import { sameId } from "@/lib/same-id";
 import { CONTRACT_DUST } from "@/lib/contract/fee";
 import {
@@ -684,7 +685,7 @@ export function useCreatePaymentForm(defaults: PaymentDefaults) {
 }
 
 /** The signed body of `POST /api/merchant/payments` from the form's values. */
-export function createPaymentBody(v: CreatePaymentFormValues): MerchantCreatePaymentInput {
+export function createPaymentBody(v: CreatePaymentFormValues) {
   const items = v.items.map((item) => ({
     name: item.name.trim(),
     unitPrice: Number(item.unitPrice),
@@ -705,8 +706,27 @@ export function createPaymentBody(v: CreatePaymentFormValues): MerchantCreatePay
     // The form starts from the merchant's defaults: an emptied field means none (null).
     successUrl: v.successUrl || null,
     cancelUrl: v.cancelUrl || null,
-  };
+  } satisfies MerchantCreatePaymentInput;
 }
+
+/**
+ * Whether the link the gateway answered is the one of the order typed in this browser, for the key
+ * unlocked here: checked before the merchant shows it to a customer.
+ */
+export const isRequestedLink = (
+  payment: Pick<PaymentDto, "id" | "checkoutUrl">,
+  merchantPubkey: string,
+  values: CreatePaymentFormValues
+): boolean =>
+  isLinkOf(
+    payment.checkoutUrl,
+    window.location.origin,
+    requestedTerms(payment.id, merchantPubkey, createPaymentBody(values))
+  );
+
+/** The gateway no longer has the payment (404), or refuses it because its record was changed (409). */
+export const isGone = (error: unknown): boolean =>
+  isAxiosError(error) && (error.response?.status === 404 || error.response?.status === 409);
 
 /** Create a payment from the dashboard, signed with the key unlocked in this browser. */
 export function useCreatePayment() {

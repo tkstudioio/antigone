@@ -436,7 +436,7 @@ describe("signedRoute (the arbiter is never a merchant)", () => {
     }
     const { generateApiKey } = await import("@/lib/api-keys");
     const { requireApiKey } = await import("@/lib/api-route");
-    const { secret, prefix, hash } = generateApiKey();
+    const { secret, prefix, hash } = generateApiKey(twin.pubkey);
     await db.apiKey.create({ data: { merchantPubkey: twin.pubkey, prefix, hash, name: "k" } });
     const auth = await requireApiKey(
       new Request("http://localhost/api/v1/payments", {

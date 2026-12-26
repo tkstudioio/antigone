@@ -20,9 +20,16 @@ export async function storeDispute(
   action: { id: number },
   now = new Date()
 ): Promise<void> {
+  // The reason is encrypted for the payment's merchant.
+  const payment = await db.payment.findUnique({
+    where: { id: paymentId },
+    select: { merchantPubkey: true },
+  });
+  if (!payment) throw new CheckoutNotFoundError();
   const { count } = await db.payment.updateMany({
     where: {
       id: paymentId,
+      merchantPubkey: payment.merchantPubkey,
       disputeActionId: null,
       OR: [
         { status: { in: ["paid", "disputed"] } },

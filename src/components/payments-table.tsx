@@ -115,7 +115,7 @@ function PaymentsContent() {
               <Search aria-hidden />
             </InputGroupAddon>
             <InputGroupInput
-              placeholder="Search by id, reference or description"
+              placeholder="Payment id or full reference"
               aria-label="Search payments"
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
@@ -283,6 +283,11 @@ function PaymentsContent() {
                           {row.buyerRelease && row.status === "paid" && (
                             <Badge variant="soft" action="positive">
                               Customer confirmed
+                            </Badge>
+                          )}
+                          {row.altered && !row.flags.includes("altered") && (
+                            <Badge variant="soft" action="warning">
+                              {flagText("altered", row).label}
                             </Badge>
                           )}
                           {actionableFlags(row).map((flag) => (

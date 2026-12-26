@@ -62,6 +62,11 @@ export const PAYMENT_FLAGS = [
    * followed where possible, but the status may lag behind and a person should look.
    */
   "unreadable",
+  /**
+   * The payment's stored order (merchant, amount, items, reference...) is not the one it was created with:
+   * somebody changed the database. The status still follows the money; its webhook events are held.
+   */
+  "altered",
 ] as const;
 
 export type PaymentFlag = (typeof PAYMENT_FLAGS)[number];

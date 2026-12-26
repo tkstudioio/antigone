@@ -17,6 +17,8 @@ const base: Parameters<typeof payPageStage>[0] = {
   everFunded: false,
   stranded: false,
   swapped: false,
+  limited: null,
+  linkPin: "ok",
   expiresAtMs: nowMs + 600_000,
   nowMs,
   hasContract: true,
@@ -38,6 +40,37 @@ const fresh = { status: "created", hasContract: false, key: null } as const;
 describe("payPageStage", () => {
   it("404", () => {
     expect(stage({ viewError: "not-found" })).toEqual({ kind: "error", reason: "not-found" });
+  });
+  it("a link made for another order: nothing to register, nothing to pay, whatever the status", () => {
+    expect(stage({ ...fresh, linkPin: "mismatch" })).toEqual({ kind: "altered" });
+    expect(stage({ ...fresh, linkPin: "mismatch", registerStarted: true })).toEqual({
+      kind: "altered",
+    });
+    for (const status of ["awaiting_payment", "paid", "expired"] as const) {
+      expect(stage({ status, linkPin: "mismatch" })).toEqual({ kind: "altered" });
+    }
+  });
+  it("the gateway refuses a changed record", () => {
+    expect(stage({ viewError: "altered", loaded: false })).toEqual({ kind: "altered" });
+  });
+  it("without the pin nothing is started or paid; a receipt opened with its code still works", () => {
+    expect(stage({ ...fresh, linkPin: "none" })).toEqual({ kind: "incomplete" });
+    expect(stage({ ...fresh, linkPin: "none", registerStarted: true })).toEqual({
+      kind: "incomplete",
+    });
+    expect(stage({ linkPin: "none" })).toEqual({ kind: "incomplete" });
+    expect(stage({ status: "paid", linkPin: "none" })).toEqual({ kind: "manage" });
+    expect(stage({ status: "disputed", linkPin: "none" })).toEqual({ kind: "manage" });
+  });
+  it("the limited view never leads to paying, whatever else is at hand", () => {
+    const limited = { codeTried: false };
+    expect(stage({ ...fresh, limited })).toEqual({ kind: "incomplete" });
+    expect(stage({ limited })).toEqual({ kind: "locked", unpaid: true });
+    for (const status of ["paid", "disputed", "refunded", "expired"] as const) {
+      expect(stage({ limited, status })).toEqual({ kind: "locked", unpaid: false });
+    }
+    expect(stage({ limited: { codeTried: true }, status: "paid" })).toEqual({ kind: "wrong-key" });
+    expect(stage({ limited, loaded: false }).kind).toBe("locked");
   });
   it("deps down", () => {
     expect(stage({ depsError: true })).toEqual({ kind: "error", reason: "cannot-verify" });

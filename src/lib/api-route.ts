@@ -3,6 +3,8 @@ import "server-only";
 import { authenticateApiKey } from "@/lib/api-keys";
 import { ARBITER_NOT_MERCHANT, isArbiterKey } from "@/lib/backend/admin-key";
 import { clientIp, consumeRateLimit } from "@/lib/auth/rate-limit";
+import { PaymentAlteredError, isPaymentAccessToken } from "@/lib/crypto/payment-seal";
+import { PAYMENT_ACCESS_HEADER } from "@/lib/link-pin";
 
 /**
  * `/api/v1` calls per minute and client IP, counted before the key is looked up (a made-up key
@@ -13,6 +15,31 @@ export const API_REQUESTS_PER_IP_PER_MINUTE = 600;
 export function apiError(status: number, error: string, extra: Record<string, unknown> = {}) {
   return Response.json({ error, ...extra }, { status });
 }
+
+/**
+ * A payment as JSON (never cached), 404 for null, and 409 when its stored terms are not the ones it was
+ * created with: somebody changed the database.
+ */
+export async function paymentResponse(read: Promise<object | null>): Promise<Response> {
+  try {
+    const payment = await read;
+    if (!payment) return apiError(404, "Payment not found");
+    return Response.json(payment, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    if (error instanceof PaymentAlteredError) return apiError(409, error.message);
+    throw error;
+  }
+}
+
+/**
+ * Whether the request carries the access token of the payment's link: what lets somebody without an account
+ * read the order, or become its buyer. Knowing the payment id is not enough.
+ */
+export const hasPaymentAccess = (request: Request, paymentId: string): boolean =>
+  isPaymentAccessToken(
+    paymentId,
+    request.headers.get(PAYMENT_ACCESS_HEADER)?.toLowerCase() ?? null
+  );
 
 /**
  * Bearer-API-key gate of the public `/api/v1` routes. 401 for a missing, malformed, unknown or

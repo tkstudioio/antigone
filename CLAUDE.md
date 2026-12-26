@@ -108,7 +108,7 @@ pnpm db:generate      # prisma generate
 pnpm contract:compile # compile contracts/*.ark into the committed artifacts (see contracts/README.md)
 pnpm e2e:happy        # mutinynet end-to-end: own Postgres :5436 + next dev :3200, needs funded test keys (E2E_KEYS)
 pnpm e2e:dispute      # mutinynet dispute path (arbitrate + fallback): Postgres :5438 + next dev :3202, needs funded test keys
-pnpm secrets:reencrypt # re-encrypt stored webhook secrets after rotating AT_REST_KEY (dry run; --apply writes; docs/data.md)
+pnpm secrets:reencrypt # re-encrypt what is encrypted at rest after rotating AT_REST_KEY (dry run; --apply writes; docs/data.md)
 pnpm docs:openapi     # regenerate public/openapi.json (the /docs API reference); --check verifies it and the route inventory
 pnpm lint             # ESLint (flat config, eslint.config.mjs)
 pnpm format           # prettier --write . (also runs on staged files via lint-staged/husky)

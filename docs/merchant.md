@@ -212,7 +212,9 @@ this browser confirmed it: the contract verified with the merchant's key (`useMe
 amount found at its scripts on the network (`useReceivedCheck` → `receivedState`: there now with at least 12 h to its
 expiry, or paid out by a `release` or `claim` it read). The gateway chooses everything it answers, the payment's id
 included, so `checkSale` (`src/lib/paid-check.ts`) holds it against what this browser knows: the amount the merchant
-**typed** (also shown: never the gateway's), the created id, the time of the click (money that reached the network more
+**typed** (also shown: never the gateway's), the link (`isRequestedLink`: its [pin](checkout.md#the-payment-link) is the one
+of the typed order for the key unlocked here, or the QR is never shown), the created id (a 404 or 409 for it later,
+`isGone`, is said as a problem, not as waiting), the time of the click (money that reached the network more
 than 5 minutes before it is another sale's) and the contracts already counted for other sales while the page is open. A
 different amount is reported even before the customer pays. Once shown, "Paid" stays, also when the account locks. If it
 cannot be confirmed (locked account, failed check, network, a clock more than 5 minutes ahead) it says why and not to hand over the goods; a cancelled or expired link shows that instead. The footer while waiting is a quiet **Cancel link**
@@ -228,7 +230,8 @@ The API has no "cancelled" status: the UI shows **Cancelled** (`wasCancelled`) f
 contract whose checkout window had not passed, and "Expired" otherwise.
 
 **List** (`PaymentsTable`, fe-patterns): one `useQueryStates` for `page`, `status` and `search` (debounced 350 ms,
-matches id, reference and description, case-insensitive); 20 per page, newest first. The filter is "All payments",
+any part of the id or the **whole** reference, case-insensitive: references and descriptions are
+encrypted in the database, [data.md](data.md#encryption-at-rest)); 20 per page, newest first. The filter is "All payments",
 **Needs attention** (first), then one entry per status in the merchant's words. "Needs attention" is not a status
 the API knows, so it filters the rows of the page on screen (`rowNeedsAttention`) and says so; the other filters are
 server-side. The whole row is clickable (and its description is a real link for the keyboard). Each row:
@@ -371,7 +374,8 @@ null unless refunded; a value below `paidAmount` is a partial refund) and the `p
 
 `ApiKey` (`api_key` table): `id`, `merchantPubkey` (FK `Account`), `prefix` (unique), `hash`, `name`,
 `createdAt`, `lastUsedAt?`, `revokedAt?`. The secret is `sk_` + 32 random bytes (base64url), `prefix`
-is its first 12 characters (the lookup handle) and `hash` its sha256 hex. **Only the hash is stored**;
+is its first 12 characters (the lookup handle) and `hash` a sha256 that commits to the merchant's key and the secret, stored encrypted and bound to the row, so a row
+written or repointed in the database is no key ([data.md](data.md#encryption-at-rest)). **Only the hash is stored**, and revoking overwrites it;
 the secret is returned once by the create `POST` and shown once in the dialog: the key with a copy button (turns to "Copied"), a ready-to-paste `curl` that creates a test payment with it on `POST /api/v1/payments` (same shape as the quickstart; copying it also counts as having copied the key) and a link to `/docs/quickstart`. Closing the dialog (Done, Esc, overlay, X) before the key was copied asks "Close without copying the key?" (`Copy key` keeps the dialog open); the secret is dropped on close. The empty state's only action is Create key. The signed create body is just `{ name }` (1..64), so the stored
 `SignedAction` evidence never holds a secret. Only an account session is needed to create a key
 (settings may come later; Phase 2 enforces them at payment creation). At most 10 active keys per
@@ -408,8 +412,9 @@ is used instead and the suggestion is not applied.
 ## Environment
 
 `AT_REST_KEY` (32 random bytes, base64) encrypts secrets at rest; `AT_REST_KEY_PREVIOUS` and
-`AT_REST_ALLOW_V1` serve its rotation ([data.md](data.md#rotating-at_rest_key)). It protects stored webhook secrets
-only; the server holds no key that can move funds.
+`AT_REST_ALLOW_V1` serve its rotation ([data.md](data.md#rotating-at_rest_key)), `AT_REST_ALLOW_PLAINTEXT` the
+[encryption of an existing database](data.md#encrypting-an-existing-database). It protects webhook secrets and
+business data, and seals each payment's terms; the server holds no key that can move funds.
 
 ## Public API: create and read payments
 
@@ -431,7 +436,8 @@ same shape `GET` returns):
   "id": "pay_…",
   "reference": "order-42",
   "status": "created",
-  "checkoutUrl": "${APP_URL}/pay/pay_…",
+  "merchantPubkey": "02…",
+  "checkoutUrl": "${APP_URL}/pay/pay_…#c=<pin>.<token>",
   "amount": 100000,
   "fee": 2500,
   "expiresAt": "ISO-8601",
@@ -480,17 +486,18 @@ dispute window ends; otherwise they are claimed for the merchant after it. `paid
 payment's coin was created, `settledAt` when the watcher saw the payment settle, and `txids` lists
 the funding coin's txid then each Arkade transaction that spent the payment's coin.
 
-| Status | When                                                                                                           |
-| ------ | -------------------------------------------------------------------------------------------------------------- |
-| 201    | Payment created                                                                                                |
-| 200    | Idempotent replay: same key and same body, the existing payment is returned (no second row)                    |
-| 400    | The body is not valid JSON                                                                                     |
-| 401    | Missing, malformed, unknown or revoked API key (`WWW-Authenticate: Bearer`)                                    |
-| 403    | The merchant is suspended, is the arbiter's account, or has no settings (no payout address) yet                |
-| 404    | `GET` only: unknown payment id, or one that belongs to another merchant                                        |
-| 422    | Invalid fields (`issues`); bad `Idempotency-Key`; same key with a different body; amount too small (`minimum`) |
-| 429    | Past the merchant's calls per minute, or its open payment links ([limits](#creation-limits))                   |
-| 503    | The gateway has no valid signed fee address yet, or (production) `APP_URL` is not set                          |
+| Status | When                                                                                                                 |
+| ------ | -------------------------------------------------------------------------------------------------------------------- |
+| 201    | Payment created                                                                                                      |
+| 200    | Idempotent replay: same key and same body, the existing payment is returned (no second row)                          |
+| 400    | The body is not valid JSON                                                                                           |
+| 401    | Missing, malformed, unknown or revoked API key (`WWW-Authenticate: Bearer`)                                          |
+| 403    | The merchant is suspended, is the arbiter's account, or has no settings (no payout address) yet                      |
+| 404    | `GET` only: unknown payment id, or one that belongs to another merchant                                              |
+| 409    | The stored payment is not the one created: its merchant, amount or order was changed in the database (`GET`, replay) |
+| 422    | Invalid fields (`issues`); bad `Idempotency-Key`; same key with a different body; amount too small (`minimum`)       |
+| 429    | Past the merchant's calls per minute, or its open payment links ([limits](#creation-limits))                         |
+| 503    | The gateway has no valid signed fee address yet, or (production) `APP_URL` is not set                                |
 
 <a id="creation-limits"></a>
 
@@ -510,7 +517,7 @@ rule is not monotonic (the renewal cap rounds up), so a few slightly larger amou
 refused.
 
 **Idempotency.** `(merchantPubkey, idempotencyKey)` is unique and `requestHash` holds the sha256 of
-the canonical JSON of the parsed body (keys sorted, so key order does not matter). A lookup answers
+the canonical JSON of the parsed body (keys sorted, so key order does not matter; stored encrypted). A lookup answers
 the common replay; under concurrency the unique constraint decides: the loser catches the violation
 and re-reads the winner's row, then compares hashes (equal: 200 with the same payment; different:
 422). Keys are scoped per merchant. Without the header every call creates a payment.

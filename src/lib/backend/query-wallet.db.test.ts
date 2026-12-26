@@ -79,7 +79,16 @@ describe("GET /api/merchant/wallet/payments", () => {
     const res = await get(`?txids=${tx(2)},${tx(3)},${tx(4)}`);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      data: [{ txid: tx(2), id, description: "Coffee", reference: "ref-1", status: "released" }],
+      data: [
+        {
+          txid: tx(2),
+          id,
+          description: "Coffee",
+          reference: "ref-1",
+          status: "released",
+          altered: false,
+        },
+      ],
     });
   });
 

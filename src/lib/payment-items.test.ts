@@ -8,6 +8,7 @@ import {
   parseItems,
   paymentItemsSchema,
   refundBreakdown,
+  isWellFormed,
   summarizeItems,
   validItemRefunds,
 } from "@/lib/payment-items";
@@ -23,6 +24,17 @@ describe("payment items", () => {
     expect(itemsTotal(ITEMS)).toBe(5_300);
     expect(summarizeItems(ITEMS)).toBe("2× Coffee, Croissant, Macchiato");
     expect(summarizeItems(ITEMS, 12)).toBe("2× Coffee, …");
+  });
+
+  it("never cuts an emoji in two, and refuses text that has half of one", () => {
+    const pizza = [{ name: "🍕🍕🍕", unitPrice: 1, quantity: 1 }];
+    for (let max = 2; max <= 6; max++) {
+      const text = summarizeItems(pizza, max);
+      expect(isWellFormed(text), String(max)).toBe(true);
+      expect(text.length).toBeLessThanOrEqual(max);
+    }
+    expect(paymentItemsSchema.safeParse(pizza).success).toBe(true);
+    expect(paymentItemsSchema.safeParse([{ name: "a\uD83C", unitPrice: 1 }]).success).toBe(false);
   });
 
   it("defaults the quantity to 1, trims names and refuses bad lines", () => {

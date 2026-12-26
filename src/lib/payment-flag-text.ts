@@ -109,6 +109,11 @@ const BASE: Record<PaymentFlag, FlagText> = {
     text: "This payment's address could not be read in full several times in a row, usually because someone sent it a great many tiny transfers. Its status may be late: check the funds in technical details, and contact support if it stays like this.",
     actionable: true,
   },
+  altered: {
+    label: "Record changed",
+    text: "What the gateway stored about this order is not what you created. Don't ship on what it shows: check the payment with your own records and contact support.",
+    actionable: true,
+  },
 };
 
 const SETTLED: readonly PaymentStatus[] = ["released", "refunded", "resolved"];
@@ -189,8 +194,11 @@ export function actionableFlags(payment: Flagged): PaymentFlag[] {
  * Whether a payments-list row wants the merchant's attention: an actionable flag, a customer who
  * confirmed the delivery (collect now), or a review to reply to. Computed from the row alone.
  */
-export function rowNeedsAttention(row: Flagged & { buyerRelease: boolean }): boolean {
+export function rowNeedsAttention(
+  row: Flagged & { buyerRelease: boolean; altered?: boolean }
+): boolean {
   return (
+    row.altered === true ||
     actionableFlags(row).length > 0 ||
     row.status === "disputed" ||
     (row.buyerRelease && row.status === "paid")

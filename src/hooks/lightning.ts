@@ -118,6 +118,7 @@ export function useLightningPayment(input: {
         queryFn: () => fetchView(paymentId),
         staleTime: 0,
       });
+      if (view.limited) throw new Error("The payment could not be read again: try later");
       const nowSec = Math.floor(Date.now() / 1000);
       return forwardToContract({ wallet, paymentId, verified, view, nowSec, dust });
     },

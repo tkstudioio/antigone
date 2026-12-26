@@ -26,8 +26,10 @@ Every mutation is signed by the client (`postSigned`) and verified by `signedRou
 1. Auth gating by signer: `session` (no session → 401), `admin` (no session → 401, not admin → 403),
    `body-pubkey` (the `pubkey` field of the JSON body, for pre-session routes such as register),
    `payment-buyer` (JSON only: the `buyerPubkey` of the payment named by the route's `id`, read
-   after the rate limit; unknown payment → 404, no buyer registered yet → 409; any other key fails
-   the signature check → 401; used by the pay page's `POST /api/pay/[id]/release` and `/dispute`),
+   after the rate limit; unknown payment → 404, no buyer registered yet → 409, a stored buyer that is not the one
+   that registered (`buyer_mac`, [data.md](../data.md#sealed-payments)) → 409; any other key fails
+   the signature check → 401; used by the pay page's `POST /api/pay/[id]/release`, `/dispute`, `/read` and
+   `/refund-offer/read`),
    `chat-party` (JSON only: the `pubkey` field of the body, which must be the merchant, the buyer or
    `ADMIN_PUBKEY` of the payment named by the route's `id`; unknown payment → 404, any other key →
    403, then the signature check → 401; used by `POST /api/chat/[id]/messages` and `/read`,

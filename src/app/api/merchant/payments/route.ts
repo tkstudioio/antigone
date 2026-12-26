@@ -21,7 +21,7 @@ const withinBudget = (pubkey: string) =>
 const tooMany = () => apiError(429, "Too many payments created. Try again shortly.");
 
 // GET /api/merchant/payments?page=N&status=S&search=Q — the session merchant's payments, newest
-// first. `status` is one payment status or `all`; `search` matches id, reference and description.
+// first. `status` is one payment status or `all`; `search` matches part of the id or the whole reference.
 export async function GET(request: Request) {
   const auth = await requireSessionRoute();
   if (!auth.ok) return auth.response;

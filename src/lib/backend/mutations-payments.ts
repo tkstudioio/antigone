@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash, randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
-import { db } from "@/db";
+import { db, lenientDb } from "@/db";
 import { getOperatorInfo } from "@/lib/ark/operator";
 import { appUrl, config } from "@/lib/config";
 import { readContractArtifacts } from "@/lib/contract/artifacts";
@@ -81,14 +81,16 @@ export const requestHash = (input: CreatePaymentInput | MerchantCreatePaymentInp
   createHash("sha256").update(canonicalJson(input)).digest("hex");
 
 async function findByKey(merchantPubkey: string, idempotencyKey: string) {
-  return db.payment.findUnique({
+  // Checked by toPaymentDto: a value that does not open does not match the seal.
+  return lenientDb.payment.findUnique({
     where: { merchantPubkey_idempotencyKey: { merchantPubkey, idempotencyKey } },
   });
 }
 
 function replay(row: NonNullable<Awaited<ReturnType<typeof findByKey>>>, hash: string) {
+  const payment = toPaymentDto(row);
   if (row.requestHash !== hash) throw new IdempotencyConflictError();
-  return { payment: toPaymentDto(row), created: false };
+  return { payment, created: false };
 }
 
 /**

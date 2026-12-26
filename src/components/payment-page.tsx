@@ -9,9 +9,11 @@ import { CheckoutOrderSummary } from "@/components/checkout-order-summary";
 import { CheckoutPayStep } from "@/components/checkout-pay-step";
 import {
   CheckoutAlreadyPaid,
+  CheckoutAltered,
   CheckoutArriving,
   CheckoutBlocked,
   CheckoutExpired,
+  CheckoutIncomplete,
   CheckoutLightningLate,
   CheckoutLoadError,
   CheckoutLocked,
@@ -45,6 +47,7 @@ import {
   useCheckoutView,
   useContractVerification,
   useGatewayConfig,
+  useLinkPin,
   useOperatorInfo,
   useReceiptCoin,
   useReceiptUnlock,
@@ -86,6 +89,12 @@ function withPaymentId(url: string, id: string): string {
   }
 }
 
+/** Why the payment could not be loaded: 409 is a record the gateway itself refuses. */
+function loadFailure(error: unknown): "not-found" | "altered" | "unreachable" {
+  const status = isAxiosError(error) ? error.response?.status : undefined;
+  return status === 404 ? "not-found" : status === 409 ? "altered" : "unreachable";
+}
+
 /** Stages that show the actions on the coin themselves; every other one gets them underneath. */
 const SHOWS_ACTIONS: PayPageStage["kind"][] = [
   "manage",
@@ -113,7 +122,10 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   const view = useCheckoutView(id);
   const gateway = useGatewayConfig();
   const operator = useOperatorInfo();
-  const unlock = useReceiptUnlock(id, view.data?.contract?.buyerPubkey);
+  // The order as the gateway gives it to whoever has the link or the receipt code; else `limited`.
+  const v = view.data && !view.data.limited ? view.data : undefined;
+  const limited = view.data?.limited ? view.data : null;
+  const unlock = useReceiptUnlock(id, v?.contract?.buyerPubkey);
   const local = useCheckoutKeys(id);
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
@@ -121,7 +133,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     return () => clearInterval(timer);
   }, []);
 
-  const contract = view.data?.contract ?? null;
+  const contract = v?.contract ?? null;
   const key = unlock.key;
   const ours = Boolean(key && contract && samePubkey(key.pubkey, contract.buyerPubkey));
   const stored = key ? findCheckoutKey(local.records, key.pubkey) : null;
@@ -139,7 +151,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   }, [ours, key, contract, gateway.data, stored]);
 
   const verification = useContractVerification({
-    view: view.data,
+    view: v,
     gateway: gateway.data,
     operator: operator.data,
     record,
@@ -149,7 +161,10 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   // The contract this browser verified and kept is THE contract here, whatever the gateway shows now.
   const pinned = useMemo(() => pinnedAttempt(local.records), [local.records]);
   const rebuilt = useStoredContract(pinned);
-  const shownVerified = ours && verification.data?.ok ? verification.data : null;
+  // The link says which order this must be: another one is never payable, Lightning included.
+  const linkPin = useLinkPin(id, v);
+  const shownVerified =
+    ours && linkPin !== "mismatch" && verification.data?.ok ? verification.data : null;
   const {
     swapped,
     payable: verified,
@@ -159,17 +174,17 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
       receiptContract({
         pinned,
         stored: rebuilt,
-        shown: view.data ? view.data.contract : undefined,
+        shown: v ? v.contract : undefined,
         verified: shownVerified,
       }),
-    [pinned, rebuilt, view.data, shownVerified]
+    [pinned, rebuilt, v, shownVerified]
   );
   const activeKey = pinned ? recordPrivateKey(pinned, id) : (key?.privateKey ?? null);
 
-  useSaveContractBackup({ view: view.data, verified, operator: operator.data });
+  useSaveContractBackup({ view: v, verified, operator: operator.data });
   // What the network shows at that contract: it overrules the gateway's status below.
-  const coinQuery = useReceiptCoin(active, view.data?.coinOutpoint ?? null, {
-    waiting: view.data?.status === "awaiting_payment",
+  const coinQuery = useReceiptCoin(active, v?.coinOutpoint ?? null, {
+    waiting: v?.status === "awaiting_payment",
   });
   const coins = coinQuery.data;
   const seen: SeenCoin | null = coins?.disputed
@@ -195,7 +210,6 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
               : { kind: "error" };
 
   const timing = gateway.data?.config.timing;
-  const v = view.data;
   const startPayment = useStartPayment(id, { operator: operator.data });
 
   // Lightning lives at page level: the swap client must survive `pay` -> `lightning-late`. Its wallet
@@ -227,15 +241,13 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   const stage: PayPageStage = payPageStage({
     // A refetch that fails keeps the last view: a gateway that goes silent does not take the page
     // (and its actions, which talk to the operator) away.
-    viewError:
-      view.isError && !v
-        ? isAxiosError(view.error) && view.error.response?.status === 404
-          ? "not-found"
-          : "unreachable"
-        : null,
+    viewError: view.isError && !view.data ? loadFailure(view.error) : null,
+    // A code just typed is being tried: not a wrong one yet.
+    limited:
+      limited && !(unlock.codeTried && view.isFetching) ? { codeTried: unlock.codeTried } : null,
     depsError: (gateway.isError && !gateway.data) || (operator.isError && !operator.data),
     loaded: Boolean(v && gateway.data && operator.data && unlock.loaded && local.loaded),
-    status: (v?.status ?? "created") as PaymentStatus,
+    status: (view.data?.status ?? "created") as PaymentStatus,
     amount: verified?.params.amount ?? v?.amount ?? 0,
     paidAmount: v?.paidAmount ?? null,
     coin: seen,
@@ -243,6 +255,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     everFunded: coins?.everFunded ?? false,
     stranded,
     swapped,
+    linkPin,
     expiresAtMs: v ? Date.parse(v.expiresAt) : Number.NaN,
     nowMs,
     hasContract: Boolean(contract),
@@ -314,7 +327,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   // Under review once the coin is there, even if the gateway has not said so (yet).
   const status = shownStatus((v?.status ?? "created") as PaymentStatus, seen);
   const notice = useBuyerActionNotice(id);
-  const merchantName = active?.displayName ?? v?.merchant.displayName ?? "the merchant";
+  const merchantName = active?.displayName || view.data?.merchant.displayName || "the merchant";
   // With money in the contract this browser kept, the buyer can act on it in every stage that does
   // not show the receipt: these spends need the operator and the key, not the gateway.
   const ownFunds = active && activeKey && operator.data && seen && (
@@ -333,8 +346,8 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     stage.kind === "pay" ||
     stage.kind === "expired" ||
     (stage.kind === "locked" && stage.unpaid);
-  const summaryHidden =
-    stage.kind === "manage" || stage.kind === "loading" || stage.kind === "error";
+  // An altered order is not shown at all: its merchant and amount are not to be believed.
+  const summaryHidden = ["manage", "loading", "error", "altered"].includes(stage.kind);
 
   return (
     <div className="flex flex-col gap-4">
@@ -355,6 +368,10 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           <div className="space-y-4">
             <CheckoutLoadError reason={reason} />
           </div>
+        ))
+        .with({ kind: "incomplete" }, () => <CheckoutIncomplete merchant={merchantName} />)
+        .with({ kind: "altered" }, () => (
+          <CheckoutAltered merchant={active?.displayName ?? "the merchant"} />
         ))
         .with({ kind: "swapped" }, () => (
           <div className="space-y-4">

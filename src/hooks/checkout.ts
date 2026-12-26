@@ -11,12 +11,19 @@ import { z } from "zod";
 import { checkArbiter, trustedArbiter, type ArbiterCheck } from "@/lib/arbiter-pin";
 import { getOperatorInfo, type OperatorInfo } from "@/lib/ark/operator";
 import { SignedRequestError, postSigned } from "@/lib/auth/signed-request";
+import {
+  PAYMENT_ACCESS_HEADER,
+  checkLinkPin,
+  linkOfHash,
+  type LinkPinState,
+  type PaymentLink,
+} from "@/lib/link-pin";
 import { registerFailure } from "@/lib/pay-page-stage";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { backend } from "@/lib/backend";
 import { syncPaymentNow } from "@/lib/sync-payment";
 import { sameId } from "@/lib/same-id";
-import type { CheckoutView } from "@/lib/backend/query-checkout";
+import type { CheckoutView, LimitedCheckoutView } from "@/lib/backend/query-checkout";
 import type { StoredRefundOffer } from "@/lib/backend/query-payments";
 import {
   addCheckoutAttempt,
@@ -30,7 +37,10 @@ import {
   recordPrivateKey,
   isStorageWritable,
   parseCheckoutKeys,
+  parseStoredLink,
   readCheckoutKeys,
+  readPaymentLink,
+  savePaymentLink,
   pickReceiptKey,
   type ReceiptKeySource,
   type CheckoutKeyRecord,
@@ -73,7 +83,7 @@ import {
 
 import { disputeSchema } from "@/validators/payments";
 
-export type { CheckoutView };
+export type { CheckoutView, LimitedCheckoutView };
 
 type PublicConfig = {
   arbiterPubkey: string | null;
@@ -84,23 +94,58 @@ type PublicConfig = {
 
 export const viewKey = (id: string) => ["checkout", id] as const;
 
+/** Keys typed as a receipt code in this page, by payment id: in memory only, gone with the page. */
+const typedKeys = new Map<string, { privateKey: string; pubkey: string }>();
+
+/** The links this browser has of a payment: the page's own first, then the one it kept. */
+function linksOf(id: string): PaymentLink[] {
+  return [linkOfHash(window.location.hash), readPaymentLink(id)].filter((l) => l !== null);
+}
+
+/** The request headers of whoever has the link. */
+const accessHeaders = (token: string | undefined): Record<string, string> =>
+  token ? { [PAYMENT_ACCESS_HEADER]: token } : {};
+
+/** A signed read as the payment's buyer, with each key this browser has; null when none is the buyer's. */
+async function readAsBuyer<T>(id: string, path: string): Promise<T | null> {
+  const records = readCheckoutKeys(id).map((record) => recordPrivateKey(record, id));
+  const keys = [typedKeys.get(id)?.privateKey ?? null, ...records];
+  for (const key of new Set(keys)) {
+    if (!key) continue;
+    try {
+      return await postSigned<T>(path, {}, key);
+    } catch (error) {
+      if (!(error instanceof SignedRequestError) || ![401, 409].includes(error.status)) throw error;
+    }
+  }
+  return null;
+}
+
 /**
- * The public checkout view; polled while the payment waits for funds. `pastExpiry` is this
- * browser's clock at fetch time: a `created` checkout past `expiresAt` is shown as expired even
- * before the tick marks it (the server refuses the registration with 410 anyway).
+ * The checkout view: the full one with the token of the link (the page's or the one kept here), or signed
+ * with the payment's buyer key (kept here, or typed as a receipt code). With neither, what the gateway gives
+ * for the id alone.
  */
-export async function fetchView(id: string) {
-  const view = sameId(id, (await backend.get<CheckoutView>(`/pay/${id}`)).data);
-  return { ...view, pastExpiry: Date.parse(view.expiresAt) <= Date.now() };
+export async function fetchView(id: string): Promise<CheckoutView | LimitedCheckoutView> {
+  type View = CheckoutView | LimitedCheckoutView;
+  const get = async (token?: string) =>
+    sameId(id, (await backend.get<View>(`/pay/${id}`, { headers: accessHeaders(token) })).data);
+  const tokens = [...new Set(linksOf(id).map((link) => link.token))];
+  let view = await get(tokens[0]);
+  if (view.limited && tokens[1]) view = await get(tokens[1]);
+  if (!view.limited || view.status === "created") return view;
+  const own = await readAsBuyer<CheckoutView>(id, `/pay/${id}/read`);
+  return own ? sameId(id, own) : view;
 }
 
 /**
  * Whether a view still waits for funds: `awaiting_payment`, or `expired` with a contract (the
  * contract accepts a late payment, `expired → paid`).
  */
-function watchesFunds(view: CheckoutView | undefined): boolean {
+function watchesFunds(view: CheckoutView | LimitedCheckoutView | undefined): boolean {
+  if (!view || view.limited) return false;
   return (
-    view?.status === "awaiting_payment" || (view?.status === "expired" && view.contract !== null)
+    view.status === "awaiting_payment" || (view.status === "expired" && view.contract !== null)
   );
 }
 
@@ -111,11 +156,15 @@ export function useCheckoutView(id: string) {
     queryFn: async () => {
       // While it waits for funds, ask the server to read the indexer now (rate-limited, errors
       // ignored) so the buyer sees "paid" without waiting for the tick.
-      const cached = queryClient.getQueryData<CheckoutView>(viewKey(id));
+      const cached = queryClient.getQueryData<CheckoutView | LimitedCheckoutView>(viewKey(id));
       if (watchesFunds(cached)) {
         await backend.post(`/pay/${id}/sync`).catch(() => null);
       }
-      return fetchView(id);
+      const view = await fetchView(id);
+      // An order this page has shown does not go away because the gateway stops giving it.
+      if (view.limited && cached && !cached.limited)
+        throw new Error("The order is not given again");
+      return view;
     },
     refetchInterval: (query) => (watchesFunds(query.state.data) ? 10_000 : false),
   });
@@ -168,6 +217,46 @@ function readRaw(id: string): string | null {
   } catch {
     return null;
   }
+}
+
+function subscribeHash(listener: () => void) {
+  window.addEventListener("hashchange", listener);
+  return () => window.removeEventListener("hashchange", listener);
+}
+
+/**
+ * What the links this browser has (the page's address, the one kept) say about the order the gateway shows.
+ * A link whose pin matches is kept, with the token as the gateway gives it now.
+ */
+export function useLinkPin(id: string, view: CheckoutView | undefined): LinkPinState {
+  const hash = useSyncExternalStore(
+    subscribeHash,
+    () => window.location.hash,
+    () => ""
+  );
+  const raw = useSyncExternalStore(
+    subscribe,
+    () => readRaw(id),
+    () => null
+  );
+  const own = useMemo(() => linkOfHash(hash), [hash]);
+  const state = useMemo(
+    () =>
+      view
+        ? checkLinkPin([own, parseStoredLink(raw)], {
+            ...view,
+            merchantPubkey: view.merchant.pubkey,
+          })
+        : "none",
+    [own, raw, view]
+  );
+  const link = own ?? parseStoredLink(raw);
+  const pin = state === "ok" ? link?.pin : undefined;
+  const token = view?.accessToken;
+  useEffect(() => {
+    if (pin && token && savePaymentLink(id, { pin, token })) notify();
+  }, [id, pin, token]);
+  return state;
 }
 
 let writable: boolean | undefined;
@@ -232,6 +321,10 @@ export function useStoredContract(
   return pinned ? (stored.data ?? null) : null;
 }
 
+/** What a view says about the contract; null for a limited one, which says nothing. */
+const contractOf = (view: CheckoutView | LimitedCheckoutView | null) =>
+  view && !view.limited ? view : null;
+
 type RegisterResponse = { params: PaymentParams; address: string; nonce: string };
 
 /** Payment ids whose registration is in flight in this tab (StrictMode re-mounts, re-renders). */
@@ -263,7 +356,7 @@ function useRegisterBuyer(id: string) {
         const view = await queryClient
           .fetchQuery({ queryKey: viewKey(id), queryFn: () => fetchView(id), staleTime: 0 })
           .catch(() => null);
-        const action = retryAction(view, readCheckoutKeys(id));
+        const action = retryAction(contractOf(view), readCheckoutKeys(id));
         if (action === "resolve") return;
         if (action === "refuse") {
           throw new Error("This browser already started this payment: it is not started again");
@@ -300,13 +393,15 @@ function useRegisterBuyer(id: string) {
         await postSigned<RegisterResponse>(
           `/pay/${id}/contract`,
           { pubkey, buyerRefundAddress: refundAddress },
-          privateKey
+          privateKey,
+          accessHeaders(linksOf(id)[0]?.token)
         );
       } catch (error) {
         const view = await queryClient
           .fetchQuery({ queryKey: viewKey(id), queryFn: () => fetchView(id), staleTime: 0 })
           .catch(() => null);
-        if (!findCheckoutKey(readCheckoutKeys(id), view?.contract?.buyerPubkey)) throw error;
+        const buyer = contractOf(view)?.contract?.buyerPubkey;
+        if (!findCheckoutKey(readCheckoutKeys(id), buyer)) throw error;
       }
     },
     onSettled: () => {
@@ -434,9 +529,12 @@ export function useReceiptUnlock(
   source: ReceiptKeySource | null;
   /** The code the buyer typed (source `code` only), so this page can build the PDF receipt. */
   typedCode: ReceiptCode | null;
+  /** The buyer typed a well-formed code, whether or not it is this payment's. */
+  codeTried: boolean;
   unlockWithCode(input: string): "ok" | "format" | "typo";
   lock(): void;
 } {
+  const queryClient = useQueryClient();
   const local = useCheckoutKeys(id);
   const [typed, setTyped] = useState<(ReceiptKey & { code: ReceiptCode }) | null>(null);
 
@@ -444,12 +542,22 @@ export function useReceiptUnlock(
     (input: string): "ok" | "format" | "typo" => {
       const parsed = parseReceiptCode(input);
       if (!parsed.ok) return parsed.error;
-      setTyped({ ...receiptKeyFromCode(parsed.code, id), code: parsed.code });
+      const key = receiptKeyFromCode(parsed.code, id);
+      setTyped({ ...key, code: parsed.code });
+      // Without the link, it is this key that opens the order.
+      typedKeys.set(id, key);
+      void queryClient.invalidateQueries({ queryKey: viewKey(id), exact: true });
       return "ok";
     },
-    [id]
+    [id, queryClient]
   );
-  const lock = useCallback(() => setTyped(null), []);
+  const lock = useCallback(() => {
+    setTyped(null);
+    typedKeys.delete(id);
+    void queryClient.resetQueries({ queryKey: viewKey(id), exact: true });
+  }, [id, queryClient]);
+  // The code is forgotten with the page, wherever the buyer goes next.
+  useEffect(() => () => void typedKeys.delete(id), [id]);
 
   const picked = useMemo(
     () => pickReceiptKey({ paymentId: id, records: local.records, buyerPubkey, typed }),
@@ -458,7 +566,8 @@ export function useReceiptUnlock(
   const key = picked?.key ?? null;
   const source = picked?.source ?? null;
   const typedCode = source === "code" ? (typed?.code ?? null) : null;
-  return { loaded: local.loaded, key, source, typedCode, unlockWithCode, lock };
+  const codeTried = typed !== null;
+  return { loaded: local.loaded, key, source, typedCode, codeTried, unlockWithCode, lock };
 }
 
 /**
@@ -580,7 +689,17 @@ export function useRefundOffer(id: string, enabled: boolean) {
   return useQuery({
     queryKey: ["checkout", id, "refund-offer"],
     enabled,
-    queryFn: async () => (await backend.get<StoredRefundOffer>(`/pay/${id}/refund-offer`)).data,
+    queryFn: async (): Promise<StoredRefundOffer> => {
+      const token = linksOf(id)[0]?.token;
+      const path = `/pay/${id}/refund-offer`;
+      if (token) {
+        const headers = accessHeaders(token);
+        return (await backend.get<StoredRefundOffer>(path, { headers })).data;
+      }
+      const offer = await readAsBuyer<StoredRefundOffer>(id, `${path}/read`);
+      if (!offer) throw new Error("Open the payment with its full link or your receipt code");
+      return offer;
+    },
     retry: false,
   });
 }

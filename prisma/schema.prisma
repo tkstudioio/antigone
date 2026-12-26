@@ -9,6 +9,7 @@ datasource db {
 
 model Account {
   pubkey    String   @id @map("pubkey")
+  // Encrypted.
   username  String   @map("username")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamp(6)
 
@@ -44,6 +45,7 @@ model SignedAction {
   ts         BigInt   @map("ts")
   nonce      String   @unique @map("nonce")
   bodySha256 String   @map("body_sha256")
+  // Encrypted (bound to `nonce`), byte for byte the signed text.
   body       String?  @map("body")
   signature  String   @map("signature")
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamp(6)
@@ -80,6 +82,7 @@ model SignedNonce {
 // and compare (spec 7.1).
 model Merchant {
   pubkey                 String    @id @map("pubkey")
+  // Encrypted, like `webhookUrl` and the default return URLs.
   displayName            String    @map("display_name")
   payoutAddress          String    @map("payout_address")
   webhookUrl             String?   @map("webhook_url")
@@ -119,6 +122,7 @@ model ApiKey {
   id             Int       @id @default(autoincrement()) @map("id")
   merchantPubkey String    @map("merchant_pubkey")
   prefix         String    @unique @map("prefix")
+  // Encrypted. Commits to the merchant and the secret (src/lib/api-keys.ts).
   hash           String    @map("hash")
   name           String    @map("name")
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
@@ -158,6 +162,7 @@ enum PaymentStatus {
   @@map("payment_status")
 }
 
+// Columns commented as encrypted are written and read through src/db/sealed-columns.ts (docs/data.md).
 // One row per payment. Created by `POST /api/v1/payments` (status `created`, no contract yet); the
 // buyer's checkout fills the contract columns. `amount`, `fee` and `feeBps` are frozen at creation.
 // `metadata`, `contractParams` and `txids` are JSON TEXT (never jsonb): anything hashed or verified
@@ -166,7 +171,14 @@ enum PaymentStatus {
 model Payment {
   id                  String        @id @map("id")
   merchantPubkey      String        @map("merchant_pubkey")
+  // Encrypted, like `nonce`, `description`, `metadata`, `items`, the return URLs, `requestHash` and
+  // `disputeReason`.
   reference           String?       @map("reference")
+  // Blind index of `reference` (a keyed hash per merchant): what the search matches.
+  referenceIndex      String?       @map("reference_index")
+  // Keyed hash of everything frozen at creation (src/lib/crypto/payment-seal.ts): a row changed by
+  // somebody who only has the database no longer matches it.
+  termsMac            String?       @map("terms_mac")
   nonce               String        @map("nonce")
   amount              Int           @map("amount")
   fee                 Int           @map("fee")
@@ -188,6 +200,8 @@ model Payment {
   cancelUrl           String?       @map("cancel_url")
   status              PaymentStatus @default(created) @map("status")
   buyerPubkey         String?       @map("buyer_pubkey")
+  // Keyed hash of the id and `buyerPubkey`, written with it: only the key that registered reads the order.
+  buyerMac            String?       @map("buyer_mac")
   buyerRefundAddress  String?       @map("buyer_refund_address")
   contractAddress     String?       @map("contract_address")
   contractParams      String?       @map("contract_params")
@@ -266,6 +280,8 @@ model Payment {
   @@unique([merchantPubkey, idempotencyKey])
   @@index([merchantPubkey, createdAt], name: "idx_payment_merchant")
   @@index([status], name: "idx_payment_status")
+  // The dashboard's search by reference.
+  @@index([merchantPubkey, referenceIndex], name: "idx_payment_merchant_reference")
   // A merchant's open links, counted at every creation (the cap).
   @@index([merchantPubkey, status], name: "idx_payment_merchant_status")
   // The tick's expiry pass: unpaid payments, oldest deadline first.
@@ -334,7 +350,11 @@ model WebhookEvent {
   // 1, 2, 3, ... per payment, in the order of the changes (also `data.sequence` of the payload). Null
   // only for an event written by a version of the app from before the column.
   sequence      Int?               @map("sequence")
-  payload       String             @map("payload")
+  // Encrypted. Null while the event is held: the order could not be read, or was changed, when the status
+  // changed (src/lib/webhooks/events.ts).
+  payload       String?            @map("payload")
+  // Of a held event, what the payload says besides the order, as of the change (JSON, nothing encrypted).
+  facts         String?            @map("facts")
   status        WebhookEventStatus @default(pending) @map("status")
   attempts      Int                @default(0) @map("attempts")
   nextAttemptAt DateTime?          @map("next_attempt_at") @db.Timestamp(6)

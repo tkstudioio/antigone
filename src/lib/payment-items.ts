@@ -12,9 +12,16 @@ export const MAX_ITEM_QUANTITY = 999;
 /** Largest line price: the payment's `amount` cap (32-bit columns). */
 const MAX_ITEM_PRICE = 2_000_000_000;
 
+/**
+ * Text that has a UTF-8 form: half of an emoji (a lone surrogate) has none, so it would be stored as
+ * something else than what was sent.
+ */
+export const isWellFormed = (text: string): boolean => !/\p{Surrogate}/u.test(text);
+export const NOT_WELL_FORMED = "Must be valid Unicode text";
+
 /** One line: `quantity` × `unitPrice` sats of `name`. */
 export const paymentItemSchema = z.object({
-  name: z.string().trim().min(1).max(MAX_ITEM_NAME_LENGTH),
+  name: z.string().trim().min(1).max(MAX_ITEM_NAME_LENGTH).refine(isWellFormed, NOT_WELL_FORMED),
   /** Integer satoshi for one unit. */
   unitPrice: z.number().int().positive().max(MAX_ITEM_PRICE),
   quantity: z.number().int().positive().max(MAX_ITEM_QUANTITY).default(1),
@@ -58,7 +65,9 @@ export function summarizeItems(items: readonly PaymentItem[], maxLength = 500): 
   const text = items
     .map((item) => (item.quantity > 1 ? `${item.quantity}× ${item.name}` : item.name))
     .join(", ");
-  return text.length <= maxLength ? text : `${text.slice(0, maxLength - 1)}…`;
+  if (text.length <= maxLength) return text;
+  // Never half of a character made of two (emoji).
+  return `${text.slice(0, maxLength - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 }
 
 /** True when every refund names a distinct existing line and takes at most that line's total. */

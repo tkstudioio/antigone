@@ -42,6 +42,10 @@ export function checkSale(input: {
   sale: Sale;
   /** What the create call answered. */
   created: { id: string; amount: number };
+  /** The link it answered is the one of the typed order, for this browser's key (`isRequestedLink`). */
+  linkMatches: boolean;
+  /** The gateway no longer has the payment as this merchant's, or refuses its record (`isGone`). */
+  gone: boolean;
   /** What the gateway answers now for that id; undefined until it does. */
   detail: { id: string; status: string } | undefined;
   verification: Verification;
@@ -55,6 +59,16 @@ export function checkSale(input: {
   if (created.amount !== sale.amount) {
     return problem(
       `The gateway created this payment for another amount. ${HOLD}: create it again.`
+    );
+  }
+  if (!input.linkMatches) {
+    return problem(
+      `The gateway answered with a link for another order. Don't show it: create the payment again.`
+    );
+  }
+  if (input.gone) {
+    return problem(
+      `This payment is no longer yours, or its record was changed after you created it. ${HOLD}: cancel the sale with the customer and create it again.`
     );
   }
   if (!detail) return { kind: "waiting" };

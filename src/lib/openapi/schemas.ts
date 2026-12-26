@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
-import type { CheckoutView } from "@/lib/backend/query-checkout";
+import type { CheckoutView, LimitedCheckoutView } from "@/lib/backend/query-checkout";
 import type { PaymentDto } from "@/lib/backend/query-payments";
 import type { PaymentParams } from "@/lib/contract/params";
 import { PAYMENT_FLAGS } from "@/lib/payment-flags";
@@ -81,14 +81,18 @@ export const itemRefundOpenApiSchema = itemRefundSchema.meta({
 export const paymentSchema = z
   .object({
     id: z.string().meta({ description: "`pay_` + 32 hex characters." }),
+    merchantPubkey: pubkey.meta({
+      description: "The merchant the payment pays. Compare it with your own public key.",
+    }),
     reference: z
       .string()
       .nullable()
       .meta({ description: "Your own reference (e.g. the order id), as sent at creation." }),
     status: paymentStatusSchema,
-    checkoutUrl: z
-      .string()
-      .meta({ description: "Hosted checkout page to send the buyer to: `${APP_URL}/pay/<id>`." }),
+    checkoutUrl: z.string().meta({
+      description:
+        "Hosted checkout page to send the buyer to: `${APP_URL}/pay/<id>#c=<pin>.<token>`. Use it exactly as returned: without the part after `#` the page cannot open the order and does not take the payment. Whoever has the whole link can read the order.",
+    }),
     amount: sats.meta({ description: "Amount the buyer pays, integer sats." }),
     fee: sats.meta({
       description: "Gateway fee, sats, taken out of `amount` when the payment settles.",
@@ -228,8 +232,25 @@ export const signedActionSchema = z
   });
 assertSame<Same<z.infer<typeof signedActionSchema>, SignedActionRecord>>();
 
+export const limitedCheckoutViewSchema = z
+  .object({
+    limited: z.literal(true),
+    id: z.string(),
+    status: z.string(),
+    amount: sats,
+    expiresAt: z.string(),
+    merchant: z.object({ displayName: z.string() }),
+  })
+  .meta({
+    id: "LimitedCheckoutView",
+    description: "What the payment id alone gives: nothing of the order.",
+  });
+assertSame<Same<z.infer<typeof limitedCheckoutViewSchema>, LimitedCheckoutView>>();
+
 export const checkoutViewSchema = z
   .object({
+    limited: z.literal(false),
+    accessToken: z.string().meta({ description: "The token of the payment's link." }),
     id: z.string(),
     status: z.string(),
     amount: sats,

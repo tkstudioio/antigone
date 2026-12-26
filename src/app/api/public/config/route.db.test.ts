@@ -1,4 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
+import { paymentAccessToken } from "@/lib/crypto/payment-seal";
+import { PAYMENT_ACCESS_HEADER } from "@/lib/link-pin";
 
 let config: typeof import("@/app/api/public/config/route").GET;
 let view: typeof import("@/app/api/pay/[id]/route").GET;
@@ -11,8 +13,11 @@ beforeAll(async () => {
 });
 
 const request = (path: string, ip: string) =>
-  new Request(`http://localhost${path}`, { headers: { "x-real-ip": ip } });
-const params = { params: Promise.resolve({ id: "pay_" + "0".repeat(32) }) };
+  new Request(`http://localhost${path}`, {
+    headers: { "x-real-ip": ip, [PAYMENT_ACCESS_HEADER]: paymentAccessToken(ID) },
+  });
+const ID = "pay_" + "0".repeat(32);
+const params = { params: Promise.resolve({ id: ID }) };
 
 describe("public GETs", () => {
   it("lets the CDN share the public config briefly, and limits each client", async () => {

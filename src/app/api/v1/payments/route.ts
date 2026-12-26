@@ -9,6 +9,7 @@ import {
 } from "@/lib/backend/mutations-payments";
 import { GatewayNotConfiguredError } from "@/lib/backend/query-settings";
 import { config } from "@/lib/config";
+import { PaymentAlteredError } from "@/lib/crypto/payment-seal";
 import { createPaymentSchema, idempotencyKeySchema } from "@/validators/payments";
 
 // POST /api/v1/payments — create a payment (API-key auth, optional `Idempotency-Key`).
@@ -54,6 +55,8 @@ export async function POST(request: Request) {
       return apiError(422, error.message, { minimum: error.minimum });
     }
     if (error instanceof IdempotencyConflictError) return apiError(422, error.message);
+    // Only a replay reads a stored payment.
+    if (error instanceof PaymentAlteredError) return apiError(409, error.message);
     if (error instanceof GatewayNotConfiguredError) return apiError(503, error.message);
     throw error;
   }
