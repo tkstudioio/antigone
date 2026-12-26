@@ -210,10 +210,12 @@ registered before these columns existed) is flagged `no_watch_data` and not watc
    `getVtxos` call** (`SCRIPTS_PER_CALL`); a
    failed batch skips its payments until the next run; a payment that throws is logged and skipped
    (both reported in `skipped`). The sync is time-boxed (`syncWithin`, `SYNC_BUDGET_MS`, 25 s):
-   chunks of 500 payments, two chunks of payments that have a coin for each chunk of unpaid
+   chunks of `SYNC_CHUNK` (25) payments, four at a time, so that even a chunk of slow walks (a
+   transaction read per payment) ends within about 3 s of the deadline; a chunk still unanswered
+   5 s after it is given up. Two chunks of payments that have a coin for each chunk of unpaid
    checkouts, each kind from a random starting point (`syncOrder`, `src/lib/sync-order.ts`), so
    a flood of unpaid checkouts cannot hold back the payments with money in them. Payments a run
-   does not reach count as `skipped`.
+   does not reach, or gives up, count as `skipped`.
 2. Then three steps **at the same time**, each with its own budget from the start of the run, so
    none starves another:
    - submit the `claim`, `bounce` and `fallback` spends the sync listed (`submitPendingSpends`,

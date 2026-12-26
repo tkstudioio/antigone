@@ -27,6 +27,8 @@ const chain = vi.hoisted(() => ({
   coins: [] as unknown[],
   txs: new Map<string, string>(),
   getVtxosCalls: [] as string[][],
+  /** How long each `getVirtualTxs` call takes (Infinity: it never answers). */
+  txDelayMs: 0,
   /** Scripts whose `getVtxos` batch throws. */
   failScripts: new Set<string>(),
 }));
@@ -41,6 +43,8 @@ vi.mock("@/lib/ark/indexer", () => ({
       };
     },
     async getVirtualTxs(txids: string[]) {
+      if (chain.txDelayMs === Infinity) await new Promise(() => {});
+      if (chain.txDelayMs > 0) await new Promise((r) => setTimeout(r, chain.txDelayMs));
       return { txs: txids.flatMap((id) => (chain.txs.has(id) ? [chain.txs.get(id)!] : [])) };
     },
   }),
@@ -49,9 +53,11 @@ vi.mock("@/lib/ark/indexer", () => ({
 // The tick hands the pending spends to `submitPendingSpends` (tested on its own in
 // mutations-spends.db.test.ts): recorded here, never submitted.
 const spendCalls = vi.hoisted(() => [] as unknown[][]);
+const spendFailure = vi.hoisted(() => ({ error: null as Error | null }));
 const renewCalls = vi.hoisted(() => [] as { pending: unknown[]; deadline: number }[]);
 vi.mock("@/lib/backend/mutations-spends", () => ({
   submitPendingSpends: async (pending: { paymentId: string; action: string; coin: string }[]) => {
+    if (spendFailure.error) throw spendFailure.error;
     spendCalls.push(pending);
     return { results: pending.map((p) => ({ ...p, outcome: "submitted", txid: "t" })) };
   },
@@ -69,6 +75,7 @@ type Db = typeof import("@/db").db;
 let db: Db;
 let sync: typeof import("@/lib/backend/mutations-sync");
 let tick: typeof import("@/lib/tick");
+let syncWithin: typeof import("@/lib/backend/sync-within").syncWithin;
 let queries: typeof import("@/lib/backend/query-payments");
 let SYNC_GET: typeof import("@/app/api/pay/[id]/sync/route").GET;
 let SYNC_POST: typeof import("@/app/api/pay/[id]/sync/route").POST;
@@ -83,6 +90,7 @@ beforeAll(async () => {
   ({ db } = await import("@/db"));
   sync = await import("@/lib/backend/mutations-sync");
   tick = await import("@/lib/tick");
+  ({ syncWithin } = await import("@/lib/backend/sync-within"));
   queries = await import("@/lib/backend/query-payments");
   ({ GET: SYNC_GET, POST: SYNC_POST } = await import("@/app/api/pay/[id]/sync/route"));
   ({ GET: TICK_GET } = await import("@/app/api/internal/tick/route"));
@@ -97,6 +105,7 @@ beforeEach(async () => {
   chain.txs.clear();
   chain.getVtxosCalls = [];
   chain.failScripts.clear();
+  chain.txDelayMs = 0;
   spendCalls.length = 0;
   renewCalls.length = 0;
   merchantPubkey = await merchant();
@@ -1089,6 +1098,59 @@ describe("runTick", () => {
     expect((await row(unpaid.id)).status).toBe("awaiting_payment");
   });
 
+  /** `count` payments whose coin was spent by a transaction read again on every sync. */
+  async function stuckWalks(count: number) {
+    const ids: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const script = "5120" + (i + 1).toString(16).padStart(64, "0");
+      const { id } = await registered("paid", { contractAddress: addressOf(script, OPERATOR) });
+      const c = coin(script, 100_000, {
+        isSpent: true,
+        spentBy: "ab".repeat(32),
+        arkTxId: "cd".repeat(32),
+      });
+      await db.payment.update({ where: { id }, data: { coinOutpoint: `${c.txid}:0` } });
+      ids.push(id);
+    }
+    return ids;
+  }
+
+  it("stops syncing within a few seconds of the deadline when the walks are slow", async () => {
+    const ids = await stuckWalks(150);
+    chain.txDelayMs = 50; // 7.5 s of sequential reads in all
+    const started = Date.now();
+    const rows = await sync.watchedRows(new Date());
+    const result = await syncWithin(rows, new Date(), started + 100);
+    expect(Date.now() - started).toBeLessThan(4_000);
+    expect(result.synced).toBeGreaterThan(0);
+    expect(result.synced + result.skipped.length).toBe(ids.length);
+    expect(result.skipped.length).toBeGreaterThan(0);
+  }, 30_000);
+
+  it("gives up on a sync that never answers: its payments are skipped", async () => {
+    const ids = await stuckWalks(2);
+    chain.txDelayMs = Infinity;
+    const rows = await sync.watchedRows(new Date());
+    const result = await syncWithin(rows, new Date(), Date.now() + 100, { graceMs: 100 });
+    expect(result.synced).toBe(0);
+    expect(result.skipped.sort()).toEqual(ids.sort());
+  });
+
+  it("goes on with expiry and delivery when the spends throw", async () => {
+    const paid = await registered("paid", { claimAt: new Date(Date.now() - MINUTE) });
+    const c = coin(paid.openScript, 100_000);
+    await db.payment.update({ where: { id: paid.id }, data: { coinOutpoint: `${c.txid}:0` } });
+    const { id } = await stale(1);
+    spendFailure.error = new Error("database down");
+    try {
+      const report = await tick.runTick(new Date());
+      expect(report.spends).toEqual([]);
+      expect(report.transitions.map((t) => t.paymentId)).toEqual([id]);
+    } finally {
+      spendFailure.error = null;
+    }
+  });
+
   it("queries the indexer in batches of at most 200 scripts", async () => {
     for (let i = 0; i < 205; i++) {
       await registered("paid", {
@@ -1096,7 +1158,7 @@ describe("runTick", () => {
         coinOutpoint: `${"ee".repeat(32)}:${i}`,
       });
     }
-    await tick.runTick(new Date());
+    await sync.syncRows(await sync.watchedRows(new Date()), new Date());
     // Each payment watches its open and its disputed script (shared here: same params): 206.
     expect(chain.getVtxosCalls).toHaveLength(2);
     for (const call of chain.getVtxosCalls) expect(call.length).toBeLessThanOrEqual(200);

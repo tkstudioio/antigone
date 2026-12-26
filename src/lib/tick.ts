@@ -154,10 +154,14 @@ export async function runTick(
   const deliveryDeadline = started + DELIVERY_BUDGET_MS;
   const [spends, expired] = await Promise.all([
     txs.length > 0
-      ? submitPendingSpends(txs, {
-          deadline: started + SPEND_BUDGET_MS,
-          ports: options.spendPorts,
-        })
+      ? isolated(
+          "spends",
+          submitPendingSpends(txs, {
+            deadline: started + SPEND_BUDGET_MS,
+            ports: options.spendPorts,
+          }),
+          { results: [] }
+        )
       : { results: [] },
     isolated(
       "expiry",
