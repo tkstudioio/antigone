@@ -27,9 +27,10 @@ import { pubkeySchema } from "@/validators";
  * The single server-side entry point for signed mutations. A route exports
  * `signedRoute({ ... })` instead of a bare handler; there is no other way to verify a signature.
  *
- * Pipeline: auth gating -> read raw body -> pre-storage rate limit -> freshness -> rebuild the v2
- * envelope and Schnorr verify against the signer pubkey -> persist a `SignedAction` row (the unique
- * nonce is the anti-replay store) -> validate the payload with the Zod schema -> call the handler.
+ * Pipeline: auth gating -> read raw body (capped) -> pre-storage rate limit -> freshness
+ * -> rebuild the v2 envelope and Schnorr verify against the signer pubkey
+ * -> validate the payload with the Zod schema -> persist a `SignedAction` row (the unique nonce is the
+ * anti-replay store) -> call the handler.
  *
  * Signer:
  *  - `session`      the logged-in merchant's pubkey (never the arbiter's key: 403);
@@ -161,6 +162,34 @@ type RawOptions<TSigner extends Exclude<SignedSigner, PublicSigner>> = {
   handler: (ctx: SignedRawContext<TSigner>) => Promise<Response> | Response;
 };
 
+/**
+ * The request body, or null as soon as it exceeds `maxBytes`: a chunked body declares no length, so
+ * the cap is enforced while reading and the rest is never buffered.
+ */
+async function readBody(req: NextRequest, maxBytes: number): Promise<Uint8Array | null> {
+  if (!req.body) return new Uint8Array();
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      void reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
 function fail(status: number, error: string): Response {
   return Response.json({ error }, { status });
 }
@@ -174,8 +203,8 @@ type Verified = {
   pubkey: string;
   bytes: Uint8Array;
   action: VerifiedAction;
-  /** Parsed JSON body (json mode only). */
-  json?: unknown;
+  /** The body parsed by the route's schema (json mode only). */
+  payload?: unknown;
 };
 
 async function verifySignedRequest(
@@ -184,6 +213,8 @@ async function verifySignedRequest(
     signer: SignedSigner;
     mode: "json" | "raw";
     storeBody: boolean;
+    /** Json mode: the body must parse with it before anything is stored. */
+    schema?: z.ZodType;
     maxBytes: number;
     maxBytesMessage?: string;
     rateLimit?: SignedRateLimit;
@@ -229,8 +260,8 @@ async function verifySignedRequest(
   if (declared > opts.maxBytes) {
     return { ok: false, response: fail(413, opts.maxBytesMessage ?? "Request body too large") };
   }
-  const bytes = new Uint8Array(await req.arrayBuffer());
-  if (bytes.length > opts.maxBytes) {
+  const bytes = await readBody(req, opts.maxBytes);
+  if (!bytes) {
     return { ok: false, response: fail(413, opts.maxBytesMessage ?? "Request body too large") };
   }
 
@@ -372,7 +403,21 @@ async function verifySignedRequest(
   }
   if (!valid) return { ok: false, response: fail(401, "Invalid signature") };
 
-  // 8. Persist the evidence. The unique nonce is the anti-replay store: it is inserted only after a
+  // 8. Validate the payload before storing: a body the route refuses never becomes a row. Its nonce
+  // is not consumed, which is harmless: the same request can only be refused again.
+  let payload: unknown;
+  if (opts.schema) {
+    const parsed = opts.schema.safeParse(json);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        response: fail(422, parsed.error.issues[0]?.message ?? "Invalid request body"),
+      };
+    }
+    payload = parsed.data;
+  }
+
+  // 9. Persist the evidence. The unique nonce is the anti-replay store: it is inserted only after a
   // valid signature (an attacker cannot grief by pre-consuming nonces) and kept forever.
   let action: VerifiedAction;
   try {
@@ -395,7 +440,7 @@ async function verifySignedRequest(
     throw err;
   }
 
-  return { ok: true, value: { session, pubkey, bytes, action, json } };
+  return { ok: true, value: { session, pubkey, bytes, action, payload } };
 }
 
 export function signedRoute<TSchema extends z.ZodType, TSigner extends SignedSigner>(
@@ -437,26 +482,21 @@ export function signedRoute(
       signer: options.signer,
       mode: "json",
       storeBody: options.storeBody ?? true,
+      schema: options.schema,
       maxBytes: options.maxBytes ?? DEFAULT_JSON_MAX_BYTES,
       rateLimit: options.rateLimit,
       createsMerchant: options.createsMerchant,
       params,
     });
     if (!result.ok) return result.response;
-    const { session, pubkey, action, json } = result.value;
-
-    // The signed request is already stored (audit record); a payload that fails the schema is 422.
-    const parsed = options.schema.safeParse(json);
-    if (!parsed.success) {
-      return fail(422, parsed.error.issues[0]?.message ?? "Invalid request body");
-    }
+    const { session, pubkey, action, payload } = result.value;
 
     return options.handler({
       req,
       params,
       session,
       pubkey,
-      payload: parsed.data,
+      payload,
       action,
     });
   };

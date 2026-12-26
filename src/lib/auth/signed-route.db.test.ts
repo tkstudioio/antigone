@@ -1,3 +1,4 @@
+import { NextRequest } from "next/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { SIGNED_REQUEST_TTL_MS } from "@/lib/auth/signed-envelope";
@@ -78,6 +79,27 @@ describe("signedRoute (body-pubkey)", () => {
         body: { pubkey, note: "x" },
         sendBody: { pubkey, note: "evil" },
       }),
+      ctx
+    );
+    expect(res.status).toBe(401);
+  });
+});
+
+describe("signedRoute payload validation", () => {
+  it("answers 422 and stores nothing for a signed body the schema refuses", async () => {
+    const { privateKey, pubkey } = testKey();
+    const nonce = crypto.randomUUID();
+    const args = { privateKey, path: PATH, body: { pubkey, note: 1 }, nonce };
+    expect((await route(signedRequest(args), ctx)).status).toBe(422);
+    expect((await route(signedRequest(args), ctx)).status).toBe(422);
+    expect(await db.signedAction.count({ where: { nonce } })).toBe(0);
+  });
+
+  it("checks the signature before it reports what is wrong with the body", async () => {
+    const { pubkey } = testKey();
+    const body = { pubkey, note: 1 };
+    const res = await route(
+      signedRequest({ privateKey: testKey().privateKey, path: PATH, body }),
       ctx
     );
     expect(res.status).toBe(401);
@@ -182,6 +204,30 @@ describe("signedRoute limits (nothing is stored before they pass)", () => {
     });
     expect((await small(req, ctx)).status).toBe(413);
     expect(await db.signedAction.count({ where: { nonce } })).toBe(0);
+  });
+
+  it("stops reading a chunked body at the cap instead of buffering it all", async () => {
+    const { privateKey, pubkey } = testKey();
+    const signed = signedRequest({ privateKey, path: PATH, body: { pubkey, note: "x" } });
+    let sent = 0;
+    const chunk = new Uint8Array(8 * 1024);
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += chunk.length;
+        // Far past the cap: a route that buffers everything reads all of it.
+        if (sent > 4 * 1024 * 1024) controller.close();
+        else controller.enqueue(chunk);
+      },
+    });
+    const req = new NextRequest(signed.url, {
+      method: "POST",
+      headers: signed.headers,
+      body: endless,
+      duplex: "half",
+    });
+    req.headers.delete("content-length");
+    expect((await route(req, ctx)).status).toBe(413);
+    expect(sent).toBeLessThan(128 * 1024);
   });
 
   it("rejects a malformed nonce with 401", async () => {
