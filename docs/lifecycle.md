@@ -154,7 +154,8 @@ written in that run. Such a stop can repeat every run, so the money is still kep
 every unspent coin at the payment's open and disputed scripts gets `renew` in its window, and
 every unspent funded coin at the open script gets `claim` after `claimAt` unless the payment is
 `disputed`, and every unspent coin at the disputed script gets `fallback` after `arbitrateBy` (the
-only spend left to it: the arbiter's deadline has passed).
+arbiter's deadline has passed) if the buyer's output would be at least 330 sats, which the spend
+needs: dust anybody sends there takes no slot of the tick.
 
 Coins with a non-integer or non-positive value, or a malformed outpoint, are ignored.
 

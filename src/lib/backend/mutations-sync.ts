@@ -14,7 +14,7 @@ import {
   type WatchedContract,
 } from "@/lib/contract/classify";
 import type { PaymentParams } from "@/lib/contract/params";
-import { isCoinSpent, isFundedValue } from "@/lib/contract/spend";
+import { CONTRACT_DUST, isCoinSpent, isFundedValue } from "@/lib/contract/spend";
 import { parseRefundOffer } from "@/lib/backend/query-payments";
 import { addFlag, type PaymentFlag } from "@/lib/payment-flags";
 import {
@@ -693,8 +693,9 @@ async function advance(
     // limit) may stop at the same place every run: the money must still not be left to expire.
     // Every unspent coin of the payment's scripts is renewed in its window; claimed after T when it
     // is funded at the open script and the payment is not disputed; and, at the disputed script,
-    // sent through `fallback` after T2, the only spend left to it (the arbiter's time is over). No
-    // bounce and no `extraCoins` write: which coin is the payment's own is not known (R-P2-29).
+    // sent through `fallback` after T2, once the arbiter's time is over, if it can be (a dust coin
+    // sent there by anybody cannot). No bounce and no `extraCoins` write: which coin is the
+    // payment's own is not known (R-P2-29).
     for (const coin of all.filter((c) => !spent(c)).sort(byAge)) {
       const ref = outpoint(coin);
       if (renewDue(coin)) pending.push({ paymentId: row.id, action: "renew", coin: ref });
@@ -708,7 +709,11 @@ async function advance(
       ) {
         pending.push({ paymentId: row.id, action: "claim", coin: ref });
       }
-      if (fallbackDue && coin.script === contract.disputeScript) {
+      if (
+        fallbackDue &&
+        coin.script === contract.disputeScript &&
+        coin.value - params.fee >= CONTRACT_DUST
+      ) {
         pending.push({ paymentId: row.id, action: "fallback", coin: ref });
       }
     }

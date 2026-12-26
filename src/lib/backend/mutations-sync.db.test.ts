@@ -1107,6 +1107,9 @@ describe("syncPayment: the coin's chain and overlapping runs (R-P2-28)", () => {
     const a = coin(disputeScript, 99_900, { commitmentTxIds: [C] });
     const b = coin(disputeScript, 99_850, { commitmentTxIds: [C] });
     coin(openScript, 100_000); // not at the disputed script: no fallback
+    // A stranger's dust: the fallback's buyer output would be below dust, so it is never listed.
+    const unpayable = PAYMENT_PARAMS.fee + 329;
+    for (let i = 0; i < 8; i++) coin(disputeScript, unpayable);
     await db.payment.update({ where: { id }, data: { coinOutpoint: `${mine.txid}:0` } });
     const result = await sync.syncPayment(id, now);
     expect(result.pending).toEqual(
