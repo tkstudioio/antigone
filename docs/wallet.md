@@ -127,7 +127,9 @@ fee income stays "Received".
 | Destination parser                           | `src/lib/ark/payment-uri.ts` (`parseDestination`: Arkade, on-chain, BIP21; Lightning is parsed first by `parseLightningDestination`)                                              |
 
 `useWalletAutoInit` builds the wallet when a key is unlocked (retrying with backoff while the operator
-is unreachable) and clears it when the key goes (sign out). Incoming funds refresh the queries
+is unreachable) and clears it when the key goes (sign out, idle lock): `clear` disposes the SDK wallet, whose
+background renewals hold the key. A wallet that finishes building after its key was locked or switched is
+disposed, never installed. Incoming funds refresh the queries
 (`notifyIncomingFunds`); the 10 s / 30 s polling is the fallback. Sending to an Arkade address is
 `wallet.send` (returns the Arkade txid); to an on-chain address it is
 `new Ramps(wallet).offboard(address, fees, amount)`, a collaborative exit settled in the next batch
