@@ -53,7 +53,7 @@ written only by the watcher. Grouped by who writes it:
 | Arbiter verdict       | `verdict_action_id` (the arbiter's signed `POST /api/admin/disputes/[id]/verdict`, first only; [admin.md](admin.md#verdict-split-signed-in-the-browser))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 Statuses and transitions: [lifecycle.md](lifecycle.md#statuses-and-transitions). Indexes:
-`(merchant_pubkey, created_at)` (dashboard list), `status` (the tick's watch list), `(status, expires_at)`
+`(merchant_pubkey, created_at)` (dashboard list), `(merchant_pubkey, status)` (the cap of open links), `status` (the tick's watch list), `(status, expires_at)`
 (the tick's expiry pass, oldest deadline first).
 
 ## Secrets
@@ -71,3 +71,8 @@ migration). The local development database (`pnpm db:start`, :5433) is never mig
 `pnpm build` runs `prisma migrate deploy` against `DATABASE_URL`. The Prisma CLI (`prisma.config.ts`)
 reads `.env.local` then `.env` (like Next) and prefers `DATABASE_URL_UNPOOLED`, so `pnpm db:migrate`
 works against the database `next dev` uses; a variable already exported in the shell wins.
+
+Index migrations use a plain `CREATE INDEX`, not `CONCURRENTLY`: writes to the table (for `payment`,
+creating and updating payments) wait while the index is built. On a large table, create the index by
+hand with `CREATE INDEX CONCURRENTLY` first and mark the migration as applied
+(`prisma migrate resolve --applied <name>`).
