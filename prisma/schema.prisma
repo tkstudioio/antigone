@@ -1,5 +1,6 @@
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  previewFeatures = ["partialIndexes"]
 }
 
 datasource db {
@@ -198,6 +199,8 @@ model Payment {
   watchedAt           DateTime?     @map("watched_at") @db.Timestamp(6)
   // The last public sync allowed to read the indexer for this payment (its minimum interval).
   syncClaimedAt       DateTime?     @map("sync_claimed_at") @db.Timestamp(6)
+  // Ticks in a row that could not read all the coins at its scripts: from 1 it is read on its own.
+  readFailures        Int           @default(0) @map("read_failures")
   // When the first of its coins to renew enters its renewal window; on a payment with no coin of
   // its own, when a coin to bounce was seen. Null when no coin waits for a job.
   coinDueAt           DateTime?     @map("coin_due_at") @db.Timestamp(6)
@@ -220,7 +223,7 @@ model Payment {
   verdictActionId     Int?          @map("verdict_action_id")
   // Watcher flags, a comma-separated sorted set (docs/lifecycle.md): swept, underpaid, bounced,
   // extra_coin, unclassified, no_watch_data, ambiguous_renewal, renew_fee,
-  // renew_overdue, unspendable, spend_failing. Null when none.
+  // renew_overdue, unspendable, spend_failing, unreadable. Null when none.
   flags               String?       @map("flag")
   idempotencyKey      String?       @map("idempotency_key")
   requestHash         String?       @map("request_hash")
@@ -244,9 +247,12 @@ model Payment {
   @@index([merchantPubkey, status], name: "idx_payment_merchant_status")
   // The tick's expiry pass: unpaid payments, oldest deadline first.
   @@index([status, expiresAt], name: "idx_payment_status_expires")
-  // The renewal job: coins whose renewal window is open, and money not read for too long.
-  @@index([coinDueAt], name: "idx_payment_coin_due")
-  @@index([status, lastSyncedAt], name: "idx_payment_status_synced")
+  // The jobs' selections (src/lib/backend/watch-list.ts), one index per branch.
+  @@index([coinDueAt], name: "idx_payment_coin_due", where: raw("(coin_due_at IS NOT NULL)"))
+  @@index([arbitrateBy], name: "idx_payment_expired_until", where: raw("(status = 'expired'::payment_status)"))
+  @@index([id], name: "idx_payment_expired_coin", where: raw("((status = 'expired'::payment_status) AND (coin_outpoint IS NOT NULL))"))
+  @@index([id], name: "idx_payment_extra_coins", where: raw("(extra_coins IS NOT NULL)"))
+  @@index([vtxoExpiresAt], name: "idx_payment_coin_expiry", where: raw("(coin_outpoint IS NOT NULL)"))
   @@map("payment")
 }
 
