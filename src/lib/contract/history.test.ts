@@ -8,10 +8,12 @@ import {
   buildHistory,
   disputeTxidOf,
   everFunded,
+  liveOf,
   pickExtraCoin,
   provesDispute,
   readContractHistory,
   receivedState,
+  strandedOf,
 } from "./history";
 import { buildSpend, buildUnsignedTx, type FunctionName } from "./spend";
 
@@ -215,6 +217,23 @@ describe("pickExtraCoin", () => {
     expect(() => pickExtraCoin(history([coin("1"), spent]), outpointOf(spent))).toThrow(
       /no longer/
     );
+  });
+});
+
+describe("strandedOf", () => {
+  it("is funded money put on-chain before anything moved it", () => {
+    const own = coin("1", { isUnrolled: true });
+    expect(strandedOf(history([coin("2"), own]))).toBe(own);
+    expect(strandedOf(history([atDisputed("1", { isUnrolled: true })]))).not.toBeNull();
+    expect(strandedOf(history([coin("1")]))).toBeNull();
+    expect(strandedOf(history([coin("1", { value: 500, isUnrolled: true })]))).toBeNull();
+    // Unrolled after it was spent or renewed: the money had moved on.
+    const moved = [spentBy("release"), { settledBy: COMMIT }];
+    for (const extra of moved) {
+      expect(strandedOf(history([coin("1", { ...extra, isUnrolled: true })]))).toBeNull();
+    }
+    // Nothing is offered on it.
+    expect(liveOf(history([own]))).toEqual([]);
   });
 });
 

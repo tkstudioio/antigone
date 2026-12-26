@@ -172,6 +172,9 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
       ? { at: "open", value: coins.coin.value, sinceMs: coins.coin.createdAt.getTime() }
       : null;
 
+  // The money was put on-chain and none of it is left where the buyer can act on it.
+  const stranded = Boolean(coins?.stranded) && seen === null;
+
   const verificationState: VerificationState =
     verification.fetchStatus === "idle" && verification.isPending
       ? { kind: "idle" }
@@ -566,7 +569,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
         .with({ kind: "manage" }, () =>
           v && verified && contract && key && operator.data ? (
             <div className="space-y-4">
-              {v.refundOffer && (v.status === "paid" || v.status === "disputed") && (
+              {v.refundOffer && !stranded && (v.status === "paid" || v.status === "disputed") && (
                 <ReceiptRefundOfferCard
                   view={v}
                   verified={verified}
@@ -583,6 +586,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
                   arbitrateByMs: verified.params.arbitrateBy * 1000,
                   refundedAmount: v.refundedAmount,
                   justPaid: paidLive,
+                  stranded,
                   nowMs,
                 })}
                 status={status}

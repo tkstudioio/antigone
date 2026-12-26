@@ -184,15 +184,16 @@ judges each coin at the contract address:
   coins**). The buyer can also dispute it before `claimAt`: you then
   get `payment.disputed` without a `payment.paid` before it.
 - **Full, but not a coin to count on**: the status stays `awaiting_payment` / `expired`, so you get
-  no `payment.paid`, and a flag says why. `coin_at_risk`: the coin arrived swept, unrolled, or less
+  no `payment.paid`, and a flag says why. `coin_at_risk`: the coin arrived swept, or less
   than 12 hours from its batch expiry; the gateway renews it if it still can, and the payment then
   becomes `paid`. `carries_asset`: the coin carries an Arkade asset (a token), which the gateway's
-  payout and refund cannot move; it never makes the payment `paid`. Do not ship on either flag alone: wait for
+  payout and refund cannot move; it never makes the payment `paid`. `unrolled`: the coin was forced
+  on-chain, and never makes the payment `paid` either. Do not ship on any of these flags: wait for
   `paid`.
 - **Too small** (not funded): the tick **bounces** it back to the buyer, keyless.
 - **A good coin after a bad one**: when the recorded coin is underpaid or not one to count on, a full,
   sound coin sent later takes its place and the payment becomes `paid`; the first one becomes an
-  extra coin. Its flags stay, so `payment.paid` can carry `underpaid`, `coin_at_risk` or
+  extra coin. Its flags stay, so `payment.paid` can carry `underpaid`, `coin_at_risk`, `unrolled` or
   `carries_asset`: trust `status` and `paidAmount`.
 - **Extra coins**: a second funded coin at the same address (the buyer paid twice) is listed in
   `extraCoins` with the flag `extra_coin`. You may refund it before `claimAt`; otherwise it is
@@ -206,7 +207,8 @@ judges each coin at the contract address:
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `underpaid`         | The payment's coin is funded for the contract but short of `amount`.                                                                               |
 | `carries_asset`     | A coin of the payment carries an Arkade asset: it cannot be paid out or refunded from the gateway, and never makes the payment `paid`.             |
-| `coin_at_risk`      | The coin arrived swept, unrolled or less than 12 h from its batch expiry: `paid` only once renewed.                                                |
+| `unrolled`          | A coin of the payment was [forced on-chain](/docs/funds#who-can-move-the-money): only you and the buyer together can move it.                      |
+| `coin_at_risk`      | The coin arrived swept or less than 12 h from its batch expiry: `paid` only once renewed.                                                          |
 | `late`              | Paid by a coin created after the pay deadline: check the price before you ship.                                                                    |
 | `extra_coin`        | Other funded coins sit at the payment's address (`extraCoins`).                                                                                    |
 | `bounced`           | The payment's own coin was bounced back to the buyer.                                                                                              |
@@ -220,7 +222,7 @@ judges each coin at the contract address:
 | `spend_failing`     | An automatic claim, fallback or bounce failed 8 runs in a row; it is still retried.                                                                |
 | `unreadable`        | The payment's address could not be read in full for 8 runs in a row, usually because somebody sent it a great many tiny coins. Its status may lag. |
 
-`carries_asset`, `coin_at_risk`, `swept`, `renew_fee`, `renew_overdue`, `unspendable` and
+`carries_asset`, `coin_at_risk`, `unrolled`, `swept`, `renew_fee`, `renew_overdue`, `unspendable` and
 `spend_failing` need attention: see
 [When is the money mine?](/docs/funds#what-can-go-wrong).
 

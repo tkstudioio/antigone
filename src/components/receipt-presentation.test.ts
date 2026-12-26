@@ -44,6 +44,15 @@ describe("receiptHeroText", () => {
     expect(hero.hint).toBe("6 days left");
     expect(receiptHeroText(base).title).toBe("Paid");
   });
+  it("promises no date and no reviewer for money put on-chain", () => {
+    for (const status of ["paid", "disputed"]) {
+      const hero = receiptHeroText({ ...base, status, stranded: true });
+      expect(hero).toMatchObject({ tone: "warning", hint: null });
+      expect(hero.line).toContain("contact Caffè Roma");
+    }
+    const over = receiptHeroText({ ...base, status: "released", stranded: true });
+    expect(over.title).toBe("Completed");
+  });
   it("paid after the protection period says the merchant is being paid", () => {
     const hero = receiptHeroText({ ...base, claimAtMs: NOW - 1000 });
     expect(hero.hint).toBeNull();

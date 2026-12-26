@@ -18,7 +18,7 @@ import {
 } from "./coins";
 import type { DerivedContract } from "./derive";
 import type { PaymentParams } from "./params";
-import { isCoinSpent, isFundedValue, type ContractName } from "./spend";
+import { isCoinSpent, isFundedValue, isStranded, type ContractName } from "./spend";
 
 // Every coin ever at a payment's two scripts and what became of it, as a browser establishes it from
 // the operator's indexer with the watcher's own rules (`classifySpend`, `renewalOf`): a status the
@@ -154,6 +154,11 @@ export async function readContractHistory(
 /** The coins that can be spent now. */
 export function liveOf<C extends HistoryCoin>(history: PastCoin<C>[]): PaymentCoin<C>[] {
   return history.filter((c) => c.fate === "live").map(({ coin, at }) => ({ coin, at }));
+}
+
+/** The oldest funded coin put on-chain with the money still in it (`isStranded`), or null. */
+export function strandedOf<C extends HistoryCoin>(history: PastCoin<C>[]): C | null {
+  return history.find((c) => c.funded && isStranded(c.coin))?.coin ?? null;
 }
 
 export type Received = {

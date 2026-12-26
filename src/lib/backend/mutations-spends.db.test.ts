@@ -259,6 +259,16 @@ describe("submitPendingSpends", () => {
     expect(submitted).toEqual([]);
   });
 
+  it("leaves an unrolled coin alone: no submission, and never spend_failing", async () => {
+    // What the stored spends of a payment that could not be read would list, run after run.
+    const p = await claimOf({ isUnrolled: true });
+    for (let i = 0; i <= spends.FAILING_AFTER; i++) {
+      expect(outcomes(await run([p]))).toEqual(["claim:duplicate"]);
+    }
+    expect(submitted).toEqual([]);
+    expect((await db.payment.findUniqueOrThrow({ where: { id: p.paymentId } })).flags).toBeNull();
+  });
+
   it("passes a duplicate the operator reports through as a no-op", async () => {
     const ref = coin(derived.script, P.amount);
     const id = await payment("paid", ref);

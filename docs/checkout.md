@@ -252,6 +252,11 @@ before receipt codes (a stored private key) still unlock; legacy `#k=<key>` link
   run on it. A second valid contract for the same key is `swapped`: no QR. The actions also show, when
   there is money in it, under the stages that show an error (failed check, changed reviewer key, payment
   not found). A page opened with a typed code has no such copy and only the freshness rule above.
+- **Money put on-chain** (`strandedOf`: a funded coin unrolled before anything moved it, read by this browser from
+  the operator, not from the gateway's flag): the operator refuses every spend of it, so no action is offered
+  on it. The receipt says that only the buyer and the merchant can move it, together, and to keep the receipt code; when
+  no other coin is left the status on top says so too instead of a date or a reviewer, and a pending refund
+  offer is hidden. The chat of a reported problem stays.
 - **The coin** (`useReceiptCoin` → `receiptCoins`, `src/lib/contract/coins.ts`): the unspent coins
   at the **verified** open script, read from the operator's indexer; the one acted on is the
   watcher's `coinOutpoint` when it is a funded one of them, else the watcher's own choice (`defaultCoin`); none → "We

@@ -27,7 +27,13 @@ import {
   readPaymentCoins,
   type PaymentCoin,
 } from "@/lib/contract/coins";
-import { liveOf, pickExtraCoin, readContractHistory, receivedState } from "@/lib/contract/history";
+import {
+  liveOf,
+  pickExtraCoin,
+  readContractHistory,
+  receivedState,
+  strandedOf,
+} from "@/lib/contract/history";
 import { sameId } from "@/lib/same-id";
 import { CONTRACT_DUST } from "@/lib/contract/fee";
 import {
@@ -212,6 +218,7 @@ const freshCoin = async (
 /**
  * The payment's own coin as the network shows it, for the page: `coin` null when there is none (or
  * the gateway's hint leaves it undecided). `isSuccess` with no coin means the funds are not there.
+ * `stranded`: there is none because the money was put on-chain (`isStranded`).
  * `values`: every live coin's value by outpoint (the extra ones too); `firstSeenMs`: when money first
  * reached this contract.
  */
@@ -222,6 +229,7 @@ export function usePaymentCoin(verified: VerifiedPayment | null, hint: string | 
     queryFn: async (): Promise<{
       coin: PaymentCoin | null;
       outpoint: string | null;
+      stranded: boolean;
       values: Record<string, number>;
       firstSeenMs: number | null;
     }> => {
@@ -234,9 +242,9 @@ export function usePaymentCoin(verified: VerifiedPayment | null, hint: string | 
       };
       try {
         const coin = pickPaymentCoin({ coins, params: verified!.params, hint });
-        return { ...facts, coin, outpoint: outpointOf(coin.coin) };
+        return { ...facts, coin, outpoint: outpointOf(coin.coin), stranded: false };
       } catch {
-        return { ...facts, coin: null, outpoint: null };
+        return { ...facts, coin: null, outpoint: null, stranded: strandedOf(history) !== null };
       }
     },
     refetchInterval: 60_000,

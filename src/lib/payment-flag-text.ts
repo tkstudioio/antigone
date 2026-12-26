@@ -21,6 +21,10 @@ export type FlagContext = {
   paidAmount: number | null;
   /** Left out where it is not known (a list row). */
   extraCoins?: readonly unknown[];
+  /** This browser found the payment's own coin, spendable, on the network. Left out where unknown. */
+  ownCoinLive?: boolean;
+  /** Who reads it (default: the merchant). */
+  audience?: "merchant" | "admin";
 };
 
 /** Each flag on a payment whose own coin raised it. */
@@ -43,6 +47,11 @@ const BASE: Record<PaymentFlag, FlagText> = {
   coin_at_risk: {
     label: "Arrived close to expiry",
     text: "The funds arrived expired or about to expire on the network. The payment counts as paid only once they are renewed: ship only if its status is Paid.",
+    actionable: true,
+  },
+  unrolled: {
+    label: "Funds forced off the network",
+    text: "Someone moved these funds out of the Arkade network onto the Bitcoin blockchain. They cannot be paid out, refunded or reviewed from here any more: only you and the customer can move them, together. If you have not shipped, don't; contact support.",
     actionable: true,
   },
   late: {
@@ -146,6 +155,21 @@ export function flagText(flag: PaymentFlag, payment: FlagContext): FlagText {
         actionable: status === "disputed",
       };
     }
+  }
+  if (flag === "unrolled" && payment.audience === "admin" && !SETTLED.includes(status)) {
+    return {
+      label: "Funds on-chain",
+      text: "A coin of this payment was put on-chain. If it is the disputed one, no verdict, refund or automatic step can move it: only the merchant and the buyer can, by signing together.",
+      actionable: true,
+    };
+  }
+  // The payment's own coin is fine, or already settled it: the flag speaks of another one.
+  if (flag === "unrolled" && (payment.ownCoinLive || SETTLED.includes(status))) {
+    return {
+      label: "Another transfer off the network",
+      text: "Another transfer to this payment was moved onto the Bitcoin blockchain and cannot be paid out or refunded from here. This payment is not affected.",
+      actionable: false,
+    };
   }
   if (SETTLED.includes(status)) {
     const open = FROM_EXTRA.includes(flag) && (!extraCoins || extraCoins.length > 0);

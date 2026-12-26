@@ -652,6 +652,19 @@ export function isCoinSpent(coin: {
 }
 
 /**
+ * A coin put on-chain (unrolled) before any spend of the contract or renewal moved it: only `exit`
+ * is left, merchant and buyer together, which no part of the app builds (docs/contract.md). An old
+ * coin unrolled AFTER its spend is not stranded: its money had moved on.
+ */
+export function isStranded(coin: {
+  isUnrolled?: boolean;
+  arkTxId?: string;
+  settledBy?: string;
+}): boolean {
+  return Boolean(coin.isUnrolled && !coin.arkTxId && !coin.settledBy);
+}
+
+/**
  * The coin at `outpoint` (`txid:vout`) as the operator's indexer reports it NOW, never the
  * gateway's word, and which of the payment's two contracts it is at (`derived`: the scripts the
  * browser derived from VERIFIED parameters). Throws a user-facing error when the outpoint is

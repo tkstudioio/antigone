@@ -16,6 +16,7 @@ import {
   Scale,
   ShieldCheck,
   Undo2,
+  Unlink,
   Wallet,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
@@ -42,17 +43,32 @@ export function PaymentHero({
   verified,
   terms,
   coin,
+  stranded,
   checkoutUrl,
 }: {
   payment: MerchantPaymentDetail;
   verified: VerifiedPayment | null;
   terms: { amount: number; fee: number; claimAt: string | null };
   coin: string | null;
+  /** The payment's coin was put on-chain: nothing here can move it any more. */
+  stranded: boolean;
   checkoutUrl: string;
 }) {
   const net = formatPrice(terms.amount - terms.fee);
   const gross = formatPrice(terms.amount);
   const arrives = day(terms.claimAt);
+
+  if (stranded) {
+    return (
+      <StatusHero
+        tone="warning"
+        icon={<Unlink />}
+        title="Funds forced off the network"
+        description="Someone moved this payment onto the Bitcoin blockchain, so it can't be paid out, refunded or reviewed from here. Only you and the customer can move it, together: contact support, and don't ship if you haven't yet."
+        amount={gross}
+      />
+    );
+  }
 
   // Funds arrived but the payment is unpaid, before and after the pay window ends: the whole amount
   // in a form that does not count (with a token, or expired or about to), or less than it.

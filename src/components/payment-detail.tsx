@@ -130,8 +130,14 @@ function PaymentView({
   const found = network.data?.coin ?? null;
   const coin = live ? (network.data ? network.data.outpoint : payment.coinOutpoint) : null;
   const disputedNow = found ? found.at === "disputed" : payment.status === "disputed";
+  // Put on-chain: every action on it would be refused, so none is offered (`coin` is null).
+  const stranded = live && (network.data?.stranded ?? false);
+  const flagged = { ...payment, ownCoinLive: found !== null };
   const fundsMissing =
-    network.isSuccess && !found && (payment.status === "paid" || payment.status === "disputed");
+    network.isSuccess &&
+    !found &&
+    !stranded &&
+    (payment.status === "paid" || payment.status === "disputed");
   const unix = (seconds: number) => new Date(seconds * 1000).toISOString();
   // The contract's terms come from the verified parameters once verified, never from the row.
   const terms = verified
@@ -150,7 +156,7 @@ function PaymentView({
         address: payment.contractAddress,
       };
   const checkoutUrl = `${typeof window === "undefined" ? "" : window.location.origin}/pay/${payment.id}`;
-  const urgent = actionableFlags(payment);
+  const urgent = actionableFlags(flagged);
   const quietFlags = payment.flags.filter((flag) => !urgent.includes(flag));
   const partialRefund =
     payment.partialRefundSupported && (payment.status === "paid" || payment.status === "disputed");
@@ -226,6 +232,7 @@ function PaymentView({
             verified={verified}
             terms={terms}
             coin={coin}
+            stranded={stranded}
             checkoutUrl={checkoutUrl}
           />
 
@@ -240,7 +247,7 @@ function PaymentView({
               </AlertDescription>
             </Alert>
           )}
-          <PaymentFlags payment={payment} only="actionable" />
+          <PaymentFlags payment={flagged} only="actionable" />
 
           {payment.extraCoins.map((extra) => (
             <div

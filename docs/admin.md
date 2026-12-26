@@ -30,11 +30,11 @@ minute).
 
 `GET /api/admin/disputes?page&filter` (admin session, 20 per page, `adminDisputesQuerySchema`, 422 for
 a bad query) lists payments by `arbitrateBy` ascending: the default `filter=disputed` lists status
-`disputed`; `filter=attention` lists payments flagged `swept` (any status; the coin needs a person).
+`disputed`; `filter=attention` lists payments flagged `swept` or `unrolled` (any status; the coin needs a person; `flag` says which, `unrolled` first).
 Rows: `{ id, merchantName, amount, fee, disputedAt, arbitrateBy, flag }`; the time left is computed
 in the browser (`timeLeft`). `disputedAt` is the row's `updatedAt` (the watcher's last write), since
 no column records the dispute time. `GET /api/admin/disputes/[id]` answers 404 unless the payment is
-`disputed` or flagged `swept`; it returns the row fields plus the stored `contractParams`,
+`disputed` or flagged `swept` or `unrolled`; it returns the row fields plus the stored `contractParams`,
 `contractAddress`, the coin (`coinOutpoint`, `coinValue` = `paidAmount`, as the watcher stores them),
 `reference` and `nonce` (with the id, the inputs of `paymentRef`),
 and `disputeReason` / `disputeAction` (set by the buyer's `POST /api/pay/[id]/dispute`, [checkout.md](checkout.md#after-payment); null until the buyer sends a reason, `disputeAction` being that signed request). The detail shows

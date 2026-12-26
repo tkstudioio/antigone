@@ -1,7 +1,7 @@
 "use client";
 
 import type { VirtualCoin } from "@arkade-os/sdk";
-import { ChevronDown, CircleCheck, Coins, RefreshCw } from "lucide-react";
+import { ChevronDown, CircleCheck, Coins, RefreshCw, Unlink } from "lucide-react";
 
 import { ClaimNowButton } from "@/components/claim-now-button";
 import { CopyButton } from "@/components/common/copy-button";
@@ -180,6 +180,10 @@ export function ReceiptReleaseCard({
   const paidTwice = funded.length > 1 && (
     <PaidMoreThanOnce funded={funded} current={coin} claimAt={claimAt} merchant={merchant} />
   );
+  const stranded = coins.data?.stranded && (
+    <MoneyOffNetwork value={coins.data.stranded.value} merchant={merchant} />
+  );
+  if (stranded && !coin && !disputed) return stranded;
   // Nothing left in either contract and the gateway says it ended: nothing to do or to warn about.
   const over = ["released", "refunded", "resolved", "disputed"].includes(status);
   if (!coins.isError && !coin && !disputed && over) return null;
@@ -220,6 +224,7 @@ export function ReceiptReleaseCard({
 
   return (
     <div className="space-y-4">
+      {stranded}
       {paidTwice}
       {coin && disputed && (
         <Alert action="warning" icon={<Coins />}>
@@ -374,6 +379,20 @@ function Breakdown({
         </dl>
       </CollapsibleContent>
     </Collapsible>
+  );
+}
+
+/** The buyer's money was put on-chain: nothing on this page can move it, so it offers no action. */
+function MoneyOffNetwork({ value, merchant }: { value: number; merchant: string }) {
+  return (
+    <Alert action="warning" icon={<Unlink />}>
+      <AlertTitle>{formatPrice(value)} can&apos;t be moved from this page</AlertTitle>
+      <AlertDescription>
+        Someone moved this money onto the Bitcoin blockchain. It can no longer be confirmed,
+        reported or refunded here: only you and {merchant} can move it, together. Keep your receipt
+        code, you will need it, and contact {merchant}.
+      </AlertDescription>
+    </Alert>
   );
 }
 

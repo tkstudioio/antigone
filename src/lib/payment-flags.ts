@@ -15,10 +15,15 @@ export const PAYMENT_FLAGS = [
    */
   "carries_asset",
   /**
-   * The payment's coin arrived swept, unrolled, or with too little time left before its batch
+   * The payment's coin arrived swept, or with too little time left before its batch
    * expiry (or none known): the payment stays unpaid until the coin is renewed.
    */
   "coin_at_risk",
+  /**
+   * A funded coin of the payment was put on-chain (a unilateral exit, which anybody can force): only
+   * the merchant and the buyer together can move it, and nothing in the app does.
+   */
+  "unrolled",
   /** Paid by a coin created after the pay deadline (`expiresAt`): the price may be stale. */
   "late",
   /** The payment's own coin was bounced back to the buyer (renewal fees pushed it out of the band). */
