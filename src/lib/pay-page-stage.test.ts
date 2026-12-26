@@ -11,6 +11,7 @@ const base: Parameters<typeof payPageStage>[0] = {
   depsError: false,
   loaded: true,
   status: "awaiting_payment",
+  amount: 5000,
   paidAmount: null,
   expiresAtMs: nowMs + 600_000,
   nowMs,
@@ -115,6 +116,11 @@ describe("payPageStage", () => {
   });
   it("underpaid after expiry", () => {
     expect(stage({ status: "expired", paidAmount: 4990 })).toEqual({ kind: "underpaid" });
+  });
+  it("the whole amount arrived but does not count as paid: not underpaid", () => {
+    for (const status of ["awaiting_payment", "expired"] as const) {
+      expect(stage({ status, paidAmount: 5000 })).toEqual({ kind: "unconfirmed" });
+    }
   });
   it("typed code, stale claimAt", () => {
     expect(

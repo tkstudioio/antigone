@@ -54,11 +54,30 @@ export function PaymentHero({
   const gross = formatPrice(terms.amount);
   const arrives = day(terms.claimAt);
 
-  // A short coin leaves the payment unpaid, before and after the pay window ends.
+  // Funds arrived but the payment is unpaid, before and after the pay window ends: the whole amount
+  // in a form that does not count (with a token, or expired or about to), or less than it.
   if (
     payment.paidAmount !== null &&
     (payment.status === "awaiting_payment" || payment.status === "expired")
   ) {
+    const arrived = formatPrice(payment.paidAmount);
+    if (payment.paidAmount >= terms.amount) {
+      return (
+        <StatusHero
+          tone="warning"
+          icon={<Hourglass />}
+          title="Arrived, but not paid yet"
+          description={
+            payment.flags.includes("carries_asset")
+              ? `${arrived} arrived with a token attached, so it can't be paid out or refunded from here. Don't ship: contact support.`
+              : payment.flags.includes("swept")
+                ? `${arrived} arrived, but had already expired on the network. Don't ship: contact support to recover it.`
+                : `${arrived} arrived about to expire on the network. Once renewed, usually by itself, it counts as paid. Don't ship until this says Paid.`
+          }
+          amount={gross}
+        />
+      );
+    }
     return (
       <StatusHero
         tone="warning"

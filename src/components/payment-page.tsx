@@ -15,6 +15,7 @@ import {
   CheckoutLocked,
   CheckoutRegisterFailed,
   CheckoutStorageError,
+  CheckoutUnconfirmed,
   CheckoutUnderpaid,
   CheckoutWorking,
   MismatchList,
@@ -171,6 +172,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     depsError: gateway.isError || operator.isError,
     loaded: Boolean(v && gateway.data && operator.data && unlock.loaded && local.loaded),
     status: (v?.status ?? "created") as PaymentStatus,
+    amount: verified?.params.amount ?? v?.amount ?? 0,
     paidAmount: v?.paidAmount ?? null,
     expiresAtMs: v ? Date.parse(v.expiresAt) : Number.NaN,
     nowMs,
@@ -420,13 +422,17 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
             }
           />
         ))
-        .with({ kind: "underpaid" }, () => (
+        .with({ kind: "underpaid" }, { kind: "unconfirmed" }, ({ kind }) => (
           <div className="space-y-4">
-            <CheckoutUnderpaid
-              paid={v?.paidAmount ?? 0}
-              amount={verified?.params.amount ?? v?.amount ?? 0}
-              merchant={merchantName}
-            />
+            {kind === "unconfirmed" ? (
+              <CheckoutUnconfirmed paid={v?.paidAmount ?? 0} merchant={merchantName} />
+            ) : (
+              <CheckoutUnderpaid
+                paid={v?.paidAmount ?? 0}
+                amount={verified?.params.amount ?? v?.amount ?? 0}
+                merchant={merchantName}
+              />
+            )}
             {v && verified && key && operator.data && (
               <ReceiptSections
                 view={v}

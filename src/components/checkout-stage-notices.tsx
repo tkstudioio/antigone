@@ -245,8 +245,23 @@ export function CheckoutUnderpaid({
         We received {formatPrice(paid)} of {formatPrice(amount)}
       </AlertTitle>
       <AlertDescription>
-        Do not pay again: a second payment would not complete this one. Contact {merchant}, who can
-        refund it. Keep your receipt.
+        Do not send the difference: it would not complete this payment. Contact {merchant}, who can
+        refund it. Keep your receipt. If you did not send this, ask {merchant} for a new payment
+        link.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/** The whole amount arrived, but in a form that does not count as paid (yet). */
+export function CheckoutUnconfirmed({ paid, merchant }: { paid: number; merchant: string }) {
+  return (
+    <Alert action="warning" icon={<Clock />}>
+      <AlertTitle>{formatPrice(paid)} arrived, but we can&apos;t confirm it yet</AlertTitle>
+      <AlertDescription>
+        Do not pay again. This can take up to a day, and this page updates by itself. If nothing
+        changes, contact {merchant}. Keep your receipt. If you did not send this, ask {merchant} for
+        a new payment link.
       </AlertDescription>
     </Alert>
   );

@@ -7,6 +7,7 @@ import {
 } from "@tkstudio/design-system";
 import { TriangleAlert } from "lucide-react";
 
+import { actionableFlags, flagText, type FlagContext } from "@/lib/payment-flag-text";
 import type { PaymentFlag } from "@/lib/payment-flags";
 import type { PaymentStatus } from "@/lib/payment-status";
 
@@ -108,113 +109,15 @@ export function PaymentStatusBadge({
   );
 }
 
-type FlagText = {
-  label: string;
-  /** One short sentence: what it means and what to do. */
-  text: string;
-  /** The merchant can do something about it: shown prominently; the rest sits in technical details. */
-  actionable: boolean;
-};
-
-/** The watcher's flags (docs/lifecycle.md#flags), in plain words. */
-export const FLAG_TEXT: Record<PaymentFlag, FlagText> = {
-  underpaid: {
-    label: "Underpaid",
-    text: "The customer paid less than the amount. Refund them, or keep what arrived once the review period ends.",
-    actionable: true,
-  },
-  extra_coin: {
-    label: "Paid twice",
-    text: "More than one payment arrived for this link. Refund the extra one before the review period ends, or it pays out to you.",
-    actionable: true,
-  },
-  carries_asset: {
-    label: "Unsupported token",
-    text: "The funds arrived with a token attached, so they cannot be paid out or refunded from here. Do not ship on this payment: contact support.",
-    actionable: true,
-  },
-  coin_at_risk: {
-    label: "Arrived close to expiry",
-    text: "The funds arrived expired or about to expire on the network. The payment counts as paid only once they are renewed: ship only if its status is Paid.",
-    actionable: true,
-  },
-  late: {
-    label: "Paid late",
-    text: "The customer paid after the time to pay had ended. Check that the price still holds before you ship, or refund them.",
-    actionable: true,
-  },
-  bounced: {
-    label: "Returned to customer",
-    text: "The payment went back to the customer automatically.",
-    actionable: false,
-  },
-  swept: {
-    label: "Recovery needed",
-    text: "The network expired these funds before they were renewed. Recovering them needs a manual step: contact support.",
-    actionable: true,
-  },
-  unclassified: {
-    label: "Unexpected movement",
-    text: "The funds moved in a way this page does not recognise. Check the transactions.",
-    actionable: false,
-  },
-  no_watch_data: {
-    label: "Not monitored",
-    text: "This payment was created before monitoring data was stored, so it is not followed automatically.",
-    actionable: false,
-  },
-  ambiguous_renewal: {
-    label: "Needs a manual check",
-    text: "The automatic renewal could not be matched to one payment, so monitoring stopped.",
-    actionable: false,
-  },
-  renew_fee: {
-    label: "Renewal blocked by a fee",
-    text: "A fee was charged for a renewal that cannot be paid yet, so the funds were not renewed.",
-    actionable: false,
-  },
-  renew_overdue: {
-    label: "Renewal overdue",
-    text: "These funds are close to expiring on the network. Open technical details and press Renew now.",
-    actionable: true,
-  },
-  unspendable: {
-    label: "Automatic payout blocked",
-    text: "An automatic step on these funds is refused by the rules and will not go through on its own.",
-    actionable: false,
-  },
-};
-
-/** The flags the merchant can act on (`PaymentFlags` shows them prominently). */
-export function actionableFlags(flags: PaymentFlag[]): PaymentFlag[] {
-  return flags.filter((flag) => FLAG_TEXT[flag].actionable);
-}
-
-/**
- * Whether a payments-list row wants the merchant's attention: an actionable flag, a customer who
- * confirmed the delivery (collect now), or a review to reply to. Computed from the row alone.
- */
-export function rowNeedsAttention(row: {
-  status: PaymentStatus;
-  flags: PaymentFlag[];
-  buyerRelease: boolean;
-}): boolean {
-  return (
-    actionableFlags(row.flags).length > 0 ||
-    row.status === "disputed" ||
-    (row.buyerRelease && row.status === "paid")
-  );
-}
-
 /** Flags with their explanation; nothing when there is none. `only` narrows to who can act. */
 export function PaymentFlags({
-  flags,
+  payment,
   only = "all",
 }: {
-  flags: PaymentFlag[];
+  payment: FlagContext & { flags: PaymentFlag[] };
   only?: "all" | "actionable";
 }) {
-  const shown = only === "actionable" ? actionableFlags(flags) : flags;
+  const shown = only === "actionable" ? actionableFlags(payment) : payment.flags;
   if (shown.length === 0) return null;
   return (
     <Alert action="warning" icon={<TriangleAlert />}>
@@ -223,8 +126,10 @@ export function PaymentFlags({
         <ul className="flex list-disc flex-col gap-1.5 pl-5">
           {shown.map((flag) => (
             <li key={flag}>
-              <span className="font-sans-medium text-foreground">{FLAG_TEXT[flag].label}:</span>{" "}
-              {FLAG_TEXT[flag].text}
+              <span className="font-sans-medium text-foreground">
+                {flagText(flag, payment).label}:
+              </span>{" "}
+              {flagText(flag, payment).text}
             </li>
           ))}
         </ul>

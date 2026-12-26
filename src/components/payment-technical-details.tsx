@@ -16,7 +16,7 @@ import { ClaimNowButton } from "@/components/claim-now-button";
 import { CopyButton } from "@/components/common/copy-button";
 import { DetailList, DetailRow } from "@/components/common/detail-row";
 import { formatDateTime } from "@/components/common/format";
-import { FLAG_TEXT } from "@/components/payment-status-badge";
+import { flagText } from "@/lib/payment-flag-text";
 import { RenewNowButton } from "@/components/renew-now-button";
 import type { MerchantPaymentDetail } from "@/hooks/payments";
 import type { VerifiedPayment } from "@/lib/contract/verify";
@@ -188,9 +188,9 @@ export function PaymentTechnicalDetails({
                 {hiddenFlags.map((flag) => (
                   <li key={flag}>
                     <span className="font-sans-medium text-foreground">
-                      {FLAG_TEXT[flag].label}:
+                      {flagText(flag, payment).label}:
                     </span>{" "}
-                    {FLAG_TEXT[flag].text}
+                    {flagText(flag, payment).text}
                   </li>
                 ))}
               </ul>

@@ -260,7 +260,10 @@ plus **Cancel link**; `paid` shows "Paid" and the date it reaches the wallet (`c
 (`/wallet?tx=<last txid>`, the wallet highlights the row); `refunded` says how much went back (Partially refunded
 when less than was paid); `disputed` says "Under review" with the chat right underneath. Under the hero: the
 verification alert if needed, the flags the merchant can act on (`PaymentFlags only="actionable"`: underpaid, paid
-twice, renewal overdue, recovery needed; `FLAG_TEXT`, [lifecycle.md](lifecycle.md#flags)), the pending refund offer,
+twice, paid late, arrived with a token or close to expiry, renewal overdue, recovery needed; `flagText` in
+`src/lib/payment-flag-text.ts`, which depends on where the payment stands: a flag that speaks of another
+coin never tells the merchant of a `paid` payment not to ship, and once a payment settles only what an extra
+coin still needs stays actionable, [lifecycle.md](lifecycle.md#flags)), the pending refund offer,
 an **Extra payment** row with its own refund for each extra coin, the dispute chat and one **Summary** (the line items,
 amount, service fee and, while it is certain, what you receive). Beside them (`lg` and up; under them on smaller
 screens): **Progress** (`PaymentTimeline`: the payment's steps with their dates, the current one marked) and

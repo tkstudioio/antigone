@@ -212,7 +212,8 @@ reports `isSpent`, `spentBy`, `arkTxId`, `settledBy` or `isUnrolled` (`isCoinSpe
 ## Flags
 
 `flags` (column `flag`): a sorted, comma-separated set (`src/lib/payment-flags.ts`), never cleared;
-exposed as an array in the merchant API. The merchant dashboard shows each one with an explanation
+exposed as an array in the merchant API. The merchant dashboard shows each one with an explanation that
+depends on the payment's status (`flagText`, `src/lib/payment-flag-text.ts`)
 ([merchant.md](merchant.md#payments-dashboard)); nothing alerts anyone today.
 
 | Flag                | Set when                                                                                                                               |

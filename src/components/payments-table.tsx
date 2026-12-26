@@ -34,14 +34,9 @@ import { useDebounceValue } from "usehooks-ts";
 import { DataPagination } from "@/components/common/data-pagination";
 import { EmptyState } from "@/components/common/empty-state";
 import { formatDateTime } from "@/components/common/format";
-import {
-  FLAG_TEXT,
-  PaymentStatusBadge,
-  actionableFlags,
-  paymentStatusLabel,
-  rowNeedsAttention,
-} from "@/components/payment-status-badge";
+import { PaymentStatusBadge, paymentStatusLabel } from "@/components/payment-status-badge";
 import { useMerchantPayments } from "@/hooks/payments";
+import { actionableFlags, flagText, rowNeedsAttention } from "@/lib/payment-flag-text";
 import { PAYMENT_STATUSES } from "@/lib/payment-status";
 import { formatPrice } from "@/lib/utils";
 
@@ -290,9 +285,9 @@ function PaymentsContent() {
                               Customer confirmed
                             </Badge>
                           )}
-                          {actionableFlags(row.flags).map((flag) => (
+                          {actionableFlags(row).map((flag) => (
                             <Badge key={flag} variant="soft" action="warning">
-                              {FLAG_TEXT[flag].label}
+                              {flagText(flag, row).label}
                             </Badge>
                           ))}
                         </div>

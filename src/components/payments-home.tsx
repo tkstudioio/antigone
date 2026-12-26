@@ -8,7 +8,7 @@ import { Plus } from "lucide-react";
 import { CreatePaymentDialog } from "@/components/create-payment-dialog";
 import { MerchantSetup } from "@/components/merchant-setup";
 import { PageHeader } from "@/components/page-header";
-import { rowNeedsAttention } from "@/components/payment-status-badge";
+import { rowNeedsAttention } from "@/lib/payment-flag-text";
 import { PaymentsTable } from "@/components/payments-table";
 import { useMerchantSettingsQuery } from "@/hooks/merchant";
 import { useMerchantPayments } from "@/hooks/payments";
