@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { getOperatorInfo } from "./operator";
 
 const SIGNER = "02" + "99".repeat(32);
@@ -24,7 +24,9 @@ describe("getOperatorInfo", () => {
   it("reads /v1/info and parses the numbers", async () => {
     const fetchMock = fetchReturning(info);
     const result = await getOperatorInfo({ url: "https://op.example/", fetch: fetchMock });
-    expect(fetchMock).toHaveBeenCalledWith("https://op.example/v1/info");
+    expect(fetchMock).toHaveBeenCalledWith("https://op.example/v1/info", {
+      signal: expect.any(AbortSignal),
+    });
     expect(result).toEqual({
       signerPubkey: SIGNER,
       emulatorPubkey: SIGNER,
@@ -58,5 +60,21 @@ describe("getOperatorInfo", () => {
     await expect(
       getOperatorInfo({ fetch: fetchReturning({ ...info, network: "elsewhere" }) })
     ).rejects.toThrow(/network/);
+  });
+});
+
+describe("getOperatorInfo on the server", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reuses the answer and does not keep a failure", async () => {
+    const down = vi.fn(async () => Promise.reject(new Error("down")));
+    vi.stubGlobal("fetch", down);
+    await expect(getOperatorInfo()).rejects.toThrow("down");
+
+    const up = fetchReturning(info);
+    vi.stubGlobal("fetch", up);
+    await getOperatorInfo();
+    await getOperatorInfo();
+    expect(up).toHaveBeenCalledTimes(1);
   });
 });

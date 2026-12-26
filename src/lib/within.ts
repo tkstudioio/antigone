@@ -5,8 +5,17 @@
 export async function within<T>(promise: Promise<T>, ms: number, fallback: () => T): Promise<T> {
   promise.catch(() => {});
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<T>((resolve) => {
-    timer = setTimeout(() => resolve(fallback()), Math.max(0, ms));
+  const late = new Promise<T>((resolve, reject) => {
+    timer = setTimeout(
+      () => {
+        try {
+          resolve(fallback());
+        } catch (error) {
+          reject(error);
+        }
+      },
+      Math.max(0, ms)
+    );
   });
   try {
     return await Promise.race([promise, late]);
