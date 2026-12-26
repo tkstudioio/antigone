@@ -46,10 +46,12 @@ export const NONCE_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 
 /**
  * Message signed for the login challenge. Domain-tagged like the request envelope, so a challenge
- * signature made for one app (same mnemonic in Antigone) cannot log in to the other.
+ * signature made for one app (same mnemonic in Antigone) cannot log in to the other, and bound to
+ * the gateway's origin (`audience`, see `audience.ts`), so another site cannot relay this gateway's
+ * challenge and use the answer. The audience comes first: the nonce is the server's word.
  */
-export function loginChallengeMessage(nonce: string, pubkey: string): string {
-  return `${SIGNED_ENVELOPE_DOMAIN}:login ${nonce} ${pubkey}`;
+export function loginChallengeMessage(audience: string, nonce: string, pubkey: string): string {
+  return `${SIGNED_ENVELOPE_DOMAIN}:login ${audience} ${nonce} ${pubkey}`;
 }
 
 /** Hex SHA-256 of the raw request body bytes (empty body hashes the empty string). */

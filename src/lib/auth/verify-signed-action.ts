@@ -3,7 +3,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { hex } from "@scure/base";
 import type { z } from "zod";
-import { currentAudience } from "@/lib/auth/audience";
+import { evidenceAudiences } from "@/lib/auth/audience";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
 
 /**
@@ -47,7 +47,8 @@ export type ExpectedAction = {
   pubkey: string | readonly string[];
   /**
    * Origin of the gateway the record must have been signed for. Defaults to this gateway
-   * (`currentAudience`: the page's origin in a browser, `APP_URL` on the server).
+   * (`evidenceAudiences`: the page's origin in a browser, `APP_URL` on the server, and the origins
+   * it had before).
    */
   audience?: string;
   /** Defaults to `POST`. */
@@ -101,13 +102,13 @@ function xOnly(compressedHex: string): Uint8Array {
   return bytes.length === 33 ? bytes.slice(1) : bytes;
 }
 
-/** The expected audience, or null when this deployment does not know its own (fails closed). */
-function expectedAudience(audience: string | undefined): string | null {
-  if (audience !== undefined) return audience || null;
+/** The accepted audiences: none when this deployment does not know its own (fails closed). */
+function expectedAudiences(audience: string | undefined): string[] {
+  if (audience !== undefined) return [audience];
   try {
-    return currentAudience();
+    return evidenceAudiences();
   } catch {
-    return null;
+    return [];
   }
 }
 
@@ -138,8 +139,10 @@ export function verifySignedAction(
   const allowed = typeof expected.pubkey === "string" ? [expected.pubkey] : expected.pubkey;
   if (!allowed.some((p) => samePubkey(p, record.pubkey))) return fail("wrong-author");
 
-  const audience = expectedAudience(expected.audience);
-  if (audience === null || record.audience !== audience) return fail("wrong-audience");
+  const { audience } = record;
+  if (!audience || !expectedAudiences(expected.audience).includes(audience)) {
+    return fail("wrong-audience");
+  }
 
   if (record.method.toUpperCase() !== (expected.method ?? "POST").toUpperCase()) {
     return fail("wrong-method");

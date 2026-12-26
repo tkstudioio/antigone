@@ -1,4 +1,5 @@
 import { appUrl, GatewayNotConfiguredError } from "@/lib/app-url";
+import { previousOrigins } from "@/lib/auth/previous-origins";
 
 /**
  * The audience of signed requests: the origin (`scheme://host[:port]`) of the gateway a request is
@@ -22,4 +23,12 @@ export function currentAudience(): string {
     throw new GatewayNotConfiguredError("APP_URL is not an http(s) URL");
   }
   return url.origin;
+}
+
+/**
+ * The audiences STORED evidence may have been signed for: this gateway's origin and the ones it had
+ * before (`previousOrigins`). Never for incoming requests or logins: those use `currentAudience`.
+ */
+export function evidenceAudiences(): string[] {
+  return [currentAudience(), ...previousOrigins()];
 }

@@ -392,7 +392,7 @@ limit bucket `checkout` (10/min per client IP, see [auth/flows.md](auth/flows.md
 `registerBuyer(paymentId, buyerPk, buyerRefundAddress, action)` (`mutations-checkout.ts`):
 
 1. the payment must be `created` and not past `expiresAt`, its merchant not suspended (409, checked again in
-   the compare-and-set of step 6; contracts already registered are unaffected) and not the arbiter, and its stored `artifact` /
+   the compare-and-set of step 6; contracts already registered are unaffected), neither the merchant nor the buyer the arbiter (409, x-only comparison), and its stored `artifact` /
    `disputedArtifact` must equal the CURRENT artifacts bundled in this app (409 otherwise: a new
    registration is only on the current contract version; a payment created on an older version
    cannot be registered, but one already registered keeps working with its own version's artifacts,
@@ -498,7 +498,8 @@ old operator until the app is rebuilt (the page would then block every contract 
 
 `NEXT_PUBLIC_LIGHTNING_ENABLED` (`"true"` offers Lightning on the pay page, default off) and
 `NEXT_PUBLIC_LN_REGISTRY_URL` (optional solver registry) are inlined at build time the same way
-([checkout/lightning.md](checkout/lightning.md)).
+([checkout/lightning.md](checkout/lightning.md)). So is `NEXT_PUBLIC_PREVIOUS_ORIGINS`, the addresses this
+gateway had before ([auth/flows.md](auth/flows.md#changing-the-gateways-domain)).
 
 ## Known limits
 

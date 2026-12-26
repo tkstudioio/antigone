@@ -114,6 +114,20 @@ describe("verifySignedAction", () => {
       expect(verifySignedAction(record, byDefault).ok).toBe(true);
     });
 
+    it("accepts evidence of a previous origin, but not when the caller names one gateway", () => {
+      vi.stubEnv("APP_URL", "https://new.example");
+      expect(verifySignedAction(record, byDefault).ok).toBe(false);
+      vi.stubEnv("NEXT_PUBLIC_PREVIOUS_ORIGINS", `https://older.example,${AUDIENCE}`);
+      expect(verifySignedAction(record, byDefault).ok).toBe(true);
+      expect(
+        verifySignedAction(record, { ...byDefault, audience: "https://new.example" })
+      ).toMatchObject({ reason: "wrong-audience" });
+      // The label is still part of the signature.
+      expect(
+        verifySignedAction({ ...record, audience: "https://older.example" }, byDefault)
+      ).toMatchObject({ reason: "bad-signature" });
+    });
+
     it("verifies nothing, without throwing, when a production server does not know its own", () => {
       vi.stubEnv("APP_URL", "");
       vi.stubEnv("NODE_ENV", "production");

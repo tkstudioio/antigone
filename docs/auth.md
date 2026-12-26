@@ -44,24 +44,24 @@ reload or after 15 minutes without activity (the key is only ever in memory); se
 | Sign out        | `AppShell` user menu (`clear()` + `signOut`) | NextAuth `signout`                                                           |
 
 Local accounts (`useAccountsList`, `useRemoveAccount`) only touch `localStorage`. Login signs
-`loginChallengeMessage(nonce, pubkey)` (domain-tagged). A sign-in NextAuth drops for a stale CSRF cookie (HTTP 200,
+`loginChallengeMessage(audience, nonce, pubkey)` (domain-tagged, bound to the page's origin). A sign-in NextAuth drops for a stale CSRF cookie (HTTP 200,
 `csrf=true` in the URL, no session) is sent once more with the same unused challenge (`signInWithKey`).
 
 ## Server pieces
 
-| Piece            | Path                                                                                                        |
-| ---------------- | ----------------------------------------------------------------------------------------------------------- |
-| Challenge        | `src/app/api/auth/challenge/route.ts`                                                                       |
-| Register         | `src/app/api/auth/register/route.ts` (`signedRoute`, signer `body-pubkey`)                                  |
-| Login (NextAuth) | `src/app/api/auth/[...nextauth]/route.ts` + `src/lib/auth-options.ts`                                       |
-| Session guards   | `src/lib/auth/session.ts` (`requireSessionRoute`, `requireAdminRoute`)                                      |
-| Signed mutations | `src/lib/auth/signed-route.ts` (`signedRoute`), evidence in `src/lib/backend/signed-action-record.ts`       |
-| Audience         | `src/lib/auth/audience.ts` (`currentAudience`: the origin requests are signed for, `APP_URL` on the server) |
-| Input formats    | `src/validators/index.ts`: `pubkeySchema`, `usernameSchema` ([rule](#usernames))                            |
-| Rate limit       | `src/lib/auth/rate-limit.ts` (`rateLimit`, `clientIp`; in-memory, best effort, per client IP)               |
-| Page/API gate    | `src/proxy.ts`                                                                                              |
-| Admin key        | `src/lib/backend/admin-key.ts` (`getAdminPubkey()`), `pnpm derive:pubkey` (`src/scripts/derive-pubkey.ts`)  |
-| Entities         | `Account`, `Challenge`, `SignedAction`, `SignedNonce` (`prisma/schema.prisma`)                              |
+| Piece            | Path                                                                                                                                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Challenge        | `src/app/api/auth/challenge/route.ts`                                                                                                                                                 |
+| Register         | `src/app/api/auth/register/route.ts` (`signedRoute`, signer `body-pubkey`)                                                                                                            |
+| Login (NextAuth) | `src/app/api/auth/[...nextauth]/route.ts` + `src/lib/auth-options.ts`                                                                                                                 |
+| Session guards   | `src/lib/auth/session.ts` (`requireSessionRoute`, `requireAdminRoute`)                                                                                                                |
+| Signed mutations | `src/lib/auth/signed-route.ts` (`signedRoute`), evidence in `src/lib/backend/signed-action-record.ts`                                                                                 |
+| Audience         | `src/lib/auth/audience.ts` (`currentAudience`: the origin requests are signed for, `APP_URL` on the server; `evidenceAudiences`: also the previous origins, for stored evidence only) |
+| Input formats    | `src/validators/index.ts`: `pubkeySchema`, `usernameSchema` ([rule](#usernames))                                                                                                      |
+| Rate limit       | `src/lib/auth/rate-limit.ts` (`rateLimit`, `clientIp`; in-memory, best effort, per client IP)                                                                                         |
+| Page/API gate    | `src/proxy.ts`                                                                                                                                                                        |
+| Admin key        | `src/lib/backend/admin-key.ts` (`getAdminPubkey()`), `pnpm derive:pubkey` (`src/scripts/derive-pubkey.ts`)                                                                            |
+| Entities         | `Account`, `Challenge`, `SignedAction`, `SignedNonce` (`prisma/schema.prisma`)                                                                                                        |
 
 Session shape: `{ pubkey, username, isAdmin }` (`session.user`).
 

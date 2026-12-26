@@ -32,7 +32,8 @@ Fill in `.env`:
 
 `APP_URL` is also the origin every browser signature is bound to: open the app at exactly that address
 (`localhost` and `127.0.0.1` are different), or saving anything answers 401 and stored settings do not
-verify. Give each deployment its own.
+verify. Give each deployment its own. If the address changes later, list the old origin in
+`NEXT_PUBLIC_PREVIOUS_ORIGINS` and rebuild, so what was signed there still verifies.
 
 ### Configure the admin (fee)
 

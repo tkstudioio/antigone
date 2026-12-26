@@ -1,6 +1,7 @@
 "use client";
 
 import { signMessage } from "@/lib/auth/signature";
+import { currentAudience } from "@/lib/auth/audience";
 import { loginChallengeMessage } from "@/lib/auth/signed-envelope";
 import { postSigned } from "@/lib/auth/signed-request";
 import { decryptMnemonic, encryptMnemonic } from "@/lib/auth/vault";
@@ -96,7 +97,11 @@ async function signInWithKey(privateKey: string): Promise<string> {
     "/auth/challenge",
     { pubkey }
   );
-  const signature = signMessage(loginChallengeMessage(data.nonce, pubkey), privateKey);
+  const signature = signMessage(
+    // This page's own origin: the answer is useless to any other gateway.
+    loginChallengeMessage(currentAudience(), data.nonce, pubkey),
+    privateKey
+  );
   const attempt = () =>
     signIn("credentials", { redirect: false, pubkey, signature, nonce: data.nonce });
   // A slow session request from the page load can replace the CSRF cookie mid sign-in. NextAuth

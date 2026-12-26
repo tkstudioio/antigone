@@ -390,7 +390,10 @@ async function signUpAndLogin(k: Key, username: string): Promise<Jar> {
     await http("POST", "/api/auth/challenge", { json: { pubkey: k.pubkey } }),
     "challenge"
   );
-  const signature = signMessage(loginChallengeMessage(challenge.nonce, k.pubkey), k.privateKey);
+  const signature = signMessage(
+    loginChallengeMessage(APP, challenge.nonce, k.pubkey),
+    k.privateKey
+  );
   const { csrfToken } = ok(await http("GET", "/api/auth/csrf", { jar }), "csrf");
   await http("POST", "/api/auth/callback/credentials", {
     jar,
