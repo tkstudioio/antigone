@@ -97,8 +97,9 @@ A Prisma client extension (`src/db/sealed-columns.ts`), on the only client the a
 
 - **writes**: each listed column is encrypted before the query leaves the process. A write it cannot bind to
   one row, and a nested write, throw;
-- **reads**: decrypted when the field is **accessed**, nested selects included. A list that never touches
-  `items` never decrypts it, and the tick's watch rows select no listed column.
+- **reads**: decrypted are the columns a query names in its `select`, nested ones included, and of a whole
+  row only the fields the code reads. The payments list selects what it shows, and the tick's watch rows
+  select no listed column.
 
 The alternative, encrypting in each `mutations-*` and decrypting in each `query-*`, was rejected: about forty
 call sites, and one forgotten writer is silent.

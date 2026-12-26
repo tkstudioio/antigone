@@ -3,7 +3,8 @@
 PostgreSQL through Prisma 7 (`prisma/schema.prisma`, client in `src/db/index.ts`, migrations in
 `prisma/migrations/`). Columns are `snake_case` (`@map`), tables singular. The database holds **no
 key that can move funds**: what it stores is either evidence a client re-verifies (signed actions,
-contract parameters), the watcher's view of the Arkade indexer, or secrets encrypted at rest.
+contract parameters), the watcher's view of the Arkade indexer, or business data and secrets
+[encrypted at rest](#encryption-at-rest).
 
 ## Rules
 
@@ -41,12 +42,13 @@ contract parameters), the watcher's view of the Arkade indexer, or secrets encry
 
 ## `Payment`
 
-Created by `POST /api/v1/payments` (status `created`), completed by the buyer's registration, then
+Everything frozen at creation is covered by `terms_mac` ([sealed payments](#sealed-payments)): an update of
+those columns throws. Created by `POST /api/v1/payments` (status `created`), completed by the buyer's registration, then
 written only by the watcher. Grouped by who writes it:
 
 | Written by            | Columns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Creation              | `id` (`pay_` + 32 hex), `merchant_pubkey`, `reference`, `nonce` (32 random bytes, a `paymentRef` input), `amount`, `fee`, `fee_bps`, `fee_action_id` (frozen fee settings), `description`, `items` (JSON `[{ name, unitPrice, quantity }]`, the line items whose total is `amount`; null without items; display data like `description`, [merchant.md](merchant.md#line-items)), `metadata`, `success_url`, `cancel_url` (null for dashboard payments without return URLs), `expires_at` (the link deadline; at registration the pay deadline), `artifact`, `disputed_artifact`, `idempotency_key` + `request_hash` (unique per merchant)                                                                                                                                                             |
+| Creation              | `id` (`pay_` + 32 hex), `merchant_pubkey`, `reference`, `nonce` (32 random bytes, a `paymentRef` input), `amount`, `fee`, `fee_bps`, `fee_action_id` (frozen fee settings), `description`, `items` (JSON `[{ name, unitPrice, quantity }]`, the line items whose total is `amount`; null without items; display data like `description`, [merchant.md](merchant.md#line-items)), `metadata`, `success_url`, `cancel_url` (null for dashboard payments without return URLs), `expires_at` (the link deadline; at registration the pay deadline), `artifact`, `disputed_artifact`, `idempotency_key` + `request_hash` (unique per merchant), `reference_index` (the search), `terms_mac` (the seal)                                                                                                     |
 | Buyer registration    | `status = awaiting_payment`, `buyer_pubkey`, `buyer_refund_address`, `buyer_action_id`, `payout_action_id` (the merchant's signed payout settings the contract pays, frozen), `contract_address`, `contract_params`, `dispute_script`, `contract_leaves`, `claim_at`, `arbitrate_by`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Buyer release         | `buyer_release_psbt` (JSON `{ psbt, checkpoints }`, legacy: the buyer's one-round release signatures, only for payments on a contract version whose `release` needs the merchant; [checkout.md](checkout.md#after-payment))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | Watcher (tick/sync)   | `status`, `paid_at`, `paid_amount`, `coin_outpoint`, `extra_coins`, `vtxo_expires_at`, `last_renewed_at`, `settled_at`, `verdict`, `refunded_amount` (sats the buyer received on `refunded`: the coin, or the buyer's leg of a partial refund), `refunded_items` (JSON `[{ index, amount }]`, which lines that refund gave back, written with `refunded_amount` only when it adds up to it), `txids`, `flag` (`flags`); the jobs' bookkeeping, in raw SQL so that `updated_at` does not move: `last_synced_at` (last sync that read the coins), `watched_at` (the tick's queue), `sync_claimed_at` (the public sync's interval), `read_failures` (ticks in a row that could not read it whole), `coin_due_at` (when a coin next needs a job; [lifecycle.md](lifecycle.md#which-payments-a-run-takes)) |
@@ -55,7 +57,7 @@ written only by the watcher. Grouped by who writes it:
 | Arbiter verdict       | `verdict_action_id` (the arbiter's signed `POST /api/admin/disputes/[id]/verdict`, first only; [admin.md](admin.md#verdict-split-signed-in-the-browser))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 Statuses and transitions: [lifecycle.md](lifecycle.md#statuses-and-transitions). Indexes:
-`(merchant_pubkey, created_at)` (dashboard list), `(merchant_pubkey, status)` (the cap of open links), `status` (the tick's watch list), `(status, expires_at)`
+`(merchant_pubkey, created_at)` (dashboard list), `(merchant_pubkey, reference_index)` (its search), `(merchant_pubkey, status)` (the cap of open links), `status` (the tick's watch list), `(status, expires_at)`
 (the tick's expiry pass, oldest deadline first), and partial ones for the jobs' selections, one per branch of the watch list (settled payments are most of the table): `coin_due_at` where set, `arbitrate_by` of the expired, expired with a coin, with extra coins, `vtxo_expires_at` of those with a coin.
 
 ## Retention
@@ -91,10 +93,63 @@ A transaction pooler (PgBouncer, Neon's pooled URL) refuses the `statement_timeo
 parameter and then every connection fails: with one, set the timeout on the database role instead
 (`ALTER ROLE <role> SET statement_timeout = '15s'`).
 
+## Encryption at rest
+
+**What it is for.** The application holds the key, so this protects against a leak of the database
+**alone** (a dump, a backup, a replica, an SQL injection). It does nothing against whoever controls the
+application server or reads its environment, and it is not end-to-end encryption.
+
+The extension of the Prisma client in `src/db/sealed-columns.ts` encrypts these columns on every write and
+decrypts the ones a query names in its `select`, or, of a whole row, the fields the code reads. So a list or the
+tick must `select` only what it needs, and then decrypts nothing else:
+
+| Table           | Encrypted columns                                                                                              | Bound to |
+| --------------- | -------------------------------------------------------------------------------------------------------------- | -------- |
+| `account`       | `username`                                                                                                     | `pubkey` |
+| `merchant`      | `display_name`, `webhook_url`, `default_success_url`, `default_cancel_url`                                     | `pubkey` |
+| `payment`       | `description`, `items`, `metadata`, `reference`, `success_url`, `cancel_url`, `request_hash`, `dispute_reason` | `id`     |
+| `signed_action` | `body`, on every path, byte for byte the signed text                                                           | `nonce`  |
+| `webhook_event` | `payload`                                                                                                      | `id`     |
+
+Rules for code:
+
+- Use `db`. `rawDb` reads ciphertext and stores plaintext: only `secrets:reencrypt` and tests (ESLint).
+- A write of a listed column names its one row by the key above in `data` (create) or `where` (update), and
+  nested writes are not allowed: both throw otherwise.
+- A listed column cannot be filtered or sorted on, in Prisma or raw SQL.
+- A new column with business text goes in `SEALED_MODELS`. After every db test file `src/test/db-setup.ts`
+  fails on plaintext in a listed column, and `sealed-columns.db.test.ts` looks for its marker texts in every
+  text column of the database.
+
+**Plain on purpose:** amounts, statuses and dates (the database filters and sorts on them); keys, addresses,
+contract parameters, scripts, PSBTs, txids and `refunded_items` (the tick reads them, and they are on the
+network or hold no text); `idempotency_key` (unique constraint and lookup); `signed_action`'s envelope;
+`webhook_delivery.error` (fixed codes); `api_key.name`. So a dump still shows how much each public key sold and
+when. `signed_action.body_sha256` and the signatures commit to the plaintext, so a **guess** of a short
+body can be confirmed.
+
+**Search by reference.** `reference_index` is an HMAC of the reference (NFKC, trimmed, lower case), keyed per
+merchant: it finds the whole reference only. Descriptions cannot be searched.
+
+**Failures.** A value that does not open (changed, moved to another row, or a missing key) throws
+`AtRestError`, which names table, column and row, never the value. Plaintext in a listed column is refused
+the same way. Without the right key no signed request, payment or status change can be stored: a
+production server refuses to start without a usable `AT_REST_KEY` (`src/instrumentation.ts`), and the tick
+catches up once it is back. **Losing the key loses these columns**: back it up apart from the database.
+
+### Sealed payments
+
+`payment.terms_mac` is an HMAC, with a key derived from `AT_REST_KEY`, of what is frozen at creation: id,
+merchant key, amount, fee, fee rate, nonce, description, items, reference and return URLs
+(`src/lib/crypto/payment-seal.ts`). `assertPaymentTerms` checks it before the checkout view is served, a buyer
+registers or a payment is returned to its merchant (each of which could hand out a link), so somebody who can
+only write to the database cannot repoint an open payment to another merchant: the answer is 409. A missing
+seal counts as a wrong one. The list does not check it (it hands out no link).
+
 ## Secrets
 
-`AT_REST_KEY` (32 bytes, base64) encrypts webhook secrets (`src/lib/crypto/symmetric.ts`,
-AES-256-GCM). The stored value is base64 of `[0x02][key id, 8 bytes][iv, 12][tag, 16][ciphertext]`:
+`AT_REST_KEY` (32 bytes, base64) encrypts webhook secrets and the columns above (`src/lib/crypto/symmetric.ts`,
+AES-256-GCM). The stored value (after `enc:` in a sealed column) is base64 of `[0x02][key id, 8 bytes][iv, 12][tag, 16][ciphertext]`:
 
 - **Bound to its place.** The GCM additional data names the table, the row (the merchant's key) and the
   field, so a ciphertext copied into another merchant's row by somebody who can write to the database
@@ -119,7 +174,23 @@ browser (`pay:<id>`, the receipt code stays in the record); the buyer's only oth
 3. With the same variables and the database's `DATABASE_URL`, run `pnpm secrets:reencrypt` (a dry run that
    prints counts), then `pnpm secrets:reencrypt --apply`. On a database that is not on localhost both
    also need `--allow-remote-db`. It is safe to run again, and while the gateway runs.
-4. When it reports every secret as current, remove `AT_REST_KEY_PREVIOUS` and deploy.
+   It covers the webhook secrets, the sealed columns, the reference index and the payment seals.
+4. When it reports everything as current, remove `AT_REST_KEY_PREVIOUS` and deploy.
+
+It exits 1 and lists the rows when something needs a person: `unreadable` (no key opens it in its place),
+`plaintext` (a value never encrypted, or a payment without a seal) and `altered` (a payment that is not the one
+sealed at creation: treat it as tampering). None of them is written.
+
+### Encrypting an existing database
+
+Once, for a database from before the sealed columns (an empty one needs nothing):
+
+1. Deploy with `AT_REST_ALLOW_PLAINTEXT=true`: new rows are encrypted and sealed, older ones still read. The
+   previous version of the app cannot read the new rows, so do not roll back after this.
+2. `pnpm secrets:reencrypt --adopt-plaintext` (dry run), then with `--apply`. This vouches for what the rows
+   say at that moment: check the database first if you suspect it.
+3. When it reports no `plaintext`, remove the variable and deploy. While it is set, whoever writes to the
+   database can still write plaintext.
 
 **Leaving v1** (once, for a database from before the format above): deploy with `AT_REST_ALLOW_V1=true`, do
 step 3, then remove the variable and deploy. While that first
@@ -137,7 +208,7 @@ database on a local port looks local.
 
 ## Migrations
 
-**Indexes on `payment`** sit in migrations of their own (`20261227600100` to `600500`). `CREATE INDEX` blocks writes while it
+**Indexes on `payment`** sit in migrations of their own (`20261227600100` to `600500`, `20261228200100`). `CREATE INDEX` blocks writes while it
 runs: seconds on a small table, too long on a large one. There, before deploying, run each statement by hand as
 `CREATE INDEX CONCURRENTLY` (outside a transaction), then `prisma migrate resolve --applied <migration>`; the columns'
 migration (`20261227600000`) must be applied first. The partial indexes use Prisma's `partialIndexes` preview feature, so

@@ -25,6 +25,23 @@ the gateway, though: [trust limits](crypto.md#trust-limits)). A malicious server
 refuse service (404, 409, 503, a wrong contract), but any contract that would pay someone else,
 another amount, under another arbiter or on another operator is **blocked**: no QR, no address.
 
+<a id="the-links-pin"></a>
+
+**The link's pin.** `checkoutUrl` is `<APP_URL>/pay/<id>#c=<32 hex>`: the first 128 bits of the SHA-256 of the
+order (id, merchant key, amount, description, items, reference, return URLs; `src/lib/link-pin.ts`). The page
+recomputes it from the view (`useLinkPin`), because everything else it checks is relative to the merchant and
+the amount the gateway shows. The fragment never reaches a server.
+
+| Link                                                                        | Page                                                                                                                                                                        |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the pin matches (its case, and anything appended after it, do not count)    | nothing to say                                                                                                                                                              |
+| another pin, or a damaged one                                               | stage `altered`: no registration, no QR, no Lightning. The actions on the money of a contract this browser kept stay                                                        |
+| no pin: made before pins, typed by hand, built from the id by an integrator | "Check who you are paying" with the merchant and the amount on the `start`, `registering` and `pay` stages; the receipt says nothing. Never blocked: old links keep working |
+
+The page printed in the receipt PDF carries the pin of the order this browser verified, so another device
+opened with the receipt code checks the same order. The server has its own check, for every link: a row
+rewritten in the database is answered 409 ([data.md](data.md#sealed-payments)), which is the `altered` stage too.
+
 Saving the receipt code is the buyer's choice and responsibility: the page offers it and never makes
 it a gate. There is no `/receipt/<id>` any more (404, no redirect: pre-alpha).
 
@@ -56,6 +73,7 @@ Lightning switch and the Lightning steps), `lightning-send.tsx` (Send to Lightni
 
 | Stage             | When                                                                                                                                                                                                                                   | Shows                                                                                                                                                                                                                                                                                                                                                            |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `altered`         | the link's pin is another order's or damaged, or the gateway refuses the record (409) ([above](#the-links-pin))                                                                                                                        | "Don't pay: this is not the order your link was made for"; open the full link again, or ask the merchant for a new one. The order is not shown                                                                                                                                                                                                                   |
 | `swapped`         | this browser kept a verified contract and the gateway shows another one, or none (`isSwapped`)                                                                                                                                         | "Don't pay: these are not the payment details you started with", and the actions on the money in the **kept** contract                                                                                                                                                                                                                                           |
 | `already-paid`    | verified, `awaiting_payment` or `expired` without a coin, but a funded coin was at the scripts and moved on (`everFunded`)                                                                                                             | "This payment was already paid", do not pay again; the refund wallet and "Keep your receipt"                                                                                                                                                                                                                                                                     |
 | `arriving`        | verified, reported unpaid, and this browser has seen the whole amount at the open script for less than 5 minutes                                                                                                                       | "{amount} received, confirming…"; the same sections as `underpaid`                                                                                                                                                                                                                                                                                               |
@@ -500,7 +518,7 @@ started paying and the pay window lapsed, the payment is `expired` and the merch
 ## Server: public view
 
 `GET /api/pay/[id]` (`src/app/api/pay/[id]/route.ts`) → `getCheckoutView` (`query-checkout.ts`),
-404 for an unknown or malformed id, 429 past 240 reads a minute per client IP; `Cache-Control:
+404 for an unknown or malformed id, 409 for a payment whose stored terms are not the ones created, 429 past 240 reads a minute per client IP; `Cache-Control:
 no-store` (the page reads it right after the buyer's own actions, [ddos.md](ddos.md#3-caching)). Returns `CheckoutView`: `id`, `status`, `amount`, `fee`,
 `feeBps`, `description`, `items` (the line items, empty without; display data), `reference`, `nonce`, `expiresAt`, `successUrl`, `cancelUrl`, `network`,
 `merchant { pubkey, displayName, payoutAction }` (`payoutAction`: the settings action frozen at

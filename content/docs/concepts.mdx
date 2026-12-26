@@ -109,13 +109,13 @@ buyer's and your browser refuse a payment outside them, whatever the gateway pub
 
 ## Glossary
 
-| Term               | Meaning                                                                                                                                                                         |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Operator           | The Arkade server: co-signs spends after checking the contract script, runs batches, indexes coins.                                                                             |
-| Coin (VTXO)        | An off-chain output at a script, with a value and a batch expiry.                                                                                                               |
-| Arkade transaction | An off-chain spend of coins, co-signed by the operator; final in seconds.                                                                                                       |
-| Batch, renewal     | An on-chain commitment that settles many coins; renewing moves a coin into a new batch, with a new expiry.                                                                      |
-| Keyless spend      | `claim`, `bounce`, `fallback`, `renew`: anyone may submit them; the script fixes the outputs.                                                                                   |
-| Tick               | The gateway's 15-minute job: reads coins, moves statuses, sends webhooks, submits keyless spends.                                                                               |
-| Receipt code       | `XXXX-…-XXXX-CCCC`: 128 random bits plus a check group; the buyer's key derives from it. It unlocks the payment page after payment, from another device, and the refund wallet. |
-| Payment page       | `/pay/<id>` (the `checkoutUrl`): the buyer's one page from checkout to settlement. It holds no secret; another device unlocks it with the receipt code.                         |
+| Term               | Meaning                                                                                                                                                                                     |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Operator           | The Arkade server: co-signs spends after checking the contract script, runs batches, indexes coins.                                                                                         |
+| Coin (VTXO)        | An off-chain output at a script, with a value and a batch expiry.                                                                                                                           |
+| Arkade transaction | An off-chain spend of coins, co-signed by the operator; final in seconds.                                                                                                                   |
+| Batch, renewal     | An on-chain commitment that settles many coins; renewing moves a coin into a new batch, with a new expiry.                                                                                  |
+| Keyless spend      | `claim`, `bounce`, `fallback`, `renew`: anyone may submit them; the script fixes the outputs.                                                                                               |
+| Tick               | The gateway's 15-minute job: reads coins, moves statuses, sends webhooks, submits keyless spends.                                                                                           |
+| Receipt code       | `XXXX-…-XXXX-CCCC`: 128 random bits plus a check group; the buyer's key derives from it. It unlocks the payment page after payment, from another device, and the refund wallet.             |
+| Payment page       | `/pay/<id>` (the `checkoutUrl`, whose `#c=…` part checks the order): the buyer's one page from checkout to settlement. It holds no secret; another device unlocks it with the receipt code. |

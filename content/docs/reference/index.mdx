@@ -80,7 +80,8 @@ later fee change does not affect this payment), computes `fee = max(dust, ceil(a
 10000))`, sets `expiresAt = now + link lifetime` (moved to the pay deadline when the buyer clicks **Pay \{amount\}**), draws a random 32-byte nonce and pins the
 contract version. No webhook is sent.
 
-**Idempotency.** With `Idempotency-Key` (1..255 characters, scoped to your merchant account), the
+**Idempotency.** With `Idempotency-Key` (1..255 characters, scoped to your merchant account; a random value
+such as a UUID, not customer data: it is stored as it is), the
 same key **and** the same body (fields compared after validation, key order irrelevant) return the
 existing payment with **200** and its **current** state. The same key with a different body is
 **422**. Concurrent requests with one key create a single payment. Without the header, every call
@@ -93,6 +94,7 @@ creates a payment.
 | 400    | Body is not valid JSON.                                                                                     |
 | 401    | Missing, malformed, unknown or revoked API key (`WWW-Authenticate: Bearer`).                                |
 | 403    | Merchant suspended, the arbiter's own account, or no signed payout address yet.                             |
+| 409    | Replay of a payment that is no longer the one you created ([the payment link](#the-payment-link)).          |
 | 422    | Field errors (`issues`), bad `Idempotency-Key`, key reused with another body, amount too small (`minimum`). |
 | 503    | Gateway not configured (no valid admin fee settings, no `ADMIN_PUBKEY`, or production without `APP_URL`).   |
 | 500    | Unexpected (e.g. the Arkade operator unreachable): retry with the same key.                                 |
@@ -110,7 +112,7 @@ polling fallback (every 30–60 seconds is plenty; the state changes at most onc
 | `id`              | `pay_…`                                                                                                               |
 | `reference`       | Your reference, or `null`.                                                                                            |
 | `status`          | See [Payment lifecycle](/docs/payment-lifecycle).                                                                     |
-| `checkoutUrl`     | `${APP_URL}/pay/<id>`: send the buyer here.                                                                           |
+| `checkoutUrl`     | `${APP_URL}/pay/<id>#c=<check>`: send the buyer here, [unchanged](#the-payment-link).                                 |
 | `amount`, `fee`   | Sats. You receive `amount − fee` when it is released.                                                                 |
 | `expiresAt`       | While `created`: the link's deadline. From **Pay \{amount\}** on: the pay deadline (10 min). Not a contract deadline. |
 | `contractAddress` | The contract's Arkade address; `null` until the buyer registers.                                                      |
@@ -122,6 +124,17 @@ polling fallback (every 30–60 seconds is plenty; the state changes at most onc
 | `extraCoins`      | Other funded coins at the address: `{ outpoint, value }`.                                                             |
 | `settledAt`       | When the gateway saw a terminal status.                                                                               |
 | `txids`           | The funding txid, then each Arkade transaction that spent the coin.                                                   |
+
+### The payment link
+
+Use `checkoutUrl` **exactly as returned**: do not rebuild it from the `id`, cut it or append to it. The part after
+`#` is a check of the order (your key, the amount, the description or items, the reference and the return
+URLs). The buyer's page compares it with what the gateway shows and refuses another merchant or amount,
+even if the gateway's database was tampered with. Browsers keep it across redirects and never send it to a
+server. A link without it still works, but the page asks the buyer to check who they are paying.
+
+If you store the link, store it whole. A **409** on this endpoint means the stored payment is no longer the one you
+created: do not use it.
 
 Not returned: `description`, `metadata`, `successUrl`, `cancelUrl`, `claimAt`, `arbitrateBy`, the
 buyer's key and refund address. `claimAt` (when the automatic claim becomes possible) is in the
