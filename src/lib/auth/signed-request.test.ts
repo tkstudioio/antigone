@@ -9,7 +9,9 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("postSigned", () => {
   it("signs for the page's own origin and says so in the header", async () => {
-    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => Response.json({}));
+    const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () =>
+      Response.json({})
+    );
     vi.stubGlobal("fetch", fetchMock);
     vi.stubGlobal("window", { location: { origin: "https://preview.example" } });
     const { privateKey, pubkey } = testKey();
