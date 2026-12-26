@@ -44,23 +44,24 @@ reload or after 15 minutes without activity (the key is only ever in memory); se
 | Sign out        | `AppShell` user menu (`clear()` + `signOut`) | NextAuth `signout`                                                           |
 
 Local accounts (`useAccountsList`, `useRemoveAccount`) only touch `localStorage`. Login signs
-`loginChallengeMessage(nonce, pubkey)` (domain-tagged). A sign-in NextAuth drops for a stale CSRF cookie (HTTP 200,
+`loginChallengeMessage(audience, nonce, pubkey)` (domain-tagged, bound to the page's origin). A sign-in NextAuth drops for a stale CSRF cookie (HTTP 200,
 `csrf=true` in the URL, no session) is sent once more with the same unused challenge (`signInWithKey`).
 
 ## Server pieces
 
-| Piece            | Path                                                                                                       |
-| ---------------- | ---------------------------------------------------------------------------------------------------------- |
-| Challenge        | `src/app/api/auth/challenge/route.ts`                                                                      |
-| Register         | `src/app/api/auth/register/route.ts` (`signedRoute`, signer `body-pubkey`)                                 |
-| Login (NextAuth) | `src/app/api/auth/[...nextauth]/route.ts` + `src/lib/auth-options.ts`                                      |
-| Session guards   | `src/lib/auth/session.ts` (`requireSessionRoute`, `requireAdminRoute`)                                     |
-| Signed mutations | `src/lib/auth/signed-route.ts` (`signedRoute`), evidence in `src/lib/backend/signed-action-record.ts`      |
-| Input formats    | `src/validators/index.ts`: `pubkeySchema`, `usernameSchema` ([rule](#usernames))                           |
-| Rate limit       | `src/lib/auth/rate-limit.ts` (`rateLimit`, `clientIp`; in-memory, best effort, per client IP)              |
-| Page/API gate    | `src/proxy.ts`                                                                                             |
-| Admin key        | `src/lib/backend/admin-key.ts` (`getAdminPubkey()`), `pnpm derive:pubkey` (`src/scripts/derive-pubkey.ts`) |
-| Entities         | `Account`, `Challenge`, `SignedAction` (`prisma/schema.prisma`)                                            |
+| Piece            | Path                                                                                                                                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Challenge        | `src/app/api/auth/challenge/route.ts`                                                                                                                                                 |
+| Register         | `src/app/api/auth/register/route.ts` (`signedRoute`, signer `body-pubkey`)                                                                                                            |
+| Login (NextAuth) | `src/app/api/auth/[...nextauth]/route.ts` + `src/lib/auth-options.ts`                                                                                                                 |
+| Session guards   | `src/lib/auth/session.ts` (`requireSessionRoute`, `requireAdminRoute`)                                                                                                                |
+| Signed mutations | `src/lib/auth/signed-route.ts` (`signedRoute`), evidence in `src/lib/backend/signed-action-record.ts`                                                                                 |
+| Audience         | `src/lib/auth/audience.ts` (`currentAudience`: the origin requests are signed for, `APP_URL` on the server; `evidenceAudiences`: also the previous origins, for stored evidence only) |
+| Input formats    | `src/validators/index.ts`: `pubkeySchema`, `usernameSchema` ([rule](#usernames))                                                                                                      |
+| Rate limit       | `src/lib/auth/rate-limit.ts` (`rateLimit`, `clientIp`; in-memory, best effort, per client IP)                                                                                         |
+| Page/API gate    | `src/proxy.ts`                                                                                                                                                                        |
+| Admin key        | `src/lib/backend/admin-key.ts` (`getAdminPubkey()`), `pnpm derive:pubkey` (`src/scripts/derive-pubkey.ts`)                                                                            |
+| Entities         | `Account`, `Challenge`, `SignedAction`, `SignedNonce` (`prisma/schema.prisma`)                                                                                                        |
 
 Session shape: `{ pubkey, username, isAdmin }` (`session.user`).
 
@@ -86,7 +87,7 @@ loses control and invisible format characters.
 - `/api/*` is not session-gated here: each route does its own auth. The proxy only requires the three
   signature headers on every mutating `/api/*` request, fail-closed, except the login endpoints and
   the public API `/api/v1/*` (Bearer API-key auth in each route, Phase 2).
-  `signedRoute` then enforces the nonce format, a 32 KiB default JSON body cap, the pubkey format and
+  `signedRoute` then enforces the audience (the request must be signed for this gateway's origin), the nonce format, a 32 KiB default JSON body cap, the pubkey format and
   (public `body-pubkey` routes) a per-IP rate limit
   before anything is stored (see [auth/flows.md](./auth/flows.md)).
 
@@ -108,7 +109,8 @@ missing or invalid value logs an error and **disables admin** (nobody gets `isAd
 
 The **server never holds the admin's mnemonic, passphrase or private key**. The admin logs in like any
 user with the identity whose pubkey is `ADMIN_PUBKEY`; `isAdmin` is "session pubkey equals
-`ADMIN_PUBKEY`".
+`ADMIN_PUBKEY`". That key, in either parity (`02…` / `03…`), can never be a merchant
+([auth/flows.md](./auth/flows.md)).
 
 **Deriving `ADMIN_PUBKEY`.** Instance operators derive it locally, without putting the mnemonic on the
 server: `DERIVE_MNEMONIC="…" DERIVE_PASSPHRASE="…" pnpm derive:pubkey`. The secrets are read only from

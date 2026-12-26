@@ -3,6 +3,7 @@ import { schnorr } from "@noble/curves/secp256k1.js";
 import { hex } from "@scure/base";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { addressToScript } from "@/lib/ark/address";
+import { currentAudience } from "@/lib/auth/audience";
 import { signMessage } from "@/lib/auth/signature";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
 import { deriveContract } from "@/lib/contract/derive";
@@ -55,7 +56,13 @@ beforeEach(async () => {
 async function signedPut(key: ReturnType<typeof testKey>, path: string, body: object) {
   const text = JSON.stringify(body);
   const bodySha256 = bodySha256Hex(new TextEncoder().encode(text));
-  const envelope = { method: "PUT", path, ts: Date.now(), nonce: crypto.randomUUID() };
+  const envelope = {
+    audience: currentAudience(),
+    method: "PUT",
+    path,
+    ts: Date.now(),
+    nonce: crypto.randomUUID(),
+  };
   const row = await db.signedAction.create({
     data: {
       pubkey: key.pubkey,
@@ -313,6 +320,60 @@ describe("POST /api/pay/[id]/contract (registerBuyer)", () => {
     await db.payment.update({ where: { id }, data: { status: "expired" } });
     expect((await register(id).response).status).toBe(410);
     expect((await db.payment.findUniqueOrThrow({ where: { id } })).buyerPubkey).toBeNull();
+  });
+
+  it("refuses the arbiter as the buyer with 409, in either parity", async () => {
+    const m = await merchant();
+    const id = await newPayment(m.pubkey);
+    const twin = { ...arbiter, pubkey: `03${arbiter.pubkey.slice(2)}` };
+    for (const key of [arbiter, twin]) {
+      const res = await register(id, key).response;
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { error: string }).error).toMatch(/cannot be the buyer/);
+    }
+    expect((await db.payment.findUniqueOrThrow({ where: { id } })).status).toBe("created");
+  });
+
+  it("refuses new buyers of a suspended merchant with 409 and leaves its contracts alone", async () => {
+    const m = await merchant();
+    const [registered, open] = [await newPayment(m.pubkey), await newPayment(m.pubkey)];
+    const first = register(registered);
+    expect((await first.response).status).toBe(200);
+    const suspend = (suspendedAt: Date | null) =>
+      db.merchant.update({ where: { pubkey: m.pubkey }, data: { suspendedAt } });
+
+    await suspend(new Date());
+    const res = await register(open).response;
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toMatch(/cannot take new payments/);
+    expect(await db.payment.findUniqueOrThrow({ where: { id: open } })).toMatchObject({
+      status: "created",
+      buyerPubkey: null,
+      contractAddress: null,
+    });
+    expect((await view(registered)).body).toMatchObject({
+      status: "awaiting_payment",
+      contract: { buyerPubkey: first.buyer.pubkey },
+    });
+
+    await suspend(null);
+    expect((await register(open).response).status).toBe(200);
+  });
+
+  it("refuses a registration when the merchant is suspended while it runs", async () => {
+    const m = await merchant();
+    const id = await newPayment(m.pubkey);
+    const { getOperatorInfo } = await import("@/lib/ark/operator");
+    // The operator read sits between the first check and the write.
+    vi.mocked(getOperatorInfo).mockImplementationOnce(async () => {
+      await db.merchant.update({
+        where: { pubkey: m.pubkey },
+        data: { suspendedAt: new Date() },
+      });
+      return OPERATOR_INFO;
+    });
+    expect((await register(id).response).status).toBe(409);
+    expect((await db.payment.findUniqueOrThrow({ where: { id } })).status).toBe("created");
   });
 
   it("refuses a registration for a payment that is not `created` with 409", async () => {

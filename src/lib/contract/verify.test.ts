@@ -4,6 +4,7 @@ import { hex } from "@scure/base";
 import { beforeAll, describe, expect, it } from "vitest";
 import { addressToScript } from "@/lib/ark/address";
 import type { OperatorInfo } from "@/lib/ark/operator";
+import { currentAudience } from "@/lib/auth/audience";
 import { signMessage } from "@/lib/auth/signature";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
@@ -46,7 +47,13 @@ function arkAddress(serverKey: Uint8Array = signerXOnly): string {
 function signPut(key: ReturnType<typeof testKey>, path: string, body: unknown): SignedActionRecord {
   const text = JSON.stringify(body);
   const bodySha256 = bodySha256Hex(new TextEncoder().encode(text));
-  const envelope = { method: "PUT", path, ts: 1_700_000_000_000, nonce: crypto.randomUUID() };
+  const envelope = {
+    audience: currentAudience(),
+    method: "PUT",
+    path,
+    ts: 1_700_000_000_000,
+    nonce: crypto.randomUUID(),
+  };
   return {
     id: 1,
     pubkey: key.pubkey,
@@ -171,6 +178,15 @@ describe("verifyPaymentContract", () => {
     expect(await mismatches(await tampered({ arbiterPk: testKey().pubkey }))).toEqual([
       "arbiterPk",
     ]);
+  });
+
+  it("names arbiterParty when the merchant or the buyer is the arbiter, in either parity", async () => {
+    const twin = `${arbiter.pubkey.startsWith("02") ? "03" : "02"}${arbiter.pubkey.slice(2)}`;
+    expect(await mismatches({})).not.toContain("arbiterParty");
+    for (const key of [arbiter.pubkey, twin]) {
+      expect(await mismatches(await tampered({ buyerPk: key }))).toContain("arbiterParty");
+      expect(await mismatches(await tampered({ merchantPk: key }))).toContain("arbiterParty");
+    }
   });
 
   it("names amount when the contract asks for another amount than the checkout shows", async () => {
@@ -363,6 +379,11 @@ describe("verifyMerchantPayment", () => {
   it("accepts the honest contract against the merchant's own key", async () => {
     const result = await verifyMerchantPayment(merchantInput());
     expect(result).toMatchObject({ ok: true, address: honestAddress, displayName: "Acme Coffee" });
+  });
+
+  it("blocks a contract whose buyer is the arbiter", async () => {
+    const twin = `${arbiter.pubkey.startsWith("02") ? "03" : "02"}${arbiter.pubkey.slice(2)}`;
+    expect(await merchantMismatches(await tampered({ buyerPk: twin }))).toContain("arbiterParty");
   });
 
   it("accepts an older signed payout address after a settings change", async () => {

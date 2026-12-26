@@ -3,6 +3,7 @@ import { schnorr } from "@noble/curves/secp256k1.js";
 import { hex } from "@scure/base";
 import { describe, expect, it } from "vitest";
 
+import { currentAudience } from "@/lib/auth/audience";
 import { signMessage } from "@/lib/auth/signature";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
@@ -136,6 +137,7 @@ describe("receiptPdfData", () => {
     const text = JSON.stringify(body);
     const bodySha256 = bodySha256Hex(new TextEncoder().encode(text));
     const envelope = {
+      audience: currentAudience(),
       method: "PUT",
       path: MERCHANT_SETTINGS_PATH,
       ts: 1_700_000_000_000,

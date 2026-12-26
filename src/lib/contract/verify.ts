@@ -70,6 +70,11 @@ export type VerifyPaymentInput = {
   reference: string | null;
   /** 32-byte hex, the payment's nonce (`paymentRef` input). */
   nonce: string;
+  /**
+   * Origin of the gateway the signed settings must have been made for. Omitted: this gateway
+   * (`currentAudience`, the page's own origin in a browser).
+   */
+  audience?: string;
   /** The merchant's signed payout settings (`PUT /api/merchant/settings`). */
   merchantSettingsAction: SignedActionRecord | null;
   /** The arbiter's signed fee settings (`PUT /api/admin/settings`). */
@@ -133,6 +138,7 @@ export const MISMATCH_LABELS: Record<string, string> = {
   buyerPk: "The buyer key is not the one this browser generated",
   buyerRefundScript: "The refund does not go to the address you entered",
   arbiterPk: "The arbiter is not the one this browser trusts",
+  arbiterParty: "The arbiter is also a party of this payment",
   feeScript: "The fee does not go to the arbiter-signed fee address",
   paymentRef: "The payment reference does not bind this payment",
   operator: "The address is not on the Arkade operator this browser talks to",
@@ -140,6 +146,10 @@ export const MISMATCH_LABELS: Record<string, string> = {
   address: "The address does not match the contract parameters",
   contractVersion: "The payment runs on a contract version this app does not know",
 };
+
+/** The same key in either parity: signatures and contract keys are x-only (BIP340). */
+const sameXOnly = (a: string, b: string) =>
+  a.toLowerCase().slice(-64) === b.toLowerCase().slice(-64);
 
 /** Same `0[23]…` key, case-insensitively. */
 const sameKey = (a: string, b: string) => samePubkey(a, b);
@@ -172,7 +182,11 @@ export async function verifyPaymentContract(
 ): Promise<VerifyPaymentResult> {
   return verifyTerms(input, {
     payout: (params) => {
-      const payout = verifyPayoutAction(input.merchantSettingsAction, params.merchantPk);
+      const payout = verifyPayoutAction(
+        input.merchantSettingsAction,
+        params.merchantPk,
+        input.audience
+      );
       return payout.ok ? payout.body : null;
     },
     // Anchored on this browser's own registration time.
@@ -206,7 +220,7 @@ export async function verifyMerchantPayment(
   return verifyTerms(input, {
     payout: (params) => {
       for (const record of input.payoutActions) {
-        const signed = verifyMerchantSettings(record, input.expected.merchantPk);
+        const signed = verifyMerchantSettings(record, input.expected.merchantPk, input.audience);
         if (signed.ok && scriptOf(signed.body.payoutAddress) === params.merchantScript) {
           return signed.body;
         }
@@ -260,7 +274,12 @@ async function verifyTerms(input: CommonInput, rules: Rules): Promise<VerifyPaym
   // The arbiter is the key pinned in this browser; the fee settings must be signed by that key.
   const pin = input.arbiterPin;
   check("arbiterPk", pin !== null && sameKey(params.arbiterPk, pin));
-  const fee = pin === null ? null : verifyFeeSettings(input.feeAddressAction, pin);
+  // Who judges a dispute must not be a side of it.
+  check(
+    "arbiterParty",
+    pin === null || (!sameXOnly(params.merchantPk, pin) && !sameXOnly(params.buyerPk, pin))
+  );
+  const fee = pin === null ? null : verifyFeeSettings(input.feeAddressAction, pin, input.audience);
   check(
     "feeScript",
     fee !== null &&

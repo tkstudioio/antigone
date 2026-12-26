@@ -391,7 +391,8 @@ fresh payment (`storage` stage).
 limit bucket `checkout` (10/min per client IP, see [auth/flows.md](auth/flows.md)). Backend
 `registerBuyer(paymentId, buyerPk, buyerRefundAddress, action)` (`mutations-checkout.ts`):
 
-1. the payment must be `created` and not past `expiresAt`, and its stored `artifact` /
+1. the payment must be `created` and not past `expiresAt`, its merchant not suspended (409, checked again in
+   the compare-and-set of step 6; contracts already registered are unaffected), neither the merchant nor the buyer the arbiter (409, x-only comparison), and its stored `artifact` /
    `disputedArtifact` must equal the CURRENT artifacts bundled in this app (409 otherwise: a new
    registration is only on the current contract version; a payment created on an older version
    cannot be registered, but one already registered keeps working with its own version's artifacts,
@@ -409,7 +410,7 @@ limit bucket `checkout` (10/min per client IP, see [auth/flows.md](auth/flows.md
    `gatewayTiming()`, seconds), `paymentRef` from `(merchantPk, id, reference, nonce)`, dust from
    the operator and `BATCH_LIFETIME_SEC`; the computed fee must equal the stored `fee` (409
    otherwise: only a changed operator dust can cause it);
-6. `deriveContract`, then a compare-and-set `updateMany where { id, status: created, expiresAt > now }`
+6. `deriveContract`, then a compare-and-set `updateMany where { id, status: created, expiresAt > now, merchant not suspended }`
    sets `awaiting_payment`, `buyerPubkey`, `buyerRefundAddress`, `buyerActionId` (the signed
    request), `payoutActionId` (the merchant's settings action of step 3, frozen like the fee
    action), `contractAddress`, `contractParams` (JSON text), `disputeScript` and `contractLeaves`
@@ -420,16 +421,16 @@ limit bucket `checkout` (10/min per client IP, see [auth/flows.md](auth/flows.md
 
 Response `{ params, address, nonce }`.
 
-| Status      | When                                                                                                                                                                                                                         |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 200         | Registered: the contract is frozen                                                                                                                                                                                           |
-| 401/400/413 | Signature, nonce, body (see [auth/flows.md](auth/flows.md))                                                                                                                                                                  |
-| 404         | Unknown payment id                                                                                                                                                                                                           |
-| 409         | Not `created` (a buyer already registered, or paid/settled); another contract version; frozen fee action unverifiable; operator dust changed; merchant payout settings unverifiable or on another operator; replayed request |
-| 410         | Past `expiresAt`, or status `expired`                                                                                                                                                                                        |
-| 422         | Body schema; refund address not on this operator                                                                                                                                                                             |
-| 429         | Rate limit (before anything is stored)                                                                                                                                                                                       |
-| 503         | Gateway not configured (no `ADMIN_PUBKEY`, no valid signed fee address, fee address on another operator)                                                                                                                     |
+| Status      | When                                                                                                                                                                                                                                                                                                  |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 200         | Registered: the contract is frozen                                                                                                                                                                                                                                                                    |
+| 401/400/413 | Signature, nonce, body (see [auth/flows.md](auth/flows.md))                                                                                                                                                                                                                                           |
+| 404         | Unknown payment id                                                                                                                                                                                                                                                                                    |
+| 409         | Not `created` (a buyer already registered, or paid/settled); another contract version; frozen fee action unverifiable; operator dust changed; merchant suspended ("This merchant cannot take new payments right now"); merchant payout settings unverifiable or on another operator; replayed request |
+| 410         | Past `expiresAt`, or status `expired`                                                                                                                                                                                                                                                                 |
+| 422         | Body schema; refund address not on this operator                                                                                                                                                                                                                                                      |
+| 429         | Rate limit (before anything is stored)                                                                                                                                                                                                                                                                |
+| 503         | Gateway not configured (no `APP_URL` in production, no `ADMIN_PUBKEY`, no valid signed fee address, fee address on another operator)                                                                                                                                                                  |
 
 Anyone holding the payment link can register first (the link is the capability, and the page now
 registers on **Pay {amount}**). The legitimate buyer then sees the `locked` stage ("Started on another
@@ -497,7 +498,8 @@ old operator until the app is rebuilt (the page would then block every contract 
 
 `NEXT_PUBLIC_LIGHTNING_ENABLED` (`"true"` offers Lightning on the pay page, default off) and
 `NEXT_PUBLIC_LN_REGISTRY_URL` (optional solver registry) are inlined at build time the same way
-([checkout/lightning.md](checkout/lightning.md)).
+([checkout/lightning.md](checkout/lightning.md)). So is `NEXT_PUBLIC_PREVIOUS_ORIGINS`, the addresses this
+gateway had before ([auth/flows.md](auth/flows.md#changing-the-gateways-domain)).
 
 ## Known limits
 

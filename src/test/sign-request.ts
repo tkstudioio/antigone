@@ -1,8 +1,10 @@
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { hex } from "@scure/base";
 import { NextRequest } from "next/server";
+import { currentAudience } from "@/lib/auth/audience";
 import { signMessage } from "@/lib/auth/signature";
 import {
+  AUDIENCE_HEADER,
   bodySha256Hex,
   canonicalSignedMessage,
   NONCE_HEADER,
@@ -26,15 +28,21 @@ export function signedRequest(params: {
   method?: string;
   ts?: number;
   nonce?: string;
+  /** The origin the request is signed for (default: the gateway's own). */
+  audience?: string;
+  /** What the audience header claims, when it differs from the signed one (tamper test). */
+  claimedAudience?: string;
   /** Replace the body after signing (tamper test). */
   sendBody?: unknown;
 }): NextRequest {
   const method = params.method ?? "POST";
   const ts = params.ts ?? Date.now();
   const nonce = params.nonce ?? crypto.randomUUID();
+  const audience = params.audience ?? currentAudience();
   const signedBytes = new TextEncoder().encode(JSON.stringify(params.body));
   const signature = signMessage(
     canonicalSignedMessage({
+      audience,
       method,
       path: params.path,
       ts,
@@ -50,6 +58,7 @@ export function signedRequest(params: {
       [SIGNATURE_HEADER]: signature,
       [TIMESTAMP_HEADER]: String(ts),
       [NONCE_HEADER]: nonce,
+      [AUDIENCE_HEADER]: params.claimedAudience ?? audience,
     },
     body: JSON.stringify(params.sendBody ?? params.body),
   });

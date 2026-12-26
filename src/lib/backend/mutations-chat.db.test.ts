@@ -2,6 +2,7 @@ import { ArkAddress } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { hex } from "@scure/base";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { currentAudience } from "@/lib/auth/audience";
 import { signMessage } from "@/lib/auth/signature";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
 import { signedActionHash } from "@/lib/auth/verify-signed-action";
@@ -50,7 +51,13 @@ beforeEach(async () => {
 async function signedPut(key: ReturnType<typeof testKey>, path: string, body: object) {
   const text = JSON.stringify(body);
   const bodySha256 = bodySha256Hex(new TextEncoder().encode(text));
-  const envelope = { method: "PUT", path, ts: Date.now(), nonce: crypto.randomUUID() };
+  const envelope = {
+    audience: currentAudience(),
+    method: "PUT",
+    path,
+    ts: Date.now(),
+    nonce: crypto.randomUUID(),
+  };
   const row = await db.signedAction.create({
     data: {
       pubkey: key.pubkey,

@@ -1,6 +1,7 @@
 import { ArkAddress } from "@arkade-os/sdk";
 import { describe, expect, it } from "vitest";
 import { addressToScript } from "@/lib/ark/address";
+import { currentAudience } from "@/lib/auth/audience";
 import { signMessage } from "@/lib/auth/signature";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
@@ -24,6 +25,7 @@ function sign(
   const text = JSON.stringify(body);
   const bodySha256 = bodySha256Hex(new TextEncoder().encode(text));
   const envelope = {
+    audience: currentAudience(),
     method: overrides.method ?? "PUT",
     path: overrides.path ?? FEE_SETTINGS_PATH,
     ts: 1_700_000_000_000,

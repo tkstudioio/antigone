@@ -4,7 +4,7 @@ import { hex } from "@scure/base";
 import { db } from "@/db";
 import { addressToScript, isOnOperator } from "@/lib/ark/address";
 import { getOperatorInfo } from "@/lib/ark/operator";
-import { getAdminPubkey } from "@/lib/backend/admin-key";
+import { getAdminPubkey, isArbiterKey } from "@/lib/backend/admin-key";
 import { GatewayNotConfiguredError, getSettingsRow } from "@/lib/backend/query-settings";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
 import { config, gatewayTiming } from "@/lib/config";
@@ -46,6 +46,16 @@ export class InvalidRefundAddressError extends Error {
   constructor() {
     super("The refund address must be an Arkade address of this Arkade operator");
     this.name = "InvalidRefundAddressError";
+  }
+}
+
+/**
+ * A suspended merchant's open links take no new buyer (409, like every other link that cannot be
+ * paid). Contracts already registered are untouched: they never depend on the gateway's opinion.
+ */
+function assertMerchantActive(merchant: { suspendedAt: Date | null }): void {
+  if (merchant.suspendedAt) {
+    throw new CheckoutConflictError("This merchant cannot take new payments right now");
   }
 }
 
@@ -96,6 +106,7 @@ export async function registerBuyer(
       merchant: {
         select: {
           pubkey: true,
+          suspendedAt: true,
           settingsActionId: true,
           settingsAction: { select: SIGNED_ACTION_SELECT },
         },
@@ -104,6 +115,7 @@ export async function registerBuyer(
   });
   if (!payment) throw new CheckoutNotFoundError();
   assertRegistrable(payment, new Date());
+  assertMerchantActive(payment.merchant);
 
   // The payment pinned its contract version at creation; the buyer's browser derives with the
   // artifacts bundled in this app, so both must be the same text.
@@ -119,6 +131,12 @@ export async function registerBuyer(
 
   const arbiterPk = getAdminPubkey();
   if (!arbiterPk) throw new GatewayNotConfiguredError("ADMIN_PUBKEY is not set");
+  if (isArbiterKey(payment.merchant.pubkey)) {
+    throw new CheckoutConflictError("The arbiter account cannot be a merchant");
+  }
+  if (isArbiterKey(buyerPk)) {
+    throw new CheckoutConflictError("The arbiter account cannot be the buyer");
+  }
   // The fee settings frozen at creation (spec 6): the arbiter-signed action the payment points at,
   // the very record the checkout verifies. Payments from before that column use the current one.
   const feeRecord =
@@ -182,7 +200,13 @@ export async function registerBuyer(
 
   const now = new Date();
   const { count } = await db.payment.updateMany({
-    where: { id: paymentId, status: "created", expiresAt: { gt: now } },
+    where: {
+      id: paymentId,
+      status: "created",
+      expiresAt: { gt: now },
+      // Suspended while this registration ran: refused all the same.
+      merchant: { suspendedAt: null },
+    },
     data: {
       status: "awaiting_payment",
       // Until now `expiresAt` was the link's deadline (the `where` above); from here it is the
@@ -203,12 +227,17 @@ export async function registerBuyer(
     },
   });
   if (count === 0) {
-    // Another registration (or the expiry) won the race: report what the row is now.
+    // Another registration (or the expiry, or a suspension) won the race: report what the row is now.
     const current = await db.payment.findUniqueOrThrow({
       where: { id: paymentId },
-      select: { status: true, expiresAt: true },
+      select: {
+        status: true,
+        expiresAt: true,
+        merchant: { select: { suspendedAt: true } },
+      },
     });
     assertRegistrable(current, now);
+    assertMerchantActive(current.merchant);
     throw new CheckoutConflictError("A buyer already started this checkout");
   }
   return { params, address: derived.address, nonce: payment.nonce };

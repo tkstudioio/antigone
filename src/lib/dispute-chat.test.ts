@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { currentAudience } from "@/lib/auth/audience";
 import { signMessage } from "@/lib/auth/signature";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
@@ -41,6 +42,7 @@ async function signMessageAs(
   const bodyText = JSON.stringify(body);
   const bodySha256 = bodySha256Hex(new TextEncoder().encode(bodyText));
   const env = {
+    audience: currentAudience(),
     method: "POST",
     path: chatMessagesPath(PAYMENT),
     ts: 1_700_000_000_000 + id,

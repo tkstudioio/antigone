@@ -1,7 +1,9 @@
 "use client";
 
+import { currentAudience } from "@/lib/auth/audience";
 import { signMessage } from "@/lib/auth/signature";
 import {
+  AUDIENCE_HEADER,
   bodySha256Hex,
   canonicalSignedMessage,
   NONCE_HEADER,
@@ -47,8 +49,11 @@ async function sendSigned<TResponse>(params: {
   const fullPath = toSignedPath(params.path);
   const ts = Date.now();
   const nonce = freshNonce();
+  // The page's own origin, which is where the relative `fetch` below goes.
+  const audience = currentAudience();
 
   const message = canonicalSignedMessage({
+    audience,
     method,
     path: fullPath,
     ts,
@@ -64,6 +69,7 @@ async function sendSigned<TResponse>(params: {
       [SIGNATURE_HEADER]: signature,
       [TIMESTAMP_HEADER]: String(ts),
       [NONCE_HEADER]: nonce,
+      [AUDIENCE_HEADER]: audience,
     },
     body: body as BodyInit,
   });
@@ -82,7 +88,7 @@ async function sendSigned<TResponse>(params: {
 /**
  * Generic signed JSON request. Accepts any mutating HTTP method. The body is serialised ONCE, that
  * exact string is hashed and signed (see signed-envelope.ts), and it is sent untouched; the
- * signature, timestamp and nonce travel in headers.
+ * signature, audience, timestamp and nonce travel in headers.
  */
 export async function requestSigned<TResponse>(
   method: SignedMethod,

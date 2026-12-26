@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { signMessage } from "@/lib/auth/signature";
+import { currentAudience } from "@/lib/auth/audience";
 import { loginChallengeMessage } from "@/lib/auth/signed-envelope";
 import { testKey } from "@/test/sign-request";
 
@@ -50,7 +51,7 @@ describe("POST /api/auth/challenge", () => {
 
     // The merchant's own challenge is still there and logs in.
     const signature = signMessage(
-      loginChallengeMessage(nonce, merchant.pubkey),
+      loginChallengeMessage(currentAudience(), nonce, merchant.pubkey),
       merchant.privateKey
     );
     await expect(authorize({ pubkey: merchant.pubkey, nonce, signature })).resolves.toMatchObject({

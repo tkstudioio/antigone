@@ -34,14 +34,14 @@ use the x-only form (BIP340).
 
 ## Signatures
 
-- **Signed requests** (envelope v2, `src/lib/auth/signed-envelope.ts`): Schnorr over
-  `antigone-pay` domain, method, path + query, timestamp, nonce and the body's sha256, checked by
+- **Signed requests** (envelope v3, `src/lib/auth/signed-envelope.ts`): Schnorr over
+  `antigone-pay` domain, audience (the gateway's origin, [auth/flows.md](auth/flows.md#audience)), method, path + query, timestamp, nonce and the body's sha256, checked by
   `signedRoute` and stored as a `SignedAction` ([auth/flows.md](auth/flows.md)). Signers:
   `session`, `admin`, `body-pubkey`, `payment-buyer`.
-- **Login**: Schnorr over `antigone-pay:login <nonce> <pubkey>` (no envelope), single-use challenge.
+- **Login**: Schnorr over `antigone-pay:login <audience> <nonce> <pubkey>` (no envelope; the gateway's origin, so a relayed challenge is useless), single-use challenge.
 - **Signed evidence re-verified in browsers** (`verifySignedAction`): the merchant's payout settings
   (checkout and merchant dashboard), the arbiter's fee settings (against the browser's arbiter pin,
-  TOFU, `src/lib/arbiter-pin.ts`), the merchant's webhook action (dashboard). Values are read from
+  TOFU, `src/lib/arbiter-pin.ts`), the merchant's webhook action (dashboard). The record must be signed for this gateway's origin, or one it had before (`NEXT_PUBLIC_PREVIOUS_ORIGINS`, [auth/flows.md](auth/flows.md#changing-the-gateways-domain)). Values are read from
   the signed body, never from the columns next to it.
 - **Arkade spends** (BIP340 tapscript signatures): `release` needs buyer + operator (its outputs are fixed
   by the script, the same as `claim`, so a merchant signature protected nothing:

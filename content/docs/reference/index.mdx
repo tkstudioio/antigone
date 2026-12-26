@@ -92,7 +92,7 @@ creates a payment.
 | 200    | Idempotent replay.                                                                                          |
 | 400    | Body is not valid JSON.                                                                                     |
 | 401    | Missing, malformed, unknown or revoked API key (`WWW-Authenticate: Bearer`).                                |
-| 403    | Merchant suspended, or no signed payout address yet.                                                        |
+| 403    | Merchant suspended, the arbiter's own account, or no signed payout address yet.                             |
 | 422    | Field errors (`issues`), bad `Idempotency-Key`, key reused with another body, amount too small (`minimum`). |
 | 503    | Gateway not configured (no valid admin fee settings, no `ADMIN_PUBKEY`, or production without `APP_URL`).   |
 | 500    | Unexpected (e.g. the Arkade operator unreachable): retry with the same key.                                 |

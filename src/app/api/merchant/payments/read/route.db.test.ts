@@ -92,6 +92,14 @@ describe("POST /api/merchant/payments/read", () => {
     expect(json.total).toBe(1);
   });
 
+  it("leaves no permanent signed action behind", async () => {
+    const where = { pubkey: mine.pubkey };
+    const before = await db.signedAction.count({ where });
+    expect((await list(mine)).status).toBe(200);
+    expect((await detail(ownId, mine)).status).toBe(200);
+    expect(await db.signedAction.count({ where })).toBe(before);
+  });
+
   it("answers 422 for a bad body", async () => {
     expect((await list(mine, { page: 0 })).status).toBe(422);
   });

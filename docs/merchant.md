@@ -71,12 +71,13 @@ never trusts the stored columns **nor the pubkey the server reports**:
 `x-request-pubkey` (signer `merchant`, [auth/flows.md](auth/flows.md)). Its first
 `PUT /api/merchant/settings` creates the merchant for an account it registered first
 (`POST /api/auth/register`): the route sets `createsMerchant`, which accepts a header key with no
-`Merchant` row only when it is a registered `Account`. The arbiter key (`ADMIN_PUBKEY`) is refused
-(403 "The arbiter account cannot be a merchant"), and every other merchant route answers 403 "Not a
+`Merchant` row only when it is a registered `Account`. The arbiter key (`ADMIN_PUBKEY`, in either
+parity) is refused, here and on every merchant route (403 "The arbiter account cannot be a merchant"), and every other merchant route answers 403 "Not a
 merchant: save your business name and payout address first" until then. The app reads through signed
 POSTs (this repo has no signed GETs): `POST /api/merchant/payments/read` (body `{ page?, status?,
 search? }`) and `POST /api/merchant/payments/[id]/read` (empty body), the same answers as the
-session GETs, `Cache-Control: no-store`, 120/min.
+session GETs, `Cache-Control: no-store`, 120/min; they keep only a short-lived nonce, no `SignedAction`
+(`evidence: false`).
 
 **Known limit (rollback):** the browser cannot detect the server serving an **older**, validly
 signed settings or webhook record. This is a residual known limit, left for Phase 3 or later.
@@ -465,7 +466,7 @@ the funding coin's txid then each Arkade transaction that spent the payment's co
 | 200    | Idempotent replay: same key and same body, the existing payment is returned (no second row)                    |
 | 400    | The body is not valid JSON                                                                                     |
 | 401    | Missing, malformed, unknown or revoked API key (`WWW-Authenticate: Bearer`)                                    |
-| 403    | The merchant is suspended, or has no settings (no payout address) yet                                          |
+| 403    | The merchant is suspended, is the arbiter's account, or has no settings (no payout address) yet                |
 | 404    | `GET` only: unknown payment id, or one that belongs to another merchant                                        |
 | 422    | Invalid fields (`issues`); bad `Idempotency-Key`; same key with a different body; amount too small (`minimum`) |
 | 429    | Past the merchant's calls per minute, or its open payment links ([limits](#creation-limits))                   |
