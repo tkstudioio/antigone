@@ -14,7 +14,18 @@ The passphrase plays **two roles with a single secret**:
 2. **Encryption key**: PBKDF2-SHA256 (600k iterations) derives the AES-GCM-256 key that encrypts the
    mnemonic before it is saved. See `src/lib/auth/vault.ts` (`encryptMnemonic`/`decryptMnemonic`).
 
-The passphrase is **never persisted**. After unlocking, **only the derived private key** is kept
+**New passphrases** (`/create`, `newPassphraseSchema` over `passphraseProblem`,
+`src/lib/auth/passphrase.ts`) need at least 12 characters, must not be only numbers, must not repeat
+themselves and must not be a common word with a few characters added. Signing in, unlocking and
+restoring never apply the rule: an existing passphrase, however weak, is part of the key, and refusing
+it would lock its funds away. Restore's "Create it anyway" only warns about a weak one.
+
+**Stored iteration count.** The count is read from the vault, so `decryptMnemonic` accepts only an
+integer from 600,000 (the lowest this app ever wrote) to 10,000,000; anything else is "damaged" and is
+restored from the seed phrase.
+
+The passphrase is **never persisted**, and the login, create and restore mutations drop it as soon as
+their form is gone (`gcTime: 0`). After unlocking, **only the derived private key** is kept
 (never the mnemonic in cleartext).
 
 ## Local storage
@@ -23,17 +34,29 @@ The passphrase is **never persisted**. After unlocking, **only the derived priva
   `{ username, pubkey, vault: { ciphertext, iv, salt, iterations } }`. No mnemonic in cleartext, no
   passphrase.
 - **In memory** (profile store, `src/stores/profile.ts`): **`UnlockedAccount`**
-  `{ username, pubkey, privateKey }`.
-- **`sessionStorage`** key `"unlocked-account"`: cache of the `UnlockedAccount` to survive reloads in
-  the same tab (`src/lib/auth/session-vault.ts`).
+  `{ username, pubkey, privateKey }`. It is never written to `sessionStorage`, `localStorage` or
+  IndexedDB.
+- Earlier versions cached the `UnlockedAccount` in `sessionStorage` (`"unlocked-account"`): loading
+  the profile store deletes such an entry, unread.
 
 The server only knows `{ pubkey, username }` (entity `Account`): it neither receives nor stores
 mnemonics, passphrases or private keys.
 
-## Unlock after reload
+## Lock and unlock
 
-The tab cache is written by `setAccount` (login and manual unlock alike) and cleared by `clear()`
-(sign out).
+The key is dropped from memory (`clear()` of the profile store) by:
+
+- a **reload** or closing the tab. Each tab unlocks on its own;
+- **15 minutes without activity** in the tab (`IDLE_LOCK_MS`, `startIdleLock` in
+  `src/lib/auth/idle-lock.ts`): pointer, key, wheel and touch events count, coming back to the tab does
+  not. A computer that slept past the limit locks at the first event;
+- **sign out**, in this tab or another one (NextAuth tells the other tabs), and an expired session. A
+  session that cannot be read (offline) counts as ended.
+
+When the key goes, `useWalletAutoInit` clears the wallet store, which **disposes** the SDK wallet (its
+background renewals hold the key), and the Lightning session stops. While locked nothing renews coins
+or claims Lightning payments: a paid Lightning invoice must be claimed within ~2 h
+([../wallet/lightning.md](../wallet/lightning.md)).
 
 `UnlockDialog` (`src/components/unlock-dialog.tsx`, mounted globally in `AppProviders`) runs when the
 NextAuth session is authenticated. Every comparison uses the pubkey **derived from the private key**
@@ -43,27 +66,25 @@ NextAuth session is authenticated. Every comparison uses the pubkey **derived fr
 - **Key in memory, different identity** (the session pubkey is not the unlocked key's): a
   non-dismissable "Identity mismatch" dialog offers to unlock the session's account (when it is on
   this device; this clears the in-memory key) or to sign out. It never proceeds silently.
-- **Cache matches the session pubkey** (reload or navigation with the tab open): the account is
-  rehydrated silently, no passphrase prompt, no dialog flash.
-- **No valid cache** (new tab, browser restarted, or cache of another account): the dialog asks for
-  the passphrase, decrypts the vault, re-derives the key, checks that it derives the session pubkey
-  and calls `setAccount`. It cannot be dismissed: the alternative is "Sign out".
+- **No key in memory** (reload, new tab, idle lock): the dialog asks for the passphrase, decrypts the
+  vault, re-derives the key, checks that it derives the session pubkey and calls `setAccount`. It cannot
+  be dismissed: the alternative is "Sign out".
 - **No local account matches the session** (account removed from this device, or signed in elsewhere):
   a non-dismissable dialog says the account is not on this device, with "Restore from seed phrase" and
   "Sign out". Both sign out first (the `(auth)` pages redirect signed-in users), then go to `/restore` or
   `/login`.
-- On `unauthenticated` (logout, expired session) the tab cache is cleared.
 
 Hooks read the key through `useMerchantKey()` (`src/hooks/accounts.ts`): `{ pubkey, privateKey }`
 with the derived pubkey, or `null` while locked. Signed mutations (`signingKey(key)` → `postSigned`)
 are unavailable until the account is unlocked, and every integrity check expects that pubkey as the
 signer (see [../merchant.md](../merchant.md)).
 
-> **Security:** the private key sits in `sessionStorage` in cleartext, scoped to the tab, never sent
-> to the server, deleted when the tab closes. The exposure is equivalent to what already exists in
-> memory, plus being readable from storage while the tab is open (XSS risk limited to the tab
-> session). Encrypting it would add no real protection (the key would live in the same JS context).
-> The cleartext mnemonic is never persisted.
+> **Security:** a script running on the page while the account is unlocked can still read the key from
+> memory; the content security policy ([../security-headers.md](../security-headers.md)) and the idle lock
+> narrow that, they do not remove it. JavaScript cannot wipe a string: after a lock the app
+> no longer uses the key, and the browser frees it once nothing refers to it (a chat message sent just
+> before keeps a reference for some minutes).
 
 > **Technical debt:** offline brute-force of the vault remains theoretically possible if the
-> passphrase is weak (mitigated by the 600k PBKDF2 iterations; consider Argon2id).
+> passphrase is weak (mitigated by the 600k PBKDF2 iterations and the rule for new passphrases). Argon2id
+> would cost an attacker far more, but needs a new dependency and a versioned vault format.

@@ -22,14 +22,15 @@ import {
 import { Identicon } from "@/components/identicon";
 import { pubkeyOf, useAccountsList } from "@/hooks/accounts";
 import useProfileStore from "@/stores/profile";
-import { clearUnlockedAccount, readUnlockedAccount } from "@/lib/auth/session-vault";
+import { startIdleLock } from "@/lib/auth/idle-lock";
 import { decryptMnemonic } from "@/lib/auth/vault";
 import { mnemonicToPrivateKey } from "@/lib/utils";
 
 /**
- * Restores the in-memory identity after a reload. When the session is authenticated but the key is
- * not in memory: rehydrate it from the tab cache if it matches the session, otherwise ask for the
- * passphrase (decrypts the stored mnemonic, derives the key with the passphrase as 13th word).
+ * Unlocks and locks the in-memory identity. When the session is authenticated but the key is not in
+ * memory (reload, new tab, idle lock) it asks for the passphrase (decrypts the stored mnemonic,
+ * derives the key with the passphrase as 13th word). It drops the key when the session ends, in
+ * this tab or another, and after `IDLE_LOCK_MS` without activity.
  * Every comparison uses the pubkey DERIVED from the private key, never a stored label. When the
  * unlocked key is not the session's identity it never proceeds silently: it asks to sign out or
  * to unlock the right account. Renders nothing when there is nothing to do.
@@ -48,14 +49,13 @@ export function UnlockDialog() {
   const sessionPubkey = status === "authenticated" ? session.user.pubkey : undefined;
 
   useEffect(() => {
-    // Logged out or session expired: drop any cached key.
-    if (status === "unauthenticated") return clearUnlockedAccount();
-    if (!sessionPubkey || account) return;
-    const cached = readUnlockedAccount();
-    if (!cached) return;
-    if (pubkeyOf(cached.privateKey) === sessionPubkey) setAccount(cached);
-    else clearUnlockedAccount();
-  }, [status, sessionPubkey, account, setAccount]);
+    if (status === "unauthenticated") clear();
+  }, [status, clear]);
+
+  const unlocked = Boolean(account);
+  useEffect(() => {
+    if (unlocked) return startIdleLock({ onLock: clear });
+  }, [unlocked, clear]);
 
   if (!sessionPubkey) return null;
   const lockedAccount = accounts.find((a) => a.pubkey === sessionPubkey);
@@ -101,9 +101,6 @@ export function UnlockDialog() {
     );
   }
 
-  // Matching cache: the effect above is rehydrating it, no dialog (no flash).
-  const cached = readUnlockedAccount();
-  if (cached && pubkeyOf(cached.privateKey) === sessionPubkey) return null;
   if (!isClient) return null; // local accounts are only readable in the browser
 
   // Signed in, but this device has no copy of the account: never a silent dead end.
