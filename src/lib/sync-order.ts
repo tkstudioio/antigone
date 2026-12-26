@@ -1,39 +1,54 @@
-import type { WatchRow } from "@/lib/backend/mutations-sync";
+/**
+ * The kinds of watched payments, by what is at stake (docs/lifecycle.md):
+ * - `due`: a coin a job must act on now (claim, fallback, renewal), or one never read;
+ * - `money`: any other payment with a coin;
+ * - `waiting`: a checkout waiting for its coin, or a coin to bounce;
+ * - `tail`: an expired checkout that may still be paid late.
+ */
+export type WatchTier = "due" | "money" | "waiting" | "tail";
 
-type Row = Pick<WatchRow, "status" | "coinOutpoint" | "extraCoins">;
+export type WatchItem = {
+  id: string;
+  tier: WatchTier;
+  /** Its last read failed, or its address is too long to read whole: it shares no call. */
+  troubled?: boolean;
+};
 
-/** Payments whose contract holds, or held, a coin: money to follow, not a checkout to wait for. */
-const holdsCoin = (row: Row) =>
-  row.status === "paid" || row.status === "disputed" || Boolean(row.coinOutpoint || row.extraCoins);
+/**
+ * Payments per `syncRows` call. One with a coin may read transactions one after the other (a spend
+ * the watcher cannot classify is read again on every run, ~130 ms each), so few go together. One
+ * without a coin costs its share of a single `getVtxos`: 100 payments are 200 scripts, one call.
+ */
+export const CHUNK_SIZE: Record<WatchTier, number> = {
+  due: 25,
+  money: 25,
+  waiting: 100,
+  tail: 100,
+};
 
-function chunked<T>(rows: T[], size: number, random: () => number): T[][] {
-  const start = Math.floor(random() * Math.ceil(rows.length / size)) * size;
-  const rotated = [...rows.slice(start), ...rows.slice(0, start)];
-  const chunks: T[][] = [];
-  for (let i = 0; i < rotated.length; i += size) chunks.push(rotated.slice(i, i + size));
+/** The items in chunks of one kind each, in the order given. */
+function chunkItems(items: WatchItem[]): string[][] {
+  const chunks: string[][] = [];
+  let tier: WatchTier | null = null;
+  for (const item of items) {
+    const last = chunks[chunks.length - 1];
+    if (!last || item.tier !== tier || last.length >= CHUNK_SIZE[item.tier]) {
+      chunks.push([item.id]);
+      tier = item.tier;
+    } else {
+      last.push(item.id);
+    }
+  }
   return chunks;
 }
 
 /**
- * The order in which a periodic job syncs its payments, in chunks of `size`, so that a run which
- * cannot reach them all is still fair: two chunks of payments with a coin for each chunk of unpaid
- * checkouts (which cost an attacker nothing to pile up), each kind starting at a random chunk so
- * that no payment is out of reach of every run.
+ * What a run syncs, each list in the order given: the chunks, and apart from them, one by one, the
+ * payments that were hard to read last time, so that they cost nobody else a slow call.
  */
-export function syncOrder<T extends Row>(
-  rows: T[],
-  size: number,
-  random: () => number = Math.random
-): T[][] {
-  const coins = chunked(rows.filter(holdsCoin), size, random);
-  const waiting = chunked(
-    rows.filter((row) => !holdsCoin(row)),
-    size,
-    random
-  );
-  const order: T[][] = [];
-  while (coins.length > 0 || waiting.length > 0) {
-    order.push(...coins.splice(0, 2), ...waiting.splice(0, 1));
-  }
-  return order;
+export function planSync(items: WatchItem[]): { chunks: string[][]; troubled: string[][] } {
+  return {
+    chunks: chunkItems(items.filter((item) => !item.troubled)),
+    troubled: items.filter((item) => item.troubled).map(({ id }) => [id]),
+  };
 }

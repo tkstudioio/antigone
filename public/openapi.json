@@ -386,7 +386,7 @@
       "post": {
         "operationId": "syncPayment",
         "summary": "Sync a payment now",
-        "description": "Reads this payment's coins from the Arkade indexer now (the same logic as the 15-minute tick) and answers its status. Writes status changes and their webhook events; never submits a spend. Also available as GET. Rate limit: 30 calls per minute per client IP.",
+        "description": "Reads this payment's coins from the Arkade indexer now (the same logic as the 15-minute tick) and answers its status. Writes status changes and their webhook events; never submits a spend. The indexer is read at most once every 3 seconds per payment: a call within them, or whose read failed, answers the stored status with `read: false` and `retryAfterMs`. Also available as GET. Rate limit: 30 calls per minute per client IP.",
         "tags": [
           "Public"
         ],
@@ -1110,7 +1110,8 @@
           "renew_fee",
           "renew_overdue",
           "unspendable",
-          "spend_failing"
+          "spend_failing",
+          "unreadable"
         ],
         "description": "A watcher alert on the payment. Flags are never removed once set."
       },
@@ -1779,11 +1780,20 @@
           },
           "status": {
             "$ref": "#/components/schemas/PaymentStatus"
+          },
+          "read": {
+            "type": "boolean",
+            "description": "Whether the coins were read from the indexer for this answer. False: the status is the stored one."
+          },
+          "retryAfterMs": {
+            "description": "Only when `read` is false and the payment can still move: ask again after this many milliseconds.",
+            "type": "integer"
           }
         },
         "required": [
           "id",
-          "status"
+          "status",
+          "read"
         ],
         "additionalProperties": false
       },

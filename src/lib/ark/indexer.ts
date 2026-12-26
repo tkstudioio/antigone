@@ -29,10 +29,20 @@ export type IndexedCoin = {
   assets?: { assetId: string; amount: bigint }[];
 };
 
+/** Coins by script (all of them, or the unspent ones) or by outpoint. */
+export type CoinQuery =
+  | { scripts: string[]; outpoints?: never; spendableOnly?: boolean }
+  | { outpoints: { txid: string; vout: number }[]; scripts?: never };
+
 /** The two indexer reads the watcher needs (R3: one `getVtxos` call per ≤ 200 scripts). */
 export interface WatchIndexer {
-  /** Every coin at these scripts, spent ones included (the provider pages the query itself). */
-  getVtxos(opts: { scripts: string[] }): Promise<{ vtxos: IndexedCoin[] }>;
+  /**
+   * One page of a query's coins. Always name the page: the provider pages out by itself, up to 1,000
+   * requests nobody can stop, a query without one. `page` is left out when there is only one.
+   */
+  getVtxos(
+    opts: CoinQuery & { pageIndex: number; pageSize: number }
+  ): Promise<{ vtxos: IndexedCoin[]; page?: { current: number; next: number; total: number } }>;
   /** Arkade transactions by txid, base64 PSBTs. */
   getVirtualTxs(txids: string[]): Promise<{ txs: string[] }>;
 }

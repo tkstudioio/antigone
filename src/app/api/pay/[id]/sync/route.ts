@@ -11,7 +11,8 @@ type Context = { params: Promise<{ id: string }> };
 // GET|POST /api/pay/:id/sync — anyone holding the payment link asks the server to read this
 // payment's coins from the indexer now (the same logic as the tick) instead of waiting for it.
 // No input but the id and no signature (the proxy lets this POST through unsigned); the answer
-// is the public status only.
+// is the public status only. A payment read in the last seconds, or that cannot move any more, is
+// answered from the database (`syncPublicPayment`): `read` says which, `retryAfterMs` when to ask again.
 async function handle(request: Request, { params }: Context) {
   const { id } = await params;
   const ip = clientIp(request);
@@ -23,7 +24,7 @@ async function handle(request: Request, { params }: Context) {
   // A transition this call wins writes its webhook event with it; the next tick delivers it.
   const synced = await syncPublicPayment(id);
   if (!synced) return apiError(404, "Payment not found");
-  return Response.json({ id, status: synced.status }, { headers: { "Cache-Control": "no-store" } });
+  return Response.json({ id, ...synced }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export const GET = handle;

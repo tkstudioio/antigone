@@ -3,7 +3,12 @@ import "server-only";
 import { isRetryableProviderError, type Arkade } from "@arkade-os/sdk";
 import { db } from "@/db";
 import { addressToScript } from "@/lib/ark/address";
-import { RENEW_OVERDUE_MS, addFlags, type PendingSpend } from "@/lib/backend/mutations-sync";
+import {
+  INDEXER_TIMEOUT_MS,
+  RENEW_OVERDUE_MS,
+  addFlags,
+  type PendingSpend,
+} from "@/lib/backend/mutations-sync";
 import { config } from "@/lib/config";
 import type { PaymentParams } from "@/lib/contract/params";
 import {
@@ -19,7 +24,7 @@ import {
   type SubmitOutcome,
   type UnsignedSpend,
 } from "@/lib/contract/spend";
-import { within } from "@/lib/within";
+import { abortable, within } from "@/lib/within";
 
 // The keyless spends the watcher listed (`PendingSpend`, docs/lifecycle.md), built from the
 // payment's stored contract and submitted with no key: `claim`, `bounce` and `fallback` by the tick
@@ -32,6 +37,10 @@ import { within } from "@/lib/within";
  * other. Attempts that submit nothing do not count: the deadline bounds those.
  */
 export const MAX_TX_SPENDS_PER_RUN = 8;
+/** How long one of them may take before the next one starts (~1 s on mutinynet). */
+export const SPEND_TIMEOUT_MS = 15_000;
+/** How long after its time a spend that does not react to its abort is still waited for. */
+const SPEND_GRACE_MS = 2_000;
 /** Attempts of one spend that fail in a row (at most one per tick) before `spend_failing`. */
 export const FAILING_AFTER = 8;
 /** Payments refused in one run, with no spend accepted, that point at the operator, not at them. */
@@ -90,6 +99,13 @@ export type SpendPorts = {
   ): Promise<SubmitOutcome>;
 };
 
+/** The coin as the indexer reports it now, or an error when it does not answer in time. */
+const readCoin = (ports: SpendPorts, coin: string, signal?: AbortSignal) =>
+  abortable(
+    ports.getCoin(coin),
+    AbortSignal.any([AbortSignal.timeout(INDEXER_TIMEOUT_MS), ...(signal ? [signal] : [])])
+  );
+
 /** Ports over one `Arkade` client with no identity, connected on first use. */
 export function operatorPorts(connect: () => Promise<Arkade> = defaultConnect): SpendPorts {
   let client: Promise<Arkade> | undefined;
@@ -147,7 +163,7 @@ function byTurns(items: PendingSpend[], rows: Map<string, PaymentRow>): PendingS
 /**
  * The order spends are attempted in, so that none can hold the others back. Three queues, taken
  * two, one and one at a time: settlements (`fallback`, then `claim`) never attempted, by turns
- * between merchants; settlements attempted before, the least recent first; and bounces (which
+ * between merchants (each merchant's longest due first); settlements attempted before, the least recent first; and bounces (which
  * cost an attacker only dust), a new one and a retried one in turn: an unfunded coin is never
  * renewed, so its bounce cannot wait forever.
  */
@@ -161,7 +177,13 @@ function fairOrder(
   const news = (list: PendingSpend[]) => byTurns(list.filter(isNew), rows);
   const retries = (list: PendingSpend[]) =>
     list.filter((p) => !isNew(p)).sort((a, b) => last(a)! - last(b)!);
-  const sorted = [...txs].sort((a, b) => TX_ORDER.indexOf(a.action) - TX_ORDER.indexOf(b.action));
+  const dueSince = (p: PendingSpend) => {
+    const row = rows.get(p.paymentId);
+    return (p.action === "fallback" ? row?.arbitrateBy : row?.claimAt)?.getTime() ?? 0;
+  };
+  const sorted = [...txs].sort(
+    (a, b) => TX_ORDER.indexOf(a.action) - TX_ORDER.indexOf(b.action) || dueSince(a) - dueSince(b)
+  );
   const settlements = sorted.filter((p) => p.action !== "bounce");
   const bounces = sorted.filter((p) => p.action === "bounce");
 
@@ -259,6 +281,8 @@ type PaymentRow = {
   merchantPubkey: string;
   coinOutpoint: string | null;
   vtxoExpiresAt: Date | null;
+  claimAt: Date | null;
+  arbitrateBy: Date | null;
 };
 
 /** What building a spend needs of a payment (~65 KB with the artifacts: read per attempt). */
@@ -272,7 +296,7 @@ type StoredContract = {
 /**
  * The tick's part: submit the `claim`, `bounce` and `fallback` spends due, one by one in
  * {@link fairOrder}, until {@link MAX_TX_SPENDS_PER_RUN} were submitted, none started past
- * `deadline` (epoch ms). Duplicates in `pending` are merged; `renew` entries are left to
+ * `deadline` (epoch ms), each given {@link SPEND_TIMEOUT_MS}. Duplicates in `pending` are merged; `renew` entries are left to
  * {@link renewPending}. A spend that failed {@link FAILING_AFTER} times in a row flags its payment
  * `spend_failing` and is still retried in its turn.
  */
@@ -285,7 +309,6 @@ export async function submitPendingSpends(
   const txs = dedupe(pending).filter((p) => p.action !== "renew");
   const rows = await loadPayments([...new Set(txs.map((p) => p.paymentId))]);
   const order = fairOrder(txs, rows, await readAttempts(txs));
-  const signal = AbortSignal.timeout(Math.max(0, deadline - Date.now()));
   const results: SpendResult[] = [];
   let submitted = 0;
   for (const p of order) {
@@ -294,7 +317,12 @@ export async function submitPendingSpends(
       continue;
     }
     if (rows.has(p.paymentId)) await recordAttempt(p);
-    const result = await attempt(p, rows, ports, signal);
+    const ms = Math.min(SPEND_TIMEOUT_MS, Math.max(0, deadline - Date.now()));
+    const result = await within<SpendResult>(
+      attempt(p, rows, ports, AbortSignal.timeout(ms)),
+      ms + SPEND_GRACE_MS,
+      () => ({ ...p, outcome: "failed", detail: "aborted: no answer in time", unavailable: true })
+    );
     results.push(result);
     if (result.outcome === "submitted") submitted++;
     if (result.outcome === "submitted" || result.outcome === "duplicate") await recordSuccess(p);
@@ -341,7 +369,7 @@ async function renewalOrder(
           expiry.set(p, stored ?? Infinity);
           continue;
         }
-        const coin = await ports.getCoin(p.coin);
+        const coin = await readCoin(ports, p.coin);
         const goes =
           coin && !isCoinSpent(coin) && !coin.isSwept && !hold(p, coin)
             ? (coin.expiresAt?.getTime() ?? Infinity)
@@ -475,6 +503,8 @@ async function loadPayments(ids: string[]): Promise<Map<string, PaymentRow>> {
       merchantPubkey: true,
       coinOutpoint: true,
       vtxoExpiresAt: true,
+      claimAt: true,
+      arbitrateBy: true,
     },
   });
   return new Map(rows.map((row) => [row.id, row]));
@@ -537,7 +567,7 @@ async function attempt(
     if (p.action === "bounce" && p.coin === row.coinOutpoint) {
       return result("refused", { detail: "the payment's own coin" });
     }
-    const coin = await ports.getCoin(p.coin);
+    const coin = await readCoin(ports, p.coin, signal);
     if (!coin || isCoinSpent(coin)) return result("duplicate", { detail: "coin spent or gone" });
     if (coin.isSwept) return result("skipped", { detail: "swept" });
     if (coin.expiresAt && coin.expiresAt.getTime() <= Date.now()) {
@@ -547,6 +577,11 @@ async function attempt(
     if (held) return result("skipped", { detail: held });
     const contract = await loadContract(p.paymentId);
     if (!contract) return result("refused", { detail: "no stored contract" });
+    // The operator would refuse it (the script checks the window): listed without a sync.
+    const opens = (coin.expiresAt?.getTime() ?? 0) - contract.params.renewalWindow * 1000;
+    if (p.action === "renew" && opens > Date.now()) {
+      return result("skipped", { detail: "not in its renewal window yet" });
+    }
     const at: ContractName | null =
       coin.script === contract.openScript
         ? "open"

@@ -51,6 +51,12 @@ export const PAYMENT_FLAGS = [
    * row. It is still retried, but a person should look.
    */
   "spend_failing",
+  /**
+   * The coins at the payment's address could not be read whole many runs in a row: usually somebody
+   * sent it so many that reading them takes too long. Its known and unspent coins are still
+   * followed where possible, but the status may lag behind and a person should look.
+   */
+  "unreadable",
 ] as const;
 
 export type PaymentFlag = (typeof PAYMENT_FLAGS)[number];
@@ -72,10 +78,13 @@ export function addFlag(text: string | null, flag: PaymentFlag): string {
 
 const SETTLED: readonly PaymentStatus[] = ["released", "refunded", "resolved"];
 
+/** Flags about following a payment that is still open. */
+const WHILE_OPEN: readonly PaymentFlag[] = ["spend_failing", "unreadable"];
+
 /**
  * The flags still worth showing. Flags are never removed, but `spend_failing` is about a spend
- * being retried: once the payment settled, it went through (or no longer matters).
+ * being retried and `unreadable` about following the payment: once it settled, neither matters.
  */
 export function liveFlags(flags: PaymentFlag[], status: PaymentStatus): PaymentFlag[] {
-  return SETTLED.includes(status) ? flags.filter((flag) => flag !== "spend_failing") : flags;
+  return SETTLED.includes(status) ? flags.filter((flag) => !WHILE_OPEN.includes(flag)) : flags;
 }

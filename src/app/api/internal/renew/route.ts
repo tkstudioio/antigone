@@ -16,6 +16,8 @@ export async function GET(request: Request) {
   for (const { outcome } of report.renewals) renewals[outcome] = (renewals[outcome] ?? 0) + 1;
   return Response.json({
     watched: report.watched,
+    covered: report.covered,
+    deferred: report.deferred,
     transitions: report.transitions.length,
     renewals,
   });

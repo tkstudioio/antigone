@@ -17,7 +17,9 @@ describe("payment flags", () => {
 });
 
 describe("liveFlags", () => {
-  it("drops spend_failing once the payment settled, and nothing else", () => {
+  it("drops spend_failing and unreadable once the payment settled, and nothing else", () => {
+    expect(liveFlags(parseFlags("swept,unreadable"), "released")).toEqual(["swept"]);
+    expect(liveFlags(parseFlags("swept,unreadable"), "paid")).toEqual(["swept", "unreadable"]);
     const flags = parseFlags("extra_coin,spend_failing");
     expect(liveFlags(flags, "paid")).toEqual(["extra_coin", "spend_failing"]);
     expect(liveFlags(flags, "disputed")).toEqual(["extra_coin", "spend_failing"]);

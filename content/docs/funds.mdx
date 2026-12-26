@@ -94,7 +94,9 @@ curl -H "Authorization: Bearer $CRON_SECRET" "$GATEWAY/api/internal/renew"
 ```
 
 The tick answers counts only, for example
-`{"watched":3,"transitions":1,"pending":1,"spends":{"submitted":1},"webhooks":{…}}`. It submits at
+`{"watched":3,"covered":3,"deferred":0,"transitions":1,"pending":1,"spends":{"submitted":1},"webhooks":{…}}`. `watched` counts the open
+payments, `covered` those read in this run, `deferred` those left for the next ones: a run reads at most
+2,000, payments with money first, and a `deferred` that keeps growing means the gateway is falling behind. It submits at
 most 8 keyless spends per run (`claim`, `bounce`, `fallback`), taking turns between merchants; the rest
 wait for the next run. A spend that keeps failing raises `spend_failing` and does not hold back the others.
 
@@ -157,5 +159,6 @@ part in it. The **Wallet** page lists unfinished ones under **Lightning in progr
 | `coin_at_risk`                                          | The coin arrived expired or about to expire: not `paid`                                  | Do not ship. If it can still be renewed the payment becomes `paid` by itself; **Renew now** does it at once.                          |
 | `carries_asset`                                         | A coin arrived with an Arkade asset (a token) attached: payout and refund cannot move it | Do not ship if the payment is not `paid`; contact the gateway operator.                                                               |
 | `spend_failing`                                         | An automatic claim, fallback or bounce keeps failing                                     | After `claimAt`, try **Claim now** on the payment page; otherwise contact the gateway operator.                                       |
+| `unreadable`                                            | Somebody sent the payment's address so many tiny coins that it cannot be read in full    | The known coin is still claimed and renewed; check the payment and contact the gateway                                                |
 | Wallet coins near expiry                                | Swept if no wallet tab runs before expiry                                                | **Refresh balance** on the Wallet page, open the app regularly, or send the funds on.                                                 |
 | A dispute                                               | Funds move only by arbitrate, your refund, or fallback                                   | Answer in the dispute chat; refund if the buyer is right.                                                                             |
