@@ -323,7 +323,7 @@ the funds moved (or not) on the operator.
 | 429    | Rate limit                                                                        |
 
 **`GET /api/pay/[id]/refund-offer`** (`src/app/api/pay/[id]/refund-offer/route.ts`, public): the merchant's stored
-partial refund while the payment is `paid` or `disputed`, `{ merchantShare, psbt, checkpoints }` (the merchant's
+partial refund (60/min per IP, `no-store`) while the payment is `paid` or `disputed`, `{ merchantShare, psbt, checkpoints }` (the merchant's
 signatures only, useless without the buyer's), `getPublicRefundOffer`; 404 when there is none. Nothing in it is
 trusted: the page rebuilds the spend.
 
@@ -439,7 +439,8 @@ started paying and the pay window lapsed, the payment is `expired` and the merch
 ## Server: public view
 
 `GET /api/pay/[id]` (`src/app/api/pay/[id]/route.ts`) → `getCheckoutView` (`query-checkout.ts`),
-404 for an unknown or malformed id. Returns `CheckoutView`: `id`, `status`, `amount`, `fee`,
+404 for an unknown or malformed id, 429 past 240 reads a minute per client IP; `Cache-Control:
+no-store` (the page reads it right after the buyer's own actions, [ddos.md](ddos.md#3-caching)). Returns `CheckoutView`: `id`, `status`, `amount`, `fee`,
 `feeBps`, `description`, `items` (the line items, empty without; display data), `reference`, `nonce`, `expiresAt`, `successUrl`, `cancelUrl`, `network`,
 `merchant { pubkey, displayName, payoutAction }` (`payoutAction`: the settings action frozen at
 registration, `Payment.payoutActionId`, so a later payout change does not make an open payment's

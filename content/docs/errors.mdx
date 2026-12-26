@@ -42,16 +42,17 @@ gateway state.
 
 | Status | Cause                                                           |
 | ------ | --------------------------------------------------------------- |
+| 429    | More than 600 `/api/v1` calls per minute from one IP address.   |
 | 401    | Missing, malformed, unknown or revoked API key.                 |
 | 403    | Suspended merchant.                                             |
 | 404    | `Payment not found`: unknown id, or another merchant's payment. |
 
 ## Public endpoints
 
-| Endpoint                        | Status    | Cause                                                    |
-| ------------------------------- | --------- | -------------------------------------------------------- |
-| `GET /api/pay/{id}`             | 404       | Unknown or malformed id (`pay_` + 32 hex).               |
-| `GET`/`POST /api/pay/{id}/sync` | 404 / 429 | Unknown id / more than 30 calls per minute from your IP. |
+| Endpoint                        | Status    | Cause                                                                                    |
+| ------------------------------- | --------- | ---------------------------------------------------------------------------------------- |
+| `GET /api/pay/{id}`             | 404 / 429 | Unknown or malformed id (`pay_` + 32 hex) / more than 240 calls per minute from your IP. |
+| `GET`/`POST /api/pay/{id}/sync` | 404 / 429 | Unknown id / more than 30 calls per minute from your IP.                                 |
 
 ## Troubleshooting
 

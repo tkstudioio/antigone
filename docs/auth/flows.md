@@ -46,22 +46,22 @@ Every mutation is signed by the client (`postSigned`) and verified by `signedRou
    `maxBytes`), checked on `Content-Length` and on the bytes actually read → 413.
 4. Invalid JSON → 400; for `body-pubkey`, a `pubkey` that is not a compressed lowercase-hex key
    (`pubkeySchema`, `^0[23][0-9a-f]{64}$`) → 400.
-5. Pre-storage rate limit (`rateLimit: { name, limit, windowMs }`) per client IP (`clientIp`: first
-   `x-forwarded-for` hop, else `x-real-ip`; without either header the bucket falls back to the signer
-   pubkey, or the payment id for `payment-buyer`) → 429. Every `body-pubkey`, `payment-buyer` and `chat-party`
-   route gets `DEFAULT_PUBLIC_RATE_LIMIT` (20/min, bucket
-   `public`) unless it names its own: anyone can mint a key and sign, so a valid signature alone would
-   not stop a flood of `SignedAction` rows. Session/admin routes have no default. The in-memory
-   buckets do not survive restarts or scale across instances (best effort). The client IP is the
-   **first** `x-forwarded-for` hop: correct on Vercel, which overwrites the header with the real
-   client IP, but spoofable behind a proxy that appends to a client-supplied header (a client could
-   then pick its own bucket); deploy elsewhere only behind a proxy that overwrites it.
+5. Pre-storage rate limit (`rateLimit: { name, limit, windowMs }`) per client IP (`clientIp`; without
+   a proxy header the bucket falls back to the signer pubkey, or the payment id for `payment-buyer`)
+   → 429. Every `body-pubkey`, `payment-buyer` and `chat-party` route gets
+   `DEFAULT_PUBLIC_RATE_LIMIT` (20/min, bucket `public`) unless it names its own: anyone can mint a
+   key and sign, so a valid signature alone would not stop a flood of `SignedAction` rows.
+   Session/admin routes have no default. The budget holds across instances (a `rate_limit` row in
+   Postgres) and fails open to the instance's own count when the database cannot answer. Which header
+   names the client, and why it fails open: [../ddos.md](../ddos.md#2-request-budgets-srclibauthrate-limitts).
 6. Freshness: older than `SIGNED_REQUEST_TTL_MS` (120 s) or more than `SIGNED_REQUEST_CLOCK_SKEW_MS`
    (5 s) in the future → 401.
 7. The server rebuilds the envelope from the request itself and verifies the Schnorr signature
    (also covers a tampered body, path or method) → 401 when invalid.
 8. A `SignedAction` row is inserted. Its unique `nonce` is the anti-replay store, written only after a
-   valid signature, kept forever → replay 409. Nothing is written before steps 1–7 pass.
+   valid signature → replay 409. Nothing is written before steps 1–7 pass. Rows that are evidence are
+   kept for ever; unreferenced ones on a few paths are pruned after 90 days, long after step 6 stops
+   accepting the request ([../data.md](../data.md#retention)).
 9. The body is validated with the Zod schema → 422; then the handler runs.
 
 `raw` mode (`body: "raw"`, mandatory `maxBytes`, 413) exists for non-JSON uploads.
@@ -90,11 +90,11 @@ the passphrase.
 ## Challenge — `POST /api/auth/challenge`
 
 1. Body `{ pubkey }` validated with `challengeSchema` (`pubkeySchema`); invalid → 400.
-2. In-memory rate limit, 10/min **per client IP** (falls back to the pubkey without a proxy IP
-   header) → 429 (does not survive restarts or scale across instances; same `clientIp` caveat as
-   step 5 of the pipeline above).
+2. Rate limit, 10/min **per client IP** (falls back to the pubkey without a proxy IP header), shared
+   across instances as in step 5 of the pipeline above → 429.
 3. Generates a 32-byte hex `nonce`, expiry 30 seconds.
-4. Deletes expired challenges, then **creates** a new `Challenge` keyed by its nonce.
+4. Deletes up to 100 expired challenges (the [prune job](../lifecycle.md#the-prune-job) takes the
+   rest), then **creates** a new `Challenge` keyed by its nonce.
 5. Returns the saved `Challenge` (`{ pubkey, nonce, expiry }`).
 
 Challenges are keyed by nonce and a pubkey may have several pending ones; the limit is per IP, not
