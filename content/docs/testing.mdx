@@ -30,6 +30,10 @@ Fill in `.env`:
 | `API_PAYMENTS_PER_MINUTE`, `DASHBOARD_PAYMENTS_PER_MINUTE`, `MAX_OPEN_PAYMENTS`                                                       | Limits on creating payments, per merchant (60, 30 and 1,000); 429 beyond them                                                          |
 | `CHECKOUT_TTL_MINUTES` (default link lifetime), `PAY_WINDOW_MINUTES`, `DISPUTE_WINDOW_DAYS`, `ARBITRATION_DAYS`, `RENEW_WINDOW_HOURS` | Timing; shorten the windows to test claim and fallback quickly (fractions are accepted, e.g. `DISPUTE_WINDOW_DAYS=0.003` ≈ 4 minutes). |
 
+`APP_URL` is also the origin every browser signature is bound to: open the app at exactly that address
+(`localhost` and `127.0.0.1` are different), or saving anything answers 401 and stored settings do not
+verify. Give each deployment its own.
+
 ### Configure the admin (fee)
 
 Payments cannot be created until the admin has signed the fee settings (otherwise 503):

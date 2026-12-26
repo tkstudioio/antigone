@@ -52,8 +52,9 @@ The title is `Dispute · {merchant} · {amount}` (never the raw id); the header 
 `Merchant.suspendedAt` is set (or cleared) by `POST /api/admin/merchants/[pubkey]/suspend`
 (`signedRoute`, signer `admin`, body `{ suspended: boolean }`, `suspendMerchantSchema`; 404 for an
 unknown or malformed pubkey; 401/403 from the admin guard). A suspended merchant's API keys answer
-403 on `/api/v1` (`authenticateApiKey`, [merchant.md](merchant.md#api-keys)); existing payments are
-unaffected. The list (`GET /api/admin/merchants?page=N`, admin session, 20 per page, newest first)
+403 on `/api/v1` (`authenticateApiKey`, [merchant.md](merchant.md#api-keys)); contracts already registered are
+unaffected, but its open links take no new buyer (`registerBuyer` answers 409, [checkout.md](checkout.md#server-register-the-buyer))
+until it is restored. The list (`GET /api/admin/merchants?page=N`, admin session, 20 per page, newest first)
 returns `{ data, total, pageSize }` with `pubkey`, `displayName`, `payoutAddress`, `suspendedAt`,
 `createdAt`, `paymentCount`.
 
