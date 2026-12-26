@@ -604,7 +604,11 @@ async function main() {
     "merchant webhook"
   );
   webhookSecret = ok(
-    await http("GET", "/api/merchant/webhook-secret", { jar: merchantJar }),
+    await http("POST", "/api/merchant/webhook-secret/reveal", {
+      jar: merchantJar,
+      json: {},
+      sign: merchant.privateKey,
+    }),
     "secret"
   ).secret;
   apiKey = ok(

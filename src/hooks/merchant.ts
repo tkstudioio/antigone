@@ -251,12 +251,20 @@ export function useWebhookForm(current: MerchantWebhook | null) {
   });
 }
 
-/** Reveal the webhook secret (session-authenticated GET; the secret is never in the settings GET). */
+/** Reveal the webhook secret: signed with the merchant key, so a session alone cannot read it. */
 export function useRevealWebhookSecret() {
+  const key = useMerchantKey();
+
   return useMutation({
     mutationKey: ["merchant", "reveal-webhook-secret"],
     mutationFn: async () =>
-      (await backend.get<{ secret: string | null }>("/merchant/webhook-secret")).data.secret,
+      (
+        await postSigned<{ secret: string | null }>(
+          "/merchant/webhook-secret/reveal",
+          {},
+          signingKey(key)
+        )
+      ).secret,
     onError: (err) => toast.error(err instanceof Error ? err.message : "Could not load the secret"),
   });
 }
