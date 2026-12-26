@@ -402,7 +402,7 @@ describe("renewPending", () => {
   const renew = (pending: PendingSpend[], deadline = Date.now() + 30_000, with_ = ports) =>
     spends.renewPending(pending, { deadline, ports: with_ });
 
-  it("renews a coin at either script, one intent each, one at a time", async () => {
+  it("renews a payment's coins at either script, one intent each, one at a time", async () => {
     const open = coin(derived.script, P.amount);
     const disputed = coin(derived.disputeScript, P.amount);
     const id = await payment("paid", open);
@@ -431,6 +431,89 @@ describe("renewPending", () => {
     for (const s of submitted) {
       expect(s.outputs).toEqual([{ script: s.vtxo.script, amount: P.amount }]);
     }
+  });
+
+  /** Ports whose renewals take a while, recording the coins in the order they started. */
+  function slow(ms = 20) {
+    const seen = { started: [] as string[], most: 0 };
+    let inFlight = 0;
+    const slowPorts: typeof ports = {
+      ...ports,
+      async submit(spend, options) {
+        seen.started.push(`${spend.vtxo.txid}:${spend.vtxo.vout}`);
+        seen.most = Math.max(seen.most, ++inFlight);
+        await new Promise((r) => setTimeout(r, ms));
+        inFlight--;
+        return ports.submit(spend, options);
+      },
+    };
+    return { seen, ports: slowPorts };
+  }
+  const renewal = async (
+    expiresInHours: number,
+    extra: Partial<SpendCoin> = {}
+  ): Promise<PendingSpend> => {
+    const expiresAt = new Date(Date.now() + expiresInHours * HOUR);
+    const ref = coin(derived.script, P.amount, { expiresAt, ...extra });
+    return { paymentId: await payment("paid", ref), action: "renew", coin: ref };
+  };
+
+  it("starts with the coins nearest to expiry, as the indexer reports them now", async () => {
+    const [late, soon, mid] = [await renewal(20), await renewal(2), await renewal(9)];
+    const { seen, ports: slowPorts } = slow();
+    const report = await renew([late, soon, mid], undefined, slowPorts);
+    expect(seen.started).toEqual([soon.coin, mid.coin, late.coin]);
+    // Reported in the order they were listed.
+    expect(report.results.map((r) => r.coin)).toEqual([late.coin, soon.coin, mid.coin]);
+  });
+
+  it("renews the coins of different payments together, within the concurrency", async () => {
+    const pending: PendingSpend[] = [];
+    for (let i = 0; i < spends.RENEW_CONCURRENCY + 3; i++) pending.push(await renewal(10));
+    const { seen, ports: slowPorts } = slow(50);
+    const report = await renew(pending, undefined, slowPorts);
+    expect(seen.most).toBe(spends.RENEW_CONCURRENCY);
+    expect(new Set(seen.started).size).toBe(pending.length);
+    expect(report.results.every((r) => r.outcome === "submitted")).toBe(true);
+  });
+
+  it("a merchant's coins beyond its share wait for everyone else's", async () => {
+    const flood: PendingSpend[] = [];
+    for (let i = 0; i < spends.RENEWALS_PER_MERCHANT + 2; i++)
+      flood.push(await renewal(1 + i / 10));
+    merchantPubkey = await merchant();
+    const other = await renewal(20);
+    const { seen, ports: slowPorts } = slow();
+    const report = await renew([...flood, other], undefined, slowPorts);
+    expect(seen.started.indexOf(other.coin)).toBe(spends.RENEWALS_PER_MERCHANT);
+    // The share is not a waste: the rest is renewed with the time left.
+    expect(report.results.every((r) => r.outcome === "submitted")).toBe(true);
+  });
+
+  it("coins that cannot be renewed do not use up a merchant's share", async () => {
+    const pending: PendingSpend[] = [];
+    for (let i = 0; i < spends.RENEWALS_PER_MERCHANT; i++) {
+      pending.push(await renewal(1, { isSwept: true }));
+    }
+    const mine = await renewal(5);
+    merchantPubkey = await merchant();
+    const other = await renewal(10);
+    const { seen, ports: slowPorts } = slow();
+    await renew([...pending, mine, other], undefined, slowPorts);
+    expect(seen.started).toEqual([mine.coin, other.coin]);
+  });
+
+  it("aborts every renewal in flight at the deadline", async () => {
+    const pending = [await renewal(5), await renewal(6)];
+    const waiting: typeof ports = {
+      ...ports,
+      submit: (_spend, { signal }) =>
+        new Promise((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+        ),
+    };
+    const report = await renew(pending, Date.now() + 300, waiting);
+    expect(outcomes(report)).toEqual(["renew:failed", "renew:failed"]);
   });
 
   it("ignores the other actions", async () => {
