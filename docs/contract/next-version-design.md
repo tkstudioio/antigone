@@ -10,12 +10,12 @@ SDK paths below are the package's own sources (`src/…`, shipped in its source 
 
 ## Verdict
 
-| Finding                                   | True?                                                           | Contract change                                                                                             |
-| ----------------------------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| A. A unilateral exit kills the covenant   | True in effect, and wider than stated: anyone can start one     | Possible (the arbiter as tie-breaker), but it moves trust to the arbiter: **owner decision**, not made here |
-| B. Keyless leaves need the operator alone | True, and it also empties the unilateral exit of its protection | None that fits the design. Disclose                                                                         |
-| C. `renew` accepts `register` proofs only | True; the effect is a blocked coin, not a lost one              | None: allowing `delete` without a key is worse. Fix how the app reads the operator's answer                 |
-| D. A coin with an Arkade asset            | The contract already allows a safe return                       | None: the builders do not route the asset                                                                   |
+| Finding                                   | True?                                                                                           | Contract change                                                                                                                |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| A. A unilateral exit kills the covenant   | True in effect, and wider than stated: anyone can start one                                     | Possible (the arbiter as tie-breaker), but it moves trust to the arbiter: **owner decision**, not made here                    |
+| B. Keyless leaves need the operator alone | True, and it also empties the unilateral exit of its protection                                 | Only one that gives the gateway a key (B2). Disclose                                                                           |
+| C. `renew` accepts `register` proofs only | True. A registered coin is **possibly blocked until it is swept: unknown** without the operator | None proven safe: allowing `delete` without a key is worse, a buyer-signed one trades one block for another. Live test 5 first |
+| D. A coin with an Arkade asset            | The contract already allows a safe return                                                       | None: the builders do not route the asset                                                                                      |
 
 **No new contract version ships from this note.** The contract stays as it is (archive: `v1`; `current`
 unchanged). One candidate is worked out below, compiled and checked offline, for the owner to accept or
@@ -47,21 +47,24 @@ reject.
    practice **the merchant is the one left without the money**. After a dispute, `arbitrate` and
    `fallback` are gone too and the arbiter has no say.
 5. **What limits it.** Cost: every transaction of the chain (batch tree, then two per Arkade hop) is
-   paid by the attacker, who gains nothing directly. For small payments the exit costs more than the coin,
+   paid by the attacker. A stranger gains nothing by it; a party gains leverage: a buyer who already has the
+   goods, or a merchant who fears a dispute, can hold out for a better split. For small payments the exit costs more than the coin,
    and then the coin is lost to everyone: no contract can change that.
 
 **The audit's "the leaves are gone" is not exact.** Since arkd 0.9.22 the operator can co-sign an
 _on-chain_ spend of a contract coin after running its Arkade Script (`cosignOnchainTx`, `src/providers/ark.ts`;
 `ArkadeTransactionBuilder.sendOnchain`, `src/arkade/contract.ts`). It does not rescue our contract today, for
-three reasons read in the code:
+two reasons read in the code:
 
-- the output count: our functions pin payouts + 2 (extension and anchor); `buildOnchain` adds the
-  extension but no anchor, so it makes payouts + 1;
-- the fee: the payouts add up to the whole coin, so the transaction pays nothing and would need a
-  package with a paying child, while the endpoint broadcasts one transaction;
+- **the fee, which decides it:** every function requires `tx.numInputs == 1`, so no second input can pay, and
+  payouts that add up to the coin's whole value, so nothing is left for the fee. The transaction pays zero, and only
+  a package with a paying child could confirm it, while the endpoint takes and broadcasts one transaction;
 - the window: the SDK's own check refuses a confirmed coin within 6 blocks (3,600 s) of exit maturity
   (`assertCosignable`, `src/contracts/onchainSpend.ts`), and mutinynet's exit delay is 2,048 s. A longer mainnet
   delay would leave a window.
+
+(The output count is no obstacle: `buildOnchain` adds the extension but no anchor, one output fewer than our
+functions pin, but the caller can add the anchor itself.)
 
 ### What is inherent
 
@@ -111,6 +114,19 @@ Why it is **not a strict improvement**, and so is not implemented:
 - **Its failure mode is worse than the problem.** `registerBuyer` uses the current version only. If the
   operator refused the new tree, every new payment would be a coin that cannot be settled.
 
+**Two narrower variants**, if the owner wants part of the gain:
+
+- **A1b. The new leaves on `PaymentDisputed` only.** There the buyer has already handed the split to the arbiter, so
+  the arbiter gains little: it loses the deadline and the fixed payees, not a new kind of power. The clawback of
+  a payment released or claimed without a dispute disappears, since the open coin keeps today's leaves. But it
+  does not help the common case (a stranger or a merchant unrolls the open coin, and the buyer never comes back).
+- **A1c. A longer delay than `exit`** (`older(seconds(n))`, a literal multiple of 512, say some days). Merchant and
+  buyer keep precedence, and the operator or the paid party has days rather than 2,048 s to publish the
+  checkpoint of a settled payment, so the clawback needs a long outage. It does not limit what the pair can take, and
+  the money waits longer.
+
+They combine. Neither was compiled, and both need live tests 1 to 4.
+
 Against that stands a real gain: today a stranger with some on-chain sats can freeze a merchant's money
 for good. This is a choice between two trusts, and it belongs to the owner.
 
@@ -126,7 +142,8 @@ On `claim`, `bounce`, `renew` (open) and `fallback`, `renew` (disputed) the leaf
 operator's, tweaked by the hash of the function's script**. Checked offline by decoding the leaves; the
 recorded mutinynet `claim`, `bounce` and `fallback` spends carry exactly one signature. The tweak is public
 (`src/arkade/tweak.ts`), so whoever holds the operator's signer key can compute the signing key. Bitcoin checks
-only that signature: not the outputs, not `claimAt`, not the coin's value.
+only that signature: not the outputs, not `claimAt`, not the coin's value. This holds on-chain too: an unrolled coin
+is out of reach of the app, not of the operator.
 
 What the holder of the operator's key can do, by leaf:
 
@@ -163,8 +180,8 @@ the script is enforced by the operator.
 
 ### Recommendation
 
-B4. Not fixable by this contract without giving up unattended settlement and renewal, or the rule that the
-server has no key. The public documentation must say that the operator is trusted with the funds,
+B4. A contract change could end it (B2: a gateway co-signer), at the cost of the rule that the server has no key and
+of a gateway veto; the others do not, or give up unattended settlement and renewal. The public documentation must say that the operator is trusted with the funds,
 not only with staying online.
 
 ## C. Renewal proofs
@@ -174,33 +191,44 @@ not only with staying online.
 - `renew` requires `tx.proof.field("type") == "register"`. The SDK signs a `delete` proof up front for
   every renewal, over the same coin and leaf, and sends it when the renewal fails or is aborted
   (`src/arkade/renew.ts`). The operator runs the covenant on it, so for our coins that `delete` must be refused.
-  The SDK only logs a warning, whose text says what follows: "retries fail until arkd drops it".
-- So a failed or aborted renewal (the job aborts at its deadline) leaves the coin **registered** until the operator
-  drops the intent. During that time a new renewal is refused, and the operator has an error for a coin
-  used while registered, `VTXO_ALREADY_REGISTERED`. Whether it applies it to `release`, `claim`, `refund` and
-  `dispute`, and how long an abandoned intent lives, cannot be read here.
-- Nothing is stolen: the output is pinned to the same script. The risks are time: a coin not renewed
-  before its batch expiry, and a buyer kept from disputing. Renewal is keyless, so in the last
-  `renewalWindow` **anyone** can register an intent and walk away, and again. With default settings that window
-  (the last 24 h of a 7-day batch) falls just before `claimAt` (7 days after registration).
+  The SDK only logs a warning: "retries fail until arkd drops it".
+- **When does arkd drop it? Possibly never.** The SDK says elsewhere (`src/wallet/intentReconciliation.ts`): "arkd
+  never expires a queued intent on its own". Our renewals are registered with `valid_at: 0` and `expire_at: 0`
+  (`src/arkade/renew.ts`), and the covenant pins neither field. An intent whose owner is gone may be dropped when a
+  batch picks it and nobody confirms; that is not written anywhere we can read.
+- So a failed or aborted renewal (the job aborts at its deadline) leaves the coin **registered**, for minutes or for
+  good. Meanwhile a new renewal is refused ("duplicated input"), and the operator has an error for a coin used while
+  registered, `VTXO_ALREADY_REGISTERED`. Whether it applies it to `release`, `claim`, `refund` and `dispute` cannot be
+  read here either.
+- **The worst case.** Renewal is keyless, so in the last `renewalWindow` anyone can register an intent and walk away,
+  once or repeatedly. If the answers above are the bad ones, one such intent blocks the coin **until its batch
+  expires and the operator sweeps it**: no renewal, no payout, no refund. With default settings that window (the last
+  24 h of a 7-day batch) falls just before `claimAt` (7 days after registration), so the buyer cannot dispute
+  either. Nobody can take the coin this way (the output is pinned to the same script), but it can be lost to the sweep.
+  Rating: **possibly blocked until the sweep, unknown.** Live test 5 decides it and comes first.
 - **A bug on our side:** `isDuplicateSpendError` read "already registered" as "already spent". A `claim` or
   `fallback` refused for that reason was reported `duplicate`, a success that resets the failure count, so
-  `spend_failing` never rose; a buyer reporting a problem was told that the payment had changed.
+  `spend_failing` never rose; a buyer reporting a problem was told that the payment had changed. "Renew now" said
+  "Already renewed" of a coin that was only registered.
 
 ### Options
 
-| Option                                        | Effect                                                                                                                                                                |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| C1. Accept `delete` with no key               | anyone could cancel every renewal, for ever, until the coin is swept. Strictly worse than a block that ends                                                           |
-| C2. Accept `delete` signed by a party         | the renewal job has no key, so it helps nobody who renews; a party could cancel renewals to have the coin swept                                                       |
-| C3. Pin `valid_at` / `expire_at` in `renew`   | would stop intents parked for later. How the script reads a numeric field was never measured, and a wrong guess makes every coin unrenewable. Not without live test 6 |
-| C4. Keep, and report the block for what it is | fixes the wrong answer                                                                                                                                                |
+| Option                                                                                  | Effect                                                                                                                                                                                                                                                                                                                                           |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| C1. Accept `delete` with no key                                                         | anyone could cancel every renewal, for ever, until the coin is swept: the certain version of what C may be                                                                                                                                                                                                                                       |
+| C2. A leaf that accepts `delete`, signed by the buyer (`buyerPk`, `tweak(operator, …)`) | compiles (checked offline), and would let a blocked buyer free the coin and dispute. But the same signature can cancel every renewal until the coin is swept, a way to hurt the merchant that does not exist today, and whether the operator accepts a proof through such a leaf is unproven. The same for the merchant's key, against the buyer |
+| C3. Pin `valid_at` / `expire_at` in `renew`                                             | would stop intents parked for later. How the script reads a numeric field was never measured, and a wrong guess makes every coin unrenewable. Not without live test 6                                                                                                                                                                            |
+| C4. Keep, and report the block for what it is                                           | fixes the wrong answer                                                                                                                                                                                                                                                                                                                           |
 
 ### Recommendation
 
-C4, implemented: a registered coin is **busy**, not spent. Outside `renew` the submitters throw
-`CoinBusyError` ("being renewed, try again in a few minutes"), so the jobs count a failure and retry. For
-`renew` it stays a duplicate: another renewal is already registered.
+C4, implemented: a registered coin is **busy**: neither spent nor renewed. Every submitter throws `CoinBusyError`
+("try again in a few minutes; if this lasts, contact support"), `renew`, `refund` and the two-party spends included.
+The jobs report `busy`, count it as a failure and retry; `spend_failing` rises after 8 in a row, `renew_overdue` as
+always.
+
+This only makes the block visible. If live test 5 shows that an abandoned intent holds a coin, C2 or C3 is worth
+a contract version, and until then the owner should know that a stranger could do it.
 
 ## D. Coins that carry an asset
 
@@ -215,8 +243,9 @@ hold such coins back on purpose, and the operator has never been seen to accept 
 
 ## Live tests on mutinynet
 
-On test coins, with keys of all parties in hand. Tests 1 to 4 are required before any version with A1;
-5 to 7 settle facts this note could only read.
+On test coins, with keys of all parties in hand. **Run test 5 first**: it concerns the contract in use today, and
+decides whether finding C is a nuisance or a way to destroy a payment. Tests 1 to 4 are required before any
+version with A1; 6 to 8 settle facts this note could only read.
 
 1. **The operator accepts the new tree.** Build the candidate, fund one payment, then spend one coin through each
    function: `release`, `claim`, `refund`, `partialRefund`, `dispute`, `bounce`, `arbitrate`, `fallback`. Observe:
@@ -228,9 +257,12 @@ On test coins, with keys of all parties in hand. Tests 1 to 4 are required befor
    signature alone must be refused.
 4. **A settled payment holds.** Release a payment, then unroll the _old_ contract coin. Observe who publishes
    the checkpoint, and after how long: it must be well inside the exit delay. Repeat with the payout renewed.
-5. **An abandoned renewal.** In the renewal window register a `renew` intent and do not confirm it. Observe: the
-   answer to `deleteIntent`; the exact error of `release`, `dispute`, `refund` and `claim` meanwhile; how long
-   until a new renewal is accepted; whether repeated registrations can hold the coin until its expiry.
+5. **An abandoned renewal (first).** In the renewal window, from a wallet that is no party, register a `renew` intent
+   (`valid_at: 0`, `expire_at: 0`, as the SDK does), disconnect and never confirm it. Observe, across several
+   batches: the answer to `deleteIntent`; the exact error of `release`, `dispute`, `refund` and `claim`, or that they
+   go through; how long until a new renewal is accepted, if ever before the batch expiry; the same with
+   `valid_at` set after the expiry; whether registering again and again holds the coin. If it stays blocked, the
+   finding is a blocker for production.
 6. **Numeric proof fields.** In a throwaway contract compare `tx.proof.field("valid_at")` with `"0"`.
 7. **Assets.** Fund a payment with a coin that carries an asset, `claim` it with the asset routed to output 0.
    Observe that it is accepted and the merchant's coin holds the asset.

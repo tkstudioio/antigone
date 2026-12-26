@@ -76,8 +76,9 @@ txid }` or `{ kind: "duplicate", reason }` when the operator says the coin is al
 or the same transaction was already submitted (`isDuplicateSpendError`; mutinynet
 answers a resubmission with `INVALID_ARK_PSBT … duplicated offchain tx <txid>`). A coin the operator
 says is **registered** (a renewal under way or abandoned) is not spent: every submitter that returns an
-outcome (`submitUnsigned`, `submitRelease`, `submitDispute`, `submitArbitrate`) throws `CoinBusyError`
-("try again in a few minutes"), except `renew`, for which it is a `duplicate`. A renewal the
+outcome (`submitUnsigned`, `submitRelease`, `submitDispute`, `submitArbitrate`), and `submitRefund`,
+`cosignRelease` and `cosignPartialRefund`, throws `CoinBusyError` ("try again in a few minutes; if this lasts,
+contact support"). `renew` too: such a coin is registered, not renewed. A renewal the
 operator charges for throws `RenewFeeError` (nothing spent); anything else throws. The jobs' use (tick and renewal job) is
 in [lifecycle.md](lifecycle.md#keyless-spends-srclibbackendmutations-spendsts).
 
@@ -176,17 +177,22 @@ options and the live tests still to run are in the design note
 - **The operator is trusted with the funds**, not only with staying online. Whoever holds its signer key
   can spend any payment's coin through a keyless leaf, to any address, at any time. The exit leaf does not
   protect from it: it has a delay and the keyless leaves have none. The gateway's server has no
-  such key. No contract change fixes this while settlement and renewal must work with nobody online.
+  such key. Settlement and renewal must work with nobody online, so the only contract change that would end this
+  is a gateway co-signer on those leaves, at the cost of the rule that the server holds no key.
 - **A coin can be put on-chain by anyone** who pays the fees (a unilateral exit): the transactions
   behind it are published, fully signed, by the operator's indexer. From then on the app and the operator's
   off-chain service cannot spend it, and only `exit` is left: **merchant and buyer together**. No `claim`, no `dispute`, no
   `arbitrate`, no `fallback`; the arbiter has no say, and either party can hold the other's money.
+  (The operator's key could still take it through a keyless leaf, as above.)
   The app has no tool for `exit`: it takes both keys and a hand-made transaction. On a small payment
   the on-chain fees exceed the coin.
 - **A registered renewal cannot be withdrawn.** `renew` accepts only `register` proofs, so the `delete`
-  the SDK sends after a failed renewal should be refused and the coin stay registered until the operator
-  drops the intent. Accepting `delete` with no key would let anyone cancel every renewal until the coin is
-  swept. Not observed live.
+  the SDK sends after a failed renewal should be refused. How long the coin then stays registered is unknown: the SDK
+  says that "arkd never expires a queued intent on its own", our renewals carry no expiry (`expire_at: 0`) and the
+  script pins no time. Since anyone can register a renewal in the last `renewalWindow` and abandon it, a coin is
+  **possibly blocked until its batch is swept**, the buyer's `dispute` included. Not observed live: it is the first
+  live test of the design note. Accepting `delete` with no key would be worse (anyone could cancel every renewal
+  until the sweep); a `delete` signed by the buyer would free a blocked coin but let that party do the same.
 - **Assets.** The script allows a spend that routes a coin's asset to one of its outputs, but the app's
   builders route none, so the SDK refuses to send it (flag `carries_asset`).
 

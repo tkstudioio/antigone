@@ -207,7 +207,7 @@ judges each coin at the contract address:
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `underpaid`         | The payment's coin is funded for the contract but short of `amount`.                                                                               |
 | `carries_asset`     | A coin of the payment carries an Arkade asset: it cannot be paid out or refunded from the gateway, and never makes the payment `paid`.             |
-| `unrolled`          | A coin of the payment was [forced on-chain](/docs/funds#who-can-move-the-money): only you and the buyer together can move it.                      |
+| `unrolled`          | A coin of the payment was [forced on-chain](/docs/funds#who-can-move-the-money): only you and the buyer together can move it. See below.           |
 | `coin_at_risk`      | The coin arrived swept or less than 12 h from its batch expiry: `paid` only once renewed.                                                          |
 | `late`              | Paid by a coin created after the pay deadline: check the price before you ship.                                                                    |
 | `extra_coin`        | Other funded coins sit at the payment's address (`extraCoins`).                                                                                    |
@@ -221,6 +221,12 @@ judges each coin at the contract address:
 | `unspendable`       | A keyless spend of one of its coins can never go through: ask a person.                                                                            |
 | `spend_failing`     | An automatic claim, fallback or bounce failed 8 runs in a row; it is still retried.                                                                |
 | `unreadable`        | The payment's address could not be read in full for 8 runs in a row, usually because somebody sent it a great many tiny coins. Its status may lag. |
+
+**`unrolled` on a `paid` payment may be about the payment's own coin.** The flag does not say which coin it is, and a coin
+can be forced on-chain at any time before the payout, so `paid` is no proof against it. If you have not shipped, hold the
+goods and check: the payment page tells the coins apart, and so does
+[`verifyPaymentCoin`](/docs/webhooks#verifypaymentcoin) for the coin of a `payment.paid` event. No webhook is sent when it happens
+to a payment already `paid`, because its status does not change: read the payment again before you ship.
 
 `carries_asset`, `coin_at_risk`, `unrolled`, `swept`, `renew_fee`, `renew_overdue`, `unspendable` and
 `spend_failing` need attention: see

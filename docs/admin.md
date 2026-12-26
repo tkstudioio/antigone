@@ -121,6 +121,9 @@ equal the session pubkey:
    submits to the operator; then `POST /api/admin/disputes/[id]/verdict` (signed, below) and
    `POST /api/pay/[id]/sync`.
 
+**A disputed coin put on-chain** (`strandedOf`, at the disputed script) takes no verdict: "Go to verdict" and the form
+are hidden and the page says that only the merchant and the buyer can move it, together; the chat stays open.
+
 If the operator accepted the spend but the record could not be posted, the form says the verdict is
 on the operator with its txid and offers to retry only the record (`VerdictNotRecordedError`).
 

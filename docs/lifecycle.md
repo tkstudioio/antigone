@@ -136,7 +136,8 @@ payment's coin in the write that makes it `paid` (compare-and-set on the old `co
 one becomes an extra coin (an unrolled one is no longer in Arkade: it is flagged `unrolled`, not listed). `paidAt`,
 `late` and the first `txids` entry come from the coin the buyer sent, also when the one found is its
 renewal. Flags the old coin raised stay (flags are never cleared): on a `paid` payment `underpaid`
-`coin_at_risk` and `unrolled` speak of that coin. Nothing is replaced while the recorded coin is settled by a
+and `coin_at_risk` speak of that coin. **`unrolled` may not**: a coin can be put on-chain after it made the payment
+`paid`, so there the flag speaks of the old coin, of an extra one or of the payment's own. Nothing is replaced while the recorded coin is settled by a
 renewal that is not resolved yet, nor once the payment is `paid`. The same check runs before the refund
 or claim of an unpaid payment's coin settles the payment: if the buyer's full coin is there, the
 payment is `paid` by it instead. A disputed coin is followed, not replaced.
@@ -415,8 +416,8 @@ submitted from a browser (**Claim now** on the merchant's payment page, **Pay th
   the same spend: the operator's "already spent" / "not found" / "duplicated offchain tx" answers
   (`isDuplicateSpendError`) make it a `duplicate`, never an error, logged at info with the
   operator's reason (so a change in its wording shows up). Nothing retries within a run. A coin the
-  operator says is registered in a renewal is not a duplicate for `claim`, `bounce` and `fallback`: it is `failed`
-  (`CoinBusyError`), counted and retried.
+  operator says is registered in a renewal is `busy` (`CoinBusyError`), not a duplicate, for renewals too: it is
+  neither spent nor renewed. It counts as a failure and is retried.
 - **Isolated.** Every spend runs in its own `try`: an operator or network error is logged and
   reported as `failed` (a later run lists it again), the others go on. Neither job throws because
   of a spend.
@@ -430,7 +431,7 @@ submitted from a browser (**Claim now** on the merchant's payment page, **Pay th
   a new one and a retried one in turn. The last attempt of each spend is a `SpendAttempt` row, written before the
   attempt (so a run that dies in one also loses its turn) and pruned after 30 days.
 - **Failing spends.** The same row counts the failures in a row: the coin cannot be spent any more
-  (`skipped`) or the operator refused the spend (`failed`); `submitted` and `duplicate` reset it. From
+  (`skipped`), a renewal holds it (`busy`: never a sign of an outage) or the operator refused the spend (`failed`); `submitted` and `duplicate` reset it. From
   `FAILING_AFTER` (8, about two hours of ticks) the payment is flagged **`spend_failing`**; the spend
   keeps its turn among the retries. An outage counts against no spend: an unreachable operator (5xx,
   429, network), indexer or database never does, nor does a run in which the operator refused
@@ -449,6 +450,7 @@ submitted from a browser (**Claim now** on the merchant's payment page, **Pay th
 | `skipped`   | swept, past its expiry, or (renewal) held for the tick's spend, or its window not open   |
 | `refused`   | the contract or a rule above forbids it: never submitted (flag `unspendable` if builder) |
 | `renew_fee` | the operator charges for the renewal: not renewed, flag `renew_fee`                      |
+| `busy`      | registered in a renewal that has not finished: neither spent nor renewed, retried        |
 | `failed`    | the operator or the network failed, or the renewal was aborted out of time               |
 | `deferred`  | not attempted (cap or deadline): a later run lists it again                              |
 
@@ -505,7 +507,8 @@ for the tick's budget, so renewals have their own route and schedule (R-P2-31):
    not read); the route answers `{ watched, covered, deferred, transitions, renewals: { <outcome>: n } }`.
 
 Two overlapping runs (a slow run past the next 15-minute mark) may register the same coin twice:
-the second is refused by the operator (a `duplicate` or a `failed`), never spent twice.
+the second is refused by the operator (`busy`), never spent twice. A `busy` renewal is not a success: it goes to the
+retries, and `renew_overdue` rises from the sync if the coin is not renewed in time.
 
 **`renew_overdue`.** Every sync (tick, renewal job, public `/sync`) flags `renew_overdue` on a
 payment with a coin listed for `renew` that has less than `RENEW_OVERDUE_MS` (12 h) left to its
@@ -602,7 +605,7 @@ windows 300 s / 150 s; about 4,000 sats) covers the dispute outcomes. Details:
   the job stops waiting, but the SDK keeps that one page's request for up to 30 s an attempt, three attempts,
   in one of its six slots per operator. Six such calls at once hold back the instance's other reads.
 - **An unrolled coin never settles the payment.** Its status stays `paid` or `disputed` with the flag
-  `unrolled`, also after the merchant and the buyer moved the coin on-chain: the watcher does not follow it there.
+  `unrolled` and no webhook is sent (the status does not change), also after the merchant and the buyer moved the coin on-chain: the watcher does not follow it there.
 - **`ambiguous_renewal` stops the walk.** When renewals cannot be paired with their old coins, the
   watcher stays at the old `coinOutpoint` (already spent) and moves nothing for that payment until
   the ambiguity is resolved.
