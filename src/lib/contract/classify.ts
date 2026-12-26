@@ -225,21 +225,33 @@ const sameOutpoint = (a: WatchedCoin, b: WatchedCoin) => a.txid === b.txid && a.
 const outpointOrder = (a: WatchedCoin, b: WatchedCoin) =>
   `${a.txid}:${a.vout}`.localeCompare(`${b.txid}:${b.vout}`);
 
-/** Matching bound: one renewal keeps the value, minus at most `maxRenewFee`. */
+/** The coin's assets as one comparable text ("" when none). */
+const assetsKey = (coin: WatchedCoin) =>
+  (coin.assets ?? [])
+    .map((a) => `${a.assetId}:${a.amount}`)
+    .sort()
+    .join(",");
+
+/**
+ * Matching bound: one renewal keeps the value, minus at most `maxRenewFee`, and the assets (the
+ * covenant's `renew` checks both).
+ */
 function fits(maxRenewFee: number, old: WatchedCoin, next: WatchedCoin): boolean {
   return (
     Number.isSafeInteger(next.value) &&
     next.value <= old.value &&
-    next.value + maxRenewFee >= old.value
+    next.value + maxRenewFee >= old.value &&
+    assetsKey(old) === assetsKey(next)
   );
 }
 
 const byValue = (a: WatchedCoin, b: WatchedCoin) => a.value - b.value;
 
 /**
- * True when every coin of `olds` can be paired with its own coin of `news`. Each old coin accepts
- * the values `[value − maxRenewFee, value]`, ranges of one length, so giving the smallest old coin
- * the smallest value it accepts, and so on upwards, finds a pairing whenever there is one.
+ * True when every coin of `olds` can be paired with its own coin of `news` (all with the same
+ * assets, as in a `pairingGroup`). Each old coin accepts the values `[value − maxRenewFee, value]`,
+ * ranges of one length, so giving the smallest old coin the smallest value it accepts, and so on
+ * upwards, finds a pairing whenever there is one.
  */
 function canPair(maxRenewFee: number, olds: WatchedCoin[], news: WatchedCoin[]): boolean {
   const free = [...news].sort(byValue);
@@ -277,13 +289,15 @@ function pairingGroup<C extends WatchedCoin>(
 
 /**
  * The coin a renewal of `coin` created: `coin` is settled by a commitment, and its renewal is a
- * coin of that commitment with the same script and at most `maxRenewFee` less (never more).
+ * coin of that commitment with the same script, the same assets and at most `maxRenewFee` less
+ * (never more).
  *
  * Other coins at the same script (an extra coin of the payment) may be renewed in the same
  * commitment, so a candidate is kept only if the other renewed coins can still be paired with
- * their own renewals. When the kept candidates are not all alike (value, and whether they carry an
- * asset), the coins could swap roles: "ambiguous" (coins that are alike are interchangeable; the
- * first by outpoint is taken).
+ * their own renewals. Among those, one of exactly the old value wins: the operator charges nothing
+ * in the renewal window and the SDK renews at the full value, so a coin a few sats below it is a
+ * stranger's. Otherwise candidates of different values could swap roles: "ambiguous" (equal ones
+ * are interchangeable; the first by outpoint is taken).
  *
  * Only batch outputs of the commitment count (not preconfirmed coins: an Arkade transaction's
  * outputs list their ancestors' commitments, so a later payment would look like a renewal), and
@@ -321,8 +335,9 @@ export function renewalOf<C extends WatchedCoin>(
       news.filter((n) => !sameOutpoint(n, c))
     )
   );
-  const alike = new Set(feasible.map((c) => `${c.value}|${carriesAsset(c)}`)).size === 1;
-  if (alike) {
+  const exact = feasible.find((c) => c.value === coin.value);
+  if (exact) return { kind: "renewed", coin: exact };
+  if (new Set(feasible.map((c) => c.value)).size === 1) {
     return { kind: "renewed", coin: feasible[0] };
   }
   return { kind: "ambiguous", candidates };

@@ -182,15 +182,16 @@ reports `isSpent`, `spentBy`, `arkTxId`, `settledBy` or `isUnrolled` (`isCoinSpe
   `lastRenewedAt` updated; the status stays). The buyer's stored release spent the old coin, so
   `buyerReleasePsbt` and `merchantRefundOffer` are cleared with it: the pay page offers "Confirm the order"
   again, and the merchant must offer the partial refund again. When an extra coin was renewed in the same
-  commitment, each old coin is paired with its own renewal (`renewalOf`: a candidate is kept only
-  if the other renewed coins can still be paired; equal values are interchangeable). Only batch
+  commitment, each old coin is paired with its own renewal (`renewalOf`: a candidate carries the
+  same assets, as the covenant demands, and is kept only if the other renewed coins can still be
+  paired; one of exactly the old value wins, since renewals in the window are free; equal values are
+  interchangeable). Only batch
   outputs of the commitment count (not preconfirmed coins, which list their ancestors'
   commitments), and only those that could be the renewal of a coin the commitment settled at the
   script: anybody can land a coin there in the same commitment, and one that fits no settled coin
   (e.g. dust) is a stranger's and is ignored here (it is judged below like any other coin). If a
-  renewal is missing or the coins could still swap roles (candidates of different values, or one
-  with an asset and one without), the walk stops with flag `ambiguous_renewal` (an unfinished walk,
-  above);
+  renewal is missing or the coins could still swap roles (candidates of different values, none
+  exact), the walk stops with flag `ambiguous_renewal` (an unfinished walk, above);
 - anything else (e.g. unrolled): left as it is.
 
 ## Flags

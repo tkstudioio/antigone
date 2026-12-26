@@ -370,10 +370,42 @@ describe("renewalOf: coins renewed in the same commitment", () => {
     expect(renewalOf(contract(), mine, [mine, extra, fresh(99_950)]).kind).toBe("ambiguous");
   });
 
-  it("does not treat a coin with an asset and one without as interchangeable", () => {
+  it("takes only a coin with the same assets: the covenant carries them over", () => {
+    const asset = (id: string, amount: number) => [{ assetId: id, amount: BigInt(amount) }];
     const mine = old(100_000);
-    const tagged = { ...fresh(100_000), assets: [{ assetId: "aa", amount: BigInt(1) }] };
-    expect(renewalOf(contract(), mine, [mine, fresh(100_000), tagged]).kind).toBe("ambiguous");
+    const plain = fresh(100_000);
+    const tagged = { ...fresh(100_000), assets: asset("aa", 1) };
+    expect(renewalOf(contract(), mine, [mine, tagged, plain])).toEqual({
+      kind: "renewed",
+      coin: plain,
+    });
+    expect(renewalOf(contract(), mine, [mine, tagged])).toEqual({ kind: "none" });
+
+    const mineTagged = { ...old(100_000), assets: asset("aa", 1) };
+    const others = [plain, { ...fresh(100_000), assets: asset("aa", 2) }];
+    expect(renewalOf(contract(), mineTagged, [mineTagged, ...others, tagged])).toEqual({
+      kind: "renewed",
+      coin: tagged,
+    });
+  });
+
+  it("prefers the renewal of the exact value to a stranger's coin close to it", () => {
+    const mine = old(100_000);
+    const next = fresh(100_000);
+    for (const value of [99_999, 99_800]) {
+      expect(renewalOf(contract(), mine, [mine, fresh(value), next])).toEqual({
+        kind: "renewed",
+        coin: next,
+      });
+    }
+  });
+
+  it("does not prefer an exact value that another renewed coin needs", () => {
+    const mine = old(100_000);
+    const extra = old(100_100);
+    const a = fresh(100_000);
+    const b = fresh(99_850); // fits `mine` only, so the exact value is the extra coin's
+    expect(renewalOf(contract(), mine, [mine, extra, a, b])).toEqual({ kind: "renewed", coin: b });
   });
 
   it("pairs many coins renewed together", () => {
