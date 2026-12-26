@@ -106,6 +106,60 @@ describe("signedRoute payload validation", () => {
   });
 });
 
+describe("signedRoute with evidence: false (signed reads)", () => {
+  const READ = "/api/test/read";
+  let read: ReturnType<typeof signedRoute>;
+  const actions: unknown[] = [];
+
+  beforeAll(() => {
+    read = signedRoute({
+      schema: z.object({ pubkey: z.string() }),
+      signer: "body-pubkey",
+      evidence: false,
+      rateLimit: { name: "test-read", limit: 1000, windowMs: 60_000 },
+      handler: ({ action }) => {
+        actions.push(action);
+        return Response.json({ ok: true });
+      },
+    });
+  });
+
+  it("keeps only the nonce, refuses a replay and gives the handler no action", async () => {
+    const { privateKey, pubkey } = testKey();
+    const nonce = crypto.randomUUID();
+    const ts = Date.now();
+    const args = { privateKey, path: READ, body: { pubkey }, nonce, ts };
+    expect((await read(signedRequest(args), ctx)).status).toBe(200);
+    expect(actions.at(-1)).toBeNull();
+    const replay = await read(signedRequest(args), ctx);
+    expect(replay.status).toBe(409);
+    expect(await replay.json()).toEqual({ error: "Replay detected" });
+    expect(await db.signedAction.count({ where: { nonce } })).toBe(0);
+    const row = await db.signedNonce.findUniqueOrThrow({ where: { nonce } });
+    // Kept for longer than the request can stay fresh.
+    expect(row.expiresAt.getTime()).toBeGreaterThan(ts + SIGNED_REQUEST_TTL_MS);
+  });
+
+  it("prunes expired nonces in bounded batches and keeps the live ones", async () => {
+    const { NONCE_PRUNE_BATCH } = await import("@/lib/auth/signed-route");
+    await db.signedNonce.deleteMany();
+    const expired = Array.from({ length: NONCE_PRUNE_BATCH + 5 }, (_, i) => ({
+      nonce: `expired-${i}`,
+      expiresAt: new Date(Date.now() - 1000),
+    }));
+    await db.signedNonce.createMany({ data: expired });
+    const call = async () => {
+      const { privateKey, pubkey } = testKey();
+      const res = await read(signedRequest({ privateKey, path: READ, body: { pubkey } }), ctx);
+      expect(res.status).toBe(200);
+    };
+    await call();
+    expect(await db.signedNonce.count()).toBe(5 + 1);
+    await call();
+    expect(await db.signedNonce.count()).toBe(2);
+  });
+});
+
 // The arbiter decides disputes, so its key is never a merchant's: not from the dashboard's session,
 // and not as the other-parity twin of ADMIN_PUBKEY (same x-only key, so the same signatures).
 describe("signedRoute (the arbiter is never a merchant)", () => {

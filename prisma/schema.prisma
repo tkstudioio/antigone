@@ -56,6 +56,16 @@ model SignedAction {
   @@map("signed_action")
 }
 
+// Nonces of signed reads (`evidence: false`), which keep no SignedAction: only what refuses a replay while
+// the request is still fresh. Pruned by later reads.
+model SignedNonce {
+  nonce     String   @id @map("nonce")
+  expiresAt DateTime @map("expires_at") @db.Timestamp(6)
+
+  @@index([expiresAt], name: "idx_signed_nonce_expires_at")
+  @@map("signed_nonce")
+}
+
 // One row per merchant account. `settingsActionId` points at the signed PUT that produced the
 // current displayName / payoutAddress, `webhookActionId` at the one that produced webhookUrl
 // (separate, so the public settings evidence never reveals the webhook); clients re-verify each

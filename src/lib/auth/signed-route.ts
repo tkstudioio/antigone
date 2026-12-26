@@ -30,7 +30,7 @@ import { pubkeySchema } from "@/validators";
  * Pipeline: auth gating -> read raw body (capped) -> pre-storage rate limit -> freshness
  * -> rebuild the v2 envelope and Schnorr verify against the signer pubkey
  * -> validate the payload with the Zod schema -> persist a `SignedAction` row (the unique nonce is the
- * anti-replay store) -> call the handler.
+ * anti-replay store; with `evidence: false` a short-lived `SignedNonce`) -> call the handler.
  *
  * Signer:
  *  - `session`      the logged-in merchant's pubkey (never the arbiter's key: 403);
@@ -105,13 +105,18 @@ type RouteParams = Record<string, string>;
 
 type RouteContext = { params: Promise<RouteParams> };
 
-export type SignedJsonContext<TSchema extends z.ZodType, TSigner extends SignedSigner> = {
+export type SignedJsonContext<
+  TSchema extends z.ZodType,
+  TSigner extends SignedSigner,
+  TEvidence extends boolean = true,
+> = {
   req: NextRequest;
   params: RouteParams;
   session: SessionFor<TSigner>;
   pubkey: string;
   payload: z.output<TSchema>;
-  action: VerifiedAction;
+  /** The stored evidence row; null on a route with `evidence: false`, which keeps none. */
+  action: TEvidence extends false ? null : VerifiedAction;
 };
 
 export type SignedRawContext<TSigner extends Exclude<SignedSigner, PublicSigner>> = {
@@ -124,7 +129,11 @@ export type SignedRawContext<TSigner extends Exclude<SignedSigner, PublicSigner>
   action: VerifiedAction;
 };
 
-type JsonOptions<TSchema extends z.ZodType, TSigner extends SignedSigner> = {
+type JsonOptions<
+  TSchema extends z.ZodType,
+  TSigner extends SignedSigner,
+  TEvidence extends boolean,
+> = {
   body?: "json";
   schema: TSchema;
   signer: TSigner;
@@ -133,6 +142,13 @@ type JsonOptions<TSchema extends z.ZodType, TSigner extends SignedSigner> = {
    * that carry secrets in plaintext; only the hash is stored then.
    */
   storeBody?: boolean;
+  /**
+   * Keep the request as a `SignedAction` (default true). Set to false on routes that only READ: the
+   * signature proves who asks, but nobody ever needs it again, so only the nonce is kept, in
+   * `signed_nonce`, until the request is too old to be accepted anyway (`NONCE_RETENTION_MS`). A
+   * replay is still a 409. The handler gets `action: null`. Never use it on a route that writes.
+   */
+  evidence?: TEvidence;
   /** Body size cap (default `DEFAULT_JSON_MAX_BYTES`), same checks as raw mode; 413 beyond it. */
   maxBytes?: number;
   /**
@@ -146,7 +162,7 @@ type JsonOptions<TSchema extends z.ZodType, TSigner extends SignedSigner> = {
    * `Account`. Every other `merchant` route refuses such a key (403).
    */
   createsMerchant?: boolean;
-  handler: (ctx: SignedJsonContext<TSchema, TSigner>) => Promise<Response> | Response;
+  handler: (ctx: SignedJsonContext<TSchema, TSigner, TEvidence>) => Promise<Response> | Response;
 };
 
 /** Default cap for signed JSON bodies: far above any settings/key body, far below abuse. */
@@ -161,6 +177,33 @@ type RawOptions<TSigner extends Exclude<SignedSigner, PublicSigner>> = {
   maxBytesMessage?: string;
   handler: (ctx: SignedRawContext<TSigner>) => Promise<Response> | Response;
 };
+
+/**
+ * How long the nonce of an `evidence: false` request is kept after its timestamp: the time the
+ * request stays fresh plus a margin for clocks that differ between instances. After it the request
+ * is refused as stale, so forgetting its nonce cannot allow a replay.
+ */
+export const NONCE_RETENTION_MS = SIGNED_REQUEST_TTL_MS + 5 * 60_000;
+
+/** Expired nonces removed by each insert: more than it adds, so the table stays bounded. */
+export const NONCE_PRUNE_BATCH = 50;
+
+/** Store a read's nonce and drop some expired ones. Throws the unique violation of a replay. */
+async function storeNonce(nonce: string, ts: number): Promise<void> {
+  await db.signedNonce.create({
+    data: { nonce, expiresAt: new Date(ts + NONCE_RETENTION_MS) },
+    select: { nonce: true },
+  });
+  try {
+    await db.signedNonce.deleteMany({
+      where: { expiresAt: { lt: new Date() } },
+      limit: NONCE_PRUNE_BATCH,
+    });
+  } catch (error) {
+    // Housekeeping only: the next read prunes again.
+    console.error("[signed-route] pruning expired nonces failed", error);
+  }
+}
 
 /**
  * The request body, or null as soon as it exceeds `maxBytes`: a chunked body declares no length, so
@@ -202,7 +245,8 @@ type Verified = {
   session: Session | null;
   pubkey: string;
   bytes: Uint8Array;
-  action: VerifiedAction;
+  /** Null with `evidence: false`. */
+  action: VerifiedAction | null;
   /** The body parsed by the route's schema (json mode only). */
   payload?: unknown;
 };
@@ -215,6 +259,7 @@ async function verifySignedRequest(
     storeBody: boolean;
     /** Json mode: the body must parse with it before anything is stored. */
     schema?: z.ZodType;
+    evidence: boolean;
     maxBytes: number;
     maxBytesMessage?: string;
     rateLimit?: SignedRateLimit;
@@ -418,9 +463,14 @@ async function verifySignedRequest(
   }
 
   // 9. Persist the evidence. The unique nonce is the anti-replay store: it is inserted only after a
-  // valid signature (an attacker cannot grief by pre-consuming nonces) and kept forever.
-  let action: VerifiedAction;
+  // valid signature (an attacker cannot grief by pre-consuming nonces) and kept forever, or, for a
+  // read (`evidence: false`), for as long as the request could still be fresh.
+  let action: VerifiedAction | null = null;
   try {
+    if (!opts.evidence) {
+      await storeNonce(nonce, ts);
+      return { ok: true, value: { session, pubkey, bytes, action, payload } };
+    }
     const row = await db.signedAction.create({
       data: {
         pubkey,
@@ -443,15 +493,19 @@ async function verifySignedRequest(
   return { ok: true, value: { session, pubkey, bytes, action, payload } };
 }
 
-export function signedRoute<TSchema extends z.ZodType, TSigner extends SignedSigner>(
-  options: JsonOptions<TSchema, TSigner>
+export function signedRoute<
+  TSchema extends z.ZodType,
+  TSigner extends SignedSigner,
+  TEvidence extends boolean = true,
+>(
+  options: JsonOptions<TSchema, TSigner, TEvidence>
 ): (req: NextRequest, ctx: RouteContext) => Promise<Response>;
 export function signedRoute<TSigner extends Exclude<SignedSigner, PublicSigner>>(
   options: RawOptions<TSigner>
 ): (req: NextRequest, ctx: RouteContext) => Promise<Response>;
 export function signedRoute(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  options: JsonOptions<z.ZodType, SignedSigner> | RawOptions<any>
+  options: JsonOptions<z.ZodType, SignedSigner, any> | RawOptions<any>
 ): (req: NextRequest, ctx: RouteContext) => Promise<Response> {
   return async (req, ctx) => {
     const params = ctx?.params ? await ctx.params : {};
@@ -461,6 +515,7 @@ export function signedRoute(
         signer: options.signer,
         mode: "raw",
         storeBody: false,
+        evidence: true,
         maxBytes: options.maxBytes,
         maxBytesMessage: options.maxBytesMessage,
         params,
@@ -474,7 +529,7 @@ export function signedRoute(
         pubkey,
         bytes,
         contentType: req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "",
-        action,
+        action: action!,
       });
     }
 
@@ -483,6 +538,7 @@ export function signedRoute(
       mode: "json",
       storeBody: options.storeBody ?? true,
       schema: options.schema,
+      evidence: options.evidence ?? true,
       maxBytes: options.maxBytes ?? DEFAULT_JSON_MAX_BYTES,
       rateLimit: options.rateLimit,
       createsMerchant: options.createsMerchant,
