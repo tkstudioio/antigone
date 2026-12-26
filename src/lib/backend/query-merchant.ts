@@ -2,7 +2,7 @@ import "server-only";
 
 import { db } from "@/db";
 import { config } from "@/lib/config";
-import { decryptString } from "@/lib/crypto/symmetric";
+import { decryptString, webhookSecretContext } from "@/lib/crypto/symmetric";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
 
 /**
@@ -53,5 +53,7 @@ export async function getWebhookSecret(pubkey: string): Promise<string | null> {
     where: { pubkey },
     select: { webhookSecretEnc: true },
   });
-  return row?.webhookSecretEnc ? decryptString(row.webhookSecretEnc) : null;
+  return row?.webhookSecretEnc
+    ? decryptString(row.webhookSecretEnc, webhookSecretContext(pubkey))
+    : null;
 }

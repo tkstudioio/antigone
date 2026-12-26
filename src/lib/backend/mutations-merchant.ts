@@ -2,7 +2,7 @@ import "server-only";
 
 import { randomBytes } from "node:crypto";
 import { db } from "@/db";
-import { encryptString } from "@/lib/crypto/symmetric";
+import { encryptString, webhookSecretContext } from "@/lib/crypto/symmetric";
 import type { MerchantCheckoutSettings, MerchantSettings, MerchantWebhook } from "@/validators";
 
 function newWebhookSecret(): string {
@@ -52,7 +52,8 @@ export async function saveMerchantWebhook(
       webhookUrl,
       webhookActionId: actionId,
       webhookSecretEnc:
-        existing.webhookSecretEnc ?? (webhookUrl ? encryptString(newWebhookSecret()) : null),
+        existing.webhookSecretEnc ??
+        (webhookUrl ? encryptString(newWebhookSecret(), webhookSecretContext(pubkey)) : null),
     },
   });
   return true;
@@ -62,7 +63,9 @@ export async function saveMerchantWebhook(
 export async function rotateWebhookSecret(pubkey: string): Promise<boolean> {
   const { count } = await db.merchant.updateMany({
     where: { pubkey, webhookUrl: { not: null } },
-    data: { webhookSecretEnc: encryptString(newWebhookSecret()) },
+    data: {
+      webhookSecretEnc: encryptString(newWebhookSecret(), webhookSecretContext(pubkey)),
+    },
   });
   return count > 0;
 }

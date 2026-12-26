@@ -22,7 +22,8 @@
     "db:migrate": "prisma migrate deploy",
     "db:migrate:dev": "prisma migrate dev",
     "db:seed:dispute": "tsx src/db/seed-dispute.ts",
-    "docs:openapi": "tsx scripts/generate-openapi.ts"
+    "docs:openapi": "tsx scripts/generate-openapi.ts",
+    "secrets:reencrypt": "tsx scripts/reencrypt-secrets.ts"
   },
   "lint-staged": {
     "*.{ts,tsx,js,jsx}": [

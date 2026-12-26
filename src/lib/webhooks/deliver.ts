@@ -2,7 +2,7 @@ import "server-only";
 
 import type { Prisma } from "@prisma/client";
 import { db } from "@/db";
-import { decryptString } from "@/lib/crypto/symmetric";
+import { decryptString, webhookSecretContext } from "@/lib/crypto/symmetric";
 import { SIGNATURE_HEADER, signWebhook } from "./sign";
 
 // Webhook delivery from the outbox (docs/merchant/webhooks.md), run by the tick after the sync.
@@ -158,10 +158,14 @@ async function deliverOne(event: DueEvent, now: Date, send: typeof fetch): Promi
     where: { id: event.id },
     select: {
       payload: true,
-      payment: { select: { merchant: { select: { webhookUrl: true, webhookSecretEnc: true } } } },
+      payment: {
+        select: {
+          merchant: { select: { pubkey: true, webhookUrl: true, webhookSecretEnc: true } },
+        },
+      },
     },
   });
-  const { webhookUrl, webhookSecretEnc } = row.payment.merchant;
+  const { pubkey, webhookUrl, webhookSecretEnc } = row.payment.merchant;
   if (!webhookUrl || !webhookSecretEnc) {
     // Nothing was sent: the claimed attempt is not counted.
     await db.webhookEvent.updateMany({
@@ -171,7 +175,7 @@ async function deliverOne(event: DueEvent, now: Date, send: typeof fetch): Promi
     return { kind: "no_endpoint" };
   }
 
-  const result = await post(webhookUrl, webhookSecretEnc, row.payload, now, send);
+  const result = await post(webhookUrl, pubkey, webhookSecretEnc, row.payload, now, send);
   const last = attempt >= MAX_ATTEMPTS;
   const next = result.ok || last ? null : new Date(now.getTime() + RETRY_DELAYS_MS[attempt - 1]);
   const status = result.ok ? "delivered" : last ? "failed" : "retrying";
@@ -209,6 +213,7 @@ async function deliverOne(event: DueEvent, now: Date, send: typeof fetch): Promi
 /** One signed POST. Never follows a redirect; never reads the response body. */
 async function post(
   url: string,
+  pubkey: string,
   secretEnc: string,
   body: string,
   now: Date,
@@ -219,7 +224,7 @@ async function post(
   }
   let secret: string;
   try {
-    secret = decryptString(secretEnc);
+    secret = decryptString(secretEnc, webhookSecretContext(pubkey));
   } catch {
     return { ok: false, httpStatus: null, error: "Webhook secret unavailable" };
   }

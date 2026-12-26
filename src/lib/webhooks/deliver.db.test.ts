@@ -20,7 +20,7 @@ let deliver: typeof import("./deliver");
 let sign: typeof import("./sign");
 let outbox: typeof import("./events");
 let queries: typeof import("@/lib/backend/query-webhooks");
-let encryptString: typeof import("@/lib/crypto/symmetric").encryptString;
+let symmetric: typeof import("@/lib/crypto/symmetric");
 
 const SECRET = "whsec_deliver_test_secret";
 const URL_OK = "https://shop.example/hooks";
@@ -36,7 +36,7 @@ beforeAll(async () => {
   sign = await import("./sign");
   outbox = await import("./events");
   queries = await import("@/lib/backend/query-webhooks");
-  ({ encryptString } = await import("@/lib/crypto/symmetric"));
+  symmetric = await import("@/lib/crypto/symmetric");
 });
 
 beforeEach(async () => {
@@ -68,7 +68,9 @@ async function merchant(webhookUrl: string | null = URL_OK) {
       payoutAddress: "tark1x",
       settingsActionId: action.id,
       webhookUrl,
-      webhookSecretEnc: webhookUrl ? encryptString(SECRET) : null,
+      webhookSecretEnc: webhookUrl
+        ? symmetric.encryptString(SECRET, symmetric.webhookSecretContext(pubkey))
+        : null,
     },
   });
   return pubkey;
