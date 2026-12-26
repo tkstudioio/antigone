@@ -644,6 +644,43 @@ describe("syncPayment: spends of real fixtures", () => {
     expect((await row(id)).status).toBe(to);
   });
 
+  it.each(["awaiting_payment", "expired"] as const)(
+    "follows the dispute of an %s payment's underpaid coin, then lists its fallback",
+    async (status) => {
+      const f = fixture("open.dispute");
+      const id = await fromFixture(f, status);
+      const now = new Date();
+      await db.payment.update({
+        where: { id },
+        data: {
+          flags: "underpaid",
+          claimAt: new Date(now.getTime() - 2 * MINUTE),
+          arbitrateBy: new Date(now.getTime() + MINUTE),
+        },
+      });
+      onChain(f);
+      const disputed = coin(f.outputs[0].script, f.outputs[0].amount, { txid: f.txid });
+      const result = await sync.syncPayment(id, now);
+      expect(result.transitions).toEqual([
+        expect.objectContaining({ from: status, to: "disputed", spend: "dispute" }),
+      ]);
+      expect(result.pending).toEqual([]);
+      expect(await row(id)).toMatchObject({
+        status: "disputed",
+        coinOutpoint: `${disputed.txid}:0`,
+        flags: "underpaid",
+        settledAt: null,
+      });
+      const events = await db.webhookEvent.findMany({ where: { paymentId: id } });
+      expect(events.map((e) => e.type)).toEqual(["payment.disputed"]);
+
+      const later = new Date(now.getTime() + 2 * MINUTE);
+      expect((await sync.syncPayment(id, later)).pending).toEqual([
+        { paymentId: id, action: "fallback", coin: `${disputed.txid}:0` },
+      ]);
+    }
+  );
+
   it("flags a payment without stored watch data and never derives it", async () => {
     const { id } = await registered("awaiting_payment", {
       disputeScript: null,

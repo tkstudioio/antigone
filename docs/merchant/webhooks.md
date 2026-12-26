@@ -27,7 +27,8 @@ before `release` became buyer-only (contract version `v1`). On the current contr
 status every type carries, and `verifyPaymentEvent` checks `data.status` against it.
 
 The status machine is in [../lifecycle.md](../lifecycle.md). An underpaid payment that is refunded
-or claimed sends `payment.refunded` / `payment.released` without a `payment.paid` before it.
+or claimed sends `payment.refunded` / `payment.released` without a `payment.paid` before it, and one
+the buyer disputes sends `payment.disputed` the same way.
 
 ## Payload
 

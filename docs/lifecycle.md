@@ -21,6 +21,7 @@ outputs the script fixes ([Keyless spends](#keyless-spends-srclibbackendmutation
 | `expired`                     | `paid`             | a late payment (the contract ignores the pay window; Review Focus 3)                                                         |
 | `awaiting_payment`, `expired` | `refunded`         | the merchant `refund`s an **underpaid** coin (below), or it is bounced (flag `bounced`)                                      |
 | `awaiting_payment`, `expired` | `released`         | an underpaid coin spent by `claim` after `claimAt` (or by `release`)                                                         |
+| `awaiting_payment`, `expired` | `disputed`         | the buyer `dispute`s an underpaid coin (the contract allows it): handled as from `paid`, with no `payment.paid` before it    |
 | `paid`                        | `released`         | the coin spent by `release` (buyer; contract `v1`: buyer + merchant) or `claim` (keyless, after `claimAt`)                   |
 | `paid`                        | `refunded`         | the coin spent by `refund` (merchant), `partialRefund` (merchant and buyer, below), or `bounce` (flag `bounced`)             |
 | `paid`                        | `disputed`         | the coin spent by `dispute` (buyer): the payment now follows the disputed coin (output 0)                                    |
@@ -134,7 +135,7 @@ reports `isSpent`, `spentBy`, `arkTxId`, `settledBy` or `isUnrolled` (`isCoinSpe
   disputed coin (`<txid>:0`), drops the buyer's stored release (`buyerReleasePsbt`) and the merchant's
   stored refund offer (`merchantRefundOffer`) and the loop
   continues there. A spend that does not classify, or whose
-  function does not move the current status (e.g. a `dispute` of an underpaid coin), sets flag
+  function does not move the current status, sets flag
   `unclassified` and leaves the status; a transaction the indexer does not return yet is retried
   next run;
 - **settled by a batch** (`settledBy`, a renewal): the new coin with the same script in that

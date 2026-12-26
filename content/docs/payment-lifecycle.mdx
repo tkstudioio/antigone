@@ -34,6 +34,8 @@ stateDiagram-v2
   awaiting_payment --> refunded: underpaid coin refunded or bounced
   expired --> released: underpaid coin claimed
   expired --> refunded: underpaid coin refunded or bounced
+  awaiting_payment --> disputed: underpaid coin disputed (buyer)
+  expired --> disputed: underpaid coin disputed (buyer)
   paid --> released: release (buyer) or claim (after claimAt)
   paid --> refunded: refund (you) or partial refund (you + buyer)
   paid --> disputed: dispute (buyer, before claimAt)
@@ -169,7 +171,8 @@ judges each coin at the contract address:
 - **Underpaid coin** (funded but short): the status stays `awaiting_payment` / `expired` with the
   flag `underpaid` and `paidAmount` below `amount`. The checkout tells the buyer not to pay again.
   You may **refund** it; otherwise after `claimAt` it is claimed for you like a full payment (you
-  receive less). It never becomes `paid`.
+  receive less). It never becomes `paid`. The buyer can also dispute it before `claimAt`: you then
+  get `payment.disputed` without a `payment.paid` before it.
 - **Too small** (not funded): the tick **bounces** it back to the buyer, keyless.
 - **Extra coins**: a second funded coin at the same address (the buyer paid twice) is listed in
   `extraCoins` with the flag `extra_coin`. You may refund it before `claimAt`; otherwise it is

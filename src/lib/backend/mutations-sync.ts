@@ -337,11 +337,15 @@ const UNPAID_NEXT: Partial<Record<SpendFunction, PaymentStatus>> = {
   // The merchant and the buyer settled by hand (both signed); not offered by the app on an
   // underpaid coin, but classified rather than left `unclassified`.
   partialRefund: "refunded",
+  // The contract lets the buyer dispute any funded coin, short of `amount` or not: from here on it
+  // is a dispute like any other (arbiter, `fallback` after T2).
+  dispute: "disputed",
   // Not expected (a funded coin cannot be bounced) unless fee-paying renewals shrank it.
   bounce: "refunded",
 };
 const NEXT: Partial<Record<PaymentStatus, Partial<Record<SpendFunction, PaymentStatus>>>> = {
-  // An underpaid coin (funded for the contract, short of `amount`): refunded or claimed after T.
+  // An underpaid coin (funded for the contract, short of `amount`): refunded, disputed, or claimed
+  // after T.
   awaiting_payment: UNPAID_NEXT,
   expired: UNPAID_NEXT,
   // `bounce` of a paid coin: only if renewal fees pushed it out of the funded band (R-P2-27).

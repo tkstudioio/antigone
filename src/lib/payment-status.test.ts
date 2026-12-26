@@ -16,10 +16,13 @@ const EXPECTED: [PaymentStatus, PaymentStatus][] = [
   // An underpaid coin refunded by the merchant or claimed after T (R-P2-27).
   ["awaiting_payment", "refunded"],
   ["awaiting_payment", "released"],
+  // The buyer disputed an underpaid coin: the contract lets it, being funded.
+  ["awaiting_payment", "disputed"],
   // A late payment after the checkout TTL is still a payment (Review Focus 3).
   ["expired", "paid"],
   ["expired", "refunded"],
   ["expired", "released"],
+  ["expired", "disputed"],
   ["paid", "released"],
   ["paid", "refunded"],
   ["paid", "disputed"],
