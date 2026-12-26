@@ -83,9 +83,9 @@ page unlocked with the buyer's receipt code, can continue; create a new payment 
    recorded while no URL was set stay **No endpoint**.
 2. Is the gateway's tick running? Locally there is no scheduler: call `/api/internal/tick` by hand
    ([Testing](/docs/testing#run-the-scheduled-jobs-locally)).
-3. `Webhook URL not allowed (use https)`: a production gateway only delivers to `https://`, with no
-   user name or password in the URL. `Webhook host is not a public address`: the host resolves to a
-   private or local address. `Webhook URL not signed by your key: save it again`: open the Webhooks page
+3. `URL not allowed (use https, without credentials)`: a production gateway only delivers to `https://`, with no
+   user name or password in the URL. `The host is not a public address`: the host resolves to a
+   private or local address. `URL not signed by your key: save it again`: open the Webhooks page
    and save the URL once.
 4. `Redirect not followed`: your URL answers 3xx (for example a trailing-slash redirect). Use the
    final URL.

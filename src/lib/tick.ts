@@ -30,7 +30,7 @@ export const SYNC_BUDGET_MS = 25_000;
 export const SPEND_BUDGET_MS = 45_000;
 /** How long the expiry pass may keep starting expiries. */
 export const EXPIRE_BUDGET_MS = 45_000;
-/** How long the tick may keep starting webhook batches, each lasting at most the timeout. */
+/** How long the tick may keep starting webhook attempts, each lasting at most the timeout. */
 export const DELIVERY_BUDGET_MS = 50_000 - DELIVERY_TIMEOUT_MS;
 
 /** Checkouts expired per run, oldest deadline first; the rest wait for the next run. */
@@ -114,19 +114,15 @@ const isolated = <T>(name: string, step: Promise<T>, fallback: T): Promise<T> =>
     return fallback;
   });
 
-/** `deliverDue` batch after batch until nothing is due, none started past `deadline` (epoch ms). */
+/** `deliverDue` until nothing is due, no attempt started past `deadline` (epoch ms). */
 async function deliverUntil(
   now: Date,
   deadline: number,
   report: DeliveryReport,
   run: DeliveryRun
 ): Promise<void> {
-  while (Date.now() < deadline) {
-    const batch = await deliverDue(now, { run });
-    for (const key of Object.keys(report) as (keyof DeliveryReport)[]) report[key] += batch[key];
-    // `failed` also counts the events abandoned without an attempt.
-    if (batch.attempted + batch.noEndpoint + batch.failed === 0) return;
-  }
+  const part = await deliverDue(now, { run, deadline });
+  for (const key of Object.keys(report) as (keyof DeliveryReport)[]) report[key] += part[key];
 }
 
 /**
@@ -161,7 +157,7 @@ export async function runTick(
 
   // Renewals are the renew route's (`runRenewals`, R-P2-31): they wait for a batch.
   const txs = synced.pending.filter((p) => p.action !== "renew");
-  const webhooks = { attempted: 0, delivered: 0, retrying: 0, failed: 0, noEndpoint: 0 };
+  const webhooks = { attempted: 0, delivered: 0, retrying: 0, failed: 0, noEndpoint: 0, held: 0 };
   const delivery = newDeliveryRun();
   const deliveryDeadline = started + DELIVERY_BUDGET_MS;
   const [spends, expired] = await Promise.all([

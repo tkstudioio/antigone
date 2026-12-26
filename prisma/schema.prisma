@@ -68,10 +68,11 @@ model Merchant {
   // AES-256-GCM (AT_REST_KEY), base64, bound to this row (src/lib/crypto/symmetric.ts). Created with
   // the first webhookUrl, kept when it is cleared.
   webhookSecretEnc       String?   @map("webhook_secret_enc")
-  // Delivery backoff of the endpoint (src/lib/webhooks/deliver.ts): rounds of deliveries in a row in
-  // which every attempt failed, and until when nothing is sent to it.
+  // What the last deliveries said about the endpoint (src/lib/webhooks/deliver.ts): runs in a row in
+  // which it was down, until when its retries are paused, and whether its last answer came quickly.
   webhookFailures        Int       @default(0) @map("webhook_failures")
   webhookPausedUntil     DateTime? @map("webhook_paused_until") @db.Timestamp(6)
+  webhookResponsive      Boolean   @default(false) @map("webhook_responsive")
   settingsActionId       Int       @map("settings_action_id")
   webhookActionId        Int?      @map("webhook_action_id")
   // Default lifetime of a new payment link, minutes (null = the gateway default), and the signed

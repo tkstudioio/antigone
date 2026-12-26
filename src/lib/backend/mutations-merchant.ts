@@ -9,7 +9,7 @@ function newWebhookSecret(): string {
   return `whsec_${randomBytes(32).toString("base64url")}`;
 }
 
-/** A new URL or secret deserves a fresh start: the delivery backoff of the endpoint is cleared. */
+/** A new URL or secret deserves a fresh start: the delivery pause of the endpoint is cleared. */
 const ENDPOINT_HEALTHY = { webhookFailures: 0, webhookPausedUntil: null };
 
 /**
@@ -58,6 +58,8 @@ export async function saveMerchantWebhook(
         existing.webhookSecretEnc ??
         (webhookUrl ? encryptString(newWebhookSecret(), webhookSecretContext(pubkey)) : null),
       ...ENDPOINT_HEALTHY,
+      // Another endpoint: it has to show again that it answers quickly.
+      webhookResponsive: false,
     },
   });
   return true;

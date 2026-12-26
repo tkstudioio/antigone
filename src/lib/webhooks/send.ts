@@ -1,18 +1,21 @@
 import "server-only";
 
-import { lookup as dnsLookup, type LookupAddress } from "node:dns";
+import type { LookupAddress } from "node:dns";
+import { Resolver as DnsResolver } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
+import type { Duplex } from "node:stream";
+import type { WebhookErrorCode } from "./errors";
 
 // The HTTP client of webhook deliveries (docs/merchant/webhooks.md#where-an-event-is-sent). The URL
 // is chosen by a merchant, i.e. by anybody, and requested from inside the gateway's network: only
 // public addresses are allowed, checked on the very address the socket connects to.
 
-/** The merchant's URL cannot be used: nothing was sent. The message is safe to show the merchant. */
+/** The merchant's URL cannot be used: nothing was sent. */
 export class WebhookTargetError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(readonly code: WebhookErrorCode) {
+    super(`Webhook target refused: ${code}`);
     this.name = "WebhookTargetError";
   }
 }
@@ -81,31 +84,71 @@ export function isDeliverableUrl(value: string, production: boolean): boolean {
   }
 }
 
-export type Resolver = (hostname: string) => Promise<LookupAddress[]>;
+/** Longest wait for a host name, out of the attempt's own time. */
+export const DNS_TIMEOUT_MS = 3_000;
 
-const systemResolver: Resolver = (hostname) =>
-  new Promise((resolve, reject) =>
-    dnsLookup(hostname, { all: true, verbatim: true }, (error, addresses) =>
-      error ? reject(error) : resolve(addresses)
-    )
-  );
+export type Resolver = (hostname: string, signal: AbortSignal) => Promise<LookupAddress[]>;
+
+/**
+ * Asks the name servers for the host's IPv4 and IPv6 addresses. Not `dns.lookup`: that one runs on
+ * libuv's four threads and cannot be cancelled, so a few names with silent servers would stall every
+ * lookup of the process, the calls to the operator included. This one is cancelled with `signal` or
+ * after {@link DNS_TIMEOUT_MS}. One family without an answer is fine if the other has one.
+ */
+export async function resolveHost(
+  hostname: string,
+  signal: AbortSignal,
+  servers?: string[]
+): Promise<LookupAddress[]> {
+  const resolver = new DnsResolver({ timeout: 1_000, tries: 2 });
+  if (servers) resolver.setServers(servers);
+  const cancel = () => resolver.cancel();
+  const timer = setTimeout(cancel, DNS_TIMEOUT_MS);
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    const [v4, v6] = await Promise.allSettled([
+      resolver.resolve4(hostname),
+      resolver.resolve6(hostname),
+    ]);
+    return [
+      ...(v4.status === "fulfilled" ? v4.value.map((address) => ({ address, family: 4 })) : []),
+      ...(v6.status === "fulfilled" ? v6.value.map((address) => ({ address, family: 6 })) : []),
+    ];
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
+const LOOPBACK: LookupAddress[] = [
+  { address: "127.0.0.1", family: 4 },
+  { address: "::1", family: 6 },
+];
 
 /**
  * The addresses `url` may be contacted at. Throws {@link WebhookTargetError} when ANY address of the
  * host is not public (a name with one public and one private address is an attack, not a setup).
- * Outside production the local names may resolve to loopback.
+ * Outside production the local names may be loopback.
  */
 export async function resolveTarget(
   url: URL,
-  { production, resolve = systemResolver }: { production: boolean; resolve?: Resolver }
+  {
+    production,
+    resolve = resolveHost,
+    signal = AbortSignal.timeout(DNS_TIMEOUT_MS),
+  }: { production: boolean; resolve?: Resolver; signal?: AbortSignal }
 ): Promise<LookupAddress[]> {
   const hostname = url.hostname.replace(/^\[(.*)\]$/, "$1");
-  const literal = isIP(hostname);
-  const addresses = literal ? [{ address: hostname, family: literal }] : await resolve(hostname);
-  if (addresses.length === 0) throw new WebhookTargetError("Webhook host has no address");
+  const family = isIP(hostname);
+  const addresses = family
+    ? [{ address: hostname, family }]
+    : hostname === "localhost"
+      ? LOOPBACK
+      : await resolve(hostname, signal);
+  if (addresses.length === 0) throw new WebhookTargetError("dns_failed");
   const local = !production && isLocalName(hostname);
   if (!addresses.every(({ address }) => isPublicAddress(address) || (local && isLoopback(address))))
-    throw new WebhookTargetError("Webhook host is not a public address");
+    throw new WebhookTargetError("not_public_address");
   return addresses;
 }
 
@@ -134,29 +177,61 @@ export type WebhookSender = (request: WebhookRequest) => Promise<{ status: numbe
  * a name that changes its answer (DNS rebinding) gains nothing; TLS still verifies the certificate
  * for the host name. Redirects are not followed (`node:https` never does). The connection is closed
  * as soon as the status line and headers (at most 16 KiB) are in: the body is never read.
+ *
+ * Always settles within `timeoutMs`, whatever the other side does: the whole exchange races the
+ * timeout, and every way node can end a request (a `101` it hands over as `upgrade`, a connection
+ * closed without a response) settles it earlier.
  */
 export async function sendWebhook(
   { url: value, headers, body, timeoutMs }: WebhookRequest,
   deps: { resolve?: Resolver; production?: boolean; request?: typeof https.request } = {}
 ): Promise<{ status: number }> {
   const production = deps.production ?? process.env.NODE_ENV === "production";
-  if (!isDeliverableUrl(value, production)) {
-    throw new WebhookTargetError("Webhook URL not allowed (use https)");
-  }
+  if (!isDeliverableUrl(value, production)) throw new WebhookTargetError("url_not_allowed");
   const url = new URL(value);
-  const signal = AbortSignal.timeout(timeoutMs);
-  // `dns.lookup` cannot be cancelled: stop waiting for it at the timeout.
-  const timedOut = new Promise<never>((_, reject) =>
-    signal.addEventListener("abort", () => reject(signal.reason), { once: true })
-  );
-  timedOut.catch(() => {});
-  const addresses = await Promise.race([
-    resolveTarget(url, { production, resolve: deps.resolve }),
-    timedOut,
-  ]);
+  const stop = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new DOMException("The webhook timed out", "TimeoutError")),
+      timeoutMs
+    );
+  });
+  const exchange = async () => {
+    const addresses = await resolveTarget(url, {
+      production,
+      resolve: deps.resolve,
+      signal: stop.signal,
+    });
+    stop.signal.throwIfAborted();
+    const request = deps.request ?? (url.protocol === "http:" ? http.request : https.request);
+    return post(request, url, { headers, body, addresses, signal: stop.signal });
+  };
+  const exchanged = exchange();
+  exchanged.catch(() => {}); // it may still fail after the timeout won
+  try {
+    return await Promise.race([exchanged, timedOut]);
+  } finally {
+    clearTimeout(timer);
+    stop.abort(); // whatever is left of the request or the lookup
+  }
+}
 
-  const request = deps.request ?? (url.protocol === "http:" ? http.request : https.request);
+function post(
+  request: typeof https.request,
+  url: URL,
+  options: Pick<WebhookRequest, "headers" | "body"> & {
+    addresses: LookupAddress[];
+    signal: AbortSignal;
+  }
+): Promise<{ status: number }> {
+  const { headers, body, addresses, signal } = options;
   return new Promise((resolve, reject) => {
+    const answered = (response: http.IncomingMessage) => {
+      response.on("error", () => {});
+      response.destroy();
+      resolve({ status: response.statusCode ?? 0 });
+    };
     const req = request(
       url,
       {
@@ -167,14 +242,19 @@ export async function sendWebhook(
         maxHeaderSize: 16 * 1024,
         signal,
       },
-      (response) => {
-        const status = response.statusCode ?? 0;
-        response.on("error", () => {});
-        response.destroy();
-        resolve({ status });
-      }
+      answered
     );
+    // Not an answer to this request, but the end of it: node emits no `response` for these.
+    const switched = (response: http.IncomingMessage, socket: Duplex) => {
+      socket.on("error", () => {});
+      socket.destroy();
+      answered(response);
+    };
+    req.on("upgrade", switched);
+    req.on("connect", switched);
+    req.on("information", () => {}); // 100, 103: the answer is still to come (or the timeout)
     req.on("error", reject);
+    req.on("close", () => reject(new Error("The connection closed without an answer")));
     req.end(body);
   });
 }

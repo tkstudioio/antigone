@@ -379,7 +379,7 @@ describe("deliverDue", () => {
     });
     expect(
       await db.webhookDelivery.findFirstOrThrow({ where: { eventId: redirect.event.id } })
-    ).toMatchObject({ status: "retrying", httpStatus: 302, error: "Redirect not followed" });
+    ).toMatchObject({ status: "retrying", httpStatus: 302, error: "redirect" });
 
     const timeout = await pendingEvent(t0);
     await deliver.deliverDue(t0, {
@@ -389,7 +389,7 @@ describe("deliverDue", () => {
     });
     expect(
       await db.webhookDelivery.findFirstOrThrow({ where: { eventId: timeout.event.id } })
-    ).toMatchObject({ status: "retrying", httpStatus: null, error: "Timed out after 10 s" });
+    ).toMatchObject({ status: "retrying", httpStatus: null, error: "timeout" });
 
     const down = await pendingEvent(t0);
     await deliver.deliverDue(t0, {
@@ -402,7 +402,7 @@ describe("deliverDue", () => {
     ).toMatchObject({
       status: "retrying",
       httpStatus: null,
-      error: "Request failed: fetch failed",
+      error: "connection_failed",
     });
   });
 
@@ -517,31 +517,56 @@ describe("deliverDue", () => {
       expect(calls).toEqual([]);
     }
     const [{ error }] = await db.webhookDelivery.findMany({ where: { eventId: event.id } });
-    expect(error).toBe("Webhook URL not signed by your key: save it again");
+    expect(error).toBe("url_not_signed");
   });
 
-  it("sends nothing with a secret copied from another merchant's row", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
+  it("holds the events of a secret it cannot decrypt: no attempt used, no pause, one log", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const t0 = new Date();
     const { pubkey, event } = await pendingEvent(t0);
+    const second = await pendingEvent(t0);
+    const mine = await db.merchant.findUniqueOrThrow({ where: { pubkey } });
     const other = await db.merchant.findUniqueOrThrow({ where: { pubkey: await merchant() } });
-    await db.merchant.update({
-      where: { pubkey },
+    // Copied from another merchant's row (a wrong keyring looks the same).
+    await db.merchant.updateMany({
+      where: { pubkey: { in: [pubkey, second.pubkey] } },
       data: { webhookSecretEnc: other.webhookSecretEnc },
     });
     const { send, calls } = endpoint(200);
-    await deliver.deliverDue(t0, { send });
+    expect(await deliver.deliverDue(t0, { send })).toMatchObject({ attempted: 0, held: 2 });
     expect(calls).toEqual([]);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(await db.webhookEvent.findUniqueOrThrow({ where: { id: event.id } })).toMatchObject({
+      status: "pending",
+      attempts: 0,
+      nextAttemptAt: t0,
+    });
+    expect(await db.webhookDelivery.count({ where: { eventId: event.id } })).toBe(0);
+    expect((await db.merchant.findUniqueOrThrow({ where: { pubkey } })).webhookFailures).toBe(0);
+
+    // Fixed: it goes out at once.
+    await db.merchant.update({
+      where: { pubkey },
+      data: { webhookSecretEnc: mine.webhookSecretEnc },
+    });
+    expect(await deliver.deliverDue(t0, { send })).toMatchObject({ delivered: 1, held: 1 });
+  });
+
+  it("ends an attempt whose sender never settles", async () => {
+    const t0 = new Date();
+    const { event } = await pendingEvent(t0);
+    const { send } = endpoint(() => new Promise(() => {}));
+    expect(await deliver.deliverDue(t0, { send, attemptMs: 50 })).toMatchObject({ retrying: 1 });
     expect(
       await db.webhookDelivery.findFirstOrThrow({ where: { eventId: event.id } })
-    ).toMatchObject({ status: "retrying", error: "Webhook secret unavailable" });
+    ).toMatchObject({ httpStatus: null, error: "timeout" });
   });
 
   it("records a refused target as a failed attempt", async () => {
     const t0 = new Date();
     const { event } = await pendingEvent(t0);
     const { send } = endpoint(async () => {
-      throw new WebhookTargetError("Webhook host is not a public address");
+      throw new WebhookTargetError("not_public_address");
     });
     await deliver.deliverDue(t0, { send });
     expect(
@@ -549,7 +574,7 @@ describe("deliverDue", () => {
     ).toMatchObject({
       status: "retrying",
       httpStatus: null,
-      error: "Webhook host is not a public address",
+      error: "not_public_address",
     });
   });
 });
@@ -557,6 +582,7 @@ describe("deliverDue", () => {
 describe("deliverDue: fairness between merchants", () => {
   const T0 = new Date("2026-12-20T12:00:00.000Z");
   const at = (minutes: number) => new Date(T0.getTime() + minutes * MINUTE);
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
   /** `count` payments of the merchant with one due event each. */
   async function backlog(pubkey: string, count: number, when = T0) {
@@ -568,70 +594,168 @@ describe("deliverDue: fairness between merchants", () => {
   const state = (pubkey: string) =>
     db.merchant.findUniqueOrThrow({
       where: { pubkey },
-      select: { webhookFailures: true, webhookPausedUntil: true },
+      select: { webhookFailures: true, webhookPausedUntil: true, webhookResponsive: true },
     });
+  const responsive = (pubkey: string) =>
+    db.merchant.update({ where: { pubkey }, data: { webhookResponsive: true } });
 
-  it("serves a small merchant in the first batch, however long the backlog before it", async () => {
-    const big = await merchant("https://big.example/hooks");
+  it("gives everybody a first attempt before anybody a second, whatever their backlog", async () => {
     const small = await merchant("https://small.example/hooks");
-    await backlog(big, deliver.DELIVERY_BATCH + 5, at(-60));
-    await backlog(small, 2);
+    await responsive(small);
+    for (let i = 0; i < 30; i++) {
+      const pubkey = await merchant(`https://old-${i}.example/hooks`);
+      await responsive(pubkey);
+      await backlog(pubkey, 3, at(-60 - i));
+    }
+    await backlog(small, 1);
     const { send, calls } = endpoint(200);
+    expect((await deliver.deliverDue(T0, { send })).delivered).toBe(91);
+    const place = calls.findIndex((c) => c.url.includes("small"));
+    // 30 first attempts before it, plus what was already picked when the last of them started.
+    expect(place).toBeLessThan(30 + deliver.RESPONSIVE_SLOTS + deliver.MERCHANT_SLOTS);
+    const seconds = calls.filter(
+      (c, i) => i < place && calls.findIndex((d) => d.url === c.url) < i
+    );
+    expect(seconds.length).toBeLessThanOrEqual(deliver.RESPONSIVE_SLOTS);
+  }, 30_000);
+
+  it("does not make anybody wait for slow endpoints, which share one lane", async () => {
+    const fast = await merchant("https://fast.example/hooks");
+    await responsive(fast);
+    await backlog(fast, 40);
+    for (let i = 0; i < 10; i++) {
+      await backlog(await merchant(`https://slow-${i}.example/hooks`), 1, at(-60));
+    }
+    let slowNow = 0;
+    let slowMost = 0;
+    let slowDone = 0;
+    let slowDoneAtLastFast = 0;
+    const { send } = endpoint(async ({ url }) => {
+      if (url.includes("fast")) {
+        slowDoneAtLastFast = slowDone;
+        return { status: 200 };
+      }
+      slowMost = Math.max(slowMost, ++slowNow);
+      await wait(1_500);
+      slowNow--;
+      slowDone++;
+      return { status: 200 };
+    });
+    const report = await deliver.deliverDue(T0, { send, slowMs: 1_000 });
+    expect(report.delivered).toBe(50);
+    expect(slowMost).toBe(deliver.PROBATION_SLOTS);
+    expect(slowDoneAtLastFast).toBe(0);
+    expect((await state(fast)).webhookResponsive).toBe(true);
+  }, 30_000);
+
+  it("puts a slow 200 on probation, one attempt at a time, and a quick answer back", async () => {
+    const pubkey = await merchant();
+    await responsive(pubkey);
+    await backlog(pubkey, deliver.MERCHANT_SLOTS + 2);
+    let now = 0;
+    const most: number[] = [];
+    let delay = 60;
+    const { send } = endpoint(async () => {
+      most.push(++now);
+      await wait(delay);
+      now--;
+      return { status: 200 };
+    });
+    await deliver.deliverDue(T0, { send, slowMs: 20 });
+    expect(Math.max(...most)).toBe(deliver.MERCHANT_SLOTS);
+    expect(await state(pubkey)).toMatchObject({ webhookResponsive: false, webhookFailures: 0 });
+
+    most.length = 0;
+    await backlog(pubkey, 3);
+    await deliver.deliverDue(T0, { send, slowMs: 20 });
+    expect(most).toEqual([1, 1, 1]);
+    delay = 0;
+    await backlog(pubkey, 1);
     await deliver.deliverDue(T0, { send });
-    const to = (url: string) => calls.filter((c) => c.url === url).length;
-    expect(to("https://small.example/hooks")).toBe(2);
-    expect(to("https://big.example/hooks")).toBe(deliver.MERCHANT_BATCH);
+    expect((await state(pubkey)).webhookResponsive).toBe(true);
   });
 
-  it("leaves an endpoint alone for the rest of the run once a whole round failed", async () => {
+  it("leaves a dead endpoint alone for the rest of the run, and starts nothing past the deadline", async () => {
     const dead = await merchant("https://dead.example/hooks");
     const fine = await merchant("https://fine.example/hooks");
-    await backlog(dead, deliver.MERCHANT_BATCH + 3);
-    await backlog(fine, deliver.MERCHANT_BATCH + 3);
+    await backlog(dead, 8);
+    await backlog(fine, 8);
     const { send, calls } = endpoint(async ({ url }) => ({
-      status: url.includes("dead") ? 500 : 200,
+      status: url.includes("dead") ? 503 : 200,
     }));
-    const run = deliver.newDeliveryRun();
-    await deliver.deliverDue(T0, { send, run });
-    await deliver.deliverDue(T0, { send, run });
-    expect(calls.filter((c) => c.url.includes("dead"))).toHaveLength(deliver.MERCHANT_BATCH);
-    expect(calls.filter((c) => c.url.includes("fine"))).toHaveLength(deliver.MERCHANT_BATCH + 3);
+    expect((await deliver.deliverDue(T0, { send, deadline: Date.now() - 1 })).attempted).toBe(0);
+    await deliver.deliverDue(T0, { send });
+    expect(calls.filter((c) => c.url.includes("dead"))).toHaveLength(deliver.RUN_FAILURES);
+    expect(calls.filter((c) => c.url.includes("fine"))).toHaveLength(8);
+    // One run, one failure, however many attempts.
     expect(await state(dead)).toMatchObject({ webhookFailures: 1, webhookPausedUntil: null });
-    expect(await state(fine)).toMatchObject({ webhookFailures: 0, webhookPausedUntil: null });
+    expect(await state(fine)).toMatchObject({ webhookFailures: 0, webhookResponsive: true });
   });
 
-  it("stops at the per-run cap of a merchant", async () => {
+  it("caps a merchant's attempts per run", async () => {
     const pubkey = await merchant();
-    await backlog(pubkey, 2);
+    await backlog(pubkey, 3);
     const run = deliver.newDeliveryRun();
-    run.sent.set(pubkey, deliver.MERCHANT_RUN);
     const { send, calls } = endpoint(200);
-    expect((await deliver.deliverDue(T0, { send, run })).attempted).toBe(0);
-    expect(calls).toEqual([]);
-    expect((await deliver.deliverDue(T0, { send })).attempted).toBe(2);
+    await deliver.deliverDue(T0, { send, run });
+    run.merchants.get(pubkey)!.sent = deliver.MERCHANT_RUN - 1;
+    await backlog(pubkey, 3);
+    await deliver.deliverDue(T0, { send, run });
+    expect(calls).toHaveLength(4);
   });
 
-  it("pauses an endpoint after 3 failed rounds and clears it on success or a new URL", async () => {
+  it("pauses only the retries of an endpoint that is down; a first attempt is the probe", async () => {
     const pubkey = await merchant();
-    const failing = endpoint(500).send;
-    for (let round = 1; round <= 3; round++) {
-      await backlog(pubkey, 1, at(round));
-      expect((await deliver.deliverDue(at(round), { send: failing })).attempted).toBeGreaterThan(0);
+    const down = endpoint(500).send;
+    for (let n = 1; n <= 3; n++) {
+      await db.payment.deleteMany();
+      await backlog(pubkey, 1, at(n));
+      expect((await deliver.deliverDue(at(n), { send: down })).attempted).toBe(1);
     }
-    expect(await state(pubkey)).toEqual({ webhookFailures: 3, webhookPausedUntil: at(3 + 15) });
-    await backlog(pubkey, 1, at(4));
-    expect((await deliver.deliverDue(at(17), { send: failing })).attempted).toBe(0);
-    // The pause ends: one more failed round doubles it.
-    expect((await deliver.deliverDue(at(18), { send: failing })).attempted).toBeGreaterThan(0);
-    expect(await state(pubkey)).toEqual({ webhookFailures: 4, webhookPausedUntil: at(18 + 30) });
+    expect(await state(pubkey)).toMatchObject({ webhookFailures: 3, webhookPausedUntil: at(18) });
+    // The retry is due at minute 4, and paused.
+    expect((await deliver.deliverDue(at(10), { send: down })).attempted).toBe(0);
+    // A new event is not: it goes out, and its delivery ends the pause for the retry too.
+    await backlog(pubkey, 1, at(11));
+    const up = endpoint(200);
+    expect((await deliver.deliverDue(at(11), { send: up.send })).delivered).toBe(2);
+    expect(await state(pubkey)).toMatchObject({ webhookFailures: 0, webhookPausedUntil: null });
+  });
 
-    await setWebhook(pubkey, "https://shop.example/new");
-    expect(await state(pubkey)).toEqual({ webhookFailures: 0, webhookPausedUntil: null });
+  it("does not count a 4xx, nor a URL refused before sending, as an endpoint that is down", async () => {
+    const pubkey = await merchant();
+    await backlog(pubkey, 6);
+    expect((await deliver.deliverDue(T0, { send: endpoint(422).send })).attempted).toBe(6);
+    expect(await state(pubkey)).toMatchObject({ webhookFailures: 0, webhookPausedUntil: null });
+    const { send } = endpoint(async () => {
+      throw new WebhookTargetError("not_public_address");
+    });
+    await deliver.deliverDue(at(2), { send });
+    expect(await state(pubkey)).toMatchObject({ webhookFailures: 0, webhookPausedUntil: null });
+  });
 
-    await db.merchant.update({ where: { pubkey }, data: { webhookFailures: 2 } });
-    await backlog(pubkey, 1, at(19));
-    expect((await deliver.deliverDue(at(19), { send: endpoint(200).send })).delivered).toBe(2);
-    expect(await state(pubkey)).toEqual({ webhookFailures: 0, webhookPausedUntil: null });
+  it("never writes what it learned over a new URL, a new secret or another run", async () => {
+    const changes = [
+      (pubkey: string) => setWebhook(pubkey, "https://shop.example/new"),
+      async (pubkey: string) => void (await merchants.rotateWebhookSecret(pubkey)),
+      async (pubkey: string) =>
+        void (await db.merchant.update({ where: { pubkey }, data: { webhookFailures: 7 } })),
+    ];
+    for (const [i, change] of changes.entries()) {
+      const pubkey = await merchant();
+      await db.merchant.update({ where: { pubkey }, data: { webhookFailures: 4 } });
+      await backlog(pubkey, 1);
+      const { send } = endpoint(async () => {
+        await change(pubkey);
+        return { status: 500 };
+      });
+      await deliver.deliverDue(T0, { send });
+      expect(await state(pubkey)).toMatchObject({
+        webhookFailures: i === 2 ? 7 : 0,
+        webhookPausedUntil: null,
+      });
+      await db.payment.deleteMany();
+    }
   });
 
   it("never pauses for longer than the retry wait an event has reached by then", () => {
@@ -641,6 +765,11 @@ describe("deliverDue: fairness between merchants", () => {
     for (let n = 1; n < deliver.MAX_ATTEMPTS; n++) {
       expect(deliver.endpointPauseMs(n)).toBeLessThanOrEqual(deliver.RETRY_DELAYS_MS[n - 1]);
     }
+  });
+
+  it("uses the watcher's own rule for how long a coin must live", async () => {
+    const { COIN_LIFETIME_MS } = await import("./verify-coin");
+    expect(COIN_LIFETIME_MS).toBe(sync.MIN_PAID_LIFETIME_MS);
   });
 });
 
@@ -653,11 +782,15 @@ describe("the events of one payment", () => {
     await sync.transition(id, "expired", "paid", {}, {}, { at: t0, flags: ["late"] });
     await sync.transition(id, "paid", "released", {}, {}, { at: t0 });
 
-    const { send, calls } = endpoint(200);
-    const run = deliver.newDeliveryRun();
-    for (let batch = 1; batch <= 3; batch++) {
-      expect((await deliver.deliverDue(t0, { send, run })).attempted).toBe(1);
-    }
+    let now = 0;
+    const { send, calls } = endpoint(async () => {
+      expect(++now).toBe(1);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      now--;
+      return { status: 200 };
+    });
+    await db.merchant.update({ where: { pubkey }, data: { webhookResponsive: true } });
+    expect((await deliver.deliverDue(t0, { send })).delivered).toBe(3);
     const sent = calls.map(({ body }) => JSON.parse(body));
     expect(sent.map((e) => [e.data.sequence, e.type, e.data.flags])).toEqual([
       [1, "payment.expired", []],

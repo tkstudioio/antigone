@@ -1,7 +1,9 @@
 -- AlterTable
 ALTER TABLE "webhook_event" ADD COLUMN "sequence" INTEGER;
 
--- Number the events already written, per payment, in the order of the changes.
+-- Number the events already written, per payment, by the time of the change. Two events one run wrote
+-- for a payment share that time: their order among themselves was never recorded, so it is arbitrary
+-- (by id). Events written from here on are numbered in the order of the changes.
 UPDATE "webhook_event" AS e
 SET "sequence" = n."sequence"
 FROM (

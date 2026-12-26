@@ -286,7 +286,7 @@ registered before these columns existed) is flagged `no_watch_data` and not watc
      below; 45 s). Renewals are not the tick's: the renewal job submits them
      ([below](#the-renewal-job));
    - deliver the due webhook events (`deliverDue(now)`, [merchant/webhooks.md](merchant/webhooks.md)),
-     batch after batch, shared out between merchants, until none is due (no batch started past 40 s): those of this run, those the
+     a rolling pool shared out between merchants, until none is due (no attempt started past 40 s): those of this run, those the
      public sync (or the renewal job) wrote since the last run, and due retries;
    - expire unpaid checkouts (`expireStale`): `created`/`awaiting_payment` past `expiresAt` →
      `expired`, oldest deadline first, each by compare-and-set with its `payment.expired` event, at
@@ -295,7 +295,7 @@ registered before these columns existed) is flagged `no_watch_data` and not watc
      sync skipped in this run is not expired: its coins are unknown.
 3. Deliver the events the expiries wrote, if there is time left (else the next run does).
 4. Report `{ watched, transitions, pending, spends, webhooks }` (`webhooks`: attempted, delivered,
-   retrying, failed, noEndpoint). `pending` lists the keyless spends due: `bounce` (unfunded coins
+   retrying, failed, noEndpoint, held). `pending` lists the keyless spends due: `bounce` (unfunded coins
    other than the payment's), `claim` (the payment's coin unless disputed, and extra coins, past
    `claimAt`), `fallback` (`disputed`, past `arbitrateBy`), `renew` (any of these coins within
    `renewalWindow` of its expiry). `spends` is what this run did with each claim, bounce and
