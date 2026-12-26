@@ -1,0 +1,159 @@
+# Database compromise: pinned payments and encrypted columns
+
+Status: accepted, implemented on `security/wave-3-data`.
+
+Two findings of the security audit, one theme: what somebody gets who reaches the **database** but not
+the running application.
+
+| Attacker           | Has                                                     | Finding                                       |
+| ------------------ | ------------------------------------------------------- | --------------------------------------------- |
+| Database writer    | `UPDATE` on every table (stolen credentials, injection) | 1: repoints an unregistered payment to itself |
+| Database reader    | a dump, a backup, a read replica                        | 2: reads every merchant's sales and disputes  |
+| Application server | code execution, or the environment (`AT_REST_KEY`)      | out of scope for finding 2, partly for 1      |
+
+## Finding 1: a repointed payment
+
+A `created` payment has no contract. Whoever can write to the database changes `merchant_pubkey` to an
+account of its own (same display name, its own validly signed payout settings), or `amount`. The buyer's
+browser checks the contract against "the merchant this page shows", which is the same row, so everything
+passes and the buyer pays the attacker.
+
+### Options
+
+| Option                                         | Stops a database writer              | Stops a lying server               | Links without it                                    | API-key payments |
+| ---------------------------------------------- | ------------------------------------ | ---------------------------------- | --------------------------------------------------- | ---------------- |
+| (a) Pin in the link's fragment                 | yes, for whoever opens the full link | yes, once the link has been issued | unprotected: old links, retyped ones, built by hand | yes              |
+| (b) Merchant-signed creation in the view       | **no**, see below                    | no                                 | —                                                   | no               |
+| (c) Both                                       | as (a)                               | as (a)                             | as (a)                                              | as (a)           |
+| (d) Seal the row with a key the database lacks | yes, for **every** link              | no                                 | protected                                           | yes              |
+
+(b) looks strong and is not: the buyer does not know the merchant beforehand, so it cannot know **whose**
+signature to require. The attacker shows its own signed creation next to its own key. The signed body also
+does not name the payment's id, which the server draws afterwards. It would prove something only to
+somebody who already holds the merchant's key.
+
+(a) alone has a hole: the server rebuilds `checkoutUrl` on every read (`GET /api/v1/payments/<id>`, the
+dashboard), so a link read **after** the row was rewritten would carry a pin of the rewritten row. It also
+does nothing for a link without the fragment.
+
+### Choice: (a) + (d)
+
+**The row is sealed** (`payment.terms_mac`): HMAC-SHA256 of everything frozen at creation (id, merchant key,
+amount, fee, fee rate, description, items, reference, return URLs, nonce) with a key derived from
+`AT_REST_KEY`. It is written with the row and checked before the terms are used or handed out: the
+checkout view, the buyer's registration, the payment as the API and the dashboard return it (the reads that
+build a link). A row that does not match, or has no seal, is refused (409).
+
+**The link is pinned**: `checkoutUrl` = `<APP_URL>/pay/<id>#c=<32 hex>`, the first 128 bits of the SHA-256 of
+the terms the buyer's page shows (id, merchant key, amount, description, items, reference, return URLs).
+The page recomputes it from the view and blocks on a difference.
+
+- 128 bits: the attacker needs a second preimage. Hex, because some scanners change the case of a whole QR.
+- A hash and not the merchant's key alone (`#m=`): the key would leave the amount and the description open,
+  which the same writer can change.
+- No nonce in it: the id is already unique and random, and the merchant's browser, which has the terms it
+  typed, can check the link it is about to show.
+- A fragment is never sent to the server, so no log or referrer carries it, and it survives HTTP redirects.
+
+| The link has                  | The page                                                                                                                                                            |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a matching `c`                | goes on as before                                                                                                                                                   |
+| another `c`, or a damaged one | stage `altered`: "Don't pay". Nothing is registered, no QR, no Lightning swap. If this browser already holds a verified contract with money in it, its actions stay |
+| no `c`                        | goes on, with a visible line before paying: the link does not carry the order's check, so compare merchant and amount                                               |
+
+The links without `c` are: those issued before this change, those retyped without the end, those an
+integrator builds from the id, and the page printed on an old PDF. They still have the seal.
+
+**Another device with the receipt code.** The payment page printed in the PDF carries the pin of the terms
+this browser verified, so the second device checks the same order. Opened without it, the contract check
+with the buyer's own key is what it was.
+
+**The merchant's side.**
+
+- `verifyPaymentEvent` already requires the merchant's own key and payout scripts, so an event of a
+  repointed payment never passes. The merchant of a repointed payment receives no event at all: it finds out
+  by its own read answering 404 or 409.
+- The New payment dialog checks the link before showing it (own key, typed amount and description) and
+  says so when the payment is gone or altered, instead of "Waiting for the customer" for ever.
+
+### Not protected
+
+- A compromised **server** at the time of creation: it hands out whatever link it likes. The merchant's
+  dashboard notices (it checks the link with its own key); an API integrator does not.
+- Somebody who changes the link itself on its way to the buyer.
+- A database writer can still delete rows, block payments, or point a merchant at one of its own older
+  signed settings (the known rollback limit).
+- Whoever has `AT_REST_KEY` as well can reseal a row. The pin of a link already sent still catches it.
+
+## Finding 2: plaintext business data
+
+**Threat model.** The application holds the key (`AT_REST_KEY`), so this protects against a leak of the
+database **alone**: backup, replica, SQL injection, a hosting snapshot. It does nothing against whoever
+controls the application server or reads its environment, and it is not end-to-end encryption.
+
+### Where
+
+A Prisma client extension (`src/db/sealed-columns.ts`), on the only client the app uses:
+
+- **writes**: each listed column is encrypted before the query leaves the process. A write it cannot bind to
+  one row, and a nested write, throw;
+- **reads**: decrypted when the field is **accessed**, nested selects included. A list that never touches
+  `items` never decrypts it, and the tick's watch rows select no listed column.
+
+The alternative, encrypting in each `mutations-*` and decrypting in each `query-*`, was rejected: about forty
+call sites, and one forgotten writer is silent.
+
+Format: `enc:` + the existing v2 value (AES-256-GCM, key id, AAD of table, row and column). A value moved to
+another row or column does not decrypt. The stored **bytes** are encrypted, nothing is re-serialised, so
+signed bodies still hash to `body_sha256`.
+
+### Column by column
+
+| Column                                                                                                 | Decision                    | Why                                                                                                                                                     |
+| ------------------------------------------------------------------------------------------------------ | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `payment.description`, `items`, `metadata`, `success_url`, `cancel_url`                                | encrypt                     | what was sold, to whom                                                                                                                                  |
+| `payment.reference`                                                                                    | encrypt + `reference_index` | order numbers, sometimes names; needed by the search                                                                                                    |
+| `payment.dispute_reason`                                                                               | encrypt                     | free text of a buyer                                                                                                                                    |
+| `payment.request_hash`                                                                                 | encrypt                     | a plain SHA-256 of the request: a guessed order could be confirmed offline                                                                              |
+| `merchant.display_name`, `webhook_url`, `default_success_url`, `default_cancel_url`                    | encrypt                     | who the merchant is                                                                                                                                     |
+| `account.username`                                                                                     | encrypt                     | prefills the business name: plain, it would undo the line above                                                                                         |
+| `signed_action.body`                                                                                   | encrypt, every path         | settings, order texts, dispute reasons. One rule, not a list of sensitive paths to maintain. Bound to the `nonce` (the id is unknown before the insert) |
+| `webhook_event.payload`                                                                                | encrypt                     | the whole order again                                                                                                                                   |
+| `webhook_delivery.error`                                                                               | plain                       | a fixed set of codes, never a URL or a message                                                                                                          |
+| `payment.amount`, `fee`, `paid_amount`, statuses, dates                                                | plain                       | the database filters, sorts and compares them (lists, tick, expiry); amounts are also in the contract                                                   |
+| `payment.contract_*`, `buyer_pubkey`, `*_address`, `txids`, outpoints, leaves, PSBTs, `refunded_items` | plain                       | the tick reads them; keys, scripts and transactions the operator's indexer shows anyway. `refunded_items` has positions and sats, no names              |
+| `payment.idempotency_key`                                                                              | plain                       | unique constraint and lookup `(merchant, key)`; the docs ask for a random value                                                                         |
+| `merchant.payout_address`, the `signed_action` envelope (path, hash, signature)                        | plain                       | on the network anyway; the prune job and the evidence query select on the path                                                                          |
+| `api_key.name`, `hash`, `prefix`                                                                       | plain                       | the merchant's own label; a hash; the lookup handle                                                                                                     |
+
+### Search
+
+The dashboard matched id, reference and description with `ILIKE`, impossible on ciphertext.
+
+| Option                                 | Search left                               | A dump shows                                     |
+| -------------------------------------- | ----------------------------------------- | ------------------------------------------------ |
+| reference plain, description dropped   | id and part of a reference                | every reference                                  |
+| blind index of every word              | id, exact words                           | how often each word repeats, per merchant        |
+| **blind index of the whole reference** | id (any part) and the **whole** reference | which payments of one merchant share a reference |
+
+Chosen: the last. The index is an HMAC keyed per merchant over the reference, ignoring case and surrounding
+spaces. **The merchant loses** searching by description and by part of a reference.
+
+### Migration
+
+Reads refuse a plaintext value in a listed column, and a payment without a seal: otherwise a database writer
+could simply write plaintext. `AT_REST_ALLOW_PLAINTEXT=true` lifts that for the time between the deploy and
+`pnpm secrets:reencrypt --adopt-plaintext --apply`. The script encrypts by compare-and-set, fills the index
+and the seal, and never repairs a seal that does **not** match: it lists it. Without `--adopt-plaintext`
+(every later key rotation) plaintext and missing seals are reported, not blessed. Production is an alpha that
+will be wiped, so the flag is expected never to be used there.
+
+### Not protected
+
+- Amounts, dates, statuses, public keys and addresses: turnover per merchant key is still visible in a dump.
+- `signed_action.body_sha256` and the signatures commit to the plaintext (clients verify them), so a
+  **guess** of a short body can be confirmed offline.
+- Ciphertext lengths.
+- Whoever has the key, and what the application itself shows or logs.
+- Losing `AT_REST_KEY` now loses these columns, not only the webhook secrets: it needs its own backup, kept
+  apart from the database's.
