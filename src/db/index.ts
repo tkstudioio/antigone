@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import type { PoolConfig } from "pg";
+import { poolSettings } from "./pool-config";
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -24,7 +25,11 @@ function resolveSsl(): PoolConfig["ssl"] {
 }
 
 const ssl = resolveSsl();
-const adapter = new PrismaPg(ssl ? { connectionString: url, ssl } : url);
+const adapter = new PrismaPg({
+  connectionString: url,
+  ...(ssl ? { ssl } : {}),
+  ...poolSettings(process.env),
+});
 
 const globalForDb = globalThis as unknown as {
   prismaClient?: PrismaClient;
