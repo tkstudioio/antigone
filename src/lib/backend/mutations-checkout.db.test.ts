@@ -322,6 +322,18 @@ describe("POST /api/pay/[id]/contract (registerBuyer)", () => {
     expect((await db.payment.findUniqueOrThrow({ where: { id } })).buyerPubkey).toBeNull();
   });
 
+  it("refuses the arbiter as the buyer with 409, in either parity", async () => {
+    const m = await merchant();
+    const id = await newPayment(m.pubkey);
+    const twin = { ...arbiter, pubkey: `03${arbiter.pubkey.slice(2)}` };
+    for (const key of [arbiter, twin]) {
+      const res = await register(id, key).response;
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { error: string }).error).toMatch(/cannot be the buyer/);
+    }
+    expect((await db.payment.findUniqueOrThrow({ where: { id } })).status).toBe("created");
+  });
+
   it("refuses new buyers of a suspended merchant with 409 and leaves its contracts alone", async () => {
     const m = await merchant();
     const [registered, open] = [await newPayment(m.pubkey), await newPayment(m.pubkey)];

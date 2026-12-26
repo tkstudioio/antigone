@@ -138,6 +138,7 @@ export const MISMATCH_LABELS: Record<string, string> = {
   buyerPk: "The buyer key is not the one this browser generated",
   buyerRefundScript: "The refund does not go to the address you entered",
   arbiterPk: "The arbiter is not the one this browser trusts",
+  arbiterParty: "The arbiter is also a party of this payment",
   feeScript: "The fee does not go to the arbiter-signed fee address",
   paymentRef: "The payment reference does not bind this payment",
   operator: "The address is not on the Arkade operator this browser talks to",
@@ -145,6 +146,10 @@ export const MISMATCH_LABELS: Record<string, string> = {
   address: "The address does not match the contract parameters",
   contractVersion: "The payment runs on a contract version this app does not know",
 };
+
+/** The same key in either parity: signatures and contract keys are x-only (BIP340). */
+const sameXOnly = (a: string, b: string) =>
+  a.toLowerCase().slice(-64) === b.toLowerCase().slice(-64);
 
 /** Same `0[23]…` key, case-insensitively. */
 const sameKey = (a: string, b: string) => samePubkey(a, b);
@@ -269,6 +274,11 @@ async function verifyTerms(input: CommonInput, rules: Rules): Promise<VerifyPaym
   // The arbiter is the key pinned in this browser; the fee settings must be signed by that key.
   const pin = input.arbiterPin;
   check("arbiterPk", pin !== null && sameKey(params.arbiterPk, pin));
+  // Who judges a dispute must not be a side of it.
+  check(
+    "arbiterParty",
+    pin === null || (!sameXOnly(params.merchantPk, pin) && !sameXOnly(params.buyerPk, pin))
+  );
   const fee = pin === null ? null : verifyFeeSettings(input.feeAddressAction, pin, input.audience);
   check(
     "feeScript",

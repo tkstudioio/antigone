@@ -134,6 +134,9 @@ export async function registerBuyer(
   if (isArbiterKey(payment.merchant.pubkey)) {
     throw new CheckoutConflictError("The arbiter account cannot be a merchant");
   }
+  if (isArbiterKey(buyerPk)) {
+    throw new CheckoutConflictError("The arbiter account cannot be the buyer");
+  }
   // The fee settings frozen at creation (spec 6): the arbiter-signed action the payment points at,
   // the very record the checkout verifies. Payments from before that column use the current one.
   const feeRecord =
