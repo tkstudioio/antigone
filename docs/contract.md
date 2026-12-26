@@ -254,16 +254,34 @@ the buyer and the merchant, and `verifyPaymentEvent` refuses it (arbitration and
 server moves its environment values to the nearest bound and logs an error (`src/lib/config.ts`).
 `NEXT_PUBLIC_ALLOW_TEST_TIMING=true` lifts them for the end-to-end scripts and local tests; a
 production build (`NODE_ENV=production`) ignores it. The arbiter is not bound by them: money that is
-already in a disputed contract must stay decidable.
+already in a disputed contract must stay decidable. The merchant's check also bounds the contract's own
+`claimAt` (`claimAtWithinBound`): at most the longest dispute window (plus 10 minutes) after now, and,
+once the page has read when the money first reached the contract, after that moment
+(`anchorVerification`); the value the gateway displays is no evidence of it.
+
+A deployment that ran with windows outside these bounds finds the contracts registered then **blocked**
+(`timing`) in the buyer's and the merchant's browsers and refused by `verifyPaymentEvent`: let them
+settle before upgrading. The tick still claims, returns and renews them.
 
 **Which coin** (`src/lib/contract/coins.ts`). The gateway's `coinOutpoint` can be stale or false, so
 every browser reads the unspent coins at the scripts it derived (`readPaymentCoins`: not swept, not
 past their expiry, no foreign asset) and uses the outpoint only as a hint (`pickPaymentCoin`): one
-funded coin is taken whatever the hint says; among several the hint chooses, and without a valid one
-the action is refused; a coin that is not funded is taken only when nothing else is there and the
-hint names it. The buyer's page takes the oldest funded coin instead of refusing (`receiptCoins`), so
-no hint can hide "Report a problem". `pickExtraCoin` refuses to treat the payment's only coin as an
-extra payment.
+funded coin is taken whatever the hint says; among several the hint chooses, a false one is refused,
+and with none the watcher's rule decides (`defaultCoin`: the oldest coin with the whole amount and at
+least 12 h of life, else the oldest funded one, ties by outpoint). A coin that is not **funded** (short
+of the amount by more than `4 × maxRenewFee`) is never taken, in either contract: anyone can send a few
+hundred sats there. The same rule holds for a disputed coin, because `dispute` moves only a funded one
+and renewals cost nothing today; should they ever take more than that budget from a coin already in
+dispute, the arbiter's page would say that only smaller sums are there. The buyer's page falls back to
+the watcher's rule instead of refusing (`receiptCoins`), so no hint can hide "Report a problem".
+
+**What became of the coins** (`src/lib/contract/history.ts`). `readContractHistory` reads every coin
+ever at the two scripts and the transactions that spent the funded ones, and names each one's fate with
+the watcher's own code (`classifySpend`, `renewalOf`). A spend that cannot be read is `unknown` and
+proves nothing. On it rest: `receivedState` (did the customer pay, and since when: a renewed coin counts
+from its first one), `everFunded` (never ask for money again), `provesDispute` (is a dispute's contract
+a real one), `pickExtraCoin` (a second coin is an extra only next to the payment's, or after one that
+was released, claimed, refunded or decided) and `disputeTxidOf`.
 
 Notes:
 

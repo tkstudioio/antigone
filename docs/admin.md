@@ -52,8 +52,11 @@ merchant ([crypto/chat.md](crypto/chat.md)) is mounted below it (`DisputeChatThr
    shown, a `paymentRef` that binds **this** payment (merchant key, id, reference, nonce) and the
    re-derived address. A failure lists what did not match, and nothing below is opened.
 2. The disputed coin, looked up at the **derived** disputed script on the operator's indexer (the
-   gateway's outpoint is only a hint, [contract.md](contract.md#timing-bounds)). With a coin the parameters
-   are the real on-chain contract; without one they are only consistent, and the page says so.
+   gateway's outpoint is only a hint, [contract.md](contract.md#timing-bounds)). Once a **funded** coin is,
+   or was, there (`provesDispute`) the parameters are those of a real payment. Until then they are only
+   **consistent, not proven**: the gateway could have invented the buyer and the merchant and signed the
+   reason itself, so the page says so, calls nothing the buyer's and keeps the chat closed
+   (`disputeAccess`). A few hundred sats anyone sent to the script prove nothing and are never decided on.
 
 | Shown                                  | Source                                                                                                                                                     |
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -63,8 +66,10 @@ merchant ([crypto/chat.md](crypto/chat.md)) is mounted below it (`DisputeChatThr
 | Verdict signed                         | the record signed by this browser's own key for this payment (`verifyVerdictRecord`); any other is ignored, with a warning                                 |
 | Merchant name, description, status     | the gateway's words, never checked                                                                                                                         |
 
-The verdict form opens for a checked contract with a disputed coin (or a payment the gateway reports as
-disputed), whatever verdict record the gateway shows, and its choices use the coin's value on the network.
+The verdict form shows for a checked contract as long as a disputed coin is there, even when a verdict of
+this arbiter is already recorded (the record moves no money, its spend does), and for a payment the
+gateway reports as disputed with no recorded verdict. Its choices use the coin's value on the network;
+without a coin nothing can be signed.
 
 ## Dispute detail layout
 

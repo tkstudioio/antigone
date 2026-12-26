@@ -204,7 +204,12 @@ when the customer starts paying (`awaiting_payment`). When the gateway reports `
 "Reported paid, checking…" and flips to the "Paid" status hero with **View payment** and **New payment** only once
 this browser confirmed it: the contract verified with the merchant's key (`useMerchantVerification`) and the whole
 amount found at its scripts on the network (`useReceivedCheck` → `receivedState`: there now with at least 12 h to its
-expiry, or paid out). If it cannot be confirmed (locked account, failed check, network) it says why and not to hand over the goods; a cancelled or expired link shows that instead. The footer while waiting is a quiet **Cancel link**
+expiry, or paid out by a `release` or `claim` it read). The gateway chooses everything it answers, the payment's id
+included, so `checkSale` (`src/lib/paid-check.ts`) holds it against what this browser knows: the amount the merchant
+**typed** (also shown: never the gateway's), the created id, the time of the click (money that reached the network more
+than 5 minutes before it is another sale's) and the contracts already counted for other sales while the page is open. A
+different amount is reported even before the customer pays. Once shown, "Paid" stays, also when the account locks. If it
+cannot be confirmed (locked account, failed check, network, a clock more than 5 minutes ahead) it says why and not to hand over the goods; a cancelled or expired link shows that instead. The footer while waiting is a quiet **Cancel link**
 and **Done**. One muted line under the QR says not to open the link on this device (paying from it would make this
 browser the payer).
 
@@ -287,8 +292,9 @@ Part of it (status `paid` or `disputed` and `partialRefundSupported`): see Parti
 looks up the coin at the verified open and disputed scripts on the operator's indexer (`readPaymentCoins`,
 `pickPaymentCoin`, `src/lib/contract/coins.ts`; the gateway's outpoint only chooses among several, [contract.md](contract.md#timing-bounds)):
 none there, or several and no valid hint → refused with a message, nothing signed. A refund is also refused when the
-coin's value is not the one the dialog showed (beyond what renewals may take), and "Refund extra" when the network shows
-only one funded coin while the payment is still open: that coin is the payment, not an extra. The page itself uses the
+coin's value is not the one the dialog showed, which is always the network's (the button waits for it), and "Refund
+extra" unless the network shows another funded coin that is the payment: still there, or released, claimed, refunded or
+decided (`pickExtraCoin`). A lone coin is the payment itself, whatever status the gateway reports. The page itself uses the
 coin found on the network once read, and warns ("We can't find this payment's funds on the network") when the gateway
 says paid or disputed and there is none.
 

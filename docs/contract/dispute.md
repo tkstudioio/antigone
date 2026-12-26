@@ -44,18 +44,23 @@ records are evidence only: the status moves when the watcher sees the transactio
   at the verified open script; the disputed script is the one it derived itself. **Report a problem**
   is offered from that coin, the verified `claimAt` and the browser's clock, never from the status the
   gateway reports, and also for an underpaid (funded) coin, which the contract lets the buyer dispute.
-  If the message did not reach the gateway, the page offers to send it again for as long as the coin is
-  on hold without one.
+  If the message did not reach the gateway, the page offers to send it again before `claimAt` while the
+  coin is on hold without one, with the txid of the `dispute` transaction itself (`disputeTxidOf`; not
+  offered when that cannot be read: a renewed coin carries another txid). The chat shows as soon as this
+  browser finds the coin on hold, with or without a reason. With a second payment still in the open
+  contract the page warns that it is not under review.
 - **Merchant**: `verifyMerchantPayment` against its own key; the chat parties come from the verified
   contract.
 - **Arbiter**: `verifyDisputeForArbiter` (params shape, its own key as `arbiterPk`, amount and fee,
   `paymentRef` recomputed from the payment's id, reference and nonce, re-derived address), then a coin
-  must sit at the derived **disputed** script (`readPaymentCoins`): that proves the keys and payees
+  must sit, or have sat, **funded**, at the derived **disputed** script (`readContractHistory`): that proves the keys and payees
   (merchant, buyer refund, fee) are the real on-chain contract. The page checks this when it opens
   (`useDisputeCheck`), before anything on it is presented as true: the buyer's reason is shown as
   evidence only from the body signed by the contract's `buyerPk` for this payment
   (`verifyDisputeReason`), the chat runs with the contract's keys, and the verdict form computes its
-  choices from the value of the coin on the network. Names and the description stay the gateway's words.
+  choices from the value of the coin on the network. Without such a coin the contract is only
+  "consistent, not proven" (`disputeAccess`): the gateway could have invented it with its own keys, so
+  nothing is called the buyer's and the chat stays closed. Names and the description stay the gateway's words.
 - **Chat** (all parties): the arbiter is the browser's TOFU pin, never the server's word;
   `verifyChatMessages` checks authorship, signatures and the hash chain before anything is shown.
 
