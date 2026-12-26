@@ -52,7 +52,7 @@ Components: `checkout-order-summary.tsx`, `checkout-pay-step.tsx` (QR, Open in w
 (`ReceiptOrderSection`: download and confirm, inside the paper receipt; `ReceiptReleaseCard`: "Report a
 problem" and "Advanced", under it), `receipt-dispute-dialog.tsx`, `receipt-refund-offer-card.tsx`,
 `receipt-refund-wallet-card.tsx`, `download-receipt-button.tsx`, `lightning-panel.tsx` (the Arkade |
-Lightning switch and the Lightning steps), `lightning-send.tsx` (Send to Lightning).
+Lightning switch and the Lightning steps), `lightning-send.tsx` (Send to Lightning), `fallback-now-button.tsx` (Get my refund now).
 
 | Stage             | When                                                                                                                                                                                                                                   | Shows                                                                                                                                                                                                                                                                                                                                                            |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -72,6 +72,7 @@ Lightning switch and the Lightning steps), `lightning-send.tsx` (Send to Lightni
 | `pay`             | verified, status `awaiting_payment`, no coin, not past `expiresAt`                                                                                                                                                                     | `ExpiryBar` + `CheckoutPayStep` (QR of the request with the amount, **Open in wallet**, copy rows, one "Protected until … · service fee included" line with the details folded) and a one-line receipt note; no receipt code card. With Lightning enabled, an "Arkade" \| "Lightning" switch above the pay step ([checkout/lightning.md](checkout/lightning.md)) |
 | `pay-blocked`     | `pay` with no local record and a stale `claimAt` ([below](#pay-from-another-device))                                                                                                                                                   | the plain safety-check headline with the `claimAt` mismatch folded                                                                                                                                                                                                                                                                                               |
 | `lightning-late`  | verified, unpaid and past the window (or `expired` without a coin) while a Lightning payment is under way or its sats wait in the payment wallet                                                                                       | "The time to pay has ended" + the Lightning panel and "Keep your receipt"; no Arkade QR, no new invoice ([checkout/lightning.md](checkout/lightning.md))                                                                                                                                                                                                         |
+| `unconfirmed`     | verified, `awaiting_payment` or `expired`, and the whole amount is there: not counted yet by the gateway (about to expire, a token attached), or found by **this browser** at the open script while the gateway says unpaid            | "{amount} arrived, but we can't confirm it yet", do not pay again; the same sections as `underpaid`                                                                                                                                                                                                                                                              |
 | `underpaid`       | verified, `awaiting_payment` or `expired` with a `paidAmount` (a coin short of the amount, flag `underpaid`)                                                                                                                           | "We received X of Y", do not send the difference, contact the merchant; **no QR**; the refund and coin sections and "Keep your receipt" below it                                                                                                                                                                                                                 |
 | `unconfirmed`     | verified, `awaiting_payment` or `expired` with a `paidAmount` of at least the amount: the whole amount arrived but does not count as paid, or not yet ([lifecycle.md](lifecycle.md#sound-coins))                                       | "{amount} arrived, but we can't confirm it yet", do not pay again, contact the merchant if nothing changes; **no QR**; the same sections as `underpaid` below it                                                                                                                                                                                                 |
 | `manage`          | verified, a coin exists or the payment moved on (`paid`, `released`, `refunded`, `disputed`, `resolved`)                                                                                                                               | the paper receipt, with **Download receipt** in it, then **Return to <merchant>** (`successUrl?payment_id=`), then the sections of [After payment](#after-payment)                                                                                                                                                                                               |
@@ -234,14 +235,18 @@ before receipt codes (a stored private key) still unlock; legacy `#k=<key>` link
 
 - **Read-only** without a key: merchant, description, amount, status, an underpaid note. A key whose
   pubkey is not the contract's `buyerPubkey` is refused.
-- **The two choices are shown** only while the coin can still move and the protection period runs
-  (`receiptActsOnCoin`, `src/lib/payment-status.ts`: `awaiting_payment`, `expired` with an underpaid
-  coin, `paid`, and `claimAt` in the future); in any other state there is nothing to sign and the
-  receipt says what happened.
+- **The two choices are shown** while this browser finds a funded coin at the **verified open script**
+  and the protection period runs (`canActOnOrder`: the coin, the verified `claimAt`, this browser's
+  clock). The status the gateway reports never decides: one that says "released" or "unpaid" with the
+  coin still there hides nothing (the page adds "{amount} is still held for you", `coinContradicts`,
+  and no QR is shown). **Report a problem** is therefore also there for an underpaid coin, which the
+  contract lets the buyer dispute. A coin found at the **disputed** script reads "Under review"
+  (`shownStatus`). A view that was loaded once stays when a later refresh fails, so a gateway that goes
+  silent does not take the page away.
 - **The coin** (`useReceiptCoin` → `receiptCoins`, `src/lib/contract/spend.ts`): the unspent coins
   at the **verified** open script, read from the operator's indexer; the one acted on is the
-  watcher's `coinOutpoint` when it is among them, else the only funded one; none or several → "We
-  can't check this payment right now" with **Check again**, or "You paid more than once" (amounts
+  watcher's `coinOutpoint` when it is a funded one of them, else the oldest funded one; none → "We
+  can't check this payment right now" with **Check again**; several → "You paid more than once" (amounts
   only, ask the merchant to refund the extra payments before the protection date; after it they are
   claimed with this one).
 - **Confirm the order** (status `paid`; a confirmation dialog in plain words: the merchant is paid
@@ -262,7 +267,10 @@ before receipt codes (a stored private key) still unlock; legacy `#k=<key>` link
   Once stored the card says so ("You confirmed this order…", **Confirm again** re-signs); a renewal
   (or a problem report) moves the coin: the watcher drops the stored release.
 - **Advanced** (collapsed, and drawn only when something is actually available): "Pay the merchant
-  now" (`ClaimNowButton`, the keyless `useClaimCoin`) once `claimAt` has passed on a `paid` payment,
+  now" (`ClaimNowButton`, the keyless `useClaimCoin`) once `claimAt` has passed with the coin still in
+  the open contract, **Get my refund now** (`FallbackNowButton`, the keyless `useFallbackCoin`) once
+  `arbitrateBy` has passed with a coin at the derived disputed script (nobody decided: the money comes
+  back minus the service fee, whether or not the tick runs),
   and a refresh of the payment (`RenewNowButton`, the keyless `useRenewCoin`) once its renewal
   window is open. System upkeep never sits in the main view: the renewal job and the tick do both
   anyway. Dispute path overview: [contract/dispute.md](contract/dispute.md).
@@ -285,9 +293,9 @@ before receipt codes (a stored private key) still unlock; legacy `#k=<key>` link
   problem report the same offer settles it without the reviewer. Once settled, the receipt shows what
   went back to the buyer (`refundedAmount`).
 - **Refund wallet** (`ReceiptRefundWalletCard`, `useRefundWallet`, [wallet.md](wallet.md#refund-wallet-on-the-pay-page-buyer)): shown only for a verified contract whose refund script is the key's own wallet address, and only when it holds money, a refund is expected or this browser stored a Lightning send; **Send to my wallet** and **Refresh now** for coins close to expiry.
-- **Report a problem** (`ReceiptDisputeDialog`, `useOpenDispute`): offered only while the status is
-  `paid`, the contract is verified, the key is the buyer's and this browser's clock is before
-  `claimAt`. The dialog says in one sentence that it cannot be undone (the whole payment is put on
+- **Report a problem** (`ReceiptDisputeDialog`, `useOpenDispute`): offered while a funded coin is at the
+  open script, the contract is verified, the key is the buyer's and this browser's clock is before
+  `claimAt` (whatever status the gateway reports). The dialog says in one sentence that it cannot be undone (the whole payment is put on
   hold and nobody can touch it until the independent reviewer decides; if nobody decides in time it
   comes back minus the service fee), shows the one output ("Put on hold for review") and takes a
   reason (1..2,000 characters). The browser re-reads the coin by outpoint (`readContractCoin`, must
@@ -296,7 +304,8 @@ before receipt codes (a stored private key) still unlock; legacy `#k=<key>` link
   `submitDispute` (`.send()` on a client with the buyer key; the leaf needs buyer and operator)
   submits it. Only then is the reason posted (below). If the operator accepted but the post failed,
   `DisputeReasonNotSentError` carries the txid: the dialog says the report is in and retries only the
-  message ("Send the message again"). The status moves only when the watcher sees the transaction
+  message ("Send the message again"); after a reload the same is offered as **Tell the reviewer what
+  happened** while the coin is on hold and the gateway has no message. The status moves only when the watcher sees the transaction
   (`paid` → `disputed`, `payment.disputed` webhook); the hook asks `/sync` to read it now. Once the
   reason is stored the view's `disputeOpened` is true, the receipt reads "Under review" and the chat is
   the first thing under it.
@@ -306,21 +315,21 @@ before receipt codes (a stored private key) still unlock; legacy `#k=<key>` link
 txid 64 hex), `maxBytes` 16 KiB, own rate-limit bucket `dispute` (10/min per IP). The `SignedAction`
 keeps its body (reason and txid are the buyer's signed evidence). `storeDispute`
 (`mutations-dispute.ts`) is a compare-and-set `updateMany where { id, disputeActionId: null,
-status in (paid, disputed), claimAt > now }` setting `disputeReason` and `disputeActionId`: only the
+status in (paid, disputed) or an unpaid payment with a coin, claimAt > now }` setting `disputeReason` and `disputeActionId`: only the
 first reason is kept, and the status is never changed here. The admin's dispute detail shows it
 ([admin.md](admin.md)). The server does not check that `txid` exists: the reason is only a note,
 the funds moved (or not) on the operator.
 
-| Status | When                                                                              |
-| ------ | --------------------------------------------------------------------------------- |
-| 200    | Stored (`{ ok: true }`)                                                           |
-| 400    | Body is not JSON                                                                  |
-| 401    | Not signed by the payment's buyer key (or headers, freshness)                     |
-| 404    | Unknown payment                                                                   |
-| 409    | No buyer; not `paid`/`disputed`; after `claimAt`; a reason already stored; replay |
-| 413    | Body over 16 KiB                                                                  |
-| 422    | Body schema                                                                       |
-| 429    | Rate limit                                                                        |
+| Status | When                                                                                          |
+| ------ | --------------------------------------------------------------------------------------------- |
+| 200    | Stored (`{ ok: true }`)                                                                       |
+| 400    | Body is not JSON                                                                              |
+| 401    | Not signed by the payment's buyer key (or headers, freshness)                                 |
+| 404    | Unknown payment                                                                               |
+| 409    | No buyer; settled, or unpaid without a coin; after `claimAt`; a reason already stored; replay |
+| 413    | Body over 16 KiB                                                                              |
+| 422    | Body schema                                                                                   |
+| 429    | Rate limit                                                                                    |
 
 **`GET /api/pay/[id]/refund-offer`** (`src/app/api/pay/[id]/refund-offer/route.ts`, public): the merchant's stored
 partial refund while the payment is `paid` or `disputed`, `{ merchantShare, psbt, checkpoints }` (the merchant's
@@ -363,7 +372,7 @@ records; absent on legacy ones) and the 32-hex `code` (or, legacy, a `privateKey
 stays in the record:** there is no "saved" confirmation to drop it on, so it rests in this browser's
 `localStorage` and the buyer can act from this device without having saved it. Records written
 before this design may already have lost their code (it was dropped when the buyer confirmed saving
-it): they are read as before, the key then comes from the typed code. The code module is
+it): they are read as before, the key then comes from the typed code. A record also gets `contract`, the backup below, once the contract verified. The code module is
 `src/lib/receipt-code.ts` (`newReceiptCode`, `formatReceiptCode`, `parseReceiptCode`,
 `receiptKeyFromCode`, `codeGroup`).
 
@@ -383,6 +392,44 @@ it): they are read as before, the key then comes from the typed code. The code m
 
 Every storage access is wrapped in try/catch; the page treats unwritable storage as blocking for a
 fresh payment (`storage` stage).
+
+<a id="without-the-gateway"></a>
+
+## Without the gateway
+
+If the gateway goes silent or loses its data, the receipt code alone is not enough: it gives the key,
+not the contract. So, once `verifyPaymentContract` succeeds (never before), the page keeps a
+`ContractBackup` (`src/lib/contract-backup.ts`): the verified parameters, address, payment id,
+reference, nonce, contract version and the operator's numbers the address was derived with. It holds no
+secret. It is saved in two places:
+
+- `pay:<id>` in this browser, as `contract` of the attempt that registered (`useSaveContractBackup`);
+- the PDF receipt, section **Recovery data**: one line `agpay1.<base64url of the JSON>`.
+
+There is no recovery screen yet. The manual path, for a developer with this repository (any copy that
+bundles the contract version) and the Arkade operator reachable:
+
+```ts
+const backup = decodeContractBackup(recoveryData); // line breaks from the PDF are fine
+const { params, derived, version } = await restoreContract(backup); // re-derives and checks the address
+const code = parseReceiptCode(receiptCode);
+const key = receiptKeyFromCode(code.code, backup.paymentId);
+const client = await connectSpendClient({ identity: SingleKey.fromHex(key.privateKey) });
+const { coin, at } = pickPaymentCoin({
+  coins: await readPaymentCoins(client, derived),
+  params,
+  hint: null,
+});
+```
+
+Then, by where the coin is and the date: before `claimAt`, at `open`: `submitDispute(client,
+buildSpend("dispute", { params, vtxo: coin, disputeScript: derived.disputeScript }), version)`; at
+`disputed` after `arbitrateBy`: `submitUnsigned(buildSpend("fallback", { params, vtxo: coin, at }),
+{ client, artifacts: version })`. The money lands in the wallet of the same key
+([wallet.md](wallet.md#refund-wallet-on-the-pay-page-buyer)). A disputed coin must still be renewed
+before its batch expires (`buildSpend("renew")`, in the last `renewalWindow`), which nobody does while
+the gateway is down. The backup is tested to rebuild the contract offline; the path has not been run
+against the operator.
 
 ## Server: register the buyer
 

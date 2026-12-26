@@ -425,7 +425,8 @@ transition it wins writes its webhook event like the tick's; the next tick deliv
 
 `pnpm e2e:happy` (`scripts/e2e-happy-path.ts`) runs the whole lifecycle on mutinynet against a
 throwaway embedded Postgres (:5436) and `next dev -p 3200` it starts and stops itself, with
-`DISPUTE_WINDOW_DAYS` / `ARBITRATION_DAYS` shortened to 240 s / 90 s. Over HTTP, as the users do:
+`DISPUTE_WINDOW_DAYS` / `ARBITRATION_DAYS` shortened to 240 s / 90 s (below the app's bounds:
+`NEXT_PUBLIC_ALLOW_TEST_TIMING=true`, [contract.md](contract.md#timing-bounds)). Over HTTP, as the users do:
 the admin signs the fee settings, the merchant registers, logs in (challenge–response), signs its
 payout address and webhook (a local receiver on :3201) and creates an API key; seven 2,000-sat
 payments are created, registered by fresh buyer keys and verified with `verifyPaymentContract`,

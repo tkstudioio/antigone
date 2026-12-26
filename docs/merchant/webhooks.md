@@ -163,7 +163,8 @@ skipped by an unset environment variable. Then, in order (any mismatch throws):
    own rules, with the operator's dust) passes; `params.fee` is at most
    `computeFee(amount, maxFeeBps, dust)`; `params.maxRenewFee` is `computeMaxRenewFee(amount)`
    (0.2 %, rounded up); `params.renewalWindow` is `timing.renewalWindowSec` and
-   `params.arbitrateBy - params.claimAt` is `timing.arbitrationSec`;
+   `params.arbitrateBy - params.claimAt` is `timing.arbitrationSec`, both inside the bounds built into
+   the app ([contract.md](../contract.md#timing-bounds));
 6. `paymentRef = sha256(merchantPk[33] ‖ utf8(paymentId) ‖ u16be(len(reference)) ‖ utf8(reference) ‖ nonce[32])`
    (`computePaymentRef`) from the event's own fields equals `params.paymentRef`: the contract is
    bound to this payment, so the gateway cannot claim the money paid for order X settled order Y;

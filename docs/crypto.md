@@ -77,8 +77,9 @@ use the x-only form (BIP340).
 | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
 | Buyer    | the whole contract before paying (payout signed by the merchant, fee by the pinned arbiter, own key, refund address (the key's own wallet address), timing, `paymentRef`, re-derived address) | `verifyPaymentContract`                     |
 | Buyer    | the same contract on the pay page before signing the release; the coin from the indexer                                                                                                       | `useContractVerification`, `useReceiptCoin` |
-| Merchant | each payment's contract against the key in its browser and any payout address it signed; every coin from the indexer before refund, co-sign or renew                                          | `verifyMerchantPayment`, `readContractCoin` |
+| Merchant | each payment's contract against the key in its browser and any payout address it signed; every coin from the indexer before refund, co-sign or renew                                          | `verifyMerchantPayment`, `pickPaymentCoin`  |
 | Merchant | each webhook (HMAC, then the contract against its own key, payout scripts, arbiter pin, max fee and timing)                                                                                   | `verifyPaymentEvent`                        |
+| Arbiter  | the dispute's contract (own key, `paymentRef`, address), its coin at the derived disputed script, the buyer's signed reason, its own verdict record                                           | `useDisputeCheck`, `verifyDisputeReason`    |
 | Operator | the Arkade Script of every spend and the signatures of its leaf                                                                                                                               | the operator                                |
 
 The dispute chat (ECIES envelope for merchant, buyer and arbiter, signer `chat-party`, hash chain) is

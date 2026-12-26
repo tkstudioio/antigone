@@ -241,7 +241,29 @@ source the server cannot forge. Any mismatch blocks the QR ([checkout.md](checko
 | `paymentRef`        | recomputed from `(merchantPk, paymentId, reference, nonce)`                                                                                                                                | hashing                                                         |
 | `operator`          | the server's address decodes on the operator's network with the operator's `signerPubkey`                                                                                                  | the operator's own info                                         |
 | `contractVersion`   | the payment's `contractVersion` is a version in this app's bundled registry ([above](#contract-versions))                                                                                  | the registry (the server sends a label, never artifacts)        |
+| `timing`            | dispute window, arbitration, renewal and pay window inside `TIMING_BOUNDS` ([below](#timing-bounds)), whatever the gateway publishes                                                       | constants bundled in this app                                   |
 | `address`           | `deriveContract(params, operator, version)` (the payment's version's bundled artifacts, browser's operator info) = the server's address                                                    | re-derivation in the browser                                    |
+
+<a id="timing-bounds"></a>
+
+**Timing bounds** (`src/lib/contract/timing.ts`). The published timing is the gateway's own word: one
+that lies in `GET /api/public/config` **and** in the contract is consistent. So the bounds are
+constants of the app: dispute window 1..14 days, arbitration 1..14 days, renewal window 12..72 hours,
+pay window 2..60 minutes. A contract or a published value outside them is the `timing` mismatch for
+the buyer and the merchant, and `verifyPaymentEvent` refuses it (arbitration and renewal window). The
+server moves its environment values to the nearest bound and logs an error (`src/lib/config.ts`).
+`NEXT_PUBLIC_ALLOW_TEST_TIMING=true` lifts them for the end-to-end scripts and local tests; a
+production build (`NODE_ENV=production`) ignores it. The arbiter is not bound by them: money that is
+already in a disputed contract must stay decidable.
+
+**Which coin** (`src/lib/contract/coins.ts`). The gateway's `coinOutpoint` can be stale or false, so
+every browser reads the unspent coins at the scripts it derived (`readPaymentCoins`: not swept, not
+past their expiry, no foreign asset) and uses the outpoint only as a hint (`pickPaymentCoin`): one
+funded coin is taken whatever the hint says; among several the hint chooses, and without a valid one
+the action is refused; a coin that is not funded is taken only when nothing else is there and the
+hint names it. The buyer's page takes the oldest funded coin instead of refusing (`receiptCoins`), so
+no hint can hide "Report a problem". `pickExtraCoin` refuses to treat the payment's only coin as an
+extra payment.
 
 Notes:
 
