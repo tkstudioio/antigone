@@ -195,7 +195,9 @@ link". `POST /api/merchant/payments` (`signedRoute`, signer `session`, `merchant
 fields without metadata, `successUrl`/`cancelUrl` optional: left out is the merchant's default, `null` is none) runs `createMerchantPayment` (`mutations-payments.ts`):
 403 for a suspended merchant (the API-key check does not run on a session) or one without settings, 422 with
 `minimum` for an amount too small, 503 when the gateway is not configured, 429 past 30 creations a minute per
-merchant (`rateLimit`, keyed by pubkey). The dialog then shows the amount, the QR of `checkoutUrl` and Copy, and is
+merchant (`DASHBOARD_PAYMENTS_PER_MINUTE`; for a session checked before the signed action is stored, for the
+mobile app after its signature proved the key, so nobody can spend another merchant's budget) or at the cap of
+open links ([limits](#creation-limits)). The dialog then shows the amount, the QR of `checkoutUrl` and Copy, and is
 **live**: it polls the payment every 2.5 s while open. "Waiting for the customer…" becomes "Customer is paying…"
 when the customer starts paying (`awaiting_payment`) and flips to a "Paid" status hero with **View payment** and
 **New payment**; a cancelled or expired link shows that instead. The footer while waiting is a quiet **Cancel link**
@@ -460,7 +462,17 @@ the funding coin's txid then each Arkade transaction that spent the payment's co
 | 403    | The merchant is suspended, or has no settings (no payout address) yet                                          |
 | 404    | `GET` only: unknown payment id, or one that belongs to another merchant                                        |
 | 422    | Invalid fields (`issues`); bad `Idempotency-Key`; same key with a different body; amount too small (`minimum`) |
+| 429    | Past the merchant's calls per minute, or its open payment links ([limits](#creation-limits))                   |
 | 503    | The gateway has no valid signed fee address yet, or (production) `APP_URL` is not set                          |
+
+<a id="creation-limits"></a>
+
+**Creation limits.** Per merchant, whatever the API key, answered with 429: `API_PAYMENTS_PER_MINUTE` (60)
+calls a minute to `POST /api/v1/payments`, replays included, checked right after the key;
+`DASHBOARD_PAYMENTS_PER_MINUTE` (30) creations a minute from the dashboard and the app; and, on both routes,
+`MAX_OPEN_PAYMENTS` (1,000) payments in status `created` at once (`TooManyOpenPaymentsError`; an idempotent
+replay is still answered). The cap bounds what one account can pile up for the tick to expire. The defaults
+are constants in `src/lib/config.ts`. The per-minute limits are in memory, per server instance.
 
 **Minimum amount.** The amount is refused (422, with `minimum` in the JSON) unless
 `amount − fee − 4 × maxRenewFee ≥ dust`, with `maxRenewFee = ceil(amount × 0.2 %)`: the contract's

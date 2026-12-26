@@ -28,3 +28,24 @@ describe("gatewayTiming", () => {
     expect(gatewayTiming().payWindowSec).toBe(600);
   });
 });
+
+describe("payment creation limits", () => {
+  it("default to the named constants and are overridable by env", async () => {
+    vi.resetModules();
+    const defaults = await import("./config");
+    expect(defaults.config).toMatchObject({
+      apiPaymentsPerMinute: defaults.DEFAULT_API_PAYMENTS_PER_MINUTE,
+      dashboardPaymentsPerMinute: defaults.DEFAULT_DASHBOARD_PAYMENTS_PER_MINUTE,
+      maxOpenPayments: defaults.DEFAULT_MAX_OPEN_PAYMENTS,
+    });
+    vi.stubEnv("API_PAYMENTS_PER_MINUTE", "7");
+    vi.stubEnv("DASHBOARD_PAYMENTS_PER_MINUTE", "8");
+    vi.stubEnv("MAX_OPEN_PAYMENTS", "9");
+    vi.resetModules();
+    expect((await import("./config")).config).toMatchObject({
+      apiPaymentsPerMinute: 7,
+      dashboardPaymentsPerMinute: 8,
+      maxOpenPayments: 9,
+    });
+  });
+});

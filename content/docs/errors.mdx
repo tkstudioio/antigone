@@ -20,16 +20,19 @@ branch on the HTTP status.
 
 ## `POST /api/v1/payments`
 
-Checked in this order: API key, `Idempotency-Key` header, JSON, fields, then the gateway state.
+Checked in this order: API key, calls per minute, `Idempotency-Key` header, JSON, fields, then the
+gateway state.
 
 | Status | `error`                                                                         | Cause and fix                                                                                                                      |
 | ------ | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | 401    | `Missing, invalid or revoked API key`                                           | Header must be exactly `Authorization: Bearer sk_…`. Create a new key if it was revoked.                                           |
 | 403    | `This merchant account is suspended`                                            | The admin suspended your account. Existing payments are unaffected.                                                                |
+| 429    | `Too many payments created. Try again in a minute.`                             | More than 60 calls per minute for your account (all keys, replays included). Wait, then retry with the same `Idempotency-Key`.     |
 | 422    | `Idempotency-Key must be 1 to 255 characters`                                   | Empty or too long header.                                                                                                          |
 | 400    | `The request body must be valid JSON`                                           | Empty or malformed body.                                                                                                           |
 | 422    | `Invalid payment request` + `issues`                                            | A field failed validation (see the [field rules](/docs/reference#create-a-payment)). `null` is not "absent": omit optional fields. |
 | 403    | `Set a payout address in the merchant settings before creating payments`        | Sign your payout address in Settings.                                                                                              |
+| 429    | `You already have N open payment links, the most allowed: …`                    | Too many links nobody opened (1,000 by default). Cancel some, or use a shorter `linkTtlMinutes` so they expire sooner.             |
 | 422    | `Amount N sats is too small: the smallest payable amount is M sats` + `minimum` | Raise the amount. The rule is not monotonic: a few amounts slightly above `minimum` can still fail.                                |
 | 422    | `This Idempotency-Key was already used with a different request body`           | Reuse a key only for the exact same request; use a new key per checkout attempt.                                                   |
 | 503    | `Gateway not configured: …`                                                     | The admin has not signed the fee settings, `ADMIN_PUBKEY` is unset, or (production) `APP_URL` is unset.                            |

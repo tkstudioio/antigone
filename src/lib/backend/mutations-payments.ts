@@ -42,6 +42,29 @@ export class IdempotencyConflictError extends Error {
   }
 }
 
+/** The merchant already has as many open (`created`) payment links as it may have. */
+export class TooManyOpenPaymentsError extends Error {
+  constructor(readonly limit: number) {
+    super(
+      `You already have ${limit} open payment link${limit === 1 ? "" : "s"}, the most allowed: cancel some or wait for them to expire`
+    );
+    this.name = "TooManyOpenPaymentsError";
+  }
+}
+
+/**
+ * Bounds the unopened links of one merchant, hence what it can add to the tick's expiry pass. A
+ * plain count: concurrent creations may overshoot it by a few, which the rate limits bound.
+ */
+async function assertOpenPaymentsBelowCap(merchantPubkey: string) {
+  const limit = config.maxOpenPayments;
+  const open = await db.payment.count({
+    where: { merchantPubkey, status: "created" },
+    take: limit,
+  });
+  if (open >= limit) throw new TooManyOpenPaymentsError(limit);
+}
+
 /** JSON with object keys sorted at every level: equal requests hash equal in any key order. */
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
@@ -75,6 +98,8 @@ function replay(row: NonNullable<Awaited<ReturnType<typeof findByKey>>>, hash: s
  * With an `idempotencyKey` the same key and body return the existing payment (`created: false`);
  * the same key with another body throws {@link IdempotencyConflictError}. The unique constraint
  * `(merchantPubkey, idempotencyKey)` decides a race: the loser re-reads the winner's row.
+ *
+ * Throws {@link TooManyOpenPaymentsError} at the cap of open links (never for a replay).
  */
 export async function createPayment(
   merchantPubkey: string,
@@ -99,6 +124,7 @@ export async function createPayment(
     },
   });
   if (!merchant) throw new MerchantNotReadyError();
+  await assertOpenPaymentsBelowCap(merchantPubkey);
 
   // The signed fee settings in force are frozen with the payment: rate and fee address.
   const { feeBps, feeAddressActionId } = await getFeeConfig();

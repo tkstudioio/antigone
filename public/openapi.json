@@ -223,6 +223,16 @@
               }
             }
           },
+          "429": {
+            "description": "More than 60 calls per minute for the merchant, or 1,000 open (`created`) payments (defaults; the gateway may set others).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Unexpected error (e.g. the Arkade operator is unreachable). Retry with the same `Idempotency-Key`."
           },
