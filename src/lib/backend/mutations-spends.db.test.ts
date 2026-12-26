@@ -201,6 +201,25 @@ describe("submitPendingSpends", () => {
     expect(row.flags).toBe("unspendable");
   });
 
+  it.each(["getCoin", "submit"] as const)(
+    "ends at the deadline when %s never answers, and blames no spend",
+    async (call) => {
+      const ref = coin(derived.script, P.amount);
+      const id = await payment("paid", ref);
+      const started = Date.now();
+      const report = await spends.submitPendingSpends(
+        [{ paymentId: id, action: "claim", coin: ref }],
+        { deadline: started + 100, ports: { ...ports, [call]: () => new Promise(() => {}) } }
+      );
+      expect(Date.now() - started).toBeLessThan(4_000);
+      expect(report.results).toEqual([
+        expect.objectContaining({ outcome: "failed", unavailable: true }),
+      ]);
+      const [attempt] = await db.spendAttempt.findMany({ where: { paymentId: id } });
+      expect(attempt.failures).toBe(0);
+    }
+  );
+
   it("leaves renewals to the renew route (never submits one)", async () => {
     const ref = coin(derived.script, P.amount);
     const id = await payment("paid", ref);
@@ -468,13 +487,26 @@ describe("submitPendingSpends", () => {
 });
 
 describe("renewPending", () => {
+  /** An expiry inside the renewal window (a day, PAYMENT_PARAMS). */
+  const inWindow = () => ({ expiresAt: new Date(Date.now() + 20 * 60 * MINUTE) });
+
+  it("skips a coin whose window is not open, which the operator would refuse", async () => {
+    const ref = coin(derived.script, P.amount);
+    const id = await payment("paid", ref);
+    const report = await renew([{ paymentId: id, action: "renew", coin: ref }]);
+    expect(report.results).toEqual([
+      expect.objectContaining({ outcome: "skipped", detail: "not in its renewal window yet" }),
+    ]);
+    expect(submitted).toEqual([]);
+  });
+
   const HOUR = 60 * MINUTE;
   const renew = (pending: PendingSpend[], deadline = Date.now() + 30_000, with_ = ports) =>
     spends.renewPending(pending, { deadline, ports: with_ });
 
   it("renews a payment's coins at either script, one intent each, one at a time", async () => {
-    const open = coin(derived.script, P.amount);
-    const disputed = coin(derived.disputeScript, P.amount);
+    const open = coin(derived.script, P.amount, inWindow());
+    const disputed = coin(derived.disputeScript, P.amount, inWindow());
     const id = await payment("paid", open);
     let inFlight = 0;
     let most = 0;
@@ -700,7 +732,7 @@ describe("renewPending", () => {
   });
 
   it("flags renew_fee and spends nothing when the operator charges for a renewal", async () => {
-    const ref = coin(derived.script, P.amount);
+    const ref = coin(derived.script, P.amount, inWindow());
     const id = await payment("paid", ref);
     failWith.set(`renew:${ref}`, new RenewFeeError(2));
     const report = await renew([{ paymentId: id, action: "renew", coin: ref }]);
@@ -729,8 +761,8 @@ describe("renewPending", () => {
   });
 
   it("aborts a renewal at the deadline and starts no other", async () => {
-    const a = coin(derived.script, P.amount);
-    const b = coin(derived.script, P.amount + 1);
+    const a = coin(derived.script, P.amount, inWindow());
+    const b = coin(derived.script, P.amount + 1, inWindow());
     const id = await payment("paid", a);
     const waiting: typeof ports = {
       ...ports,
