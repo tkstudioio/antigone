@@ -25,6 +25,7 @@ import {
   useRestoreAccountForm,
   useRestoreAccountMutation,
 } from "@/hooks/accounts";
+import { passphraseProblem } from "@/lib/auth/passphrase";
 import { usernameSchema } from "@/validators";
 
 export default function RestorePage() {
@@ -37,6 +38,9 @@ export default function RestorePage() {
 
   const notFound = mutation.error instanceof AccountNotFoundError;
   const fatal = mutation.isError && !notFound;
+
+  // A warning, never a block: these words and passphrase may already hold funds.
+  const weakPassphrase = creating && passphraseProblem(form.getValues("passphrase")) !== null;
 
   const checkWords = () => {
     mutation.reset();
@@ -95,6 +99,14 @@ export default function RestorePage() {
                 <FieldDescription>It is shown in your merchant dashboard.</FieldDescription>
               )}
             </Field>
+            {weakPassphrase && (
+              <Alert action="warning" icon={<TriangleAlert />}>
+                <AlertDescription>
+                  This passphrase is easy to guess. For a brand new account, create one with a
+                  stronger passphrase instead.
+                </AlertDescription>
+              </Alert>
+            )}
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
               <Button type="button" variant="ghost" action="muted" size="lg" onClick={checkWords}>
                 Check my words

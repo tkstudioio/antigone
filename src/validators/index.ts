@@ -1,16 +1,13 @@
 import { z } from "zod";
 import { isArkadeAddress } from "@/lib/ark/address";
+import { passphraseProblem } from "@/lib/auth/passphrase";
 import { linkTtlMinutesSchema, returnUrlSchema } from "@/lib/payment-link";
 
-export const MIN_PASSPHRASE_LENGTH = 8;
-
-/** Passphrase field shared by the create/restore account forms. */
-export const passphraseSchema = z
-  .string()
-  .min(
-    MIN_PASSPHRASE_LENGTH,
-    `The passphrase must be at least ${MIN_PASSPHRASE_LENGTH} characters`
-  );
+/** A NEW passphrase (account creation). Signing in and restoring accept any existing one. */
+export const newPassphraseSchema = z.string().superRefine((value, ctx) => {
+  const problem = passphraseProblem(value);
+  if (problem) ctx.addIssue({ code: "custom", message: problem });
+});
 
 /** Compressed secp256k1 pubkey, lowercase hex (33 bytes): the only accepted form for an identity. */
 export const pubkeySchema = z.string().regex(/^0[23][0-9a-f]{64}$/, "Invalid public key");

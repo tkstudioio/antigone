@@ -26,7 +26,8 @@ Open **`/create`** (or **Create an account** on `/login`). The wizard has four s
    **Verify my backup** or **Skip verification**. The words are not shown again once the
    passphrase is set.
 3. **Verify** (optional): type the three highlighted words, then **Check words**.
-4. **Passphrase** ("Set your passphrase"): at least 8 characters, entered twice. It works as a
+4. **Passphrase** ("Set your passphrase"): at least 12 characters, entered twice; four or more
+   unrelated words work well, and easy-to-guess ones are refused. It works as a
    13th word and unlocks the key on this device; it cannot be reset. Click **Create account**.
 
 The account is registered (`POST /api/auth/register`, signed by the new key) and saved on this
@@ -40,7 +41,7 @@ device, encrypted with the passphrase.
 `/login` lists the accounts saved on this device. Click yours, enter the passphrase, **Sign in**.
 The passphrase is checked locally; the login itself is a signed challenge.
 
-After a page reload the key is no longer in memory: an **Unlock &lt;username&gt;** dialog asks for
+After a page reload, or 15 minutes without activity, the key is no longer in memory: an **Unlock &lt;username&gt;** dialog asks for
 the passphrase again. On another device, use **Restore from seed phrase** (`/restore`): the 12
 words, the same passphrase and your username rebuild the same key.
 
