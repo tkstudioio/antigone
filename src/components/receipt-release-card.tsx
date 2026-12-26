@@ -144,6 +144,9 @@ export function ReceiptOrderSection({
   );
 }
 
+/** What the actions need of the gateway's answer: only a hint and words, so it can also be made up. */
+export type ReceiptView = Pick<CheckoutView, "id" | "status" | "coinOutpoint" | "disputeOpened">;
+
 /**
  * Under the paper receipt, for a VERIFIED contract only: "Report a problem" with the time left while
  * the payment is protected, and what went wrong with the coin (not found, paid twice). Everything
@@ -159,7 +162,7 @@ export function ReceiptReleaseCard({
   merchant,
   nowMs,
 }: {
-  view: CheckoutView;
+  view: ReceiptView;
   verified: VerifiedPayment;
   privateKey: string;
   merchant: string;
@@ -172,6 +175,7 @@ export function ReceiptReleaseCard({
   if (coins.isPending) return null;
   const coin = coins.data?.coin ?? null;
   const disputed = coins.data?.disputed ?? null;
+  const disputeTxid = coins.data?.disputeTxid ?? null;
   const funded = coins.data?.funded ?? [];
   const paidTwice = funded.length > 1 && (
     <PaidMoreThanOnce funded={funded} current={coin} claimAt={claimAt} merchant={merchant} />
@@ -217,7 +221,17 @@ export function ReceiptReleaseCard({
   return (
     <div className="space-y-4">
       {paidTwice}
-      {coin && coinContradicts(status, { at: "open", value: coin.value }) && (
+      {coin && disputed && (
+        <Alert action="warning" icon={<Coins />}>
+          <AlertTitle>Another {formatPrice(coin.value)} is not under review</AlertTitle>
+          <AlertDescription>
+            You paid more than once and reported only one of the payments. This one goes to{" "}
+            {merchant} on {formatWhen(claimAt)} unless you report it too, or {merchant} refunds it
+            before.
+          </AlertDescription>
+        </Alert>
+      )}
+      {coin && !disputed && coinContradicts(status, { at: "open", value: coin.value }) && (
         <Alert action="warning" icon={<Coins />}>
           <AlertTitle>{formatPrice(coin.value)} is still held for you</AlertTitle>
           <AlertDescription>
@@ -244,7 +258,7 @@ export function ReceiptReleaseCard({
         </div>
       )}
       {/* On hold, but the message never reached the gateway (or it says so): send it again. */}
-      {!coin && disputed && !view.disputeOpened && claimAt > nowMs && (
+      {!coin && disputed && disputeTxid && !view.disputeOpened && claimAt > nowMs && (
         <div className="flex flex-col items-center gap-1 text-center">
           <ReceiptDisputeDialog
             timeLeft={hoursMinutesLeft(claimAt, nowMs)}
@@ -255,7 +269,7 @@ export function ReceiptReleaseCard({
             privateKey={privateKey}
             merchant={merchant}
             reasonStored={false}
-            onHoldTxid={disputed.txid}
+            onHoldTxid={disputeTxid}
           />
           <p className="text-xs text-pretty text-muted-foreground">
             Your payment is on hold, but the reviewer has no message from you yet.

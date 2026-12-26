@@ -38,7 +38,12 @@ export function canTransition(from: PaymentStatus, to: PaymentStatus): boolean {
 }
 
 /** Where the buyer's browser found the payment's coin on the network. */
-export type SeenCoin = { at: "open" | "disputed"; value: number };
+export type SeenCoin = {
+  at: "open" | "disputed";
+  value: number;
+  /** When it reached the network (ms), to tell "just arrived" from "still not counted". */
+  sinceMs?: number;
+};
 
 const SETTLED: readonly PaymentStatus[] = ["released", "refunded", "resolved"];
 

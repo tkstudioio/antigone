@@ -21,6 +21,9 @@ export type PayPageStage =
   | { kind: "register-failed"; final: boolean } // final: refused (409), the link is dead
   | { kind: "expired" }
   | { kind: "lightning-late" } // the window ended while a Lightning payment is under way
+  | { kind: "swapped" } // the gateway shows another contract than the one verified here (or none)
+  | { kind: "already-paid" } // reported unpaid, but the money came and moved on: never a QR
+  | { kind: "arriving" } // this browser sees the whole amount, the gateway has not counted it yet
   | { kind: "locked"; unpaid: boolean } // contract exists, no key of this payment here
   | { kind: "wrong-key" } // a typed code that is not this payment's
   | { kind: "verifying" }
@@ -47,6 +50,12 @@ export function payPageStage(input: {
    * overrules a gateway that reports the payment unpaid: no QR, and the buyer's actions show.
    */
   coin: SeenCoin | null;
+  /** The read behind `coin` and `everFunded`: a QR needs it done, its last attempt included. */
+  coinRead: "pending" | "failed" | "ok";
+  /** A funded coin was at the verified scripts at some time, spent or not. */
+  everFunded: boolean;
+  /** The gateway shows another contract than the one this browser verified and kept (`isSwapped`). */
+  swapped: boolean;
   expiresAtMs: number;
   nowMs: number;
   hasContract: boolean;
@@ -60,9 +69,11 @@ export function payPageStage(input: {
   /** A `pay:<id>` record exists for the key in use. */
   hasLocalRecord: boolean;
   verification: VerificationState;
-  /** The VERIFIED params' `claimAt` when verified, else the view's. Unix seconds. */
-  claimAtSec: number | null;
-  disputeWindowSec: number;
+  /**
+   * Unix seconds when the contract was registered: this browser's record, or without one what the
+   * verified `claimAt` implies (`claimAt` − the published dispute window).
+   */
+  registeredAtSec: number | null;
   payWindowSec: number;
   /** `useLightningPayment().activity`: anything but "none" must not read as a dead link. */
   lightning: "none" | "active" | "funds-waiting";
@@ -70,6 +81,7 @@ export function payPageStage(input: {
   if (input.viewError) return { kind: "error", reason: input.viewError };
   if (input.depsError) return { kind: "error", reason: "cannot-verify" };
   if (!input.loaded) return { kind: "loading" };
+  if (input.swapped) return { kind: "swapped" };
   if (!input.arbiterTrusted) return { kind: "arbiter" };
 
   // Fail closed: a clock or expiry that is not a number counts as expired.
@@ -107,34 +119,50 @@ export function payPageStage(input: {
   if (resting && input.coin?.at === "disputed") return { kind: "manage" };
   const paid = input.paidAmount ?? input.coin?.value ?? null;
   if (paid !== null && resting) {
-    // The whole amount, and still unpaid: it arrived about to expire, or with a token attached, or
-    // the gateway has not seen it yet (or does not say so).
-    return { kind: paid >= input.amount ? "unconfirmed" : "underpaid" };
+    if (paid < input.amount) return { kind: "underpaid" };
+    // The whole amount, and still unpaid. In its first minutes the gateway just has not looked yet;
+    // later it arrived about to expire, or with a token attached, or the gateway does not say so.
+    const since = input.coin?.sinceMs;
+    const justArrived =
+      input.paidAmount === null && since !== undefined && input.nowMs - since < ARRIVING_MS;
+    return { kind: justArrived ? "arriving" : "unconfirmed" };
   }
+  if (resting && input.everFunded) return { kind: "already-paid" };
 
   if (input.status === "awaiting_payment") {
     if (pastExpiry) return expired;
-    if (!input.hasLocalRecord) {
-      // Without this browser's own record `claimAt` is only the gateway's word: an unpaid contract was
-      // registered within the pay window of now, so an older start means a shorter dispute window
-      // than published.
-      const { claimAtSec, disputeWindowSec, payWindowSec } = input;
-      const earliest = input.nowMs / 1000 - payWindowSec - CLAIM_AT_TOLERANCE_SEC;
-      if (
-        claimAtSec === null ||
-        !Number.isFinite(claimAtSec) ||
-        !Number.isFinite(disputeWindowSec) ||
-        !Number.isFinite(payWindowSec) ||
-        claimAtSec - disputeWindowSec < earliest
-      ) {
-        return { kind: "pay-blocked" };
-      }
-    }
+    // An unpaid contract was registered within the pay window of now: later, part of the protection
+    // is gone, and a gateway still asking for money is not believed. With this browser's own record
+    // the link is simply over (a late coin is still looked for); without one `claimAt` is only the
+    // gateway's word, so an old start may also mean a shorter protection than published.
+    if (!isFreshRegistration(input))
+      return input.hasLocalRecord ? expired : { kind: "pay-blocked" };
+    // Never ask for money without having just looked whether it is already there.
+    if (input.coinRead === "pending") return { kind: "verifying" };
+    if (input.coinRead === "failed") return { kind: "unverifiable" };
     return { kind: "pay", remainingMs: input.expiresAtMs - input.nowMs };
   }
 
   if (input.status === "expired") return expired;
   return { kind: "manage" };
+}
+
+/** How long a coin only this browser sees is "on its way" rather than a problem. */
+export const ARRIVING_MS = 5 * 60_000;
+
+/** Whether a payment may still be asked for: registered at most a pay window ago (and the tolerance). */
+export function isFreshRegistration(input: {
+  registeredAtSec: number | null;
+  payWindowSec: number;
+  nowMs: number;
+}): boolean {
+  const { registeredAtSec, payWindowSec, nowMs } = input;
+  return (
+    registeredAtSec !== null &&
+    Number.isFinite(registeredAtSec) &&
+    Number.isFinite(payWindowSec) &&
+    nowMs / 1000 <= registeredAtSec + payWindowSec + CLAIM_AT_TOLERANCE_SEC
+  );
 }
 
 /** Time left of the checkout TTL: `fraction` (0..1) for a progress bar and a `m:ss` / `h:mm:ss` label. */
