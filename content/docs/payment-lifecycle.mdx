@@ -176,15 +176,20 @@ judges each coin at the contract address:
 - **Underpaid coin** (funded but short): the status stays `awaiting_payment` / `expired` with the
   flag `underpaid` and `paidAmount` below `amount`. The checkout tells the buyer not to pay again.
   You may **refund** it; otherwise after `claimAt` it is claimed for you like a full payment (you
-  receive less). It never becomes `paid`. The buyer can also dispute it before `claimAt`: you then
+  receive less). It never makes the payment `paid`; a full coin sent later does (see **Extra
+  coins**). The buyer can also dispute it before `claimAt`: you then
   get `payment.disputed` without a `payment.paid` before it.
 - **Full, but not a coin to count on**: the status stays `awaiting_payment` / `expired`, so you get
   no `payment.paid`, and a flag says why. `coin_at_risk`: the coin arrived swept, unrolled, or less
   than 12 hours from its batch expiry; the gateway renews it if it still can, and the payment then
   becomes `paid`. `carries_asset`: the coin carries an Arkade asset (a token), which the gateway's
-  payout and refund cannot move; it never becomes `paid`. Do not ship on either flag alone: wait for
+  payout and refund cannot move; it never makes the payment `paid`. Do not ship on either flag alone: wait for
   `paid`.
 - **Too small** (not funded): the tick **bounces** it back to the buyer, keyless.
+- **A good coin after a bad one**: when the recorded coin is underpaid or not one to count on, a full,
+  sound coin sent later takes its place and the payment becomes `paid`; the first one becomes an
+  extra coin. Its flags stay, so `payment.paid` can carry `underpaid`, `coin_at_risk` or
+  `carries_asset`: trust `status` and `paidAmount`.
 - **Extra coins**: a second funded coin at the same address (the buyer paid twice) is listed in
   `extraCoins` with the flag `extra_coin`. You may refund it before `claimAt`; otherwise it is
   claimed for you with the payment. Its spends never change the payment's status.

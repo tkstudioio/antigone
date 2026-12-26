@@ -92,8 +92,8 @@ its value `V`, `vtxoExpiresAt`, its txid appended to `txids`):
   `expired`), flag `underpaid`. The contract's tolerance is reserved for renewal fees, so a paid coin
   always has the whole budget as headroom. The contract cannot bounce such a coin; the merchant may
   `refund` it, and after `claimAt` anyone may `claim` it (the tick lists that claim): the payment
-  then moves to `refunded` / `released`. A later full coin does not make it `paid`: it is an extra
-  coin.
+  then moves to `refunded` / `released`. A later full coin takes its place
+  ([below](#replaced-coin)).
 
 **Late payments.** The contract ignores the pay window, so a coin created after `expiresAt` still makes the
 payment `paid`, with the flag `late` (in the API and in the `payment.paid` event): a shop with prices in
@@ -121,13 +121,27 @@ its renewal or on when the watcher saw it.
 A coin that was only close to expiry is renewed like any other (`renew` is listed inside
 `renewalWindow`), and the run that finds the renewed coin moves the payment to `paid` (`paidAt` is
 still the first coin's `createdAt`); the flag stays. What counts then is what the buyer paid
-(`paidAmount`), so an underpaid coin is never promoted. When the oldest funded coin is not one to
-count on and a full one that is arrived by the same run, that one becomes the payment's coin and the
-other an extra coin; once a coin is recorded it is not swapped.
+(`paidAmount`), so an underpaid coin is never promoted.
+
+<a id="replaced-coin"></a>
+
+**A coin that cannot pay is replaced.** Anybody who has the link can send a coin to the contract
+address, so a recorded coin that cannot make the payment `paid` (underpaid, with an asset, at risk)
+must not keep the buyer's money from counting. While the payment is unpaid, every run looks for
+another unspent, sound coin with `V ≥ amount` at the open script; the oldest one becomes the
+payment's coin in the write that makes it `paid` (compare-and-set on the old `coinOutpoint`):
+`coinOutpoint`, `paidAmount`, `vtxoExpiresAt`, `txids` and `paidAt` are the new coin's, and the old
+one becomes an extra coin (an unrolled one is no longer in Arkade and is not listed). `paidAt`,
+`late` and the first `txids` entry come from the coin the buyer sent, also when the one found is its
+renewal. Flags the old coin raised stay (flags are never cleared): on a `paid` payment `underpaid`
+and `coin_at_risk` speak of that coin. Nothing is replaced while the recorded coin is settled by a
+renewal that is not resolved yet, nor once the payment is `paid`. The same check runs before the refund
+or claim of an unpaid payment's coin settles the payment: if the buyer's full coin is there, the
+payment is `paid` by it instead. A disputed coin is followed, not replaced.
 
 Every other **unspent** coin at the open script:
 
-- funded → an **extra coin** (a second payment, or a full coin after an underpaid one): listed in
+- funded → an **extra coin** (a second payment, or a coin a better one [replaced](#replaced-coin)): listed in
   `extraCoins` (`[{ outpoint, value }]`, shown to the merchant in the API, who may refund it before
   `claimAt`), flag `extra_coin`, and watched like the payment's coin (`renew` in the window, `claim`
   after `claimAt`). Its spends never move the payment's status. A payment with extra coins stays
