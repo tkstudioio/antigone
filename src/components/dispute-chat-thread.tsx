@@ -114,10 +114,18 @@ export function DisputeChatThread({
           <>
             {chat.data.hasGap && (
               <Alert action="negative" icon={<TriangleAlert />}>
-                <AlertTitle>Messages were removed or reordered by the server</AlertTitle>
+                <AlertTitle>Messages may have been removed or reordered</AlertTitle>
                 <AlertDescription>
                   The signed links between messages do not add up: treat this conversation with
                   care.
+                </AlertDescription>
+              </Alert>
+            )}
+            {chat.data.rolledBack && (
+              <Alert action="negative" icon={<TriangleAlert />}>
+                <AlertTitle>Messages you had received are missing</AlertTitle>
+                <AlertDescription>
+                  This browser saw a message in this chat that the gateway no longer returns.
                 </AlertDescription>
               </Alert>
             )}
@@ -164,7 +172,7 @@ export function DisputeChatThread({
               </form>
             ) : (
               <p className="text-sm text-muted-foreground">
-                This chat is closed: the payment is settled. You can still read it.
+                The gateway is not accepting new messages here. You can still read the chat.
               </p>
             )}
           </>
@@ -178,8 +186,13 @@ function Message({ line, role, mine }: { line: ChatLine; role: string; mine: boo
   return (
     <li className={cn("flex flex-col gap-1", mine && "items-end")}>
       <span className="text-xs text-muted-foreground">
-        {role} · {formatDateTime(line.sentAt)}
+        {role} · {line.signedAt ? formatDateTime(line.signedAt) : "time unknown"}
       </span>
+      {line.backdated && (
+        <span className="text-xs text-negative-text">
+          The time does not fit: it is earlier than the messages before it.
+        </span>
+      )}
       {line.text !== null ? (
         <p
           className={cn(

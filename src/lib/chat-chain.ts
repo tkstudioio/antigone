@@ -6,6 +6,7 @@ import {
   verifySignedAction,
   type SignedActionRecord,
 } from "@/lib/auth/verify-signed-action";
+import { SIGNED_REQUEST_CLOCK_SKEW_MS, SIGNED_REQUEST_TTL_MS } from "@/lib/auth/signed-envelope";
 import { chatMessageSchema, type ChatMessageInput } from "@/validators/chat";
 
 /**
@@ -17,7 +18,9 @@ import { chatMessageSchema, type ChatMessageInput } from "@/validators/chat";
  * message's action in the same chat, or {@link chatGenesisHash} for the first. That hash covers the
  * whole signed body (key commitment, ciphertext, wrapped keys), so the chain fixes what every
  * recipient was given, not only the order. A server that removes or reorders a message breaks the
- * link after the gap and cannot repair it: it would need the author's signature. (Dropping the LAST messages is not detectable: nothing follows them.)
+ * link after the gap and cannot repair it: it would need the author's signature.
+ * (Dropping the LAST messages breaks no link: only a browser that remembers them notices, see
+ * `chat-last-seen.ts`.)
  */
 
 /** Error text of the 409 for a stale `prevHash`: the client refetches and signs again. */
@@ -44,19 +47,44 @@ export type ChainMessageInput = {
   action: SignedActionRecord | null;
 };
 
-export type ChatMessageVerification =
-  | { status: "verified"; body: ChatMessageInput; gapBefore: boolean }
-  /** Not what a party signed for this chat: the server altered or invented it. */
-  | { status: "tampered"; reason: string }
-  /** Really signed by a party, but not a message this chat accepts: the sender's doing. */
-  | { status: "refused"; reason: string };
-
-export type ChatVerification = {
-  results: Map<number, ChatMessageVerification>;
-  /** `prevHash` the next message must carry (hash of the last signed action). */
-  tailPrevHash: string;
-  hasGap: boolean;
+/** What an authentic record proves, whatever its body says. */
+type Authentic = {
+  /** The signer's own time of signing (`action.ts`), never the server's. */
+  signedAt: number;
+  /** Signed clearly earlier than a message before it: one of the two clocks was wrong, or lied. */
+  backdated: boolean;
+  /** Its signed `prevHash` is not the message served before it. */
+  gapBefore: boolean;
 };
+
+export type ChatMessageVerification =
+  | ({ status: "verified"; body: ChatMessageInput } & Authentic)
+  /** Really signed by a party, but not a message this chat accepts: the sender's doing. */
+  | ({ status: "refused"; reason: string } & Authentic)
+  /** Not what a party signed for this chat: the server altered or invented it. */
+  | { status: "tampered"; reason: string };
+
+/** Where a chain verified so far ends, to verify what follows it. */
+export type ChainEnd = {
+  /** Hash of the last action, which the next message must name as its `prevHash`. */
+  tailPrevHash: string;
+  /** The latest signed time among the authentic messages (0 when there is none). */
+  latestSignedAt: number;
+};
+
+export type ChatVerification = ChainEnd & {
+  results: Map<number, ChatMessageVerification>;
+  /** Some link is broken, or cannot be proven: messages may be missing, reordered or replaced. */
+  hasGap: boolean;
+  /** Hashes of the authentic messages, in order. */
+  hashes: string[];
+};
+
+/**
+ * How much earlier than a message before it an honest message can be signed. The server takes a
+ * request from `SKEW` before its timestamp to `TTL` after it, and takes the messages in order.
+ */
+export const CHAT_CLOCK_TOLERANCE_MS = SIGNED_REQUEST_TTL_MS + SIGNED_REQUEST_CLOCK_SKEW_MS;
 
 /** The `prevHash` for the next message: the last message that carries an action, or the genesis. */
 export function nextPrevHash(
@@ -86,60 +114,85 @@ export function sealedForParties(
   return wanted.length === given.length && wanted.every((k, i) => k === given[i]);
 }
 
+/** The link an authentic body signs, read before (and whatever) the schema says about the rest. */
+function signedLink(body: unknown): unknown {
+  return typeof body === "object" && body !== null
+    ? (body as { prevHash?: unknown }).prevHash
+    : undefined;
+}
+
 /**
  * Verify every message (in the order the server returned them): authorship against the EXPECTED
  * parties, the signature, the endpoint, the signer named in the body, the recipients (exactly the
- * three parties: a sender cannot leave one out) and the unbroken chain. `after` is the tail of the
+ * three parties: a sender cannot leave one out) and the unbroken chain. `after` is the end of the
  * messages already verified, when `messages` are only the ones that follow them.
+ *
+ * The chain is checked on EVERY record, shown or not: a refused message still has to name the one
+ * before it, and a record that is not authentic proves no link at all, so it always counts as a gap.
+ * Otherwise any unreadable record could stand between two histories and hide where they were joined.
  */
 export function verifyChatMessages(params: {
   paymentId: string;
   parties: ChatParties;
   messages: readonly ChainMessageInput[];
-  after?: string;
+  after?: ChainEnd;
 }): ChatVerification {
   const { paymentId, parties, messages } = params;
   const results = new Map<number, ChatMessageVerification>();
   const allowed = partyList(parties);
-  let prev = params.after ?? chatGenesisHash(paymentId);
+  const hashes: string[] = [];
+  let prev = params.after?.tailPrevHash ?? chatGenesisHash(paymentId);
+  let latestSignedAt = params.after?.latestSignedAt ?? 0;
   let hasGap = false;
 
   for (const m of messages) {
+    const tampered = (reason: string) => {
+      results.set(m.id, { status: "tampered", reason });
+      hasGap = true;
+    };
     if (!m.action) {
-      results.set(m.id, { status: "tampered", reason: "The message is not signed" });
+      tampered("The message is not signed");
       continue;
     }
-    const actionHash = signedActionHash(m.action);
-    const sender = m.senderPubkey;
-    const verified = allowed.some((p) => samePubkey(p, sender))
-      ? verifySignedAction(m.action, { pubkey: sender, path: chatMessagesPath(paymentId) })
-      : null;
-    // Parsed apart from the signature check: a signed body of another shape is the sender's.
-    const parsed = verified?.ok ? chatMessageSchema.safeParse(verified.body) : null;
-
-    if (!verified) {
-      results.set(m.id, { status: "tampered", reason: "The sender is not a party of this chat" });
-    } else if (!verified.ok) {
-      results.set(m.id, { status: "tampered", reason: verified.message });
-    } else if (!parsed?.success) {
-      results.set(m.id, { status: "refused", reason: refusedReason(verified.body) });
-    } else if (!samePubkey(parsed.data.pubkey, sender)) {
-      results.set(m.id, { status: "tampered", reason: "The signed sender does not match" });
-    } else {
-      const body = parsed.data;
-      const gapBefore = body.prevHash !== prev;
-      if (gapBefore) hasGap = true;
-      results.set(
-        m.id,
-        sealedForParties(body.keys, allowed)
-          ? { status: "verified", body, gapBefore }
-          : {
-              status: "refused",
-              reason: "The sender did not seal this message for the merchant, buyer and arbiter",
-            }
-      );
+    const before = prev;
+    prev = signedActionHash(m.action);
+    if (!allowed.some((p) => samePubkey(p, m.senderPubkey))) {
+      tampered("The sender is not a party of this chat");
+      continue;
     }
-    prev = actionHash;
+    const record = verifySignedAction(m.action, {
+      pubkey: m.senderPubkey,
+      path: chatMessagesPath(paymentId),
+    });
+    // `invalid-body` comes after the signature check: the party did sign it, it just is not JSON.
+    if (!record.ok && record.reason !== "invalid-body") {
+      tampered(record.message);
+      continue;
+    }
+
+    const raw = record.ok ? record.body : undefined;
+    const signedAt = m.action.ts;
+    const authentic: Authentic = {
+      signedAt,
+      backdated: signedAt < latestSignedAt - CHAT_CLOCK_TOLERANCE_MS,
+      gapBefore: signedLink(raw) !== before,
+    };
+    hashes.push(prev);
+    latestSignedAt = Math.max(latestSignedAt, signedAt);
+    if (authentic.gapBefore) hasGap = true;
+
+    const refused = (reason: string) =>
+      results.set(m.id, { status: "refused", reason, ...authentic });
+    const parsed = chatMessageSchema.safeParse(raw);
+    if (!parsed.success) {
+      refused(refusedReason(raw));
+    } else if (!samePubkey(parsed.data.pubkey, m.senderPubkey)) {
+      refused("The sender signed the message in another party's name");
+    } else if (!sealedForParties(parsed.data.keys, allowed)) {
+      refused("The sender did not seal this message for the merchant, buyer and arbiter");
+    } else {
+      results.set(m.id, { status: "verified", body: parsed.data, ...authentic });
+    }
   }
-  return { results, tailPrevHash: prev, hasGap };
+  return { results, tailPrevHash: prev, latestSignedAt, hasGap, hashes };
 }

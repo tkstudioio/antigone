@@ -622,7 +622,7 @@ async function readChat(p: Payment, k: Key) {
   }
   return {
     texts: view.lines.map((line) => line.text),
-    tail: view.tailPrevHash,
+    tail: view.end.tailPrevHash,
     writable: view.writable,
   };
 }
