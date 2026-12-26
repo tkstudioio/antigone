@@ -184,6 +184,7 @@ describe("receiptPdfData", () => {
     description: "Two espressos",
     reference: "order-42",
     network: "mutinynet",
+    accessToken: "ab".repeat(16),
     items: [],
     successUrl: null,
     cancelUrl: null,
@@ -212,8 +213,10 @@ describe("receiptPdfData", () => {
     });
     // The printed page carries the check of the order this browser verified.
     const order = { ...view, merchantPubkey: merchant.pubkey, amount: 100_000 };
-    expect(isLinkOf(data.receiptUrl, order)).toBe(true);
-    expect(isLinkOf(data.receiptUrl, { ...order, amount: view.amount })).toBe(false);
+    expect(isLinkOf(data.receiptUrl, "https://pay.example", order)).toBe(true);
+    expect(
+      isLinkOf(data.receiptUrl, "https://pay.example", { ...order, amount: view.amount })
+    ).toBe(false);
     expect(data.claimAt).toEqual(new Date(1_800_604_800_000));
     expect(data.arbitrateBy).toEqual(new Date(1_800_864_000_000));
   });

@@ -44,6 +44,8 @@ async function sendSigned<TResponse>(params: {
   body: Uint8Array;
   contentType: string;
   privateKey: string;
+  /** Extra headers: sent, not signed. */
+  headers?: Record<string, string>;
 }): Promise<TResponse> {
   const { method, body, contentType, privateKey } = params;
   const fullPath = toSignedPath(params.path);
@@ -65,6 +67,7 @@ async function sendSigned<TResponse>(params: {
   const response = await fetch(fullPath, {
     method,
     headers: {
+      ...params.headers,
       "Content-Type": contentType,
       [SIGNATURE_HEADER]: signature,
       [TIMESTAMP_HEADER]: String(ts),
@@ -94,7 +97,8 @@ export async function requestSigned<TResponse>(
   method: SignedMethod,
   path: string,
   payload: Record<string, unknown>,
-  privateKey: string
+  privateKey: string,
+  headers?: Record<string, string>
 ): Promise<TResponse> {
   const body = new TextEncoder().encode(JSON.stringify(payload));
   return sendSigned<TResponse>({
@@ -103,6 +107,7 @@ export async function requestSigned<TResponse>(
     body,
     contentType: "application/json",
     privateKey,
+    headers,
   });
 }
 
@@ -110,9 +115,10 @@ export async function requestSigned<TResponse>(
 export async function postSigned<TResponse>(
   path: string,
   payload: Record<string, unknown>,
-  privateKey: string
+  privateKey: string,
+  headers?: Record<string, string>
 ): Promise<TResponse> {
-  return requestSigned<TResponse>("POST", path, payload, privateKey);
+  return requestSigned<TResponse>("POST", path, payload, privateKey, headers);
 }
 
 /**

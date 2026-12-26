@@ -3,10 +3,12 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { summarizeItems, type PaymentItem } from "@/lib/payment-items";
 import type { MerchantCreatePaymentInput } from "@/validators/payments";
 
-// The payment link commits to the order it was made for: `<origin>/pay/<id>#c=<pin>`. The pay page
-// recomputes the pin from what the gateway shows and refuses another merchant, amount or order than
-// the one the link left the merchant with (docs/checkout.md#the-links-pin). The fragment is never sent to the
-// server. Pure, no server-only imports: the server makes links with it, browsers check them.
+// The payment link is `<origin>/pay/<id>#c=<pin>.<token>` (docs/checkout.md#the-payment-link):
+//  - the pin commits to the order. The pay page recomputes it from what the gateway shows and refuses
+//    another merchant, amount or order than the one the link left the merchant with;
+//  - the token lets its holder read the order. The server makes it from a key that is not in the database.
+// The fragment never reaches the server by itself: the page sends the token in a header. Pure, no
+// server-only imports: the server makes links with it, browsers check them.
 
 /** What the buyer's page shows of an order, all of it frozen at creation. */
 export type LinkTerms = {
@@ -39,25 +41,48 @@ export function linkPin(terms: LinkTerms): string {
   return bytesToHex(sha256(new TextEncoder().encode(text))).slice(0, PIN_HEX_LENGTH);
 }
 
-/** The payment link: `<origin>/pay/<id>#c=<pin>`. */
-export const paymentLink = (origin: string, terms: LinkTerms): string =>
-  `${origin.replace(/\/+$/, "")}/pay/${terms.id}#c=${linkPin(terms)}`;
+/** The part of a payment link after `#c=`. */
+export type PaymentLink = { pin: string; token: string };
+
+/** The header a client sends the link's token in. */
+export const PAYMENT_ACCESS_HEADER = "x-payment-access";
+
+/** The 403 of a request that needs the token and does not carry it. */
+export const INCOMPLETE_LINK = "This payment link is incomplete: open the full link";
+
+/** `<pin>.<token>`. */
+export const formatPaymentLink = ({ pin, token }: PaymentLink) => `${pin}.${token}`;
+
+/** `<pin>.<token>` read back (any case), or null for anything else. */
+export function parsePaymentLink(text: string | null | undefined): PaymentLink | null {
+  const match = /^([0-9a-f]{32})\.([0-9a-f]{32})$/.exec((text ?? "").toLowerCase());
+  return match ? { pin: match[1], token: match[2] } : null;
+}
+
+/** The link in a page's fragment (`location.hash`): null when it is missing, cut or damaged. */
+export function linkOfHash(hash: string): PaymentLink | null {
+  const given = /(?:^#?|&)c=([^&]*)/i.exec(hash);
+  return parsePaymentLink(given?.[1]);
+}
+
+/** The payment link: `<origin>/pay/<id>#c=<pin>.<token>`. */
+export const paymentLink = (origin: string, terms: LinkTerms, token: string): string =>
+  `${origin.replace(/\/+$/, "")}/pay/${terms.id}#c=${formatPaymentLink({ pin: linkPin(terms), token })}`;
 
 /**
- * What a link says about the order shown. `none`: it carries no pin (made before pins, typed by hand or
- * built from the id). `mismatch`: another order's pin, or a damaged one.
+ * What the links of a payment this browser has (the page's own, the one it kept) say about the order shown.
+ * `none`: it has none, or not a whole one. `mismatch`: at least one is of another order.
  */
 export type LinkPinState = "ok" | "none" | "mismatch";
 
-/**
- * Compare the fragment of the page's address (`location.hash`) with the order the gateway shows.
- * Whatever follows the pin (a shop or a chat app may append to the link) is ignored.
- */
-export function checkLinkPin(hash: string, terms: LinkTerms): LinkPinState {
-  const given = /(?:^#?|&)c=([^&]*)/i.exec(hash);
-  if (!given) return "none";
-  const pin = /^([0-9a-f]{32})(?![0-9a-f])/i.exec(given[1])?.[1].toLowerCase();
-  return pin === linkPin(terms) ? "ok" : "mismatch";
+export function checkLinkPin(
+  links: readonly (PaymentLink | null)[],
+  terms: LinkTerms
+): LinkPinState {
+  const pins = links.flatMap((link) => (link ? [link.pin] : []));
+  if (pins.length === 0) return "none";
+  const expected = linkPin(terms);
+  return pins.every((pin) => pin === expected) ? "ok" : "mismatch";
 }
 
 /**
@@ -82,11 +107,18 @@ export const requestedTerms = (
   cancelUrl: body.cancelUrl,
 });
 
-/** Whether `url` is the link of exactly this order: the merchant's browser asks before showing it. */
-export function isLinkOf(url: string, terms: LinkTerms): boolean {
+/**
+ * Whether `url` is the link of exactly this order on this gateway: the merchant's browser asks before
+ * showing it.
+ */
+export function isLinkOf(url: string, origin: string, terms: LinkTerms): boolean {
   try {
-    const { pathname, hash } = new URL(url);
-    return pathname === `/pay/${terms.id}` && checkLinkPin(hash, terms) === "ok";
+    const { origin: at, pathname, hash } = new URL(url);
+    return (
+      at === new URL(origin).origin &&
+      pathname === `/pay/${terms.id}` &&
+      checkLinkPin([linkOfHash(hash)], terms) === "ok"
+    );
   } catch {
     return false;
   }

@@ -48,6 +48,7 @@ import EmbeddedPostgres from "embedded-postgres";
 import { addressToScript } from "@/lib/ark/address";
 import { getOperatorInfo, OPERATOR_URL, type OperatorInfo } from "@/lib/ark/operator";
 import { signMessage } from "@/lib/auth/signature";
+import { PAYMENT_ACCESS_HEADER, linkOfHash } from "@/lib/link-pin";
 import {
   NONCE_HEADER,
   SIGNATURE_HEADER,
@@ -308,6 +309,9 @@ type HttpOptions = {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
 
+/** The access token of each payment's link, sent with every call to `/api/pay/<id>` as the page does. */
+const linkTokens = new Map<string, string>();
+
 async function http(
   method: string,
   path: string,
@@ -335,6 +339,8 @@ async function http(
     headers[NONCE_HEADER] = nonce;
     headers[AUDIENCE_HEADER] = APP;
   }
+  const token = linkTokens.get(/^\/api\/pay\/([^/]+)/.exec(path)?.[1] ?? "");
+  if (token) headers[PAYMENT_ACCESS_HEADER] = token;
   if (opts.bearer) headers.authorization = `Bearer ${opts.bearer}`;
   if (opts.jar?.size) headers.cookie = [...opts.jar].map(([k, v]) => `${k}=${v}`).join("; ");
   const res = await fetch(APP + path, { method, headers, body, redirect: "manual" });
@@ -468,6 +474,7 @@ async function newPayment(label: string): Promise<Payment> {
     }),
     "create payment"
   );
+  linkTokens.set(created.id, linkOfHash(new URL(created.checkoutUrl).hash)!.token);
   // The buyer's checkout: a fresh key, registered, the contract verified with the browser's code.
   const buyer = newBuyerKey();
   const registeredAt = nowSec();

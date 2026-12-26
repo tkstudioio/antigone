@@ -115,8 +115,8 @@ describe("createPayment", () => {
     // The link of exactly this order, for this merchant's key.
     expect(payment.checkoutUrl.startsWith(`${appUrl()}/pay/${payment.id}#c=`)).toBe(true);
     const order = requestedTerms(payment.id, pubkey, INPUT);
-    expect(isLinkOf(payment.checkoutUrl, order)).toBe(true);
-    expect(isLinkOf(payment.checkoutUrl, { ...order, amount: 1 })).toBe(false);
+    expect(isLinkOf(payment.checkoutUrl, appUrl(), order)).toBe(true);
+    expect(isLinkOf(payment.checkoutUrl, appUrl(), { ...order, amount: 1 })).toBe(false);
     const ttl = new Date(payment.expiresAt).getTime() - before;
     expect(ttl).toBeGreaterThan(29 * 60_000);
     expect(ttl).toBeLessThan(31 * 60_000);
@@ -494,7 +494,8 @@ describe("getMerchantPaymentDetail", () => {
       description: INPUT.description,
       contractParams: null,
       buyerRelease: null,
-      feeAddressAction: { id: feeAction.id },
+      // This test's fee action is not really signed: it is no evidence, so it is not handed out.
+      feeAddressAction: null,
     });
     const ids = detail!.payoutActions.map((a) => a.id);
     expect(ids.slice(0, 2)).toEqual([third.id, second.id]);
@@ -535,7 +536,7 @@ describe("getMerchantPaymentDetail", () => {
     // Each stored release tells the merchant to co-sign; the refused one wrote nothing.
     const events = await db.webhookEvent.findMany({ where: { paymentId: payment.id } });
     expect(events.map((e) => e.type)).toEqual(["payment.release_signed", "payment.release_signed"]);
-    const payload = JSON.parse(events[0].payload) as { type: string; data: { status: string } };
+    const payload = JSON.parse(events[0].payload!) as { type: string; data: { status: string } };
     expect(payload.data.status).toBe("paid");
   });
 

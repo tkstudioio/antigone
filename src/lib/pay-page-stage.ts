@@ -22,6 +22,7 @@ export type PayPageStage =
   | { kind: "register-failed"; final: boolean } // final: refused (409), the link is dead
   | { kind: "expired" }
   | { kind: "lightning-late" } // the window ended while a Lightning payment is under way
+  | { kind: "incomplete" } // without the whole link the order cannot be read or checked: never paid
   | { kind: "altered" } // not the order the link was made for: nothing is registered or paid
   | { kind: "swapped" } // the gateway shows another contract than the one verified here (or none)
   | { kind: "already-paid" } // reported unpaid, but the money came and moved on: never a QR
@@ -59,7 +60,12 @@ export function payPageStage(input: {
   everFunded: boolean;
   /** The gateway shows another contract than the one this browser verified and kept (`isSwapped`). */
   swapped: boolean;
-  /** The page's own address against the order the gateway shows (`checkLinkPin`). */
+  /**
+   * The gateway gave only the limited view: no link's token and no buyer's key here. `codeTried`: a receipt
+   * code was typed, and it is not this payment's. Null with a full view.
+   */
+  limited: { codeTried: boolean } | null;
+  /** The links this browser has against the order the gateway shows (`checkLinkPin`). */
   linkPin: LinkPinState;
   expiresAtMs: number;
   nowMs: number;
@@ -85,6 +91,12 @@ export function payPageStage(input: {
 }): PayPageStage {
   if (input.viewError === "altered") return { kind: "altered" };
   if (input.viewError) return { kind: "error", reason: input.viewError };
+  if (input.limited) {
+    // Nobody registered: only the link can start it. Else the receipt code opens it.
+    if (input.status === "created") return { kind: "incomplete" };
+    if (input.limited.codeTried) return { kind: "wrong-key" };
+    return { kind: "locked", unpaid: input.status === "awaiting_payment" };
+  }
   if (input.depsError) return { kind: "error", reason: "cannot-verify" };
   if (!input.loaded) return { kind: "loading" };
   if (input.swapped) return { kind: "swapped" };
@@ -99,6 +111,7 @@ export function payPageStage(input: {
 
   if (!input.hasContract) {
     if (input.status === "expired" || pastExpiry) return { kind: "expired" };
+    if (input.linkPin === "none") return { kind: "incomplete" };
     if (!input.storageWritable) return { kind: "storage" };
     if (input.registerFailed) {
       return { kind: "register-failed", final: input.registerFailed === "final" };
@@ -144,6 +157,8 @@ export function payPageStage(input: {
     // gateway's word, so an old start may also mean a shorter protection than published.
     if (!isFreshRegistration(input))
       return input.hasLocalRecord ? expired : { kind: "pay-blocked" };
+    // Nothing here says which order this must be: the receipt code opens it, but does not pay it.
+    if (input.linkPin === "none") return { kind: "incomplete" };
     // Never ask for money without having just looked whether it is already there.
     if (input.coinRead === "pending") return { kind: "verifying" };
     if (input.coinRead === "failed") return { kind: "unverifiable" };

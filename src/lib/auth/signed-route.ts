@@ -6,6 +6,7 @@ import type { Session } from "next-auth";
 import type { NextRequest } from "next/server";
 import type { z } from "zod";
 import { db } from "@/db";
+import { hasSealedBuyer } from "@/lib/crypto/payment-seal";
 import { currentAudience } from "@/lib/auth/audience";
 import { clientIp, consumeRateLimit } from "@/lib/auth/rate-limit";
 import { requireAdminRoute, requireSessionRoute } from "@/lib/auth/session";
@@ -410,11 +411,19 @@ async function verifySignedRequest(
     const id = opts.params.id ?? "";
     if (await overLimit(`payment:${id}`)) return tooMany();
     const payment = id
-      ? await db.payment.findUnique({ where: { id }, select: { buyerPubkey: true } })
+      ? await db.payment.findUnique({
+          where: { id },
+          select: { id: true, buyerPubkey: true, buyerMac: true },
+        })
       : null;
     if (!payment) return { ok: false, response: fail(404, "Payment not found") };
     if (!payment.buyerPubkey) {
       return { ok: false, response: fail(409, "No buyer has registered for this payment") };
+    }
+    // The key that registered, not one written into the row since.
+    if (!hasSealedBuyer(payment)) {
+      console.error("[signed-route] the stored buyer is not the one that registered", id);
+      return { ok: false, response: fail(409, "This payment's record was changed") };
     }
     pubkey = payment.buyerPubkey;
   } else if (signer === "chat-party") {

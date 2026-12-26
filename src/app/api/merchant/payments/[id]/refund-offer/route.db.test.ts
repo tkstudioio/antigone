@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { deriveContract } from "@/lib/contract/derive";
 import { OPERATOR, PAYMENT_PARAMS } from "@/lib/contract/fixtures";
+import { paymentAccessToken } from "@/lib/crypto/payment-seal";
+import { PAYMENT_ACCESS_HEADER } from "@/lib/link-pin";
 import { signedRequest, testKey } from "@/test/sign-request";
 
 // POST /api/merchant/payments/:id/refund-offer (the merchant's half of a partial refund, signer
@@ -202,7 +204,12 @@ describe("POST /api/merchant/payments/:id/refund-offer", () => {
 
 describe("the offer as the buyer and the merchant see it", () => {
   const get = (id: string) =>
-    GET(new Request("http://localhost"), { params: Promise.resolve({ id }) });
+    GET(
+      new Request("http://localhost", {
+        headers: { [PAYMENT_ACCESS_HEADER]: paymentAccessToken(id) },
+      }),
+      { params: Promise.resolve({ id }) }
+    );
 
   it("GET /api/pay/:id/refund-offer serves the offer while the payment is paid or disputed", async () => {
     const id = await payment("paid", { merchantRefundOffer: JSON.stringify(OFFER) });

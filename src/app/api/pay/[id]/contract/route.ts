@@ -1,4 +1,4 @@
-import { apiError } from "@/lib/api-route";
+import { apiError, hasPaymentAccess } from "@/lib/api-route";
 import { signedRoute } from "@/lib/auth/signed-route";
 import {
   CheckoutConflictError,
@@ -8,6 +8,7 @@ import {
   registerBuyer,
 } from "@/lib/backend/mutations-checkout";
 import { GatewayNotConfiguredError } from "@/lib/backend/query-settings";
+import { INCOMPLETE_LINK } from "@/lib/link-pin";
 import { registerBuyerSchema } from "@/validators/payments";
 
 // POST /api/pay/:id/contract — the buyer registers the key its browser generated and its refund
@@ -18,7 +19,9 @@ export const POST = signedRoute({
   signer: "body-pubkey",
   // Public and unauthenticated: per-IP budget, checked before anything is stored.
   rateLimit: { name: "checkout", limit: 10, windowMs: 60_000 },
-  handler: async ({ params, payload, action }) => {
+  handler: async ({ req, params, payload, action }) => {
+    // Whoever registers may read the order from then on: the payment id alone does not make a buyer.
+    if (!hasPaymentAccess(req, params.id ?? "")) return apiError(403, INCOMPLETE_LINK);
     try {
       const result = await registerBuyer(
         params.id ?? "",

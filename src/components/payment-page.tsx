@@ -13,6 +13,7 @@ import {
   CheckoutArriving,
   CheckoutBlocked,
   CheckoutExpired,
+  CheckoutIncomplete,
   CheckoutLightningLate,
   CheckoutLoadError,
   CheckoutLocked,
@@ -22,7 +23,6 @@ import {
   CheckoutUnconfirmed,
   CheckoutUnderpaid,
   CheckoutWorking,
-  LinkNotChecked,
   MismatchList,
 } from "@/components/checkout-stage-notices";
 import { DisputeChatThread } from "@/components/dispute-chat-thread";
@@ -95,9 +95,6 @@ function loadFailure(error: unknown): "not-found" | "altered" | "unreachable" {
   return status === 404 ? "not-found" : status === 409 ? "altered" : "unreachable";
 }
 
-/** Stages in which the buyer is about to pay. */
-const PAYING: PayPageStage["kind"][] = ["start", "registering", "pay"];
-
 /** Stages that show the actions on the coin themselves; every other one gets them underneath. */
 const SHOWS_ACTIONS: PayPageStage["kind"][] = ["manage", "underpaid", "unconfirmed", "arriving"];
 
@@ -119,7 +116,10 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   const view = useCheckoutView(id);
   const gateway = useGatewayConfig();
   const operator = useOperatorInfo();
-  const unlock = useReceiptUnlock(id, view.data?.contract?.buyerPubkey);
+  // The order as the gateway gives it to whoever has the link or the receipt code; else `limited`.
+  const v = view.data && !view.data.limited ? view.data : undefined;
+  const limited = view.data?.limited ? view.data : null;
+  const unlock = useReceiptUnlock(id, v?.contract?.buyerPubkey);
   const local = useCheckoutKeys(id);
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
@@ -127,7 +127,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     return () => clearInterval(timer);
   }, []);
 
-  const contract = view.data?.contract ?? null;
+  const contract = v?.contract ?? null;
   const key = unlock.key;
   const ours = Boolean(key && contract && samePubkey(key.pubkey, contract.buyerPubkey));
   const stored = key ? findCheckoutKey(local.records, key.pubkey) : null;
@@ -145,7 +145,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   }, [ours, key, contract, gateway.data, stored]);
 
   const verification = useContractVerification({
-    view: view.data,
+    view: v,
     gateway: gateway.data,
     operator: operator.data,
     record,
@@ -156,7 +156,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   const pinned = useMemo(() => pinnedAttempt(local.records), [local.records]);
   const rebuilt = useStoredContract(pinned);
   // The link says which order this must be: another one is never payable, Lightning included.
-  const linkPin = useLinkPin(view.data);
+  const linkPin = useLinkPin(id, v);
   const shownVerified =
     ours && linkPin !== "mismatch" && verification.data?.ok ? verification.data : null;
   const {
@@ -168,17 +168,17 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
       receiptContract({
         pinned,
         stored: rebuilt,
-        shown: view.data ? view.data.contract : undefined,
+        shown: v ? v.contract : undefined,
         verified: shownVerified,
       }),
-    [pinned, rebuilt, view.data, shownVerified]
+    [pinned, rebuilt, v, shownVerified]
   );
   const activeKey = pinned ? recordPrivateKey(pinned, id) : (key?.privateKey ?? null);
 
-  useSaveContractBackup({ view: view.data, verified, operator: operator.data });
+  useSaveContractBackup({ view: v, verified, operator: operator.data });
   // What the network shows at that contract: it overrules the gateway's status below.
-  const coinQuery = useReceiptCoin(active, view.data?.coinOutpoint ?? null, {
-    waiting: view.data?.status === "awaiting_payment",
+  const coinQuery = useReceiptCoin(active, v?.coinOutpoint ?? null, {
+    waiting: v?.status === "awaiting_payment",
   });
   const coins = coinQuery.data;
   const seen: SeenCoin | null = coins?.disputed
@@ -201,7 +201,6 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
               : { kind: "error" };
 
   const timing = gateway.data?.config.timing;
-  const v = view.data;
   const startPayment = useStartPayment(id, { operator: operator.data });
 
   // Lightning lives at page level: the swap client must survive `pay` -> `lightning-late`. Its wallet
@@ -233,10 +232,13 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   const stage: PayPageStage = payPageStage({
     // A refetch that fails keeps the last view: a gateway that goes silent does not take the page
     // (and its actions, which talk to the operator) away.
-    viewError: view.isError && !v ? loadFailure(view.error) : null,
+    viewError: view.isError && !view.data ? loadFailure(view.error) : null,
+    // A code just typed is being tried: not a wrong one yet.
+    limited:
+      limited && !(unlock.codeTried && view.isFetching) ? { codeTried: unlock.codeTried } : null,
     depsError: (gateway.isError && !gateway.data) || (operator.isError && !operator.data),
     loaded: Boolean(v && gateway.data && operator.data && unlock.loaded && local.loaded),
-    status: (v?.status ?? "created") as PaymentStatus,
+    status: (view.data?.status ?? "created") as PaymentStatus,
     amount: verified?.params.amount ?? v?.amount ?? 0,
     paidAmount: v?.paidAmount ?? null,
     coin: seen,
@@ -315,7 +317,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   // Under review once the coin is there, even if the gateway has not said so (yet).
   const status = shownStatus((v?.status ?? "created") as PaymentStatus, seen);
   const notice = useBuyerActionNotice(id);
-  const merchantName = active?.displayName ?? v?.merchant.displayName ?? "the merchant";
+  const merchantName = active?.displayName || view.data?.merchant.displayName || "the merchant";
   // With money in the contract this browser kept, the buyer can act on it in every stage that does
   // not show the receipt: these spends need the operator and the key, not the gateway.
   const ownFunds = active && activeKey && operator.data && seen && (
@@ -350,9 +352,6 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           checked={verified !== null}
         />
       )}
-      {v && linkPin === "none" && PAYING.includes(stage.kind) && (
-        <LinkNotChecked merchant={merchantName} amount={verified?.params.amount ?? v.amount} />
-      )}
       {match(stage)
         .with({ kind: "loading" }, () => <Skeleton className="h-64 w-full" />)
         .with({ kind: "error" }, ({ reason }) => (
@@ -360,6 +359,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
             <CheckoutLoadError reason={reason} />
           </div>
         ))
+        .with({ kind: "incomplete" }, () => <CheckoutIncomplete merchant={merchantName} />)
         .with({ kind: "altered" }, () => (
           <CheckoutAltered merchant={active?.displayName ?? "the merchant"} />
         ))

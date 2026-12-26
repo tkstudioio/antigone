@@ -29,7 +29,7 @@ export type ReceiptPdfData = {
   network: string;
   /** The formatted receipt code (groups joined with dashes). */
   code: string;
-  /** `<origin>/pay/<id>#c=<pin>`: the page and the order's check (`link-pin.ts`), no secret. */
+  /** The payment's whole link (`link-pin.ts`): who has it reads the order, it moves no money. */
   receiptUrl: string;
   /** The verified contract as one line (`encodeContractBackup`); null when it could not be built. */
   recovery: string | null;
@@ -319,11 +319,11 @@ export function receiptPdfData(
     arbitrateBy: new Date(params.arbitrateBy * 1000),
     network: view.network,
     code,
-    receiptUrl: paymentLink(origin, {
-      ...view,
-      merchantPubkey: params.merchantPk,
-      amount: params.amount,
-    }),
+    receiptUrl: paymentLink(
+      origin,
+      { ...view, merchantPubkey: params.merchantPk, amount: params.amount },
+      view.accessToken
+    ),
     recovery,
   };
 }

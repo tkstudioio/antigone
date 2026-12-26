@@ -285,6 +285,11 @@ function PaymentsContent() {
                               Customer confirmed
                             </Badge>
                           )}
+                          {row.altered && !row.flags.includes("altered") && (
+                            <Badge variant="soft" action="warning">
+                              {flagText("altered", row).label}
+                            </Badge>
+                          )}
                           {actionableFlags(row).map((flag) => (
                             <Badge key={flag} variant="soft" action="warning">
                               {flagText(flag, row).label}

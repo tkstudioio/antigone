@@ -351,8 +351,8 @@
     "/api/pay/{id}": {
       "get": {
         "operationId": "getCheckoutView",
-        "summary": "Public checkout view",
-        "description": "What the hosted checkout shows and verifies. Public: anyone with the payment link can read it. Never contains the webhook URL, metadata or idempotency key.",
+        "summary": "Checkout view",
+        "description": "What the hosted checkout shows and verifies, for whoever has the payment link: send the token of its fragment (`#c=<pin>.<token>`) in the `x-payment-access` header. With the id alone the answer is the limited view: status, amount, expiry and the merchant's name. Never contains the webhook URL, metadata or idempotency key.",
         "tags": [
           "Public"
         ],
@@ -366,15 +366,32 @@
               "type": "string",
               "pattern": "^pay_[0-9a-f]{32}$"
             }
+          },
+          {
+            "name": "x-payment-access",
+            "in": "header",
+            "required": false,
+            "description": "The token of the payment link: the 32 hex characters after the dot.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "The checkout view.",
+            "description": "The checkout view, limited without a valid token (`limited: true`).",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CheckoutView"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/CheckoutView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LimitedCheckoutView"
+                    }
+                  ]
                 }
               }
             }
@@ -969,6 +986,11 @@
             "type": "string",
             "description": "`pay_` + 32 hex characters."
           },
+          "merchantPubkey": {
+            "type": "string",
+            "pattern": "^0[23][0-9a-f]{64}$",
+            "description": "The merchant the payment pays. Compare it with your own public key."
+          },
           "reference": {
             "description": "Your own reference (e.g. the order id), as sent at creation.",
             "type": [
@@ -981,7 +1003,7 @@
           },
           "checkoutUrl": {
             "type": "string",
-            "description": "Hosted checkout page to send the buyer to: `${APP_URL}/pay/<id>#c=<check>`. Use it exactly as returned: the part after `#` lets the buyer's page refuse the payment if its merchant, amount or order is changed later."
+            "description": "Hosted checkout page to send the buyer to: `${APP_URL}/pay/<id>#c=<pin>.<token>`. Use it exactly as returned: without the part after `#` the page cannot open the order and does not take the payment. Whoever has the whole link can read the order."
           },
           "amount": {
             "type": "integer",
@@ -1091,6 +1113,7 @@
         },
         "required": [
           "id",
+          "merchantPubkey",
           "reference",
           "status",
           "checkoutUrl",
@@ -1141,7 +1164,8 @@
           "renew_overdue",
           "unspendable",
           "spend_failing",
-          "unreadable"
+          "unreadable",
+          "altered"
         ],
         "description": "A watcher alert on the payment. Flags are never removed once set."
       },
@@ -1545,6 +1569,14 @@
       "CheckoutView": {
         "type": "object",
         "properties": {
+          "limited": {
+            "type": "boolean",
+            "const": false
+          },
+          "accessToken": {
+            "type": "string",
+            "description": "The token of the payment's link."
+          },
           "id": {
             "type": "string"
           },
@@ -1774,6 +1806,8 @@
           }
         },
         "required": [
+          "limited",
+          "accessToken",
           "id",
           "status",
           "amount",
@@ -1801,6 +1835,50 @@
           "contract"
         ],
         "additionalProperties": false
+      },
+      "LimitedCheckoutView": {
+        "type": "object",
+        "properties": {
+          "limited": {
+            "type": "boolean",
+            "const": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "merchant": {
+            "type": "object",
+            "properties": {
+              "displayName": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "displayName"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "limited",
+          "id",
+          "status",
+          "amount",
+          "expiresAt",
+          "merchant"
+        ],
+        "additionalProperties": false,
+        "description": "What the payment id alone gives: nothing of the order."
       },
       "SyncResult": {
         "type": "object",

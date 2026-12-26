@@ -1,9 +1,14 @@
 import "server-only";
 
-import { db } from "@/db";
+import { lenientDb } from "@/db";
 import { getAdminPubkey } from "@/lib/backend/admin-key";
-import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
-import { verifyFeeSettings } from "@/lib/fee-address";
+import {
+  SIGNED_ACTION_SELECT,
+  actionOf,
+  toSignedActionRecord,
+} from "@/lib/backend/signed-action-record";
+import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
+import { FEE_SETTINGS_PATH, verifyFeeSettings } from "@/lib/fee-address";
 import { addressToScript } from "@/lib/ark/address";
 import { GatewayNotConfiguredError, gatewayTiming } from "@/lib/config";
 
@@ -14,7 +19,7 @@ export { GatewayNotConfiguredError };
  * page and the checkout verify the record in the browser; the address exists only in its body.
  */
 export async function getSettingsRow() {
-  const row = await db.setting.findUnique({
+  const row = await lenientDb.setting.findUnique({
     where: { id: 1 },
     select: {
       feeBps: true,
@@ -24,9 +29,20 @@ export async function getSettingsRow() {
   if (!row) return { settings: null, feeAddressAction: null };
   return {
     settings: { feeBps: row.feeBps },
-    feeAddressAction: toSignedActionRecord(row.feeAddressAction),
+    feeAddressAction: actionOf(toSignedActionRecord(row.feeAddressAction), {
+      method: "PUT",
+      path: FEE_SETTINGS_PATH,
+    }),
   };
 }
+
+/**
+ * A fee settings record to publish: one really signed, by the key it names, as fee settings. Whether that key
+ * is the arbiter's is for the reader to check against its own pin (after a rotation, older payments carry
+ * settings signed by the previous one). Anything else is null: it is not evidence, and may be somebody's data.
+ */
+export const publicFeeAction = (record: SignedActionRecord | null): SignedActionRecord | null =>
+  record && verifyFeeSettings(record, record.pubkey).ok ? record : null;
 
 /**
  * The fee configuration payments are built from. Re-verifies the stored signed action against
@@ -64,5 +80,10 @@ export async function getFeeConfig(): Promise<{
  */
 export async function getPublicConfig(network: string) {
   const { feeAddressAction } = await getSettingsRow();
-  return { arbiterPubkey: getAdminPubkey(), feeAddressAction, network, timing: gatewayTiming() };
+  return {
+    arbiterPubkey: getAdminPubkey(),
+    feeAddressAction: publicFeeAction(feeAddressAction),
+    network,
+    timing: gatewayTiming(),
+  };
 }

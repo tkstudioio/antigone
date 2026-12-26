@@ -709,6 +709,7 @@ export const isRequestedLink = (
 ): boolean =>
   isLinkOf(
     payment.checkoutUrl,
+    window.location.origin,
     requestedTerms(payment.id, merchantPubkey, createPaymentBody(values))
   );
 

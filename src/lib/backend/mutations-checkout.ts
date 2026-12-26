@@ -1,7 +1,7 @@
 import "server-only";
 
 import { hex } from "@scure/base";
-import { db } from "@/db";
+import { db, lenientDb } from "@/db";
 import { addressToScript, isOnOperator } from "@/lib/ark/address";
 import { getOperatorInfo } from "@/lib/ark/operator";
 import { getAdminPubkey, isArbiterKey } from "@/lib/backend/admin-key";
@@ -12,8 +12,8 @@ import {
   PAYMENT_TERMS_SELECT,
   PaymentAlteredError,
   assertPaymentTerms,
+  type SealedTerms,
 } from "@/lib/crypto/payment-seal";
-import type { PaymentTerms } from "@/lib/crypto/payment-seal";
 import { readContractArtifacts } from "@/lib/contract/artifacts";
 import { deriveContract } from "@/lib/contract/derive";
 import { findContractVersionOfTexts } from "@/lib/contract/versions";
@@ -66,7 +66,7 @@ function assertMerchantActive(merchant: { suspendedAt: Date | null }): void {
 }
 
 /** Refuses (409) a payment whose merchant, amount or order is not the one it was created with. */
-function assertUnaltered(row: PaymentTerms & { termsMac: string | null }): void {
+function assertUnaltered(row: SealedTerms): void {
   try {
     assertPaymentTerms(row);
   } catch (error) {
@@ -106,7 +106,7 @@ export async function registerBuyer(
   action: { id: number }
 ): Promise<{ params: PaymentParams; address: string; nonce: string }> {
   if (!isPaymentId(paymentId)) throw new CheckoutNotFoundError();
-  const payment = await db.payment.findUnique({
+  const payment = await lenientDb.payment.findUnique({
     where: { id: paymentId },
     select: {
       ...PAYMENT_TERMS_SELECT,

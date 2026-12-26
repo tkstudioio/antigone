@@ -7,6 +7,7 @@ import {
 } from "@/validators/payments";
 import {
   checkoutViewSchema,
+  limitedCheckoutViewSchema,
   errorSchema,
   extraCoinSchema,
   itemRefundOpenApiSchema,
@@ -42,6 +43,7 @@ const COMPONENTS = [
   paymentParamsSchema,
   signedActionSchema,
   checkoutViewSchema,
+  limitedCheckoutViewSchema,
   syncResultSchema,
   publicConfigSchema,
 ];
@@ -302,13 +304,25 @@ export function buildOpenApiDocument(): Json {
       "/api/pay/{id}": {
         get: {
           operationId: "getCheckoutView",
-          summary: "Public checkout view",
+          summary: "Checkout view",
           description:
-            "What the hosted checkout shows and verifies. Public: anyone with the payment link can read it. Never contains the webhook URL, metadata or idempotency key.",
+            "What the hosted checkout shows and verifies, for whoever has the payment link: send the token of its fragment (`#c=<pin>.<token>`) in the `x-payment-access` header. With the id alone the answer is the limited view: status, amount, expiry and the merchant's name. Never contains the webhook URL, metadata or idempotency key.",
           tags: ["Public"],
-          parameters: [paymentIdParam],
+          parameters: [
+            paymentIdParam,
+            {
+              name: "x-payment-access",
+              in: "header",
+              required: false,
+              description: "The token of the payment link: the 32 hex characters after the dot.",
+              schema: { type: "string", pattern: "^[0-9a-f]{32}$" },
+            },
+          ],
           responses: {
-            "200": json(ref("CheckoutView"), "The checkout view."),
+            "200": json(
+              { oneOf: [ref("CheckoutView"), ref("LimitedCheckoutView")] },
+              "The checkout view, limited without a valid token (`limited: true`)."
+            ),
             "404": error("Unknown or malformed id."),
             "409": error("The payment's record was changed after its creation: it cannot be paid."),
             "429": error("More than 240 calls per minute from one IP address."),

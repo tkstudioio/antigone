@@ -1,7 +1,8 @@
 import { loginSchema } from "@/validators";
 import type { AuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
-import { db } from "@/db";
+import { db, lenientDb } from "@/db";
+import { UNREADABLE } from "@/lib/crypto/symmetric";
 import { verifyLoginSignature } from "@/lib/auth/login-signature";
 import { getAdminPubkey } from "@/lib/backend/admin-key";
 
@@ -46,7 +47,7 @@ export const authOptions: AuthOptions = {
           throw new Error("Challenge already consumed");
         }
 
-        const existingAccount = await db.account.findUnique({
+        const existingAccount = await lenientDb.account.findUnique({
           where: { pubkey },
         });
 
@@ -54,7 +55,9 @@ export const authOptions: AuthOptions = {
           throw new Error("Account not found");
         }
 
-        return { id: pubkey, pubkey, username: existingAccount.username };
+        // The key signs in, the name is only shown: one that does not open keeps nobody out.
+        const { username } = existingAccount;
+        return { id: pubkey, pubkey, username: username === UNREADABLE ? "" : username };
       },
     }),
   ],

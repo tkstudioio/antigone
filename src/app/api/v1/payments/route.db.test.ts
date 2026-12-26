@@ -169,6 +169,7 @@ describe("POST /api/v1/payments", () => {
         "checkoutUrl",
         "contractAddress",
         "expiresAt",
+        "merchantPubkey",
         "extraCoins",
         "fee",
         "flags",
@@ -185,7 +186,7 @@ describe("POST /api/v1/payments", () => {
       ].sort()
     );
     expect(json).toMatchObject({ status: "created", amount: 100_000, fee: 2500 });
-    expect(json.checkoutUrl).toMatch(new RegExp(`/pay/${json.id}#c=[0-9a-f]{32}$`));
+    expect(json.checkoutUrl).toMatch(new RegExp(`/pay/${json.id}#c=[0-9a-f]{32}\\.[0-9a-f]{32}$`));
   });
 
   it("401 without a key, with garbage and with a revoked key", async () => {

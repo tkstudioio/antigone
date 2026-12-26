@@ -306,14 +306,14 @@ export function CheckoutAltered({ merchant }: { merchant: string }) {
   );
 }
 
-/** Before paying from a link without the order's check: the buyer is the one who can compare. */
-export function LinkNotChecked({ merchant, amount }: { merchant: string; amount: number }) {
+/** The link lost its last part, which opens the order and says what it must be: nothing can be paid. */
+export function CheckoutIncomplete({ merchant }: { merchant: string }) {
   return (
     <Alert action="warning" icon={<ShieldAlert />}>
-      <AlertTitle>Check who you are paying</AlertTitle>
+      <AlertTitle>This link is incomplete</AlertTitle>
       <AlertDescription>
-        This link is missing the part that protects the order from changes. Make sure you want to
-        pay {formatPrice(amount)} to {merchant}. If in doubt, open the original link.
+        Its last part is missing, so the order cannot be checked and nothing can be paid here. Ask{" "}
+        {merchant} for the full payment link, or open the original one again.
       </AlertDescription>
     </Alert>
   );

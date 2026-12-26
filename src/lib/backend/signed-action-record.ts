@@ -2,6 +2,7 @@ import "server-only";
 
 import type { Prisma } from "@prisma/client";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
+import { UNREADABLE } from "@/lib/crypto/symmetric";
 
 /** Prisma `select` for the fields of a `SignedAction` the API returns as verifiable evidence. */
 export const SIGNED_ACTION_SELECT = {
@@ -36,7 +37,22 @@ export function toSignedActionRecord(
     ts: Number(row.ts),
     nonce: row.nonce,
     bodySha256: row.bodySha256,
-    body: row.body,
+    // A body that does not open is a missing one: whoever verifies the record says so.
+    body: row.body === UNREADABLE ? null : row.body,
     signature: row.signature,
   };
+}
+
+/**
+ * The record only when it is an action of this signer on this path, else null. The ids that point at signed
+ * actions can be changed by whoever writes to the database: without this, pointing one at somebody else's
+ * action would have its body decrypted and handed out.
+ */
+export function actionOf(
+  record: SignedActionRecord | null,
+  expected: { pubkey?: string; method: string; path: string }
+): SignedActionRecord | null {
+  const { pubkey, method, path } = expected;
+  if (!record || record.method !== method || record.path !== path) return null;
+  return pubkey === undefined || record.pubkey === pubkey ? record : null;
 }

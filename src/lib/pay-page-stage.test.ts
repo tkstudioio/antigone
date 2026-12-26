@@ -16,6 +16,7 @@ const base: Parameters<typeof payPageStage>[0] = {
   coinRead: "ok",
   everFunded: false,
   swapped: false,
+  limited: null,
   linkPin: "ok",
   expiresAtMs: nowMs + 600_000,
   nowMs,
@@ -51,10 +52,24 @@ describe("payPageStage", () => {
   it("the gateway refuses a changed record", () => {
     expect(stage({ viewError: "altered", loaded: false })).toEqual({ kind: "altered" });
   });
-  it("a link without the check goes on: old links and receipts keep working", () => {
-    expect(stage({ ...fresh, linkPin: "none" })).toEqual({ kind: "start" });
-    expect(stage({ linkPin: "none" }).kind).toBe("pay");
+  it("without the pin nothing is started or paid; a receipt opened with its code still works", () => {
+    expect(stage({ ...fresh, linkPin: "none" })).toEqual({ kind: "incomplete" });
+    expect(stage({ ...fresh, linkPin: "none", registerStarted: true })).toEqual({
+      kind: "incomplete",
+    });
+    expect(stage({ linkPin: "none" })).toEqual({ kind: "incomplete" });
     expect(stage({ status: "paid", linkPin: "none" })).toEqual({ kind: "manage" });
+    expect(stage({ status: "disputed", linkPin: "none" })).toEqual({ kind: "manage" });
+  });
+  it("the limited view never leads to paying, whatever else is at hand", () => {
+    const limited = { codeTried: false };
+    expect(stage({ ...fresh, limited })).toEqual({ kind: "incomplete" });
+    expect(stage({ limited })).toEqual({ kind: "locked", unpaid: true });
+    for (const status of ["paid", "disputed", "refunded", "expired"] as const) {
+      expect(stage({ limited, status })).toEqual({ kind: "locked", unpaid: false });
+    }
+    expect(stage({ limited: { codeTried: true }, status: "paid" })).toEqual({ kind: "wrong-key" });
+    expect(stage({ limited, loaded: false }).kind).toBe("locked");
   });
   it("deps down", () => {
     expect(stage({ depsError: true })).toEqual({ kind: "error", reason: "cannot-verify" });

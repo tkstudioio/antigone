@@ -3,7 +3,8 @@ import "server-only";
 import { authenticateApiKey } from "@/lib/api-keys";
 import { ARBITER_NOT_MERCHANT, isArbiterKey } from "@/lib/backend/admin-key";
 import { clientIp, consumeRateLimit } from "@/lib/auth/rate-limit";
-import { PaymentAlteredError } from "@/lib/crypto/payment-seal";
+import { PaymentAlteredError, isPaymentAccessToken } from "@/lib/crypto/payment-seal";
+import { PAYMENT_ACCESS_HEADER } from "@/lib/link-pin";
 
 /**
  * `/api/v1` calls per minute and client IP, counted before the key is looked up (a made-up key
@@ -29,6 +30,16 @@ export async function paymentResponse(read: Promise<object | null>): Promise<Res
     throw error;
   }
 }
+
+/**
+ * Whether the request carries the access token of the payment's link: what lets somebody without an account
+ * read the order, or become its buyer. Knowing the payment id is not enough.
+ */
+export const hasPaymentAccess = (request: Request, paymentId: string): boolean =>
+  isPaymentAccessToken(
+    paymentId,
+    request.headers.get(PAYMENT_ACCESS_HEADER)?.toLowerCase() ?? null
+  );
 
 /**
  * Bearer-API-key gate of the public `/api/v1` routes. 401 for a missing, malformed, unknown or

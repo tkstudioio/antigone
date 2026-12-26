@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   checkLinkPin,
   isLinkOf,
+  linkOfHash,
   linkPin,
   paymentLink,
   requestedTerms,
@@ -21,21 +22,25 @@ const terms: LinkTerms = {
   successUrl: "https://shop.example/ok",
   cancelUrl: null,
 };
-const link = paymentLink("https://pay.example/", terms);
-const hash = new URL(link).hash;
+const TOKEN = "0123456789abcdef".repeat(2);
+const ORIGIN = "https://pay.example";
+const link = paymentLink(`${ORIGIN}/`, terms, TOKEN);
+const { hash } = new URL(link);
+const pinOf = (t: LinkTerms) => checkLinkPin([linkOfHash(hash)], t);
 
-describe("the pin of a payment link", () => {
-  it("is part of the link, in the fragment", () => {
-    expect(link).toBe(`https://pay.example/pay/${terms.id}#c=${linkPin(terms)}`);
-    expect(checkLinkPin(hash, terms)).toBe("ok");
-    expect(isLinkOf(link, terms)).toBe(true);
+describe("the payment link", () => {
+  it("carries the pin and the token in the fragment", () => {
+    expect(link).toBe(`${ORIGIN}/pay/${terms.id}#c=${linkPin(terms)}.${TOKEN}`);
+    expect(linkOfHash(hash)).toEqual({ pin: linkPin(terms), token: TOKEN });
+    expect(isLinkOf(link, ORIGIN, terms)).toBe(true);
   });
 
   it("is a fixed format: the mobile app computes the same", () => {
     expect(linkPin(terms)).toMatchInlineSnapshot(`"85068c4b85cfcdf643080baa639aa6cd"`);
   });
 
-  it("changes with everything the buyer is shown", () => {
+  it("the pin changes with everything the buyer is shown", () => {
+    expect(pinOf(terms)).toBe("ok");
     const changes: Partial<LinkTerms>[] = [
       { id: "pay_" + "cd".repeat(16) },
       { merchantPubkey: "02" + "22".repeat(32) },
@@ -49,31 +54,38 @@ describe("the pin of a payment link", () => {
       { cancelUrl: "https://evil.example" },
     ];
     for (const change of changes) {
-      expect(checkLinkPin(hash, { ...terms, ...change }), JSON.stringify(change)).toBe("mismatch");
+      expect(pinOf({ ...terms, ...change }), JSON.stringify(change)).toBe("mismatch");
     }
   });
 
-  it("tells a link without a pin from one with a damaged pin", () => {
-    for (const none of ["", "#", "#top", "#abc=1"]) expect(checkLinkPin(none, terms)).toBe("none");
-    const damaged = ["#c=", hash.slice(0, -1), hash + "0", "#c=zz", "#x=1&c=12"];
-    for (const text of damaged) expect(checkLinkPin(text, terms), text).toBe("mismatch");
+  it("is all or nothing: cut, damaged or without one half it is no link", () => {
+    const pin = linkPin(terms);
+    const bad = ["", "#", "#top", "#abc=1", "#c=", `#c=${pin}`, `#c=${pin}.`, `#c=.${TOKEN}`];
+    bad.push(hash.slice(0, -1), `${hash}0`, `${hash}?utm=1`, `#c=${pin}${TOKEN}`, `#c=zz.${TOKEN}`);
+    for (const text of bad) expect(linkOfHash(text), text).toBeNull();
   });
 
-  it("survives another case and what others append", () => {
-    for (const text of [
-      hash.toUpperCase(),
-      `${hash}?utm_source=x`,
-      `${hash}&x=1`,
-      `#x=1&${hash.slice(1)}`,
-    ]) {
-      expect(checkLinkPin(text, terms), text).toBe("ok");
+  it("does not mind the case, nor other parameters beside it", () => {
+    for (const text of [hash.toUpperCase(), `${hash}&x=1`, `#x=1&${hash.slice(1)}`]) {
+      expect(linkOfHash(text), text).toEqual({ pin: linkPin(terms), token: TOKEN });
     }
   });
 
-  it("isLinkOf wants the page of this payment and a pin", () => {
-    expect(isLinkOf(link.replace(terms.id, "pay_" + "cd".repeat(16)), terms)).toBe(false);
-    expect(isLinkOf(link.split("#")[0], terms)).toBe(false);
-    expect(isLinkOf("not a url", terms)).toBe(false);
+  it("with several links, one of another order is enough to refuse", () => {
+    const good = linkOfHash(hash);
+    const other = { pin: "0".repeat(32), token: TOKEN };
+    expect(checkLinkPin([null, null], terms)).toBe("none");
+    expect(checkLinkPin([null, good], terms)).toBe("ok");
+    expect(checkLinkPin([other, good], terms)).toBe("mismatch");
+    expect(checkLinkPin([good, other], terms)).toBe("mismatch");
+  });
+
+  it("isLinkOf wants this gateway, the page of this payment and the whole fragment", () => {
+    expect(isLinkOf(link, "https://evil.example", terms)).toBe(false);
+    expect(isLinkOf(link.replace("https", "http"), ORIGIN, terms)).toBe(false);
+    expect(isLinkOf(link.replace(terms.id, "pay_" + "cd".repeat(16)), ORIGIN, terms)).toBe(false);
+    expect(isLinkOf(link.split("#")[0], ORIGIN, terms)).toBe(false);
+    expect(isLinkOf("not a url", ORIGIN, terms)).toBe(false);
   });
 
   it("requestedTerms are the order as the server stores it", () => {

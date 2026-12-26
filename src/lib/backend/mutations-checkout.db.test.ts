@@ -11,7 +11,8 @@ import { deriveContract } from "@/lib/contract/derive";
 import { OPERATOR } from "@/lib/contract/fixtures";
 import type { PaymentParams } from "@/lib/contract/params";
 import { FEE_SETTINGS_PATH } from "@/lib/fee-address";
-import { checkLinkPin, paymentLink } from "@/lib/link-pin";
+import { PAYMENT_ACCESS_HEADER, checkLinkPin, linkOfHash, paymentLink } from "@/lib/link-pin";
+import { paymentAccessToken } from "@/lib/crypto/payment-seal";
 import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
 import { signedRequest, testKey } from "@/test/sign-request";
 
@@ -122,6 +123,7 @@ function register(id: string, buyer = testKey(), refundAddress = arkAddress()) {
     body: { pubkey: buyer.pubkey, buyerRefundAddress: refundAddress },
   });
   req.headers.set("x-forwarded-for", `192.0.2.${++ipCounter}`);
+  req.headers.set(PAYMENT_ACCESS_HEADER, paymentAccessToken(id));
   return { response: POST(req, ctx(id)), buyer, refundAddress };
 }
 
@@ -132,7 +134,12 @@ const termsOf = (v: Record<string, unknown>) => {
 };
 
 async function view(id: string) {
-  const res = await GET(new Request(`http://localhost/api/pay/${id}`), ctx(id));
+  const res = await GET(
+    new Request(`http://localhost/api/pay/${id}`, {
+      headers: { [PAYMENT_ACCESS_HEADER]: paymentAccessToken(id) },
+    }),
+    ctx(id)
+  );
   return { status: res.status, body: (await res.json()) as Record<string, unknown> };
 }
 
@@ -199,13 +206,13 @@ describe("a payment rewritten in the database", () => {
     const shop = await merchant();
     const id = await newPayment(shop.pubkey);
     const { body: honest } = await view(id);
-    const link = paymentLink("https://pay.example", termsOf(honest));
+    const link = paymentLink("https://pay.example", termsOf(honest), "ab".repeat(16));
     const thief = await merchant();
-    await rewrite(id, { merchantPubkey: thief.pubkey });
-    // A server without the seal check (or with the key stolen too): reseal the row for the attacker.
-    const { paymentTermsMac } = await import("@/lib/crypto/payment-seal");
+    // Somebody who has the server's key too makes the row over again for the attacker.
     const row = await db.payment.findUniqueOrThrow({ where: { id } });
-    await rewrite(id, { termsMac: paymentTermsMac(row) });
+    const data = { ...row, merchantPubkey: thief.pubkey };
+    const { sealArgs } = await import("@/db/sealed-columns");
+    await rewrite(id, sealArgs("Payment", "create", { data }).data as object);
 
     const before = Math.floor(Date.now() / 1000);
     const { response, buyer, refundAddress } = register(id);
@@ -213,8 +220,8 @@ describe("a payment rewritten in the database", () => {
     expect((await browserVerify(id, buyer.pubkey, refundAddress, before)).ok).toBe(true);
 
     const { body: shown } = await view(id);
-    expect(checkLinkPin(new URL(link).hash, termsOf(honest))).toBe("ok");
-    expect(checkLinkPin(new URL(link).hash, termsOf(shown))).toBe("mismatch");
+    expect(checkLinkPin([linkOfHash(new URL(link).hash)], termsOf(honest))).toBe("ok");
+    expect(checkLinkPin([linkOfHash(new URL(link).hash)], termsOf(shown))).toBe("mismatch");
   });
 
   it("is refused when any frozen term, or the seal, changes", async () => {
@@ -245,12 +252,12 @@ describe("a payment rewritten in the database", () => {
   it("leaves the receipt of an untouched, registered payment alone", async () => {
     const m = await merchant();
     const id = await newPayment(m.pubkey);
-    const pin = paymentLink("https://pay.example", termsOf((await view(id)).body));
+    const pin = paymentLink("https://pay.example", termsOf((await view(id)).body), "ab".repeat(16));
     expect((await register(id).response).status).toBe(200);
     await db.payment.update({ where: { id }, data: { status: "paid" } });
     const { status, body } = await view(id);
     expect(status).toBe(200);
-    expect(checkLinkPin(new URL(pin).hash, termsOf(body))).toBe("ok");
+    expect(checkLinkPin([linkOfHash(new URL(pin).hash)], termsOf(body))).toBe("ok");
   });
 });
 

@@ -1,13 +1,20 @@
 import "server-only";
 
 import type { Payment, Prisma } from "@prisma/client";
-import { db } from "@/db";
+import { db, lenientDb } from "@/db";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import type { ExtraCoin } from "@/lib/backend/mutations-sync";
-import { getSettingsRow } from "@/lib/backend/query-settings";
+import { getSettingsRow, publicFeeAction } from "@/lib/backend/query-settings";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
 import { appUrl } from "@/lib/config";
-import { assertPaymentTerms, referenceIndexes } from "@/lib/crypto/payment-seal";
+import {
+  PAYMENT_TERMS_SELECT,
+  assertPaymentTerms,
+  hasSealedTerms,
+  paymentAccessToken,
+  referenceIndexes,
+} from "@/lib/crypto/payment-seal";
+import { UNREADABLE } from "@/lib/crypto/symmetric";
 import { paymentLink } from "@/lib/link-pin";
 import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
 import { parseFlags, type PaymentFlag } from "@/lib/payment-flags";
@@ -24,6 +31,8 @@ import type { MerchantPaymentsQuery } from "@/validators/payments";
 /** What the public API returns for a payment (`POST` and `GET /api/v1/payments`). */
 export type PaymentDto = {
   id: string;
+  /** The merchant the payment pays: compare it with your own key. */
+  merchantPubkey: string;
   reference: string | null;
   status: Payment["status"];
   checkoutUrl: string;
@@ -66,9 +75,10 @@ export function toPaymentDto(row: Payment): PaymentDto {
   const items = parseItems(row.items);
   return {
     id: row.id,
+    merchantPubkey: row.merchantPubkey,
     reference: row.reference,
     status: row.status,
-    checkoutUrl: paymentLink(appUrl(), { ...linkTermsOf(row), items }),
+    checkoutUrl: paymentLink(appUrl(), { ...linkTermsOf(row), items }, paymentAccessToken(row.id)),
     amount: row.amount,
     fee: row.fee,
     expiresAt: row.expiresAt.toISOString(),
@@ -90,7 +100,7 @@ export async function getPaymentForMerchant(
   merchantPubkey: string,
   id: string
 ): Promise<PaymentDto | null> {
-  const row = await db.payment.findFirst({ where: { id, merchantPubkey } });
+  const row = await lenientDb.payment.findFirst({ where: { id, merchantPubkey } });
   return row ? toPaymentDto(row) : null;
 }
 
@@ -102,19 +112,25 @@ export const MERCHANT_PAYMENTS_PAGE_SIZE = 20;
 export type MerchantPaymentRow = Pick<
   PaymentDto,
   "id" | "reference" | "status" | "amount" | "paidAmount" | "flags" | "paidAt" | "settledAt"
-> & { description: string; createdAt: string; buyerRelease: boolean };
+> & {
+  description: string;
+  createdAt: string;
+  buyerRelease: boolean;
+  /**
+   * The stored payment is not the one created, or cannot be read. Its description is a placeholder and its
+   * amount and status are not to be believed.
+   */
+  altered: boolean;
+};
 
-/** What a row of the list needs: nothing else is read, so nothing else is decrypted. */
+/** What a row of the list needs, the terms to check their seal included: nothing else is decrypted. */
 const ROW_SELECT = {
-  id: true,
-  reference: true,
+  ...PAYMENT_TERMS_SELECT,
   status: true,
-  amount: true,
   paidAmount: true,
   flags: true,
   paidAt: true,
   settledAt: true,
-  description: true,
   createdAt: true,
   buyerReleasePsbt: true,
 } satisfies Prisma.PaymentSelect;
@@ -142,7 +158,7 @@ export async function listMerchantPayments(
       : {}),
   };
   const [rows, total] = await Promise.all([
-    db.payment.findMany({
+    lenientDb.payment.findMany({
       where,
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       skip: (query.page - 1) * pageSize,
@@ -152,20 +168,23 @@ export async function listMerchantPayments(
     db.payment.count({ where }),
   ]);
   return {
-    data: rows.map((row) => ({
-      id: row.id,
-      reference: row.reference,
-      status: row.status,
-      amount: row.amount,
-      paidAmount: row.paidAmount === null ? null : Number(row.paidAmount),
-      flags: parseFlags(row.flags),
-      paidAt: iso(row.paidAt),
-      settledAt: iso(row.settledAt),
-      description: row.description,
-      createdAt: row.createdAt.toISOString(),
-      // Same rule as the detail: a stored release that does not parse is no release.
-      buyerRelease: parseBuyerRelease(row.buyerReleasePsbt) !== null,
-    })),
+    data: rows
+      .map((row) => ({ row, altered: !hasSealedTerms(row) }))
+      .map(({ row, altered }) => ({
+        id: row.id,
+        altered,
+        reference: altered ? null : row.reference,
+        status: row.status,
+        amount: row.amount,
+        paidAmount: row.paidAmount === null ? null : Number(row.paidAmount),
+        flags: parseFlags(row.flags),
+        paidAt: iso(row.paidAt),
+        settledAt: iso(row.settledAt),
+        description: altered ? UNREADABLE : row.description,
+        createdAt: row.createdAt.toISOString(),
+        // Same rule as the detail: a stored release that does not parse is no release.
+        buyerRelease: parseBuyerRelease(row.buyerReleasePsbt) !== null,
+      })),
     total,
     pageSize,
   };
@@ -272,12 +291,12 @@ export async function getMerchantPaymentDetail(
   merchantPubkey: string,
   id: string
 ): Promise<MerchantPaymentDetail | null> {
-  const row = await db.payment.findFirst({
+  const row = await lenientDb.payment.findFirst({
     where: { id, merchantPubkey },
     include: { feeAction: { select: SIGNED_ACTION_SELECT } },
   });
   if (!row) return null;
-  const payoutActions = await db.signedAction.findMany({
+  const payoutActions = await lenientDb.signedAction.findMany({
     where: { pubkey: merchantPubkey, method: "PUT", path: MERCHANT_SETTINGS_PATH },
     orderBy: { id: "desc" },
     take: PAYOUT_ACTIONS_LIMIT,
@@ -296,9 +315,13 @@ export async function getMerchantPaymentDetail(
     arbitrateBy: iso(row.arbitrateBy),
     coinOutpoint: row.coinOutpoint,
     vtxoExpiresAt: iso(row.vtxoExpiresAt),
-    feeAddressAction:
-      toSignedActionRecord(row.feeAction) ?? (await getSettingsRow()).feeAddressAction,
-    payoutActions: payoutActions.map((a) => toSignedActionRecord(a)!),
+    feeAddressAction: publicFeeAction(
+      toSignedActionRecord(row.feeAction) ?? (await getSettingsRow()).feeAddressAction
+    ),
+    // One that does not open proves nothing, and must not hide the others.
+    payoutActions: payoutActions
+      .map((a) => toSignedActionRecord(a)!)
+      .filter((a) => a.body !== null),
     buyerRelease: parseBuyerRelease(row.buyerReleasePsbt),
     refundOffer: offerSummary(row.merchantRefundOffer),
     contractVersion: contractVersionOf(row.artifact, row.disputedArtifact),
