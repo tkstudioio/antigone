@@ -59,25 +59,16 @@ Every mutation is signed by the client (`postSigned`) and verified by `signedRou
 4. Invalid JSON → 400, and so are a UTF-8 BOM and invalid UTF-8: a lenient decoder would change the text, and
    the stored evidence would no longer hash to the signed bytes; for `body-pubkey`, a `pubkey` that is not a compressed lowercase-hex key
    (`pubkeySchema`, `^0[23][0-9a-f]{64}$`) → 400.
-5. Pre-storage rate limit (`rateLimit: { name, limit, windowMs }`) per client IP (`clientIp`: first
-   `x-forwarded-for` hop, else `x-real-ip`; checked at the end of step 2; without either header, in local
+5. Pre-storage rate limit (`rateLimit: { name, limit, windowMs }`) per client IP (`clientIp`, the
+   proxy's own header; checked at the end of step 2; without one, in local
    development, it is checked here, once the signer is named, and the bucket falls back to the signer
    pubkey, or the payment id for `payment-buyer`) → 429. Every `body-pubkey`, `payment-buyer` and `chat-party`
    route gets `DEFAULT_PUBLIC_RATE_LIMIT` (20/min, bucket
    `public`) unless it names its own: anyone can mint a key and sign, so a valid signature alone would
-   not stop a flood of `SignedAction` rows. Session/admin routes have no default. The in-memory
-   buckets do not survive restarts or scale across instances (best effort). The client IP is the
-   **first** `x-forwarded-for` hop: correct on Vercel, which overwrites the header with the real
-   client IP, but spoofable behind a proxy that appends to a client-supplied header (a client could
-   then pick its own bucket); deploy elsewhere only behind a proxy that overwrites it.
-5. Pre-storage rate limit (`rateLimit: { name, limit, windowMs }`) per client IP (`clientIp`; without
-   a proxy header the bucket falls back to the signer pubkey, or the payment id for `payment-buyer`)
-   → 429. Every `body-pubkey`, `payment-buyer` and `chat-party` route gets
-   `DEFAULT_PUBLIC_RATE_LIMIT` (20/min, bucket `public`) unless it names its own: anyone can mint a
-   key and sign, so a valid signature alone would not stop a flood of `SignedAction` rows.
-   Session/admin routes have no default. The budget holds across instances (a `rate_limit` row in
-   Postgres) and fails open to the instance's own count when the database cannot answer. Which header
-   names the client, and why it fails open: [../ddos.md](../ddos.md#2-request-budgets-srclibauthrate-limitts).
+   not stop a flood of `SignedAction` rows. Session/admin routes have no default. The budget holds
+   across instances (a `rate_limit` row in Postgres) and fails open to the instance's own count when the
+   database cannot answer. Which header names the client, and why it fails open:
+   [../ddos.md](../ddos.md#2-request-budgets-srclibauthrate-limitts).
 6. Freshness: older than `SIGNED_REQUEST_TTL_MS` (120 s) or more than `SIGNED_REQUEST_CLOCK_SKEW_MS`
    (5 s) in the future → 401.
 7. The server rebuilds the envelope from the request itself, with its **own** audience, and verifies the Schnorr signature
@@ -85,8 +76,9 @@ Every mutation is signed by the client (`postSigned`) and verified by `signedRou
 8. The body is validated with the Zod schema → 422. Its nonce is not consumed: sent again, the same
    request is refused again.
 9. A `SignedAction` row is inserted. Its unique `nonce` is the anti-replay store, written only after a
-   valid signature, kept forever → replay 409. Nothing is written before steps 1–8 pass. Then the
-   handler runs.
+   valid signature → replay 409. Nothing is written before steps 1–8 pass. Then the handler runs. Rows
+   that are evidence are kept for ever; unreferenced ones on a few paths are pruned after 90 days
+   ([../data.md](../data.md#retention)).
 
 **Signed reads (`evidence: false`).** A route that only reads (`POST /api/merchant/payments/read` and
 `/[id]/read`) needs the signature to know who asks, not as evidence. With `evidence: false` step 9
@@ -155,13 +147,7 @@ merchants cannot refund from the dashboard, while the keyless `claim` and `fallb
 3. Merchants save their payout settings again (no buyer can register before), and their webhook settings.
 4. Links still `created` must be **reissued**: they froze the old fee action, so registration answers 409.
 5. The mobile app must be updated together with the gateway: an old build gets 401 on every signed call.
-8. A `SignedAction` row is inserted. Its unique `nonce` is the anti-replay store, written only after a
-   valid signature → replay 409. Nothing is written before steps 1–7 pass. Rows that are evidence are
-   kept for ever; unreferenced ones on a few paths are pruned after 90 days, long after step 6 stops
-   accepting the request ([../data.md](../data.md#retention)).
-9. The body is validated with the Zod schema → 422; then the handler runs.
-
-`raw` mode (`body: "raw"`, mandatory `maxBytes`, 413) exists for non-JSON uploads.
+   `raw` mode (`body: "raw"`, mandatory `maxBytes`, 413) exists for non-JSON uploads.
 
 Every pubkey accepted from a client (challenge, login, register, `body-pubkey`) goes through
 `pubkeySchema` in `src/validators/index.ts`: 33-byte compressed secp256k1, lowercase hex. Evidence rows are returned
