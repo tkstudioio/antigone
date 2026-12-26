@@ -9,6 +9,9 @@ function newWebhookSecret(): string {
   return `whsec_${randomBytes(32).toString("base64url")}`;
 }
 
+/** A new URL or secret deserves a fresh start: the delivery backoff of the endpoint is cleared. */
+const ENDPOINT_HEALTHY = { webhookFailures: 0, webhookPausedUntil: null };
+
 /**
  * Store the settings of a verified signed PUT (`actionId` is that request's evidence row). Creates
  * the merchant on the first save; the webhook columns are untouched (they have their own action).
@@ -54,6 +57,7 @@ export async function saveMerchantWebhook(
       webhookSecretEnc:
         existing.webhookSecretEnc ??
         (webhookUrl ? encryptString(newWebhookSecret(), webhookSecretContext(pubkey)) : null),
+      ...ENDPOINT_HEALTHY,
     },
   });
   return true;
@@ -65,6 +69,7 @@ export async function rotateWebhookSecret(pubkey: string): Promise<boolean> {
     where: { pubkey, webhookUrl: { not: null } },
     data: {
       webhookSecretEnc: encryptString(newWebhookSecret(), webhookSecretContext(pubkey)),
+      ...ENDPOINT_HEALTHY,
     },
   });
   return count > 0;

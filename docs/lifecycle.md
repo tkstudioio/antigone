@@ -286,7 +286,7 @@ registered before these columns existed) is flagged `no_watch_data` and not watc
      below; 45 s). Renewals are not the tick's: the renewal job submits them
      ([below](#the-renewal-job));
    - deliver the due webhook events (`deliverDue(now)`, [merchant/webhooks.md](merchant/webhooks.md)),
-     batch after batch until none is due (no batch started past 40 s): those of this run, those the
+     batch after batch, shared out between merchants, until none is due (no batch started past 40 s): those of this run, those the
      public sync (or the renewal job) wrote since the last run, and due retries;
    - expire unpaid checkouts (`expireStale`): `created`/`awaiting_payment` past `expiresAt` →
      `expired`, oldest deadline first, each by compare-and-set with its `payment.expired` event, at

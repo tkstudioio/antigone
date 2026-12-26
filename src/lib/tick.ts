@@ -14,7 +14,13 @@ import {
 } from "@/lib/backend/mutations-sync";
 import { syncWithin } from "@/lib/backend/sync-within";
 import type { PaymentStatus } from "@/lib/payment-status";
-import { DELIVERY_TIMEOUT_MS, deliverDue, type DeliveryReport } from "@/lib/webhooks/deliver";
+import {
+  DELIVERY_TIMEOUT_MS,
+  deliverDue,
+  newDeliveryRun,
+  type DeliveryReport,
+  type DeliveryRun,
+} from "@/lib/webhooks/deliver";
 
 // Every budget runs from the start of the run and fits the route's `maxDuration`, 60 s.
 
@@ -109,9 +115,14 @@ const isolated = <T>(name: string, step: Promise<T>, fallback: T): Promise<T> =>
   });
 
 /** `deliverDue` batch after batch until nothing is due, none started past `deadline` (epoch ms). */
-async function deliverUntil(now: Date, deadline: number, report: DeliveryReport): Promise<void> {
+async function deliverUntil(
+  now: Date,
+  deadline: number,
+  report: DeliveryReport,
+  run: DeliveryRun
+): Promise<void> {
   while (Date.now() < deadline) {
-    const batch = await deliverDue(now);
+    const batch = await deliverDue(now, { run });
     for (const key of Object.keys(report) as (keyof DeliveryReport)[]) report[key] += batch[key];
     // `failed` also counts the events abandoned without an attempt.
     if (batch.attempted + batch.noEndpoint + batch.failed === 0) return;
@@ -151,6 +162,7 @@ export async function runTick(
   // Renewals are the renew route's (`runRenewals`, R-P2-31): they wait for a batch.
   const txs = synced.pending.filter((p) => p.action !== "renew");
   const webhooks = { attempted: 0, delivered: 0, retrying: 0, failed: 0, noEndpoint: 0 };
+  const delivery = newDeliveryRun();
   const deliveryDeadline = started + DELIVERY_BUDGET_MS;
   const [spends, expired] = await Promise.all([
     txs.length > 0
@@ -172,10 +184,10 @@ export async function runTick(
       }),
       []
     ),
-    isolated("delivery", deliverUntil(now, deliveryDeadline, webhooks), undefined),
+    isolated("delivery", deliverUntil(now, deliveryDeadline, webhooks, delivery), undefined),
   ]);
   if (expired.length > 0) {
-    await isolated("delivery", deliverUntil(now, deliveryDeadline, webhooks), undefined);
+    await isolated("delivery", deliverUntil(now, deliveryDeadline, webhooks, delivery), undefined);
   }
   return {
     watched: synced.synced,

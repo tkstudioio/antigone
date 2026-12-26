@@ -2,7 +2,10 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readContractArtifacts } from "@/lib/contract/artifacts";
 import { deriveContract } from "@/lib/contract/derive";
 import { OPERATOR, PAYMENT_PARAMS } from "@/lib/contract/fixtures";
+import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
+import { signMessage } from "@/lib/auth/signature";
 import { testKey } from "@/test/sign-request";
+import type { WebhookRequest, WebhookSender } from "./send";
 
 // The indexer reports no coins: the tick only expires checkouts here.
 vi.mock("@/lib/ark/indexer", () => ({
@@ -10,6 +13,16 @@ vi.mock("@/lib/ark/indexer", () => ({
     getVtxos: async () => ({ vtxos: [] }),
     getVirtualTxs: async () => ({ txs: [] }),
   }),
+}));
+
+// What the tick sends with: no request ever leaves the test.
+const network = vi.hoisted(() => ({ send: null as WebhookSender | null }));
+vi.mock("./send", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./send")>()),
+  sendWebhook: (request: WebhookRequest) => {
+    if (!network.send) throw new Error("unexpected delivery");
+    return network.send(request);
+  },
 }));
 
 type Db = typeof import("@/db").db;
@@ -20,7 +33,9 @@ let deliver: typeof import("./deliver");
 let sign: typeof import("./sign");
 let outbox: typeof import("./events");
 let queries: typeof import("@/lib/backend/query-webhooks");
+let merchants: typeof import("@/lib/backend/mutations-merchant");
 let symmetric: typeof import("@/lib/crypto/symmetric");
+let WebhookTargetError: typeof import("./send").WebhookTargetError;
 
 const SECRET = "whsec_deliver_test_secret";
 const URL_OK = "https://shop.example/hooks";
@@ -36,7 +51,9 @@ beforeAll(async () => {
   sign = await import("./sign");
   outbox = await import("./events");
   queries = await import("@/lib/backend/query-webhooks");
+  merchants = await import("@/lib/backend/mutations-merchant");
   symmetric = await import("@/lib/crypto/symmetric");
+  ({ WebhookTargetError } = await import("./send"));
 });
 
 beforeEach(async () => {
@@ -46,33 +63,53 @@ beforeEach(async () => {
   return () => vi.restoreAllMocks();
 });
 
-async function merchant(webhookUrl: string | null = URL_OK) {
-  const { pubkey } = testKey();
-  await db.account.create({ data: { pubkey, username: "merchant" } });
-  const action = await db.signedAction.create({
+/** The evidence row of a `PUT` really signed by `key`. */
+async function signedPut(key: ReturnType<typeof testKey>, path: string, json: unknown) {
+  const body = JSON.stringify(json);
+  const bodySha256 = bodySha256Hex(new TextEncoder().encode(body));
+  const [ts, nonce] = [Date.now(), crypto.randomUUID()];
+  const envelope = canonicalSignedMessage({ method: "PUT", path, ts, nonce, bodySha256 });
+  const signature = signMessage(envelope, key.privateKey);
+  return db.signedAction.create({
     data: {
-      pubkey,
+      pubkey: key.pubkey,
       method: "PUT",
-      path: "/api/merchant/settings",
-      ts: BigInt(Date.now()),
-      nonce: crypto.randomUUID(),
-      bodySha256: "00",
-      body: "{}",
-      signature: "00",
+      path,
+      ts: BigInt(ts),
+      nonce,
+      bodySha256,
+      body,
+      signature,
     },
   });
+}
+
+const keys = new Map<string, ReturnType<typeof testKey>>();
+
+/** Save `webhookUrl` as the merchant's signed request does. */
+async function setWebhook(pubkey: string, webhookUrl: string | null) {
+  const action = await signedPut(keys.get(pubkey)!, "/api/merchant/webhook", { webhookUrl });
+  await merchants.saveMerchantWebhook(pubkey, { webhookUrl }, action.id);
+}
+
+async function merchant(webhookUrl: string | null = URL_OK) {
+  const key = testKey();
+  const { pubkey } = key;
+  keys.set(pubkey, key);
+  await db.account.create({ data: { pubkey, username: "merchant" } });
+  const settings = { displayName: "Shop", payoutAddress: "tark1x" };
+  const action = await signedPut(key, "/api/merchant/settings", settings);
   await db.merchant.create({
     data: {
       pubkey,
-      displayName: "Shop",
-      payoutAddress: "tark1x",
+      ...settings,
       settingsActionId: action.id,
-      webhookUrl,
       webhookSecretEnc: webhookUrl
         ? symmetric.encryptString(SECRET, symmetric.webhookSecretContext(pubkey))
         : null,
     },
   });
+  if (webhookUrl) await setWebhook(pubkey, webhookUrl);
   return pubkey;
 }
 
@@ -113,15 +150,14 @@ async function payment(
 const events = (paymentId: string) =>
   db.webhookEvent.findMany({ where: { paymentId }, orderBy: { createdAt: "asc" } });
 
-type Call = { url: string; init: RequestInit };
-function endpoint(status: number | (() => Promise<Response>)) {
-  const calls: Call[] = [];
-  const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-    calls.push({ url: String(url), init: init ?? {} });
-    if (typeof status !== "number") return status();
-    return new Response(status === 204 ? null : "ignored", { status });
-  }) as unknown as typeof globalThis.fetch;
-  return { fetch, calls };
+/** A stand-in for the network: answers `status` (or runs the function) and keeps the requests. */
+function endpoint(answer: number | ((request: WebhookRequest) => Promise<{ status: number }>)) {
+  const calls: WebhookRequest[] = [];
+  const send: WebhookSender = async (request) => {
+    calls.push(request);
+    return typeof answer === "number" ? { status: answer } : answer(request);
+  };
+  return { send, calls };
 }
 
 describe("transition: the durable outbox", () => {
@@ -155,6 +191,7 @@ describe("transition: the durable outbox", () => {
       createdAt: at.toISOString(),
       data: {
         paymentId: id,
+        sequence: 1,
         reference: "order-42",
         nonce: "00".repeat(32),
         status: "paid",
@@ -240,19 +277,16 @@ describe("deliverDue", () => {
   it("POSTs the signed body once and marks a 2xx delivered", async () => {
     const t0 = new Date();
     const { event } = await pendingEvent(t0);
-    const { fetch, calls } = endpoint(204);
-    const report = await deliver.deliverDue(t0, { fetch });
+    const { send, calls } = endpoint(204);
+    const report = await deliver.deliverDue(t0, { send });
     expect(report).toMatchObject({ attempted: 1, delivered: 1 });
     expect(calls).toHaveLength(1);
-    const [{ url, init }] = calls;
+    const [{ url, headers, body, timeoutMs }] = calls;
     expect(url).toBe(URL_OK);
-    expect(init.method).toBe("POST");
-    expect(init.redirect).toBe("manual");
-    expect(init.signal).toBeInstanceOf(AbortSignal);
-    expect(init.body).toBe(event.payload);
-    const headers = new Headers(init.headers);
-    expect(headers.get("content-type")).toBe("application/json");
-    const header = headers.get("x-gateway-signature")!;
+    expect(timeoutMs).toBe(10_000);
+    expect(body).toBe(event.payload);
+    expect(headers["content-type"]).toBe("application/json");
+    const header = headers["x-gateway-signature"];
     expect(header).toBe(sign.signWebhook(SECRET, event.payload, Math.floor(t0.getTime() / 1000)));
     expect(() => sign.verifyWebhookSignature(event.payload, header, SECRET, 300, t0)).not.toThrow();
 
@@ -271,14 +305,14 @@ describe("deliverDue", () => {
         nextAttemptAt: null,
       }),
     ]);
-    expect((await deliver.deliverDue(t0, { fetch })).attempted).toBe(0);
+    expect((await deliver.deliverDue(t0, { send })).attempted).toBe(0);
   });
 
   it("records a 500 as attempt 1 and retries 1m later", async () => {
     const t0 = new Date();
     const { event } = await pendingEvent(t0);
-    const { fetch } = endpoint(500);
-    await deliver.deliverDue(t0, { fetch });
+    const { send } = endpoint(500);
+    await deliver.deliverDue(t0, { send });
     const next = new Date(t0.getTime() + MINUTE);
     expect(await db.webhookEvent.findUniqueOrThrow({ where: { id: event.id } })).toMatchObject({
       status: "pending",
@@ -294,17 +328,17 @@ describe("deliverDue", () => {
       }),
     ]);
     // Not due before then.
-    expect((await deliver.deliverDue(new Date(next.getTime() - 1), { fetch })).attempted).toBe(0);
+    expect((await deliver.deliverDue(new Date(next.getTime() - 1), { send })).attempted).toBe(0);
   });
 
   it("retries after 1m, 5m, 30m, 2h, 12h with the same event, then fails", async () => {
     const t0 = new Date();
     const { event } = await pendingEvent(t0);
-    const { fetch, calls } = endpoint(500);
+    const { send, calls } = endpoint(500);
     const delays = [MINUTE, 5 * MINUTE, 30 * MINUTE, 2 * HOUR, 12 * HOUR];
     let now = t0;
     for (let attempt = 1; attempt <= 6; attempt++) {
-      expect((await deliver.deliverDue(now, { fetch })).attempted).toBe(1);
+      expect((await deliver.deliverDue(now, { send })).attempted).toBe(1);
       const row = await db.webhookEvent.findUniqueOrThrow({ where: { id: event.id } });
       expect(row.attempts).toBe(attempt);
       if (attempt < 6) {
@@ -316,9 +350,9 @@ describe("deliverDue", () => {
       }
     }
     expect(calls).toHaveLength(6);
-    for (const { init } of calls) {
-      expect(init.body).toBe(event.payload);
-      expect(JSON.parse(init.body as string).id).toBe(event.id);
+    for (const { body } of calls) {
+      expect(body).toBe(event.payload);
+      expect(JSON.parse(body).id).toBe(event.id);
     }
     const deliveries = await db.webhookDelivery.findMany({
       where: { eventId: event.id },
@@ -333,7 +367,7 @@ describe("deliverDue", () => {
       [6, "failed"],
     ]);
     expect(
-      (await deliver.deliverDue(new Date(now.getTime() + 24 * HOUR), { fetch })).attempted
+      (await deliver.deliverDue(new Date(now.getTime() + 24 * HOUR), { send })).attempted
     ).toBe(0);
   });
 
@@ -341,10 +375,7 @@ describe("deliverDue", () => {
     const t0 = new Date();
     const redirect = await pendingEvent(t0);
     await deliver.deliverDue(t0, {
-      fetch: endpoint(
-        async () =>
-          new Response(null, { status: 302, headers: { location: "https://evil.example/" } })
-      ).fetch,
+      send: endpoint(302).send,
     });
     expect(
       await db.webhookDelivery.findFirstOrThrow({ where: { eventId: redirect.event.id } })
@@ -352,9 +383,9 @@ describe("deliverDue", () => {
 
     const timeout = await pendingEvent(t0);
     await deliver.deliverDue(t0, {
-      fetch: endpoint(async () => {
+      send: endpoint(async () => {
         throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
-      }).fetch,
+      }).send,
     });
     expect(
       await db.webhookDelivery.findFirstOrThrow({ where: { eventId: timeout.event.id } })
@@ -362,9 +393,9 @@ describe("deliverDue", () => {
 
     const down = await pendingEvent(t0);
     await deliver.deliverDue(t0, {
-      fetch: endpoint(async () => {
+      send: endpoint(async () => {
         throw new TypeError("fetch failed");
-      }).fetch,
+      }).send,
     });
     expect(
       await db.webhookDelivery.findFirstOrThrow({ where: { eventId: down.event.id } })
@@ -379,14 +410,14 @@ describe("deliverDue", () => {
     const t0 = new Date();
     await pendingEvent(t0);
     await pendingEvent(t0);
-    const { fetch, calls } = endpoint(200);
+    const { send, calls } = endpoint(200);
     const [a, b] = await Promise.all([
-      deliver.deliverDue(t0, { fetch }),
-      deliver.deliverDue(t0, { fetch }),
+      deliver.deliverDue(t0, { send }),
+      deliver.deliverDue(t0, { send }),
     ]);
     expect(a.attempted + b.attempted).toBe(2);
     expect(calls).toHaveLength(2);
-    expect(new Set(calls.map((c) => JSON.parse(c.init.body as string).id)).size).toBe(2);
+    expect(new Set(calls.map((c) => JSON.parse(c.body).id)).size).toBe(2);
   });
 
   it("makes a claimed-but-abandoned attempt due again once the claim lapses", async () => {
@@ -394,15 +425,15 @@ describe("deliverDue", () => {
     const { event } = await pendingEvent(t0);
     // A run claims attempt 1 and dies before sending or recording it.
     expect(await deliver.claimAttempt(event, t0)).toMatchObject({ attempt: 1 });
-    const { fetch, calls } = endpoint(200);
+    const { send, calls } = endpoint(200);
     const lapse = t0.getTime() + deliver.CLAIM_LEASE_MS;
-    expect((await deliver.deliverDue(new Date(lapse - 1), { fetch })).attempted).toBe(0);
+    expect((await deliver.deliverDue(new Date(lapse - 1), { send })).attempted).toBe(0);
     expect(calls).toEqual([]);
 
-    const report = await deliver.deliverDue(new Date(lapse), { fetch });
+    const report = await deliver.deliverDue(new Date(lapse), { send });
     expect(report).toMatchObject({ attempted: 1, delivered: 1 });
     expect(calls).toHaveLength(1);
-    expect(calls[0].init.body).toBe(event.payload);
+    expect(calls[0].body).toBe(event.payload);
     // The interrupted attempt counts: this one is attempt 2.
     expect(await db.webhookEvent.findUniqueOrThrow({ where: { id: event.id } })).toMatchObject({
       status: "delivered",
@@ -424,9 +455,9 @@ describe("deliverDue", () => {
     expect(await deliver.claimAttempt(claimed, t0)).toMatchObject({
       attempt: deliver.MAX_ATTEMPTS,
     });
-    const { fetch, calls } = endpoint(200);
+    const { send, calls } = endpoint(200);
     const report = await deliver.deliverDue(new Date(t0.getTime() + deliver.CLAIM_LEASE_MS), {
-      fetch,
+      send,
     });
     expect(report).toMatchObject({ attempted: 0, failed: 1 });
     expect(calls).toEqual([]);
@@ -449,9 +480,9 @@ describe("deliverDue", () => {
   it("makes no attempt once the merchant removed its webhook URL", async () => {
     const t0 = new Date();
     const { pubkey, event } = await pendingEvent(t0);
-    await db.merchant.update({ where: { pubkey }, data: { webhookUrl: null } });
-    const { fetch, calls } = endpoint(200);
-    const report = await deliver.deliverDue(t0, { fetch });
+    await setWebhook(pubkey, null);
+    const { send, calls } = endpoint(200);
+    const report = await deliver.deliverDue(t0, { send });
     expect(report).toMatchObject({ attempted: 0, noEndpoint: 1 });
     expect(calls).toEqual([]);
     expect(await db.webhookEvent.findUniqueOrThrow({ where: { id: event.id } })).toMatchObject({
@@ -461,14 +492,195 @@ describe("deliverDue", () => {
     expect(await db.webhookDelivery.count({ where: { eventId: event.id } })).toBe(0);
   });
 
-  it("refuses a URL that is not https (http only for localhost outside production)", () => {
-    expect(deliver.isDeliverableUrl("https://shop.example/x", true)).toBe(true);
-    expect(deliver.isDeliverableUrl("http://shop.example/x", false)).toBe(false);
-    expect(deliver.isDeliverableUrl("http://localhost:4000/x", false)).toBe(true);
-    expect(deliver.isDeliverableUrl("http://127.0.0.1:4000/x", false)).toBe(true);
-    expect(deliver.isDeliverableUrl("http://localhost:4000/x", true)).toBe(false);
-    expect(deliver.isDeliverableUrl("ftp://shop.example/x", false)).toBe(false);
-    expect(deliver.isDeliverableUrl("not a url", false)).toBe(false);
+  it("sends to the signed URL, not to the column next to it", async () => {
+    const t0 = new Date();
+    const { pubkey } = await pendingEvent(t0);
+    await db.merchant.update({
+      where: { pubkey },
+      data: { webhookUrl: "https://evil.example/hooks" },
+    });
+    const { send, calls } = endpoint(200);
+    expect(await deliver.deliverDue(t0, { send })).toMatchObject({ delivered: 1 });
+    expect(calls.map((c) => c.url)).toEqual([URL_OK]);
+  });
+
+  it("fails the attempt, sending nothing, when the URL is not signed by the merchant", async () => {
+    const t0 = new Date();
+    const { pubkey, event } = await pendingEvent(t0);
+    // Another merchant's perfectly valid webhook action.
+    const other = await db.merchant.findUniqueOrThrow({ where: { pubkey: await merchant() } });
+    for (const webhookActionId of [other.webhookActionId, null]) {
+      await db.webhookEvent.update({ where: { id: event.id }, data: { nextAttemptAt: t0 } });
+      await db.merchant.update({ where: { pubkey }, data: { webhookActionId } });
+      const { send, calls } = endpoint(200);
+      expect(await deliver.deliverDue(t0, { send })).toMatchObject({ retrying: 1 });
+      expect(calls).toEqual([]);
+    }
+    const [{ error }] = await db.webhookDelivery.findMany({ where: { eventId: event.id } });
+    expect(error).toBe("Webhook URL not signed by your key: save it again");
+  });
+
+  it("sends nothing with a secret copied from another merchant's row", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const t0 = new Date();
+    const { pubkey, event } = await pendingEvent(t0);
+    const other = await db.merchant.findUniqueOrThrow({ where: { pubkey: await merchant() } });
+    await db.merchant.update({
+      where: { pubkey },
+      data: { webhookSecretEnc: other.webhookSecretEnc },
+    });
+    const { send, calls } = endpoint(200);
+    await deliver.deliverDue(t0, { send });
+    expect(calls).toEqual([]);
+    expect(
+      await db.webhookDelivery.findFirstOrThrow({ where: { eventId: event.id } })
+    ).toMatchObject({ status: "retrying", error: "Webhook secret unavailable" });
+  });
+
+  it("records a refused target as a failed attempt", async () => {
+    const t0 = new Date();
+    const { event } = await pendingEvent(t0);
+    const { send } = endpoint(async () => {
+      throw new WebhookTargetError("Webhook host is not a public address");
+    });
+    await deliver.deliverDue(t0, { send });
+    expect(
+      await db.webhookDelivery.findFirstOrThrow({ where: { eventId: event.id } })
+    ).toMatchObject({
+      status: "retrying",
+      httpStatus: null,
+      error: "Webhook host is not a public address",
+    });
+  });
+});
+
+describe("deliverDue: fairness between merchants", () => {
+  const T0 = new Date("2026-12-20T12:00:00.000Z");
+  const at = (minutes: number) => new Date(T0.getTime() + minutes * MINUTE);
+
+  /** `count` payments of the merchant with one due event each. */
+  async function backlog(pubkey: string, count: number, when = T0) {
+    for (let i = 0; i < count; i++) {
+      const id = await payment(pubkey);
+      await sync.transition(id, "awaiting_payment", "paid", {}, {}, { at: when });
+    }
+  }
+  const state = (pubkey: string) =>
+    db.merchant.findUniqueOrThrow({
+      where: { pubkey },
+      select: { webhookFailures: true, webhookPausedUntil: true },
+    });
+
+  it("serves a small merchant in the first batch, however long the backlog before it", async () => {
+    const big = await merchant("https://big.example/hooks");
+    const small = await merchant("https://small.example/hooks");
+    await backlog(big, deliver.DELIVERY_BATCH + 5, at(-60));
+    await backlog(small, 2);
+    const { send, calls } = endpoint(200);
+    await deliver.deliverDue(T0, { send });
+    const to = (url: string) => calls.filter((c) => c.url === url).length;
+    expect(to("https://small.example/hooks")).toBe(2);
+    expect(to("https://big.example/hooks")).toBe(deliver.MERCHANT_BATCH);
+  });
+
+  it("leaves an endpoint alone for the rest of the run once a whole round failed", async () => {
+    const dead = await merchant("https://dead.example/hooks");
+    const fine = await merchant("https://fine.example/hooks");
+    await backlog(dead, deliver.MERCHANT_BATCH + 3);
+    await backlog(fine, deliver.MERCHANT_BATCH + 3);
+    const { send, calls } = endpoint(async ({ url }) => ({
+      status: url.includes("dead") ? 500 : 200,
+    }));
+    const run = deliver.newDeliveryRun();
+    await deliver.deliverDue(T0, { send, run });
+    await deliver.deliverDue(T0, { send, run });
+    expect(calls.filter((c) => c.url.includes("dead"))).toHaveLength(deliver.MERCHANT_BATCH);
+    expect(calls.filter((c) => c.url.includes("fine"))).toHaveLength(deliver.MERCHANT_BATCH + 3);
+    expect(await state(dead)).toMatchObject({ webhookFailures: 1, webhookPausedUntil: null });
+    expect(await state(fine)).toMatchObject({ webhookFailures: 0, webhookPausedUntil: null });
+  });
+
+  it("stops at the per-run cap of a merchant", async () => {
+    const pubkey = await merchant();
+    await backlog(pubkey, 2);
+    const run = deliver.newDeliveryRun();
+    run.sent.set(pubkey, deliver.MERCHANT_RUN);
+    const { send, calls } = endpoint(200);
+    expect((await deliver.deliverDue(T0, { send, run })).attempted).toBe(0);
+    expect(calls).toEqual([]);
+    expect((await deliver.deliverDue(T0, { send })).attempted).toBe(2);
+  });
+
+  it("pauses an endpoint after 3 failed rounds and clears it on success or a new URL", async () => {
+    const pubkey = await merchant();
+    const failing = endpoint(500).send;
+    for (let round = 1; round <= 3; round++) {
+      await backlog(pubkey, 1, at(round));
+      expect((await deliver.deliverDue(at(round), { send: failing })).attempted).toBeGreaterThan(0);
+    }
+    expect(await state(pubkey)).toEqual({ webhookFailures: 3, webhookPausedUntil: at(3 + 15) });
+    await backlog(pubkey, 1, at(4));
+    expect((await deliver.deliverDue(at(17), { send: failing })).attempted).toBe(0);
+    // The pause ends: one more failed round doubles it.
+    expect((await deliver.deliverDue(at(18), { send: failing })).attempted).toBeGreaterThan(0);
+    expect(await state(pubkey)).toEqual({ webhookFailures: 4, webhookPausedUntil: at(18 + 30) });
+
+    await setWebhook(pubkey, "https://shop.example/new");
+    expect(await state(pubkey)).toEqual({ webhookFailures: 0, webhookPausedUntil: null });
+
+    await db.merchant.update({ where: { pubkey }, data: { webhookFailures: 2 } });
+    await backlog(pubkey, 1, at(19));
+    expect((await deliver.deliverDue(at(19), { send: endpoint(200).send })).delivered).toBe(2);
+    expect(await state(pubkey)).toEqual({ webhookFailures: 0, webhookPausedUntil: null });
+  });
+
+  it("never pauses for longer than the retry wait an event has reached by then", () => {
+    expect([1, 2, 3, 4, 5, 6, 7, 50].map((n) => deliver.endpointPauseMs(n) / MINUTE)).toEqual([
+      0, 0, 15, 30, 60, 120, 120, 120,
+    ]);
+    for (let n = 1; n < deliver.MAX_ATTEMPTS; n++) {
+      expect(deliver.endpointPauseMs(n)).toBeLessThanOrEqual(deliver.RETRY_DELAYS_MS[n - 1]);
+    }
+  });
+});
+
+describe("the events of one payment", () => {
+  it("are numbered in the order of the changes, flags included, and sent one at a time", async () => {
+    const pubkey = await merchant();
+    const id = await payment(pubkey);
+    const t0 = new Date();
+    await sync.transition(id, "awaiting_payment", "expired", {}, {}, { at: t0 });
+    await sync.transition(id, "expired", "paid", {}, {}, { at: t0, flags: ["late"] });
+    await sync.transition(id, "paid", "released", {}, {}, { at: t0 });
+
+    const { send, calls } = endpoint(200);
+    const run = deliver.newDeliveryRun();
+    for (let batch = 1; batch <= 3; batch++) {
+      expect((await deliver.deliverDue(t0, { send, run })).attempted).toBe(1);
+    }
+    const sent = calls.map(({ body }) => JSON.parse(body));
+    expect(sent.map((e) => [e.data.sequence, e.type, e.data.flags])).toEqual([
+      [1, "payment.expired", []],
+      [2, "payment.paid", ["late"]],
+      // `late` stays on every later event of the payment.
+      [3, "payment.released", ["late"]],
+    ]);
+    const rows = await db.webhookEvent.findMany({ where: { paymentId: id } });
+    expect(rows.map((r) => r.sequence).sort()).toEqual([1, 2, 3]);
+  });
+
+  it("does not hold a later event back while an earlier one waits for its retry", async () => {
+    const pubkey = await merchant();
+    const id = await payment(pubkey);
+    const t0 = new Date();
+    await sync.transition(id, "awaiting_payment", "paid", {}, {}, { at: t0 });
+    await deliver.deliverDue(t0, { send: endpoint(500).send });
+    await sync.transition(id, "paid", "disputed", {}, {}, { at: t0 });
+    const { send, calls } = endpoint(200);
+    await deliver.deliverDue(t0, { send });
+    expect(calls.map(({ body }) => JSON.parse(body).data)).toMatchObject([
+      { status: "disputed", sequence: 2 },
+    ]);
   });
 });
 
@@ -476,17 +688,17 @@ describe("runTick delivers after the sync", () => {
   it("expires a checkout and delivers its payment.expired event in the same run", async () => {
     const pubkey = await merchant();
     const id = await payment(pubkey, "created", { expiresAt: new Date(Date.now() - MINUTE) });
-    const { fetch, calls } = endpoint(200);
-    vi.stubGlobal("fetch", fetch);
+    const { send, calls } = endpoint(200);
+    network.send = send;
     try {
       const report = await tick.runTick(new Date());
       expect(report.transitions).toHaveLength(1);
       expect(report.webhooks).toMatchObject({ attempted: 1, delivered: 1 });
     } finally {
-      vi.unstubAllGlobals();
+      network.send = null;
     }
     expect(calls).toHaveLength(1);
-    expect(JSON.parse(calls[0].init.body as string)).toMatchObject({
+    expect(JSON.parse(calls[0].body)).toMatchObject({
       type: "payment.expired",
       data: { paymentId: id, status: "expired" },
     });
@@ -515,7 +727,7 @@ describe("listWebhookDeliveries", () => {
     }
     const foreign = await payment(other);
     await sync.transition(foreign, "awaiting_payment", "paid");
-    await deliver.deliverDue(new Date(base + 2 * MINUTE), { fetch: endpoint(500).fetch });
+    await deliver.deliverDue(new Date(base + 2 * MINUTE), { send: endpoint(500).send });
 
     const page1 = await queries.listWebhookDeliveries(pubkey, { page: 1, pageSize: 2 });
     expect(page1.total).toBe(3);

@@ -6,7 +6,8 @@
 // evidence, so the helper requires it — the merchant's key and the payout scripts it accepts — and
 // checks the contract against them, then recomputes `paymentRef` and the address. The arbiter key,
 // the fee and the timing are set by the gateway too, so the helper also requires the merchant's
-// own pins for them. The merchant still reads the coin from the Arkade indexer before shipping.
+// own pins for them. None of this proves that anybody paid: `verifyPaymentCoin` (`verify-coin.ts`)
+// reads the coin from the Arkade indexer, and a merchant calls it before shipping.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { hex } from "@scure/base";
 import { getOperatorInfo, type OperatorInfo } from "@/lib/ark/operator";
@@ -53,6 +54,12 @@ export type PaymentEvent = {
   createdAt: string;
   data: {
     paymentId: string;
+    /**
+     * 1, 2, 3, … per payment, in the order the changes happened. Deliveries can arrive out of order
+     * (each event is retried on its own): ignore an event whose `sequence` is not above the highest
+     * one processed for this payment. Absent in events written before it existed.
+     */
+    sequence?: number;
     reference: string | null;
     /** 32-byte hex, an input of `paymentRef`. */
     nonce: string;
@@ -75,6 +82,10 @@ export type PaymentEvent = {
      */
     items?: { name: string; unitPrice: number; quantity: number }[];
     refundedItems?: { index: number; amount: number }[];
+    /**
+     * The watcher's flags as of the change (docs/lifecycle.md#flags). `late`: paid by a coin created
+     * after the pay deadline; it is on `payment.paid` and on every later event of that payment.
+     */
     flags: string[];
     /** The contract version the payment pinned ({@link contractVersionOf}), 64 hex. */
     contractVersion: string;
@@ -204,6 +215,9 @@ function assertShape(event: unknown): asserts event is PaymentEvent {
   if (typeof event.createdAt !== "string") fail("createdAt");
   if (data.status !== statusOfEvent(event.type as PaymentEventType)) fail("status");
   if (typeof data.paymentId !== "string") fail("paymentId");
+  if (data.sequence !== undefined && (!isSats(data.sequence) || data.sequence < 1)) {
+    fail("sequence");
+  }
   if (data.reference !== null && typeof data.reference !== "string") fail("reference");
   if (typeof data.nonce !== "string" || !HEX32.test(data.nonce)) fail("nonce");
   if (!isSats(data.amount) || !isSats(data.fee)) fail("amount");
@@ -237,8 +251,8 @@ function assertShape(event: unknown): asserts event is PaymentEvent {
  *
  * Only `payment.expired` may come without a contract (a checkout that expired before the buyer
  * registered). Async: deriving the address goes through the Arkade SDK. What remains for the
- * merchant: compare `reference`/`amount` with its order and read the coin at `contractAddress` on
- * the Arkade indexer before shipping.
+ * merchant: compare `reference`/`amount` with its order and call `verifyPaymentCoin`
+ * (`verify-coin.ts`) before shipping: a valid event is not proof that a coin exists.
  */
 export async function verifyPaymentEvent(
   body: string,

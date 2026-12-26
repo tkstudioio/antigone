@@ -65,8 +65,13 @@ model Merchant {
   displayName            String    @map("display_name")
   payoutAddress          String    @map("payout_address")
   webhookUrl             String?   @map("webhook_url")
-  // AES-256-GCM (AT_REST_KEY), base64. Created with the first webhookUrl, kept when it is cleared.
+  // AES-256-GCM (AT_REST_KEY), base64, bound to this row (src/lib/crypto/symmetric.ts). Created with
+  // the first webhookUrl, kept when it is cleared.
   webhookSecretEnc       String?   @map("webhook_secret_enc")
+  // Delivery backoff of the endpoint (src/lib/webhooks/deliver.ts): rounds of deliveries in a row in
+  // which every attempt failed, and until when nothing is sent to it.
+  webhookFailures        Int       @default(0) @map("webhook_failures")
+  webhookPausedUntil     DateTime? @map("webhook_paused_until") @db.Timestamp(6)
   settingsActionId       Int       @map("settings_action_id")
   webhookActionId        Int?      @map("webhook_action_id")
   // Default lifetime of a new payment link, minutes (null = the gateway default), and the signed
@@ -287,6 +292,9 @@ model WebhookEvent {
   id            String             @id @map("id")
   paymentId     String             @map("payment_id")
   type          String             @map("type")
+  // 1, 2, 3, ... per payment, in the order of the changes (also `data.sequence` of the payload). Null
+  // only for an event written by a version of the app from before the column.
+  sequence      Int?               @map("sequence")
   payload       String             @map("payload")
   status        WebhookEventStatus @default(pending) @map("status")
   attempts      Int                @default(0) @map("attempts")
@@ -296,6 +304,7 @@ model WebhookEvent {
   payment    Payment           @relation(fields: [paymentId], references: [id], onDelete: Cascade)
   deliveries WebhookDelivery[]
 
+  @@unique([paymentId, sequence], map: "uq_webhook_event_sequence")
   @@index([paymentId, createdAt], name: "idx_webhook_event_payment")
   @@index([status, nextAttemptAt], name: "idx_webhook_event_due")
   @@map("webhook_event")

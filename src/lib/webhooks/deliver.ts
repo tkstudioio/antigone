@@ -1,8 +1,11 @@
 import "server-only";
 
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { db } from "@/db";
+import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
 import { decryptString, webhookSecretContext } from "@/lib/crypto/symmetric";
+import { verifyMerchantWebhook } from "@/lib/merchant/settings";
+import { sendWebhook, WebhookTargetError, type WebhookSender } from "./send";
 import { SIGNATURE_HEADER, signWebhook } from "./sign";
 
 // Webhook delivery from the outbox (docs/merchant/webhooks.md), run by the tick after the sync.
@@ -24,8 +27,20 @@ export const DELIVERY_TIMEOUT_MS = 10_000;
  * counts and has no delivery row); the merchant may then see the event twice (same id).
  */
 export const CLAIM_LEASE_MS = 2 * MINUTE;
-/** Events attempted per run, all in parallel: the tick must fit in its 60 s. */
+/** Events attempted per batch, all in parallel: the tick must fit in its 60 s. */
 export const DELIVERY_BATCH = 25;
+/** Of those, at most this many for one merchant: also the most requests its endpoint gets at once. */
+export const MERCHANT_BATCH = 5;
+/** Attempts per run for one merchant; the rest of its events wait for the next run. */
+export const MERCHANT_RUN = 200;
+/**
+ * After this many rounds in a row in which every attempt failed, an endpoint is paused, longer each
+ * time. Always shorter than the retry wait an event has reached by then (30 min after its third
+ * attempt), so the pause delays the backlog of a dead endpoint, never the retries of a lone event.
+ */
+export const PAUSE_AFTER_ROUNDS = 3;
+const FIRST_PAUSE_MS = 15 * MINUTE;
+const MAX_PAUSE_MS = 120 * MINUTE;
 const ERROR_MAX = 200;
 
 export type DeliveryReport = {
@@ -40,24 +55,6 @@ export type DeliveryReport = {
   noEndpoint: number;
 };
 
-/**
- * `https:` always; `http:` only to `localhost` / `127.0.0.1`, and never in production (the webhook
- * form accepts it for local development).
- */
-export function isDeliverableUrl(value: string, production: boolean): boolean {
-  try {
-    const url = new URL(value);
-    if (url.protocol === "https:") return true;
-    return (
-      !production &&
-      url.protocol === "http:" &&
-      (url.hostname === "localhost" || url.hostname === "127.0.0.1")
-    );
-  } catch {
-    return false;
-  }
-}
-
 type Outcome =
   | { kind: "sent"; status: "delivered" | "retrying" | "failed" }
   | { kind: "no_endpoint" }
@@ -65,24 +62,72 @@ type Outcome =
   | { kind: "abandoned" }
   | { kind: "skipped" };
 
+/** What one tick keeps between its batches, so the caps hold for the whole run. */
+export type DeliveryRun = {
+  /** Attempts sent so far, per merchant. */
+  sent: Map<string, number>;
+  /** Merchants whose endpoint failed a whole round: left alone until the next run. */
+  failing: Set<string>;
+};
+
+export const newDeliveryRun = (): DeliveryRun => ({ sent: new Map(), failing: new Set() });
+
+type DueEvent = {
+  id: string;
+  nextAttemptAt: Date | null;
+  attempts: number;
+};
+type DueRow = DueEvent & { merchantPubkey: string; webhookFailures: number };
+
 /**
- * Sends every due webhook event (oldest first, at most {@link DELIVERY_BATCH}). Each attempt is
- * claimed first by a compare-and-set on the `nextAttemptAt` this run read, so overlapping runs
- * never send the same attempt twice. A 2xx marks the event `delivered`; anything else (another
- * status, a redirect — never followed —, a timeout, a network error) records the attempt and
- * schedules the next after {@link RETRY_DELAYS_MS}, or marks the event `failed` after the last.
+ * The next batch, shared out between merchants: everybody's first due event, then everybody's second,
+ * ..., at most {@link MERCHANT_BATCH} each, endpoints that have been failing last within each turn.
+ * One event per payment (its oldest due one), so a payment's events are never sent side by side.
+ */
+async function dueBatch(now: Date, run: DeliveryRun): Promise<DueRow[]> {
+  const excluded = [
+    ...run.failing,
+    ...[...run.sent].filter(([, sent]) => sent >= MERCHANT_RUN).map(([pubkey]) => pubkey),
+  ];
+  // The columns are `timestamp` without zone, in UTC: compare with a value of the same type.
+  const at = Prisma.sql`${now.toISOString().slice(0, -1)}::timestamp`;
+  return db.$queryRaw<DueRow[]>`
+    WITH due AS (
+      SELECT e.id, e.next_attempt_at, e.attempts, m.pubkey, m.webhook_failures,
+        row_number() OVER (
+          PARTITION BY e.payment_id ORDER BY e.created_at, e.sequence, e.id
+        ) AS in_payment
+      FROM webhook_event e
+      JOIN payment p ON p.id = e.payment_id
+      JOIN merchant m ON m.pubkey = p.merchant_pubkey
+      WHERE e.status = 'pending' AND e.next_attempt_at <= ${at}
+        AND (m.webhook_paused_until IS NULL OR m.webhook_paused_until <= ${at})
+        AND m.pubkey <> ALL(${excluded}::text[])
+    ), turns AS (
+      SELECT *, row_number() OVER (PARTITION BY pubkey ORDER BY next_attempt_at, id) AS turn
+      FROM due WHERE in_payment = 1
+    )
+    SELECT id, next_attempt_at AS "nextAttemptAt", attempts, pubkey AS "merchantPubkey",
+      webhook_failures AS "webhookFailures"
+    FROM turns
+    WHERE turn <= ${MERCHANT_BATCH}
+    ORDER BY turn, webhook_failures > 0, next_attempt_at, id
+    LIMIT ${DELIVERY_BATCH}`;
+}
+
+/**
+ * Sends one batch of due webhook events ({@link dueBatch}, at most {@link DELIVERY_BATCH}, all in
+ * parallel). Each attempt is claimed first by a compare-and-set on the `nextAttemptAt` this run
+ * read, so overlapping runs never send the same attempt twice. A 2xx marks the event `delivered`;
+ * anything else (another status, a redirect — never followed —, a timeout, a network error, a URL
+ * that is refused) records the attempt and schedules the next after {@link RETRY_DELAYS_MS}, or marks
+ * the event `failed` after the last. Pass the same `run` to every batch of a run.
  */
 export async function deliverDue(
   now: Date = new Date(),
-  options: { fetch?: typeof fetch } = {}
+  { send = sendWebhook, run = newDeliveryRun() }: { send?: WebhookSender; run?: DeliveryRun } = {}
 ): Promise<DeliveryReport> {
-  const send = options.fetch ?? globalThis.fetch;
-  const due = await db.webhookEvent.findMany({
-    where: { status: "pending", nextAttemptAt: { lte: now } },
-    orderBy: { nextAttemptAt: "asc" },
-    take: DELIVERY_BATCH,
-    select: { id: true, nextAttemptAt: true, attempts: true },
-  });
+  const due = await dueBatch(now, run);
   const report: DeliveryReport = {
     attempted: 0,
     delivered: 0,
@@ -101,17 +146,52 @@ export async function deliverDue(
       }
     })
   );
-  for (const outcome of outcomes) {
+  const rounds = new Map<string, { failuresBefore: number; delivered: boolean }>();
+  outcomes.forEach((outcome, i) => {
     if (outcome.kind === "no_endpoint") report.noEndpoint++;
     if (outcome.kind === "abandoned") report.failed++;
-    if (outcome.kind !== "sent") continue;
+    if (outcome.kind !== "sent") return;
     report.attempted++;
     report[outcome.status]++;
-  }
+    const { merchantPubkey, webhookFailures } = due[i];
+    run.sent.set(merchantPubkey, (run.sent.get(merchantPubkey) ?? 0) + 1);
+    const round = rounds.get(merchantPubkey) ?? {
+      failuresBefore: webhookFailures,
+      delivered: false,
+    };
+    if (outcome.status === "delivered") round.delivered = true;
+    rounds.set(merchantPubkey, round);
+  });
+  await Promise.all(
+    [...rounds].map(async ([pubkey, { failuresBefore, delivered }]) => {
+      if (!delivered) run.failing.add(pubkey);
+      try {
+        await recordRound(pubkey, delivered ? 0 : failuresBefore + 1, failuresBefore, now);
+      } catch (error) {
+        console.error("[webhooks] cannot record the endpoint's state", error);
+      }
+    })
+  );
   return report;
 }
 
-type DueEvent = { id: string; nextAttemptAt: Date | null; attempts: number };
+/** How long an endpoint is left alone after `failures` failed rounds in a row; 0 for the first ones. */
+export function endpointPauseMs(failures: number): number {
+  if (failures < PAUSE_AFTER_ROUNDS) return 0;
+  return Math.min(FIRST_PAUSE_MS * 2 ** (failures - PAUSE_AFTER_ROUNDS), MAX_PAUSE_MS);
+}
+
+async function recordRound(pubkey: string, failures: number, before: number, now: Date) {
+  if (failures === before) return; // healthy, and it was
+  const pause = endpointPauseMs(failures);
+  await db.merchant.updateMany({
+    where: { pubkey },
+    data: {
+      webhookFailures: failures,
+      webhookPausedUntil: pause > 0 ? new Date(now.getTime() + pause) : null,
+    },
+  });
+}
 
 /**
  * Claims the next attempt of a due event: one compare-and-set on the `nextAttemptAt` and
@@ -141,7 +221,7 @@ export async function claimAttempt(
 const isUniqueViolation = (error: unknown) =>
   typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002";
 
-async function deliverOne(event: DueEvent, now: Date, send: typeof fetch): Promise<Outcome> {
+async function deliverOne(event: DueEvent, now: Date, send: WebhookSender): Promise<Outcome> {
   if (event.attempts >= MAX_ATTEMPTS) {
     // The last attempt was claimed and interrupted (its claim lapsed): nothing is left to try.
     const { count } = await db.webhookEvent.updateMany({
@@ -160,13 +240,21 @@ async function deliverOne(event: DueEvent, now: Date, send: typeof fetch): Promi
       payload: true,
       payment: {
         select: {
-          merchant: { select: { pubkey: true, webhookUrl: true, webhookSecretEnc: true } },
+          merchant: {
+            select: {
+              pubkey: true,
+              webhookUrl: true,
+              webhookSecretEnc: true,
+              webhookAction: { select: SIGNED_ACTION_SELECT },
+            },
+          },
         },
       },
     },
   });
-  const { pubkey, webhookUrl, webhookSecretEnc } = row.payment.merchant;
-  if (!webhookUrl || !webhookSecretEnc) {
+  const { merchant } = row.payment;
+  const target = signedTarget(merchant);
+  if (!target || !merchant.webhookSecretEnc) {
     // Nothing was sent: the claimed attempt is not counted.
     await db.webhookEvent.updateMany({
       where: { id: event.id, nextAttemptAt: lease },
@@ -175,7 +263,7 @@ async function deliverOne(event: DueEvent, now: Date, send: typeof fetch): Promi
     return { kind: "no_endpoint" };
   }
 
-  const result = await post(webhookUrl, pubkey, webhookSecretEnc, row.payload, now, send);
+  const result = await post(target, merchant, row.payload, now, send);
   const last = attempt >= MAX_ATTEMPTS;
   const next = result.ok || last ? null : new Date(now.getTime() + RETRY_DELAYS_MS[attempt - 1]);
   const status = result.ok ? "delivered" : last ? "failed" : "retrying";
@@ -210,54 +298,72 @@ async function deliverOne(event: DueEvent, now: Date, send: typeof fetch): Promi
   return { kind: "sent", status };
 }
 
+type Target = { url: string } | { error: string };
+type Endpoint = {
+  pubkey: string;
+  webhookUrl: string | null;
+  webhookSecretEnc: string | null;
+  webhookAction: Parameters<typeof toSignedActionRecord>[0];
+};
+
+/**
+ * Where the merchant's events go: the URL in the body of its signed `PUT /api/merchant/webhook`,
+ * re-verified here, never the `webhook_url` column next to it, so writing to the database does not
+ * redirect events. Null when the webhook is off.
+ */
+function signedTarget(merchant: Endpoint): Target | null {
+  const signed = verifyMerchantWebhook(
+    toSignedActionRecord(merchant.webhookAction),
+    merchant.pubkey
+  );
+  if (signed.ok) return signed.body.webhookUrl ? { url: signed.body.webhookUrl } : null;
+  if (!merchant.webhookUrl && !merchant.webhookAction) return null;
+  return { error: "Webhook URL not signed by your key: save it again" };
+}
+
 /** One signed POST. Never follows a redirect; never reads the response body. */
 async function post(
-  url: string,
-  pubkey: string,
-  secretEnc: string,
+  target: Target,
+  { pubkey, webhookSecretEnc }: Endpoint,
   body: string,
   now: Date,
-  send: typeof fetch
+  send: WebhookSender
 ): Promise<{ ok: boolean; httpStatus: number | null; error: string | null }> {
-  if (!isDeliverableUrl(url, process.env.NODE_ENV === "production")) {
-    return { ok: false, httpStatus: null, error: "Webhook URL not allowed (use https)" };
-  }
+  const refused = (error: string) => ({ ok: false, httpStatus: null, error });
+  if ("error" in target) return refused(target.error);
   let secret: string;
   try {
-    secret = decryptString(secretEnc, webhookSecretContext(pubkey));
-  } catch {
-    return { ok: false, httpStatus: null, error: "Webhook secret unavailable" };
+    secret = decryptString(webhookSecretEnc!, webhookSecretContext(pubkey));
+  } catch (error) {
+    // The operator's problem (keyring, or a value moved between rows), not the merchant's.
+    console.error("[webhooks] webhook secret unavailable", pubkey, error);
+    return refused("Webhook secret unavailable");
   }
   try {
-    const response = await send(url, {
-      method: "POST",
+    const { status } = await send({
+      url: target.url,
       headers: {
         "content-type": "application/json",
         "user-agent": "AntigonePay-Webhooks/1",
         [SIGNATURE_HEADER]: signWebhook(secret, body, Math.floor(now.getTime() / 1000)),
       },
       body,
-      redirect: "manual",
-      signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS),
+      timeoutMs: DELIVERY_TIMEOUT_MS,
     });
-    await response.body?.cancel().catch(() => {});
-    const ok = response.status >= 200 && response.status < 300;
-    const redirect = response.status >= 300 && response.status < 400;
+    const redirect = status >= 300 && status < 400;
     return {
-      ok,
-      httpStatus: response.status,
+      ok: status >= 200 && status < 300,
+      httpStatus: status,
       error: redirect ? "Redirect not followed" : null,
     };
   } catch (error) {
+    if (error instanceof WebhookTargetError) return refused(error.message);
     const name = error instanceof Error || error instanceof DOMException ? error.name : "";
     if (name === "TimeoutError" || name === "AbortError") {
-      return {
-        ok: false,
-        httpStatus: null,
-        error: `Timed out after ${DELIVERY_TIMEOUT_MS / 1000} s`,
-      };
+      return refused(`Timed out after ${DELIVERY_TIMEOUT_MS / 1000} s`);
     }
-    const message = error instanceof Error ? error.message : String(error);
-    return { ok: false, httpStatus: null, error: `Request failed: ${message}`.slice(0, ERROR_MAX) };
+    // When every address of a host fails, node's error has a code and no message.
+    const { message, code } = error as { message?: string; code?: string };
+    return refused(`Request failed: ${message || code || "unknown error"}`.slice(0, ERROR_MAX));
   }
 }

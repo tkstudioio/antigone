@@ -302,6 +302,12 @@ describe("verifyPaymentEvent", () => {
     await expect(verify(refunded({}))).resolves.toBeTruthy();
   });
 
+  it("accepts an event with or without its sequence, with the late flag", async () => {
+    const result = await verify(event({ sequence: 2, flags: ["late"] }));
+    expect(result.data).toMatchObject({ sequence: 2, flags: ["late"] });
+    expect((await verify(event())).data.sequence).toBeUndefined();
+  });
+
   it("accepts payment.release_signed only with status paid", async () => {
     await expect(verify(event({ status: "paid" }, "payment.release_signed"))).resolves.toBeTruthy();
     await expect(
@@ -318,6 +324,8 @@ describe("verifyPaymentEvent", () => {
       [{ paidAmount: "100000" }],
       [{ refundAmount: -1 }],
       [{ refundAmount: "5" }],
+      [{ sequence: 0 }],
+      [{ sequence: "1" }],
       [{ flags: "underpaid" }],
       [{ flags: [1] }],
       [{ txids: ["not-a-txid"] }],
