@@ -3,7 +3,7 @@ import { hex } from "@scure/base";
 import { describe, expect, it, vi } from "vitest";
 import { PAYMENT_PARAMS } from "@/lib/contract/fixtures";
 import type { PaymentEvent } from "./sign";
-import { verifyPaymentCoin, type EvidenceCoin } from "./verify-coin";
+import { COIN_LIFETIME_MS, verifyPaymentCoin, type EvidenceCoin } from "./verify-coin";
 
 const address = new ArkAddress(new Uint8Array(32).fill(2), new Uint8Array(32).fill(3), "tark");
 const script = hex.encode(address.pkScript);
@@ -65,7 +65,7 @@ describe("verifyPaymentCoin", () => {
       { isUnrolled: true },
       { assets: [{}] },
       { expiresAt: undefined },
-      { expiresAt: new Date(now.getTime() + HOUR - 1) },
+      { expiresAt: new Date(now.getTime() + COIN_LIFETIME_MS - 1) },
     ]) {
       expect(await check([coin(bad)]).result).toEqual({ ok: false, reason: "unsafe" });
     }

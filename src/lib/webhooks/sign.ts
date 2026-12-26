@@ -162,7 +162,12 @@ export type VerifyPaymentEventOptions = {
    * The gateway's published timing (`timing` of `GET /api/public/config`, recorded by the
    * merchant): `params.renewalWindow` and `params.arbitrateBy - params.claimAt` must equal it.
    */
-  timing: { arbitrationSec: number; renewalWindowSec: number };
+  timing: {
+    arbitrationSec: number;
+    renewalWindowSec: number;
+    /** Optional: bounds how far away `params.claimAt` may be (default: 14 days). */
+    disputeWindowSec?: number;
+  };
   /**
    * The Arkade operator's info, fetched by the merchant from the operator itself. Default:
    * `getOperatorInfo()` (`GET <operator>/v1/info`, `NEXT_PUBLIC_ARK_OPERATOR_URL`).
@@ -197,6 +202,13 @@ function assertOptions(options: VerifyPaymentEventOptions | undefined) {
     throw new Error("options.maxFeeBps (the highest accepted fee, 0..10000 bps) is required");
   }
   const timing = options.timing;
+  if (
+    isObject(timing) &&
+    timing.disputeWindowSec !== undefined &&
+    !isSats(timing.disputeWindowSec)
+  ) {
+    throw new Error("options.timing.disputeWindowSec must be whole seconds");
+  }
   if (!isObject(timing) || !isSats(timing.arbitrationSec) || !isSats(timing.renewalWindowSec)) {
     throw new Error(
       "options.timing (the gateway's arbitrationSec and renewalWindowSec) is required"
@@ -345,5 +357,25 @@ export async function verifyPaymentEvent(
   if (address !== data.contractAddress) {
     throw new Error("contractAddress is not the address params derive to");
   }
+  assertClaimWindow(params.claimAt, options);
   return event;
+}
+
+/** The longest dispute window accepted when the merchant recorded none: 14 days. */
+const MAX_DISPUTE_WINDOW_SEC = 14 * 24 * 60 * 60;
+/** What the gateway's clock may be ahead of the merchant's. */
+const CLOCK_TOLERANCE_SEC = 600;
+
+/**
+ * `claimAt` is the buyer's registration plus the dispute window, and the registration is in the past:
+ * a `claimAt` further away than one window from now would keep the merchant's money open to a dispute
+ * for longer than published. There is no lower bound to check: a `claimAt` that has passed is normal
+ * for a late event, and an early one pays the merchant sooner.
+ */
+function assertClaimWindow(claimAt: number, options: VerifyPaymentEventOptions): void {
+  const windowSec = options.timing.disputeWindowSec ?? MAX_DISPUTE_WINDOW_SEC;
+  const nowSec = Math.floor((options.now ?? new Date()).getTime() / 1000);
+  if (!(claimAt <= nowSec + windowSec + CLOCK_TOLERANCE_SEC)) {
+    throw new Error("claimAt is further away than the gateway's published dispute window");
+  }
 }

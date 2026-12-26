@@ -100,8 +100,12 @@ The schema of every event is in the [API reference](/docs/reference) (Webhooks s
 - The URL must be `https://` and its host must resolve to **public** addresses only: private, loopback
   and link-local addresses are refused (a gateway running outside production also accepts
   `localhost`). Events go to the URL **you signed** when you saved it on the Webhooks page.
-- An endpoint that fails several rounds in a row is paused for 15 minutes to 2 hours, so its events may
-  arrive later once it is back. One successful delivery, or saving the URL again, ends the pause.
+- When your endpoint is down (no answer, or a 5xx) for several runs in a row, its **retries** are paused for
+  15 minutes to 2 hours. New events still get their first attempt, and one delivery, or saving the URL
+  again, ends the pause. A 4xx never pauses.
+- Answer within **3 seconds** if you can: slower endpoints are served one event at a time, after the others.
+- Answer **2xx for events you have nothing to do for**, such as a payment made in the dashboard or at your
+  point of sale whose `reference` is not an order of this shop. Anything else asks for the same event again.
 - Events recorded while you had no URL are **No endpoint** and are never sent later.
 
 Answer fast (under 10 s) with a 2xx and do slow work afterwards.
@@ -179,7 +183,11 @@ verifyPaymentEvent(body: string, header: string, secret: string, toleranceSec = 
   payoutScripts: readonly string[]; // pkScripts (5120…) of the payout addresses you accept
   arbiterPk: string;                // arbiterPubkey of GET /api/public/config, recorded once
   maxFeeBps: number;                // highest fee you accept, basis points
-  timing: { arbitrationSec: number; renewalWindowSec: number }; // from GET /api/public/config
+  timing: {                         // from GET /api/public/config, recorded once
+    arbitrationSec: number;
+    renewalWindowSec: number;
+    disputeWindowSec?: number;      // bounds claimAt; 14 days when left out
+  };
   operator?: OperatorInfo;          // default: fetched from the Arkade operator
   now?: Date;
 }): Promise<PaymentEvent>           // throws an Error on any mismatch
@@ -190,7 +198,7 @@ is one of your payout scripts, amounts match, `params.arbiterPk` is your pinned 
 contract's own rules hold with the operator's dust, the fee is at most `maxFeeBps`, the renewal cap
 and timing match, `paymentRef` (binding the contract to this payment id, reference and nonce) is
 recomputed, the contract version is the one the code derives with, and
-`deriveContract(params)` gives `contractAddress`. Only `payment.expired` without a contract skips
+`deriveContract(params)` gives `contractAddress`; `claimAt` is at most one dispute window from now. Only `payment.expired` without a contract skips
 the contract checks.
 
 ### `verifyPaymentCoin`
@@ -198,7 +206,7 @@ the contract checks.
 ```ts
 verifyPaymentCoin(event: PaymentEvent, options: { // the event verifyPaymentEvent returned
   indexerUrl: string;      // the Arkade operator, from your configuration
-  minLifetimeMs?: number;  // least time left before the coin's batch expiry, default 1 hour
+  minLifetimeMs?: number;  // least time left before the coin's batch expiry, default 12 hours
   now?: Date;
 }): Promise<
   | { ok: true; coin: { outpoint: string; value: number } }
@@ -214,12 +222,12 @@ if (event.type === "payment.paid") {
 }
 ```
 
-| `reason`      | Meaning                                                                                                |
-| ------------- | ------------------------------------------------------------------------------------------------------ |
-| `no-coin`     | Nothing was ever sent to the contract: do not ship.                                                    |
-| `underfunded` | Only coins below the contract's amount (coins are not added up): do not ship.                          |
-| `unsafe`      | The coin was swept, left Arkade, is about to expire or carries an asset: hold and look at the payment. |
-| `spent`       | The coin was there and has moved on since (released, refunded, disputed): read the current status.     |
+| `reason`      | Meaning                                                                                                                                |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `no-coin`     | Nothing was ever sent to the contract: do not ship.                                                                                    |
+| `underfunded` | Only coins below the contract's amount (coins are not added up): do not ship.                                                          |
+| `unsafe`      | The coin was swept, left Arkade, is close to its expiry (the gateway renews it within minutes: check again) or carries an asset: hold. |
+| `spent`       | The coin was there and has moved on since (released, refunded, disputed): read the current status.                                     |
 
 <Callout type="warn" title="Not published as a package">
   `verifyPaymentEvent` (`src/lib/webhooks/sign.ts`) and `verifyPaymentCoin` (`src/lib/webhooks/verify-coin.ts`)

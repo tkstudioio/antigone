@@ -37,17 +37,27 @@ export type PaymentCoinResult =
        * - `no-coin`: nothing was ever sent to the contract address: do not ship.
        * - `underfunded`: only coins below the contract's amount.
        * - `unsafe`: a coin with the amount that cannot be counted on (swept, taken out of Arkade,
-       *   about to expire, or carrying an Arkade asset).
+       *   close to its expiry, or carrying an Arkade asset). One close to its expiry is renewed by
+       *   the gateway within minutes: check again.
        * - `spent`: a coin with the amount was there and has moved on (released, refunded, disputed):
        *   read the payment's current status before acting.
        */
       reason: "no-coin" | "underfunded" | "unsafe" | "spent";
     };
 
+/**
+ * 12 hours, the least the gateway accepts before it calls a payment `paid`: only a renewal keeps a
+ * coin alive until it is claimed, and that takes the renewal job some time.
+ */
+export const COIN_LIFETIME_MS = 12 * 60 * 60 * 1000;
+
 export type VerifyPaymentCoinOptions = {
   /** The Arkade operator's URL, from YOUR configuration, never from the event or the gateway. */
   indexerUrl: string;
-  /** Refuse a coin with less than this left before its batch expiry. Default 1 hour. */
+  /**
+   * Refuse a coin with less than this left before its batch expiry. Default {@link COIN_LIFETIME_MS},
+   * the gateway's own rule for `payment.paid`.
+   */
   minLifetimeMs?: number;
   /** Instead of `indexerUrl`'s provider (tests). */
   indexer?: CoinIndexer;
@@ -63,7 +73,12 @@ export type VerifyPaymentCoinOptions = {
  */
 export async function verifyPaymentCoin(
   event: PaymentEvent,
-  { indexerUrl, minLifetimeMs = 3_600_000, indexer, now = new Date() }: VerifyPaymentCoinOptions
+  {
+    indexerUrl,
+    minLifetimeMs = COIN_LIFETIME_MS,
+    indexer,
+    now = new Date(),
+  }: VerifyPaymentCoinOptions
 ): Promise<PaymentCoinResult> {
   const { contractAddress, params } = event.data;
   if (!contractAddress || !params)
