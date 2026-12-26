@@ -41,7 +41,8 @@ device, encrypted with the passphrase.
 `/login` lists the accounts saved on this device. Click yours, enter the passphrase, **Sign in**.
 The passphrase is checked locally; the login itself is a signed challenge.
 
-After a page reload, or 15 minutes without activity, the key is no longer in memory: an **Unlock &lt;username&gt;** dialog asks for
+After a page reload, or 15 minutes without activity (longer while a payment QR or a Lightning
+invoice is waiting), the key is no longer in memory: an **Unlock &lt;username&gt;** dialog asks for
 the passphrase again. On another device, use **Restore from seed phrase** (`/restore`): the 12
 words, the same passphrase and your username rebuild the same key.
 

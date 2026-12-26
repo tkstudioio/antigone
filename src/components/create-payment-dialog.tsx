@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Alert,
@@ -53,6 +53,7 @@ import {
   type PaymentDefaults,
   type PaymentDto,
 } from "@/hooks/payments";
+import { holdIdleLock } from "@/lib/auth/idle-lock";
 import { LINK_TTL_PRESETS, linkTtlLabel } from "@/lib/payment-link";
 import { MAX_PAYMENT_ITEMS } from "@/lib/payment-items";
 import { formatPrice } from "@/lib/utils";
@@ -107,6 +108,10 @@ function LivePayment({
   const status = live.data?.status ?? payment.status;
   const cancelled = live.data ? wasCancelled(live.data) : false;
   const amount = formatPrice(payment.amount);
+
+  // The QR stands on the counter with nobody touching this device: do not lock over it.
+  const expiresAt = live.data?.expiresAt ?? payment.expiresAt;
+  useEffect(() => holdIdleLock(Date.parse(expiresAt)), [expiresAt]);
 
   if (status === "paid" || status === "released") {
     return (

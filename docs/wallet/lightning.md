@@ -70,8 +70,8 @@ after that time.
 
 **Lightning** in the Receive dialog takes an amount and creates an invoice (valid ~30 min). The wallet gets
 exactly the amount; the payer pays the fee on top. The invoice must ask what the quote said, or it is not
-shown. The dialog can be closed, but the app must stay open and unlocked (it locks after 15
-minutes without activity): a payment not claimed within
+shown. The dialog can be closed, but the app must stay open and unlocked (an open invoice
+defers the idle lock until 2 minutes past its expiry): a payment not claimed within
 ~2 h of the invoice goes back to the payer. Open invoices stay listed on the wallet page.
 
 | Status     | Meaning                                                              |

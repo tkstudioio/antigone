@@ -62,7 +62,7 @@ never trusts the stored columns **nor the pubkey the server reports**:
     and says so (saving re-signs it and overwrites the tampered row); `unverified` (forged or
     missing record, e.g. a stored URL without a webhook action) pre-fills nothing and lists the
     stored values read-only as untrusted "what the server claims".
-- `SettingsIntegrityBanner` is silent for `none` / `ok`. For every other state it shows one plain headline (locked, signed in to another account, "changed outside your account", "couldn't confirm these details are yours"), an optional action (`Save to confirm` re-signs the signed values) and the technical reason plus the untrusted claimed values folded under "Details". Used on the Settings, Webhooks and admin Settings pages. The unlock flow is the global `UnlockDialog` (not dismissable, opens by itself when the session is authenticated and the key is locked), so the banner has no unlock button of its own.
+- `SettingsIntegrityBanner` is silent for `none` / `ok`. For every other state it shows one plain headline (locked, signed in to another account, "changed outside your account", "couldn't confirm these details are yours"), an optional action (`Save to confirm` re-signs the signed values) and the technical reason plus the untrusted claimed values folded under "Details". Used on the Settings, Webhooks and admin Settings pages. The unlock flow is the `UnlockDialog` of every merchant and admin page (not dismissable, opens by itself when the session is authenticated and the key is locked), so the banner has no unlock button of its own.
 - `UnlockDialog` compares the pubkey derived from the unlocked key with the session pubkey; when
   they differ it shows an "Identity mismatch" dialog (unlock the right account, or sign out) instead
   of proceeding.
@@ -196,7 +196,8 @@ fields without metadata, `successUrl`/`cancelUrl` optional: left out is the merc
 403 for a suspended merchant (the API-key check does not run on a session) or one without settings, 422 with
 `minimum` for an amount too small, 503 when the gateway is not configured, 429 past 30 creations a minute per
 merchant (`rateLimit`, keyed by pubkey). The dialog then shows the amount, the QR of `checkoutUrl` and Copy, and is
-**live**: it polls the payment every 2.5 s while open. "Waiting for the customer…" becomes "Customer is paying…"
+**live**: it polls the payment every 2.5 s while open, and defers the idle lock until the payment expires (at most
+45 minutes, [auth/keys-vault.md](auth/keys-vault.md)). "Waiting for the customer…" becomes "Customer is paying…"
 when the customer starts paying (`awaiting_payment`) and flips to a "Paid" status hero with **View payment** and
 **New payment**; a cancelled or expired link shows that instead. The footer while waiting is a quiet **Cancel link**
 and **Done**. One muted line under the QR says not to open the link on this device (paying from it would make this

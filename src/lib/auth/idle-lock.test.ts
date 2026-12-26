@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { IDLE_LOCK_MS, startIdleLock } from "./idle-lock";
+import { holdIdleLock, IDLE_HOLD_MAX_MS, IDLE_LOCK_MS, startIdleLock } from "./idle-lock";
 
 describe("startIdleLock", () => {
   let target: EventTarget;
@@ -59,6 +59,61 @@ describe("startIdleLock", () => {
       expect(onLock).toHaveBeenCalledOnce();
     }
   );
+
+  it("ignores a small clock correction and locks when the clock moved far back", () => {
+    vi.setSystemTime(Date.now() - 1000);
+    target.dispatchEvent(new Event("pointermove"));
+    expect(onLock).not.toHaveBeenCalled();
+    vi.setSystemTime(Date.now() - 60 * 60_000);
+    target.dispatchEvent(new Event("pointermove"));
+    expect(onLock).toHaveBeenCalledOnce();
+  });
+
+  describe("hold", () => {
+    it("defers the lock until what is waited for expires", () => {
+      holdIdleLock(Date.now() + 30 * 60_000);
+      vi.advanceTimersByTime(30 * 60_000 - 1);
+      expect(onLock).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(onLock).toHaveBeenCalledOnce();
+    });
+
+    it("never defers past the cap", () => {
+      holdIdleLock(Date.now() + 30 * 24 * 60 * 60_000);
+      vi.advanceTimersByTime(IDLE_HOLD_MAX_MS - 1);
+      expect(onLock).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(onLock).toHaveBeenCalledOnce();
+    });
+
+    it("never shortens the idle period", () => {
+      holdIdleLock(Date.now() + 1000);
+      holdIdleLock(Number.NaN);
+      vi.advanceTimersByTime(IDLE_LOCK_MS - 1);
+      expect(onLock).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(onLock).toHaveBeenCalledOnce();
+    });
+
+    it("goes back to the idle period once released", () => {
+      const release = holdIdleLock(Date.now() + 30 * 60_000);
+      vi.advanceTimersByTime(IDLE_LOCK_MS + 1000);
+      target.dispatchEvent(new Event("pointerdown"));
+      release();
+      vi.advanceTimersByTime(IDLE_LOCK_MS - 1);
+      expect(onLock).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(onLock).toHaveBeenCalledOnce();
+    });
+
+    it("does not outlive the key it was taken for", () => {
+      holdIdleLock(Date.now() + 40 * 60_000);
+      stop();
+      stop = startIdleLock({ onLock, target });
+      vi.advanceTimersByTime(IDLE_LOCK_MS);
+      expect(onLock).toHaveBeenCalledOnce();
+    });
+  });
 
   it("does nothing once stopped", () => {
     stop();
