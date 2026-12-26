@@ -40,3 +40,32 @@ export function verifyVerdictRecord(
   );
   return result.ok ? { ok: true, body: result.body } : { ok: false, reason: result.message };
 }
+
+/**
+ * What the arbiter's page may show and offer. A contract that only checks out is one the gateway could
+ * have invented whole, buyer and merchant keys included: until a funded coin is, or was, in its
+ * disputed script (`provesDispute`) nothing is called the buyer's, and nothing is written to those keys.
+ */
+export function disputeAccess(input: {
+  /** The contract passed `verifyDisputeForArbiter`. */
+  verified: boolean;
+  proven: boolean;
+  /** A funded coin sits in the disputed contract now. */
+  coinLive: boolean;
+  /** A verdict record signed by this arbiter for this payment. */
+  verdictSigned: boolean;
+  status: string;
+}): {
+  trust: "claimed" | "consistent" | "proven";
+  chat: boolean;
+  /** A live coin always leaves the verdict open: a record without its spend decided nothing. */
+  verdictForm: boolean;
+} {
+  const { verified, coinLive } = input;
+  const proven = verified && input.proven;
+  return {
+    trust: proven ? "proven" : verified ? "consistent" : "claimed",
+    chat: proven,
+    verdictForm: verified && (coinLive || (input.status === "disputed" && !input.verdictSigned)),
+  };
+}

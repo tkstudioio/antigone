@@ -3,7 +3,7 @@ import { signMessage } from "@/lib/auth/signature";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { testKey } from "@/test/sign-request";
-import { verifyDisputeReason, verifyVerdictRecord } from "./dispute-evidence";
+import { disputeAccess, verifyDisputeReason, verifyVerdictRecord } from "./dispute-evidence";
 
 const ID = "pay_" + "ab".repeat(16);
 const OTHER = "pay_" + "cd".repeat(16);
@@ -68,5 +68,41 @@ describe("verifyVerdictRecord", () => {
     });
     expect(verifyVerdictRecord(signed, arbiter.pubkey, OTHER).ok).toBe(false);
     expect(verifyVerdictRecord(signed, testKey().pubkey, ID).ok).toBe(false);
+  });
+});
+
+describe("disputeAccess", () => {
+  const base = {
+    verified: true,
+    proven: true,
+    coinLive: true,
+    verdictSigned: false,
+    status: "disputed",
+  };
+
+  it("a contract that only checks out proves nothing: no buyer, no chat", () => {
+    expect(disputeAccess({ ...base, proven: false, coinLive: false })).toEqual({
+      trust: "consistent",
+      chat: false,
+      verdictForm: true, // offered, but with no coin nothing can be signed
+    });
+    expect(disputeAccess({ ...base, verified: false })).toEqual({
+      trust: "claimed",
+      chat: false,
+      verdictForm: false,
+    });
+  });
+
+  it("a closed dispute stays proven, with nothing left to decide", () => {
+    expect(
+      disputeAccess({ ...base, coinLive: false, verdictSigned: true, status: "resolved" })
+    ).toEqual({ trust: "proven", chat: true, verdictForm: false });
+  });
+
+  it("a verdict record never hides the form while the funds are there", () => {
+    expect(disputeAccess({ ...base, verdictSigned: true }).verdictForm).toBe(true);
+    expect(disputeAccess({ ...base, verdictSigned: true, status: "resolved" }).verdictForm).toBe(
+      true
+    );
   });
 });

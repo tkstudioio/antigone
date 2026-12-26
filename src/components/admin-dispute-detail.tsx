@@ -33,7 +33,7 @@ import { useAdminDispute, useDisputeCheck, type DisputeCheck } from "@/hooks/adm
 import type { AdminDisputeDetail as Dispute } from "@/lib/backend/query-admin-disputes";
 import { outpointOf } from "@/lib/contract/coins";
 import { MISMATCH_LABELS } from "@/lib/contract/verify";
-import { verifyDisputeReason, verifyVerdictRecord } from "@/lib/dispute-evidence";
+import { disputeAccess, verifyDisputeReason, verifyVerdictRecord } from "@/lib/dispute-evidence";
 import type { PaymentStatus } from "@/lib/payment-status";
 import { formatPrice } from "@/lib/utils";
 
@@ -120,7 +120,7 @@ function VerdictSigned({ body }: { body: { buyerAmount: number; txid: string } }
 /** What this browser established about the dispute, and what is still only the gateway's word. */
 function CheckBanner({ check }: { check: DisputeCheck }) {
   return match(check)
-    .with({ status: "verified" }, ({ coin, coinError }) =>
+    .with({ status: "verified" }, ({ coin, coinError, proven }) =>
       coin ? (
         <Alert action="positive" icon={<ShieldCheck />}>
           <AlertTitle>Checked in this browser</AlertTitle>
@@ -129,12 +129,20 @@ function CheckBanner({ check }: { check: DisputeCheck }) {
             it on the network. Names and the description are the gateway&apos;s words.
           </AlertDescription>
         </Alert>
+      ) : proven ? (
+        <Alert action="muted" icon={<ShieldCheck />}>
+          <AlertTitle>The disputed funds have moved on</AlertTitle>
+          <AlertDescription>
+            They were in this contract on the network, so its keys are those of a real payment, but
+            there is nothing left to decide on.
+          </AlertDescription>
+        </Alert>
       ) : coinError ? (
         <Alert action="warning" icon={<ShieldAlert />}>
           <AlertTitle>The contract is consistent, but no disputed funds were found</AlertTitle>
           <AlertDescription>
             {coinError}. Without them nothing proves that the buyer and the merchant shown here are
-            real, and there is nothing to decide on.
+            real: the gateway could have made them up. There is nothing to decide on.
           </AlertDescription>
         </Alert>
       ) : (
@@ -196,9 +204,18 @@ function CheckBanner({ check }: { check: DisputeCheck }) {
 
 /**
  * The buyer's reason. Shown as evidence only from the body signed by the buyer key of the VERIFIED
- * contract for this very payment; anything else is labelled as the gateway's claim.
+ * contract for this very payment, and as the buyer's only when that contract is `proven` to be a real
+ * one; anything else is labelled as the gateway's claim.
  */
-function ReasonCard({ dispute: d, buyerPk }: { dispute: Dispute; buyerPk: string | null }) {
+function ReasonCard({
+  dispute: d,
+  buyerPk,
+  proven,
+}: {
+  dispute: Dispute;
+  buyerPk: string | null;
+  proven: boolean;
+}) {
   const signed = useMemo(
     () => (buyerPk ? verifyDisputeReason(d.disputeAction, buyerPk, d.id) : null),
     [d.disputeAction, d.id, buyerPk]
@@ -212,10 +229,18 @@ function ReasonCard({ dispute: d, buyerPk }: { dispute: Dispute; buyerPk: string
         {signed?.ok ? (
           <>
             <p className="text-sm whitespace-pre-wrap">{signed.body.reason}</p>
-            <p className="flex items-center gap-1 text-xs text-positive-text">
-              <ShieldCheck className="size-3 shrink-0" aria-hidden />
-              Signed by the buyer of this payment
-            </p>
+            {proven ? (
+              <p className="flex items-center gap-1 text-xs text-positive-text">
+                <ShieldCheck className="size-3 shrink-0" aria-hidden />
+                Signed by the buyer of this payment
+              </p>
+            ) : (
+              <p className="flex items-center gap-1 text-xs text-warning-text">
+                <ShieldAlert className="size-3 shrink-0" aria-hidden />
+                Signed by the key in the contract shown, which is not proven to be a real
+                buyer&apos;s
+              </p>
+            )}
           </>
         ) : !d.disputeReason && !d.disputeAction ? (
           <p className="text-sm text-muted-foreground">No reason was recorded.</p>
@@ -251,6 +276,13 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
     () => (key ? verifyVerdictRecord(d.verdictAction, key.pubkey, d.id) : null),
     [d.verdictAction, d.id, key]
   );
+  const access = disputeAccess({
+    verified: params !== null,
+    proven: check.status === "verified" && check.proven,
+    coinLive: coin !== null,
+    verdictSigned: verdict?.ok ?? false,
+    status: d.status,
+  });
   // From the contract once verified; until then the gateway's values, marked as such.
   const facts = {
     merchantPk: params?.merchantPk ?? d.merchantPubkey,
@@ -270,7 +302,11 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
 
         <CheckBanner check={check} />
 
-        <ReasonCard dispute={d} buyerPk={params?.buyerPk ?? null} />
+        <ReasonCard
+          dispute={d}
+          buyerPk={params?.buyerPk ?? null}
+          proven={access.trust === "proven"}
+        />
 
         {verdict?.ok ? <VerdictSigned body={verdict.body} /> : null}
         {d.verdictAction && verdict && !verdict.ok ? (
@@ -280,7 +316,18 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
           </Alert>
         ) : null}
 
-        {params ? (
+        {verdict?.ok && coin ? (
+          <Alert action="warning" icon={<ShieldAlert />}>
+            <AlertTitle>The disputed funds are still there</AlertTitle>
+            <AlertDescription>
+              A verdict of yours is recorded, but the network still shows {formatPrice(coin.value)}{" "}
+              in the disputed contract: it did not settle this. Decide before the deadline, or it
+              goes back to the buyer.
+            </AlertDescription>
+          </Alert>
+        ) : null}
+
+        {params && access.chat ? (
           // Both keys from the verified contract; the arbiter side is this browser's pinned key.
           <DisputeChatThread
             paymentId={d.id}
@@ -292,13 +339,14 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
           <Alert action="muted">
             <AlertTitle>Messages with the buyer and the merchant</AlertTitle>
             <AlertDescription>
-              The conversation opens once this dispute has been checked in this browser.
+              The conversation opens once this browser has found the disputed funds on the network:
+              until then the keys it would be encrypted to are not proven to be theirs.
             </AlertDescription>
           </Alert>
         )}
 
         {/* The evidence (reason, chat) comes first; the decision follows it. */}
-        {params && !verdict?.ok && (coin || awaitingVerdict(d)) && (
+        {params && access.verdictForm && (
           <AdminVerdictForm dispute={d} params={params} coinValue={coin?.value ?? null} />
         )}
       </div>
@@ -308,8 +356,12 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
           <CardHeader>
             <CardTitle className="flex flex-wrap items-center gap-2">
               Payment
-              <Badge variant="soft" action={params ? "positive" : "warning"}>
-                {params ? "From the checked contract" : "As the gateway says"}
+              <Badge variant="soft" action={access.trust === "proven" ? "positive" : "warning"}>
+                {match(access.trust)
+                  .with("proven", () => "From the checked contract")
+                  .with("consistent", () => "Consistent, not proven")
+                  .with("claimed", () => "As the gateway says")
+                  .exhaustive()}
               </Badge>
             </CardTitle>
           </CardHeader>
