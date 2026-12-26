@@ -216,23 +216,24 @@ exposed as an array in the merchant API. The merchant dashboard shows each one w
 depends on the payment's status (`flagText`, `src/lib/payment-flag-text.ts`)
 ([merchant.md](merchant.md#payments-dashboard)); nothing alerts anyone today.
 
-| Flag                | Set when                                                                                                                               |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `underpaid`         | the payment's coin is funded for the contract but short of `amount`                                                                    |
-| `carries_asset`     | a funded coin of the payment carries an Arkade asset, which the app cannot spend: never `paid` on it ([above](#sound-coins))           |
-| `coin_at_risk`      | the payment's coin arrived swept, unrolled, or less than 12 h from its batch expiry: `paid` only once renewed ([above](#sound-coins))  |
-| `late`              | the payment was paid by a coin created after its pay deadline (`expiresAt`); written with the transition, so `payment.paid` carries it |
-| `extra_coin`        | other funded coins sit at the payment's address (`extraCoins`)                                                                         |
-| `bounced`           | the payment's own coin was bounced back to the buyer                                                                                   |
-| `swept`             | the operator swept the batch of the payment's coin or of an extra coin                                                                 |
-| `unclassified`      | a spend of the payment's coin did not match a function that moves its status                                                           |
-| `no_watch_data`     | the payment has no stored `disputeScript`/`contractLeaves`: it cannot be watched                                                       |
-| `ambiguous_renewal` | the payment's coin was renewed with another coin and their renewals cannot be told apart                                               |
-| `renew_fee`         | the operator charged for a renewal the job submitted: the coin was **not** renewed (below)                                             |
-| `renew_overdue`     | a coin listed for `renew` has less than 12 h to its batch expiry: it is about to be swept                                              |
-| `unspendable`       | a keyless spend of one of its coins never goes (the builder refuses it, or it is the bounce of a coin with an asset): ask a person     |
-| `spend_failing`     | a `claim`, `bounce` or `fallback` of one of its coins failed 8 runs in a row (still retried)                                           |
-| `unreadable`        | its coins could not be read whole for 8 ticks in a row, usually an address somebody filled with coins ([above](#crowded-addresses))    |
+| Flag                | Set when                                                                                                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `underpaid`         | the payment's coin is funded for the contract but short of `amount`                                                                                                |
+| `carries_asset`     | a funded coin of the payment carries an Arkade asset, which the app cannot spend: never `paid` on it ([above](#sound-coins))                                       |
+| `coin_at_risk`      | the payment's coin arrived swept, unrolled, or less than 12 h from its batch expiry: `paid` only once renewed ([above](#sound-coins))                              |
+| `late`              | the payment was paid by a coin created after its pay deadline (`expiresAt`); written with the transition, so `payment.paid` carries it                             |
+| `extra_coin`        | other funded coins sit at the payment's address (`extraCoins`)                                                                                                     |
+| `bounced`           | the payment's own coin was bounced back to the buyer                                                                                                               |
+| `swept`             | the operator swept the batch of the payment's coin or of an extra coin                                                                                             |
+| `unclassified`      | a spend of the payment's coin did not match a function that moves its status                                                                                       |
+| `no_watch_data`     | the payment has no stored `disputeScript`/`contractLeaves`: it cannot be watched                                                                                   |
+| `ambiguous_renewal` | the payment's coin was renewed with another coin and their renewals cannot be told apart                                                                           |
+| `renew_fee`         | the operator charged for a renewal the job submitted: the coin was **not** renewed (below)                                                                         |
+| `renew_overdue`     | a coin listed for `renew` has less than 12 h to its batch expiry: it is about to be swept                                                                          |
+| `unspendable`       | a keyless spend of one of its coins never goes (the builder refuses it, or it is the bounce of a coin with an asset): ask a person                                 |
+| `spend_failing`     | a `claim`, `bounce` or `fallback` of one of its coins failed 8 runs in a row (still retried)                                                                       |
+| `unreadable`        | its coins could not be read whole for 8 ticks in a row, usually an address somebody filled with coins ([above](#crowded-addresses))                                |
+| `altered`           | the stored order is not the one the payment was created with ([data.md](data.md#sealed-payments)): the status still follows the money, its webhook events are held |
 
 ### `classifySpend(contract, coin, spend)` (`src/lib/contract/classify.ts`)
 

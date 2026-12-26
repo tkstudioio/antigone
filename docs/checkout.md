@@ -25,22 +25,39 @@ the gateway, though: [trust limits](crypto.md#trust-limits)). A malicious server
 refuse service (404, 409, 503, a wrong contract), but any contract that would pay someone else,
 another amount, under another arbiter or on another operator is **blocked**: no QR, no address.
 
-<a id="the-links-pin"></a>
+<a id="the-links-pin"></a><a id="the-payment-link"></a>
 
-**The link's pin.** `checkoutUrl` is `<APP_URL>/pay/<id>#c=<32 hex>`: the first 128 bits of the SHA-256 of the
-order (id, merchant key, amount, description, items, reference, return URLs; `src/lib/link-pin.ts`). The page
-recomputes it from the view (`useLinkPin`), because everything else it checks is relative to the merchant and
-the amount the gateway shows. The fragment never reaches a server.
+**The payment link.** `checkoutUrl` is `<APP_URL>/pay/<id>#c=<pin>.<token>` (32 + 32 hex, `src/lib/link-pin.ts`). The
+fragment never reaches a server by itself.
 
-| Link                                                                        | Page                                                                                                                                                                        |
-| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| the pin matches (its case, and anything appended after it, do not count)    | nothing to say                                                                                                                                                              |
-| another pin, or a damaged one                                               | stage `altered`: no registration, no QR, no Lightning. The actions on the money of a contract this browser kept stay                                                        |
-| no pin: made before pins, typed by hand, built from the id by an integrator | "Check who you are paying" with the merchant and the amount on the `start`, `registering` and `pay` stages; the receipt says nothing. Never blocked: old links keep working |
+- The **pin** is the first 128 bits of the SHA-256 of the order (id, merchant key, amount, description, items,
+  reference, return URLs). The page recomputes it from the view (`useLinkPin`), because everything else it checks
+  is relative to the merchant and the amount the gateway shows.
+- The **token** is what lets its holder read the order: an HMAC of the id under a key the database does not have
+  (`paymentAccessToken`, [data.md](data.md#sealed-payments)). The page sends it in `x-payment-access`, never in a
+  URL.
 
-The page printed in the receipt PDF carries the pin of the order this browser verified, so another device
-opened with the receipt code checks the same order. The server has its own check, for every link: a row
-rewritten in the database is answered 409 ([data.md](data.md#sealed-payments)), which is the `altered` stage too.
+The browser keeps both in its `pay:<id>` record (`savePaymentLink`) once the pin matched, so a reload without the
+fragment works.
+
+| Who asks for the order                                                                 | Gets                                                                                   |
+| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `GET /api/pay/[id]` with the token                                                     | the full view (`limited: false`)                                                       |
+| `POST /api/pay/[id]/read`, signed by the payment's buyer key (kept here or typed code) | the full view: a returning buyer, a second device                                      |
+| `GET /api/pay/[id]` with the id alone                                                  | `limited: true`: id, status, amount, expiry, the merchant's name                       |
+| `POST /api/pay/[id]/contract` (register) without the token                             | 403: whoever registers may read the order from then on                                 |
+| the refund offer                                                                       | the token (`GET …/refund-offer`) or the buyer's signature (`POST …/refund-offer/read`) |
+
+| What this browser has                             | Page                                                                                                                         |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| a link whose pin matches                          | as usual                                                                                                                     |
+| a link of another order (its own or the one kept) | stage `altered`: no registration, no QR, no Lightning. The actions on the money of a contract this browser kept stay         |
+| no whole link, nobody registered                  | stage `incomplete`: ask the merchant for the full link. Cut, damaged, typed by hand or built from the id is the same         |
+| no whole link, somebody registered                | the receipt code (`locked`): it opens the receipt and everything on it, but an unpaid payment stays `incomplete`, never a QR |
+
+The link printed in the receipt PDF is the whole one. Who has it can read the order; it moves no money. The
+server has its own check, for every link: a row rewritten in the database is answered 409
+([data.md](data.md#sealed-payments)), which is the `altered` stage too.
 
 Saving the receipt code is the buyer's choice and responsibility: the page offers it and never makes
 it a gate. There is no `/receipt/<id>` any more (404, no redirect: pre-alpha).
@@ -73,7 +90,8 @@ Lightning switch and the Lightning steps), `lightning-send.tsx` (Send to Lightni
 
 | Stage             | When                                                                                                                                                                                                                                   | Shows                                                                                                                                                                                                                                                                                                                                                            |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `altered`         | the link's pin is another order's or damaged, or the gateway refuses the record (409) ([above](#the-links-pin))                                                                                                                        | "Don't pay: this is not the order your link was made for"; open the full link again, or ask the merchant for a new one. The order is not shown                                                                                                                                                                                                                   |
+| `altered`         | the link's pin is another order's, or the gateway refuses the record (409) ([above](#the-links-pin))                                                                                                                                   | "Don't pay: this is not the order your link was made for"; open the full link again, or ask the merchant for a new one. The order is not shown                                                                                                                                                                                                                   |
+| `incomplete`      | no whole link here, and nobody registered or the payment is still to be paid ([above](#the-payment-link))                                                                                                                              | "This link is incomplete": nothing can be paid here, ask the merchant for the full link                                                                                                                                                                                                                                                                          |
 | `swapped`         | this browser kept a verified contract and the gateway shows another one, or none (`isSwapped`)                                                                                                                                         | "Don't pay: these are not the payment details you started with", and the actions on the money in the **kept** contract                                                                                                                                                                                                                                           |
 | `already-paid`    | verified, `awaiting_payment` or `expired` without a coin, but a funded coin was at the scripts and moved on (`everFunded`)                                                                                                             | "This payment was already paid", do not pay again; the refund wallet and "Keep your receipt"                                                                                                                                                                                                                                                                     |
 | `arriving`        | verified, reported unpaid, and this browser has seen the whole amount at the open script for less than 5 minutes                                                                                                                       | "{amount} received, confirming…"; the same sections as `underpaid`                                                                                                                                                                                                                                                                                               |
@@ -85,7 +103,7 @@ Lightning switch and the Lightning steps), `lightning-send.tsx` (Send to Lightni
 | `start`           | no contract, link not expired (status `created`)                                                                                                                                                                                       | one big **Pay {amount}** button and "You will have N minutes to pay" (`payWindowSec`)                                                                                                                                                                                                                                                                            |
 | `registering`     | the customer clicked **Pay {amount}**, no contract yet                                                                                                                                                                                 | "Preparing your payment…" while `useStartPayment` registers                                                                                                                                                                                                                                                                                                      |
 | `register-failed` | the registration failed (`final`: refused with 409)                                                                                                                                                                                    | **Try again** (same key); `final`: "This payment link is no longer valid", ask the merchant for a new one                                                                                                                                                                                                                                                        |
-| `locked`          | a contract exists but this browser holds no key of it                                                                                                                                                                                  | `CheckoutLocked` + `ReceiptCodeForm`: unpaid, "started on another device" (type the code to continue, or ask for a new link); after payment, "Enter your receipt code"                                                                                                                                                                                           |
+| `locked`          | a contract exists (or, with the limited view, the payment moved on from `created`) but this browser holds no key of it                                                                                                                 | `CheckoutLocked` + `ReceiptCodeForm`: unpaid, "started on another device" (type the code to continue, or ask for a new link); after payment, "Enter your receipt code"                                                                                                                                                                                           |
 | `wrong-key`       | a typed code that is not this payment's                                                                                                                                                                                                | "That code belongs to a different payment" and the code form again                                                                                                                                                                                                                                                                                               |
 | `verifying`       | `verifyPaymentContract` running                                                                                                                                                                                                        | "Checking this payment is safe…"                                                                                                                                                                                                                                                                                                                                 |
 | `blocked`         | verification returned mismatches                                                                                                                                                                                                       | the same plain headline as `arbiter`; the mismatch list (`MISMATCH_LABELS`) is folded under "Technical details"                                                                                                                                                                                                                                                  |
@@ -191,15 +209,18 @@ this browser did not register unless the buyer types the receipt code, which unl
 
 ### Pay from another device
 
-Typing the receipt code on another device unlocks the page (`useReceiptUnlock`, source `code`). That
-browser has no checkout record, so `claimAt` is only the gateway's word (the
-`pay-blocked` check in `payPageStage`). The QR is shown only when `claimAt −
-disputeWindowSec ≥ now − payWindowSec − CLAIM_AT_TOLERANCE_SEC` (this browser's clock;
-`payWindowSec` from `GET /api/public/config`): an unpaid contract was registered within the pay window, so an
-older start means a dispute window shorter than published. Otherwise the stage is `pay-blocked` with
-the `claimAt` mismatch ("Pay from the browser where you started the checkout, or ask the merchant for
-a new payment link"). Signing paths on an existing coin (release, dispute, renew, refund offer) are
-unchanged.
+Start from the whole link. With it, typing the receipt code on another device unlocks the page
+(`useReceiptUnlock`, source `code`), and since that browser has no checkout record `claimAt` is only the
+gateway's word (the `pay-blocked` check in `payPageStage`). The QR is shown only when `claimAt −
+disputeWindowSec ≥ now − payWindowSec − CLAIM_AT_TOLERANCE_SEC` (this browser's clock; `payWindowSec` from
+`GET /api/public/config`): an unpaid contract was registered within the pay window, so an older start means a
+dispute window shorter than published. Without the link, the code opens the payment but the stage is
+`incomplete`: nothing there says which order it must be. Signing paths on an existing coin (release, dispute,
+renew, refund offer) need no link.
+
+**If the stored payment was changed or deleted**, a second device that has only the receipt code can do nothing:
+the key is there, the contract is not. The browser that paid keeps its own copy of the contract, and the
+receipt PDF prints one ("Without the gateway").
 
 ## After payment
 
@@ -403,19 +424,19 @@ it): they are read as before, the key then comes from the typed code. A record a
 `src/lib/receipt-code.ts` (`newReceiptCode`, `formatReceiptCode`, `parseReceiptCode`,
 `receiptKeyFromCode`, `codeGroup`).
 
-| Function                           | Does                                                                                     |
-| ---------------------------------- | ---------------------------------------------------------------------------------------- |
-| `newBuyerKey()`                    | random secp256k1 key, `{ privateKey, pubkey }` (legacy attempts only)                    |
-| `addCheckoutAttempt(id, r)`        | append an attempt; false when storage is unavailable                                     |
-| `readCheckoutKeys(id)`             | the valid attempts (an entry whose private key is not its pubkey's is ignored)           |
-| `findCheckoutKey(records, pubkey)` | the attempt that used `pubkey`, or null                                                  |
-| `pendingAttempt(records)`          | the newest attempt that still holds a `code` or `privateKey`: the key a retry signs with |
-| `touchAttempt(id, pubkey, at)`     | set that attempt's `registeredAt` (an attempt the server never accepted, before a retry) |
-| `retryAction(view, records)`       | `resolve` / `touch` / `post`: what a retry does from the freshly fetched view            |
-| `recordPrivateKey(record, id)`     | the attempt's key: stored (legacy), derived from its `code`, or null                     |
-| `pickReceiptKey({ … })`            | which key the page uses: local record or typed code                                      |
-| `receiptUrl(origin, id)`           | `<origin>/pay/<id>` (no secret)                                                          |
-| `isStorageWritable()`              | write-then-remove probe; leaves nothing behind                                           |
+| Function                                           | Does                                                                                     |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `newBuyerKey()`                                    | random secp256k1 key, `{ privateKey, pubkey }` (legacy attempts only)                    |
+| `addCheckoutAttempt(id, r)`                        | append an attempt; false when storage is unavailable                                     |
+| `readCheckoutKeys(id)`                             | the valid attempts (an entry whose private key is not its pubkey's is ignored)           |
+| `findCheckoutKey(records, pubkey)`                 | the attempt that used `pubkey`, or null                                                  |
+| `pendingAttempt(records)`                          | the newest attempt that still holds a `code` or `privateKey`: the key a retry signs with |
+| `touchAttempt(id, pubkey, at)`                     | set that attempt's `registeredAt` (an attempt the server never accepted, before a retry) |
+| `retryAction(view, records)`                       | `resolve` / `touch` / `post`: what a retry does from the freshly fetched view            |
+| `recordPrivateKey(record, id)`                     | the attempt's key: stored (legacy), derived from its `code`, or null                     |
+| `pickReceiptKey({ … })`                            | which key the page uses: local record or typed code                                      |
+| `savePaymentLink(id, link)`, `readPaymentLink(id)` | the link's pin and token beside the keys; the pin is written once                        |
+| `isStorageWritable()`                              | write-then-remove probe; leaves nothing behind                                           |
 
 Every storage access is wrapped in try/catch; the page treats unwritable storage as blocking for a
 fresh payment (`storage` stage).
@@ -503,6 +524,7 @@ Response `{ params, address, nonce }`.
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 200         | Registered: the contract is frozen                                                                                                                                                                                                                                                                    |
 | 401/400/413 | Signature, nonce, body (see [auth/flows.md](auth/flows.md))                                                                                                                                                                                                                                           |
+| 403         | Without the link's token (`x-payment-access`)                                                                                                                                                                                                                                                         |
 | 404         | Unknown payment id                                                                                                                                                                                                                                                                                    |
 | 409         | Not `created` (a buyer already registered, or paid/settled); another contract version; frozen fee action unverifiable; operator dust changed; merchant suspended ("This merchant cannot take new payments right now"); merchant payout settings unverifiable or on another operator; replayed request |
 | 410         | Past `expiresAt`, or status `expired`                                                                                                                                                                                                                                                                 |
@@ -518,7 +540,7 @@ started paying and the pay window lapsed, the payment is `expired` and the merch
 ## Server: public view
 
 `GET /api/pay/[id]` (`src/app/api/pay/[id]/route.ts`) → `getCheckoutView` (`query-checkout.ts`),
-404 for an unknown or malformed id, 409 for a payment whose stored terms are not the ones created, 429 past 240 reads a minute per client IP; `Cache-Control:
+the full view only with the link's token ([above](#the-payment-link)), 404 for an unknown or malformed id, 409 for a payment whose stored terms are not the ones created, 429 past 240 reads a minute per client IP; `Cache-Control:
 no-store` (the page reads it right after the buyer's own actions, [ddos.md](ddos.md#3-caching)). Returns `CheckoutView`: `id`, `status`, `amount`, `fee`,
 `feeBps`, `description`, `items` (the line items, empty without; display data), `reference`, `nonce`, `expiresAt`, `successUrl`, `cancelUrl`, `network`,
 `merchant { pubkey, displayName, payoutAction }` (`payoutAction`: the settings action frozen at

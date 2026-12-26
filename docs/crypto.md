@@ -66,16 +66,18 @@ use the x-only form (BIP340).
 
 ## Hashes and derivations
 
-| Value                  | Definition                                                                                                                      | Where                                |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| `paymentRef`           | `sha256(merchantPk ‖ paymentId ‖ u16be len ‖ reference ‖ nonce)`; binds the contract to one payment                             | `src/lib/contract/payment-ref.ts`    |
-| Contract address       | Taproot of the compiled `PaymentOpen` leaves with the 13 constructor arguments, on the operator's key                           | `deriveContract` (`derive.ts`)       |
-| `contractVersion`      | `sha256(sha256(artifact) ‖ sha256(disputedArtifact))`                                                                           | `contractVersionOf` (`versions.ts`)  |
-| API key hash           | `sha256(secret)` hex, compared in constant time                                                                                 | `src/lib/api-keys.ts`                |
-| Chat `ctx`, commitment | [crypto/chat.md](crypto/chat.md#envelope)                                                                                       | `src/lib/crypto/message-envelope.ts` |
-| Link pin               | first 128 bits of the sha256 of the order the pay page shows, in the link's fragment ([checkout.md](checkout.md#the-links-pin)) | `src/lib/link-pin.ts`                |
-| Payment seal           | HMAC-SHA256, under a key derived from `AT_REST_KEY`, of a payment's frozen terms ([data.md](data.md#sealed-payments))           | `src/lib/crypto/payment-seal.ts`     |
-| Body hash              | `sha256(raw body bytes)` hex, inside every signed envelope                                                                      | `bodySha256Hex`                      |
+| Value                  | Definition                                                                                                                         | Where                                    |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `paymentRef`           | `sha256(merchantPk ‖ paymentId ‖ u16be len ‖ reference ‖ nonce)`; binds the contract to one payment                                | `src/lib/contract/payment-ref.ts`        |
+| Contract address       | Taproot of the compiled `PaymentOpen` leaves with the 13 constructor arguments, on the operator's key                              | `deriveContract` (`derive.ts`)           |
+| `contractVersion`      | `sha256(sha256(artifact) ‖ sha256(disputedArtifact))`                                                                              | `contractVersionOf` (`versions.ts`)      |
+| API key hash           | `sha256` of a tag, the merchant's key and the secret, compared in constant time; stored encrypted                                  | `src/lib/api-keys.ts`                    |
+| Chat `ctx`, commitment | [crypto/chat.md](crypto/chat.md#envelope)                                                                                          | `src/lib/crypto/message-envelope.ts`     |
+| Link pin               | first 128 bits of the sha256 of the order the pay page shows, in the link's fragment ([checkout.md](checkout.md#the-payment-link)) | `src/lib/link-pin.ts`                    |
+| Link token             | first 128 bits of an HMAC-SHA256 of the payment id, under a key derived from `AT_REST_KEY`: reads the order                        | `paymentAccessToken` (`payment-seal.ts`) |
+| Payment seal           | HMAC-SHA256, under a key derived from `AT_REST_KEY`, of a payment's frozen terms ([data.md](data.md#sealed-payments))              | `src/lib/crypto/payment-seal.ts`         |
+| Buyer seal             | the same, of the id and the key that registered: only that key reads the order without the link                                    | `payment-seal.ts`                        |
+| Body hash              | `sha256(raw body bytes)` hex, inside every signed envelope                                                                         | `bodySha256Hex`                          |
 
 ## What each party verifies
 

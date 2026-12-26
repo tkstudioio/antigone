@@ -57,12 +57,15 @@ gateway state.
 
 ## Troubleshooting
 
-**The buyer sees "Check who you are paying".** The link lost its last part, `#c=…`, usually because it was
-built from the payment id. Send the buyer to `checkoutUrl` exactly as the API returned it.
+**The buyer sees "This link is incomplete".** The link lost its last part, `#c=…`, or some of it, usually because it was
+built from the payment id, shortened, or had something appended. Send the buyer to `checkoutUrl` exactly as the API
+returned it.
 
-**The buyer sees "this is not the order your link was made for".** Part of `#c=…` is missing or changed, or the
-order was changed after the link was made. Read the payment again and compare it with your order before
-sending a new link.
+**The buyer sees "this is not the order your link was made for".** The order was changed after the link was made, or the
+link is of another payment. Read the payment again and compare it with your order before sending a new link.
+
+**Every API call answers 401 after an upgrade of the gateway.** The keys from before it no longer work: make a new one in
+**API keys**.
 
 **Creating a payment answers 403 "Set a payout address".** Open Settings, check the payout address
 and click **Save**. The API key alone is not enough.

@@ -31,10 +31,10 @@ contract parameters), the watcher's view of the Arkade indexer, or business data
 | `SignedAction` (`signed_action`)       | every signed mutation: `pubkey`, `audience` (the origin it was signed for, empty before envelope v3), `method`, `path`, `ts`, `nonce` (unique: the anti-replay store), `body_sha256`, `body` (text, null when not stored), `signature`                                                                                                                                                                                                                                                                                                                                                                    | [auth/flows.md](auth/flows.md), [crypto.md](crypto.md)                               |
 | `SignedNonce` (`signed_nonce`)         | nonces of signed reads, `expires_at`: refuses replays while a request is fresh, pruned by later reads                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | [auth/flows.md](auth/flows.md)                                                       |
 | `Merchant` (`merchant`)                | `display_name`, `payout_address`, `webhook_url`, `webhook_secret_enc` (AES-GCM, [bound to the row](#secrets)), `webhook_failures` / `webhook_paused_until` / `webhook_responsive` (what deliveries said about the endpoint, [webhooks.md](merchant/webhooks.md#fairness-and-backoff)), `settings_action_id` / `webhook_action_id` (the signed PUTs that set them), `default_link_ttl_minutes` + `default_link_ttl_action_id` (default payment link lifetime and the signed PUT of the new-payment defaults), `default_success_url` / `default_cancel_url` (default return URLs, same PUT), `suspended_at` | [merchant.md](merchant.md)                                                           |
-| `ApiKey` (`api_key`)                   | `prefix` (unique lookup handle), `hash` (sha256 of the secret, never the secret), `name`, `last_used_at`, `revoked_at`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | [merchant.md](merchant.md#api-keys)                                                  |
+| `ApiKey` (`api_key`)                   | `prefix` (unique lookup handle), `hash` (encrypted sha256 of the merchant's key and the secret, never the secret), `name`, `last_used_at`, `revoked_at`                                                                                                                                                                                                                                                                                                                                                                                                                                                   | [merchant.md](merchant.md#api-keys)                                                  |
 | `Setting` (`setting`)                  | one row (`id = 1`): `fee_bps`, `fee_address_action_id` (the arbiter-signed fee settings)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | [admin.md](admin.md)                                                                 |
 | `Payment` (`payment`)                  | below                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | [merchant.md](merchant.md), [checkout.md](checkout.md), [lifecycle.md](lifecycle.md) |
-| `WebhookEvent` (`webhook_event`)       | the outbox: one row per status change, written in the transaction of the change; `sequence` (1, 2, … per payment, unique), `payload` (exact JSON sent), `status`, `attempts`, `next_attempt_at` (also the delivery claim)                                                                                                                                                                                                                                                                                                                                                                                 | [merchant/webhooks.md](merchant/webhooks.md)                                         |
+| `WebhookEvent` (`webhook_event`)       | the outbox: one row per status change, written in the transaction of the change; `sequence` (1, 2, … per payment, unique), `payload` (exact JSON sent; null while held), `facts` (of a held event), `status`, `attempts`, `next_attempt_at` (also the delivery claim)                                                                                                                                                                                                                                                                                                                                     | [merchant/webhooks.md](merchant/webhooks.md)                                         |
 | `Chat` / `Message` (`chat`, `message`) | the dispute chat of a payment: one `Chat` per payment (created by its first message), `Message` = sender pubkey (plain text, not an `Account` FK: the buyer has none), `prev_hash` (unique per chat: the linear hash chain), `signed_action_id` (unique), `sent_at`. The encrypted envelope is only in the signed action's `body`. At most 300 messages per chat, text only                                                                                                                                                                                                                               | [crypto/chat.md](crypto/chat.md)                                                     |
 | `SpendAttempt` (`spend_attempt`)       | the jobs' bookkeeping, one row per keyless spend they attempted (`action` + `coin`): `payment_id`, `last_attempt_at` (the least recent is retried first), `failures` in a row (flag `spend_failing`); pruned after 30 days                                                                                                                                                                                                                                                                                                                                                                                | [lifecycle.md](lifecycle.md)                                                         |
 | `WebhookDelivery` (`webhook_delivery`) | one row per attempt (unique per event and attempt): HTTP status or error, never the response body                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | [merchant/webhooks.md](merchant/webhooks.md)                                         |
@@ -49,7 +49,7 @@ written only by the watcher. Grouped by who writes it:
 | Written by            | Columns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Creation              | `id` (`pay_` + 32 hex), `merchant_pubkey`, `reference`, `nonce` (32 random bytes, a `paymentRef` input), `amount`, `fee`, `fee_bps`, `fee_action_id` (frozen fee settings), `description`, `items` (JSON `[{ name, unitPrice, quantity }]`, the line items whose total is `amount`; null without items; display data like `description`, [merchant.md](merchant.md#line-items)), `metadata`, `success_url`, `cancel_url` (null for dashboard payments without return URLs), `expires_at` (the link deadline; at registration the pay deadline), `artifact`, `disputed_artifact`, `idempotency_key` + `request_hash` (unique per merchant), `reference_index` (the search), `terms_mac` (the seal)                                                                                                     |
-| Buyer registration    | `status = awaiting_payment`, `buyer_pubkey`, `buyer_refund_address`, `buyer_action_id`, `payout_action_id` (the merchant's signed payout settings the contract pays, frozen), `contract_address`, `contract_params`, `dispute_script`, `contract_leaves`, `claim_at`, `arbitrate_by`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Buyer registration    | `status = awaiting_payment`, `buyer_pubkey`, `buyer_mac` (its seal), `buyer_refund_address`, `buyer_action_id`, `payout_action_id` (the merchant's signed payout settings the contract pays, frozen), `contract_address`, `contract_params`, `dispute_script`, `contract_leaves`, `claim_at`, `arbitrate_by`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Buyer release         | `buyer_release_psbt` (JSON `{ psbt, checkpoints }`, legacy: the buyer's one-round release signatures, only for payments on a contract version whose `release` needs the merchant; [checkout.md](checkout.md#after-payment))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | Watcher (tick/sync)   | `status`, `paid_at`, `paid_amount`, `coin_outpoint`, `extra_coins`, `vtxo_expires_at`, `last_renewed_at`, `settled_at`, `verdict`, `refunded_amount` (sats the buyer received on `refunded`: the coin, or the buyer's leg of a partial refund), `refunded_items` (JSON `[{ index, amount }]`, which lines that refund gave back, written with `refunded_amount` only when it adds up to it), `txids`, `flag` (`flags`); the jobs' bookkeeping, in raw SQL so that `updated_at` does not move: `last_synced_at` (last sync that read the coins), `watched_at` (the tick's queue), `sync_claimed_at` (the public sync's interval), `read_failures` (ticks in a row that could not read it whole), `coin_due_at` (when a coin next needs a job; [lifecycle.md](lifecycle.md#which-payments-a-run-takes)) |
 | Merchant refund offer | `merchant_refund_offer` (JSON `{ merchantShare, psbt, checkpoints, items? }`, the merchant's one-round half of a partial refund, with its optional per-item breakdown; dropped when the coin moves; [merchant.md](merchant.md#partial-refund))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -103,26 +103,36 @@ The extension of the Prisma client in `src/db/sealed-columns.ts` encrypts these 
 decrypts the ones a query names in its `select`, or, of a whole row, the fields the code reads. So a list or the
 tick must `select` only what it needs, and then decrypts nothing else:
 
-| Table           | Encrypted columns                                                                                              | Bound to |
-| --------------- | -------------------------------------------------------------------------------------------------------------- | -------- |
-| `account`       | `username`                                                                                                     | `pubkey` |
-| `merchant`      | `display_name`, `webhook_url`, `default_success_url`, `default_cancel_url`                                     | `pubkey` |
-| `payment`       | `description`, `items`, `metadata`, `reference`, `success_url`, `cancel_url`, `request_hash`, `dispute_reason` | `id`     |
-| `signed_action` | `body`, on every path, byte for byte the signed text                                                           | `nonce`  |
-| `webhook_event` | `payload`                                                                                                      | `id`     |
+| Table           | Encrypted columns                                                                                                       | Bound to                    |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| `account`       | `username`                                                                                                              | `pubkey`                    |
+| `merchant`      | `display_name`, `webhook_url`, `default_success_url`, `default_cancel_url`                                              | `pubkey`                    |
+| `api_key`       | `hash`                                                                                                                  | `merchant_pubkey`, `prefix` |
+| `payment`       | `nonce`, `description`, `items`, `metadata`, `reference`, `success_url`, `cancel_url`, `request_hash`, `dispute_reason` | `merchant_pubkey`, `id`     |
+| `signed_action` | `body`, on every path, byte for byte the signed text                                                                    | `pubkey`, `path`, `nonce`   |
+| `webhook_event` | `payload`                                                                                                               | `payment_id`, `id`          |
+
+The binding includes the **owner**, so a row made to belong to somebody else does not open for them. It says where
+a value belongs, not when: an older value of the same row and column can be put back.
 
 Rules for code:
 
-- Use `db`. `rawDb` reads ciphertext and stores plaintext: only `secrets:reencrypt` and tests (ESLint).
-- A write of a listed column names its one row by the key above in `data` (create) or `where` (update), and
-  nested writes are not allowed: both throw otherwise.
+- Use `db`, or `lenientDb` for reads that **show** things: there a value that does not open reads as `[unreadable]`
+  and is logged, so one bad row does not take a list, a page or a sign-in down. Check what you act on (a seal, a
+  signature): the placeholder matches neither. `rawDb` reads ciphertext and stores plaintext: only
+  `secrets:reencrypt`, the start check and tests (ESLint refuses the name elsewhere).
+- A write of a listed column names its one row by every column above in `data` (create) or `where` (update), those
+  columns are never updated, and nested writes are not allowed: all throw otherwise.
+- **Nothing encrypted may stand between money and its record.** A status transition never depends on a listed
+  column ([held events](merchant/webhooks.md)).
+- An id that points at a `signed_action` is not trusted: return the action through `actionOf` or a verifier.
 - A listed column cannot be filtered or sorted on, in Prisma or raw SQL.
 - A new column with business text goes in `SEALED_MODELS`. After every db test file `src/test/db-setup.ts`
   fails on plaintext in a listed column, and `sealed-columns.db.test.ts` looks for its marker texts in every
   text column of the database.
 
 **Plain on purpose:** amounts, statuses and dates (the database filters and sorts on them); keys, addresses,
-contract parameters, scripts, PSBTs, txids and `refunded_items` (the tick reads them, and they are on the
+contract parameters, scripts, PSBTs, txids, `refunded_items` and `webhook_event.facts` (the tick reads them, and they are on the
 network or hold no text); `idempotency_key` (unique constraint and lookup); `signed_action`'s envelope;
 `webhook_delivery.error` (fixed codes); `api_key.name`. So a dump still shows how much each public key sold and
 when. `signed_action.body_sha256` and the signatures commit to the plaintext, so a **guess** of a short
@@ -131,20 +141,31 @@ body can be confirmed.
 **Search by reference.** `reference_index` is an HMAC of the reference (NFKC, trimmed, lower case), keyed per
 merchant: it finds the whole reference only. Descriptions cannot be searched.
 
-**Failures.** A value that does not open (changed, moved to another row, or a missing key) throws
+**Failures.** A value that does not open (changed, moved to another row or owner, or a missing key) throws
 `AtRestError`, which names table, column and row, never the value. Plaintext in a listed column is refused
-the same way. Without the right key no signed request, payment or status change can be stored: a
-production server refuses to start without a usable `AT_REST_KEY` (`src/instrumentation.ts`), and the tick
-catches up once it is back. **Losing the key loses these columns**: back it up apart from the database.
+the same way. A
+production server refuses to start without a usable `AT_REST_KEY`, or with one that opens none of the oldest
+accounts (`src/instrumentation.ts`, `src/db/canary.ts`). If it runs with the wrong key all the same, statuses and coins are
+still recorded and the webhook events are held. The tick answers how many (`unreadable`): above 0 somebody must look.
+**Losing the key loses these columns**: back it up apart from the database.
 
 ### Sealed payments
 
 `payment.terms_mac` is an HMAC, with a key derived from `AT_REST_KEY`, of what is frozen at creation: id,
-merchant key, amount, fee, fee rate, nonce, description, items, reference and return URLs
+merchant key, amount, fee, fee rate and signed fee settings, nonce, description, items, reference and return URLs
 (`src/lib/crypto/payment-seal.ts`). `assertPaymentTerms` checks it before the checkout view is served, a buyer
 registers or a payment is returned to its merchant (each of which could hand out a link), so somebody who can
 only write to the database cannot repoint an open payment to another merchant: the answer is 409. A missing
-seal counts as a wrong one. The list does not check it (it hands out no link).
+seal, or a term that does not open, counts as a wrong one. The payments list and the wallet lookup check it too and
+mark the row (`altered`) instead of failing. Webhook events are built and sent only from sealed terms.
+
+Two more digests come from the same key: `payment.buyer_mac` seals the key that registered as the buyer, and the
+[payment link](checkout.md#the-payment-link)'s token is derived from the payment id. Together they decide who reads an
+order without an account. A token is accepted under every key of the keyring.
+
+**Not sealed:** `status`, `paid_at`, `paid_amount`, `expires_at` and what else the watcher writes. Whoever writes to the
+database can make the API answer `paid`: integrators must verify the webhook **and** the coin
+(`verifyPaymentEvent`, `verifyPaymentCoin`), never ship on the `GET` alone.
 
 ## Secrets
 
@@ -175,20 +196,32 @@ browser (`pay:<id>`, the receipt code stays in the record); the buyer's only oth
    prints counts), then `pnpm secrets:reencrypt --apply`. On a database that is not on localhost both
    also need `--allow-remote-db`. It is safe to run again, and while the gateway runs.
    It covers the webhook secrets, the sealed columns, the reference index and the payment seals.
-4. When it reports everything as current, remove `AT_REST_KEY_PREVIOUS` and deploy.
+4. When it reports everything as current, remove `AT_REST_KEY_PREVIOUS` and deploy, but not before 30 days after
+   step 2: the links of payments made with the old key carry its token, and 30 days is the longest a link lives.
+   After that a buyer still opens the receipt with the browser that paid or with the receipt code.
 
 It exits 1 and lists the rows when something needs a person: `unreadable` (no key opens it in its place),
 `plaintext` (a value never encrypted, or a payment without a seal) and `altered` (a payment that is not the one
 sealed at creation: treat it as tampering). None of them is written.
 
+### Releasing this version
+
+**Do not roll back once a version with the sealed columns has run**, on any database, empty or not. The previous code
+would serve `enc:…` as descriptions and names, sign and send it in webhooks, and create payments without a seal, which
+this version then refuses. To go back, restore the database from before the deploy as well. The same holds while the
+deploy rolls out: instances of both versions must not take traffic together for longer than that takes.
+
+API keys from before it do not work any more: every merchant makes new ones.
+
 ### Encrypting an existing database
 
 Once, for a database from before the sealed columns (an empty one needs nothing):
 
-1. Deploy with `AT_REST_ALLOW_PLAINTEXT=true`: new rows are encrypted and sealed, older ones still read. The
-   previous version of the app cannot read the new rows, so do not roll back after this.
+1. Deploy with `AT_REST_ALLOW_PLAINTEXT=true`: new rows are encrypted and sealed, older ones still read. Do
+   [not roll back](#releasing-this-version).
 2. `pnpm secrets:reencrypt --adopt-plaintext` (dry run), then with `--apply`. This vouches for what the rows
-   say at that moment: check the database first if you suspect it.
+   say at that moment: check the database first if you suspect it. It prints every row it adopts. A payment with encrypted terms and no
+   seal is no old row: it is refused by the script and by the app.
 3. When it reports no `plaintext`, remove the variable and deploy. While it is set, whoever writes to the
    database can still write plaintext.
 

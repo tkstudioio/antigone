@@ -202,23 +202,24 @@ judges each coin at the contract address:
 
 `flags` are alerts the watcher adds; they are never removed.
 
-| Flag                | Meaning                                                                                                                                            |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `underpaid`         | The payment's coin is funded for the contract but short of `amount`.                                                                               |
-| `carries_asset`     | A coin of the payment carries an Arkade asset: it cannot be paid out or refunded from the gateway, and never makes the payment `paid`.             |
-| `coin_at_risk`      | The coin arrived swept, unrolled or less than 12 h from its batch expiry: `paid` only once renewed.                                                |
-| `late`              | Paid by a coin created after the pay deadline: check the price before you ship.                                                                    |
-| `extra_coin`        | Other funded coins sit at the payment's address (`extraCoins`).                                                                                    |
-| `bounced`           | The payment's own coin was bounced back to the buyer.                                                                                              |
-| `swept`             | The operator swept a coin's batch: recovering it needs a person (batch swap).                                                                      |
-| `unclassified`      | A spend of the coin did not match a function that moves its status.                                                                                |
-| `no_watch_data`     | The payment has no stored watch data and cannot be followed.                                                                                       |
-| `ambiguous_renewal` | The coin was renewed together with another and the watcher cannot tell them apart.                                                                 |
-| `renew_fee`         | The operator charged for a renewal; the coin was **not** renewed.                                                                                  |
-| `renew_overdue`     | A coin is less than 12 h from its batch expiry and not renewed: it is about to be swept.                                                           |
-| `unspendable`       | A keyless spend of one of its coins can never go through: ask a person.                                                                            |
-| `spend_failing`     | An automatic claim, fallback or bounce failed 8 runs in a row; it is still retried.                                                                |
-| `unreadable`        | The payment's address could not be read in full for 8 runs in a row, usually because somebody sent it a great many tiny coins. Its status may lag. |
+| Flag                | Meaning                                                                                                                                                                          |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `underpaid`         | The payment's coin is funded for the contract but short of `amount`.                                                                                                             |
+| `carries_asset`     | A coin of the payment carries an Arkade asset: it cannot be paid out or refunded from the gateway, and never makes the payment `paid`.                                           |
+| `coin_at_risk`      | The coin arrived swept, unrolled or less than 12 h from its batch expiry: `paid` only once renewed.                                                                              |
+| `late`              | Paid by a coin created after the pay deadline: check the price before you ship.                                                                                                  |
+| `extra_coin`        | Other funded coins sit at the payment's address (`extraCoins`).                                                                                                                  |
+| `bounced`           | The payment's own coin was bounced back to the buyer.                                                                                                                            |
+| `swept`             | The operator swept a coin's batch: recovering it needs a person (batch swap).                                                                                                    |
+| `unclassified`      | A spend of the coin did not match a function that moves its status.                                                                                                              |
+| `no_watch_data`     | The payment has no stored watch data and cannot be followed.                                                                                                                     |
+| `ambiguous_renewal` | The coin was renewed together with another and the watcher cannot tell them apart.                                                                                               |
+| `renew_fee`         | The operator charged for a renewal; the coin was **not** renewed.                                                                                                                |
+| `renew_overdue`     | A coin is less than 12 h from its batch expiry and not renewed: it is about to be swept.                                                                                         |
+| `unspendable`       | A keyless spend of one of its coins can never go through: ask a person.                                                                                                          |
+| `spend_failing`     | An automatic claim, fallback or bounce failed 8 runs in a row; it is still retried.                                                                                              |
+| `unreadable`        | The payment's address could not be read in full for 8 runs in a row, usually because somebody sent it a great many tiny coins. Its status may lag.                               |
+| `altered`           | The order stored by the gateway is not the one you created: somebody changed its database. The status still follows the money, but no webhook is sent for it. Do not ship on it. |
 
 `carries_asset`, `coin_at_risk`, `swept`, `renew_fee`, `renew_overdue`, `unspendable` and
 `spend_failing` need attention: see

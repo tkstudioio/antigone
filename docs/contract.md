@@ -308,16 +308,16 @@ Notes:
   The browser checks that the payout address is signed by that key and that the page shows that
   key, but it cannot know by itself that the key is the shop's: a gateway serving a fake merchant
   with its own signed payout would pass this check. Two others cover it: the **link's pin**
-  ([checkout.md](checkout.md#the-links-pin)) commits to the merchant key, the amount and the order when the link
+  ([checkout.md](checkout.md#the-payment-link)) commits to the merchant key, the amount and the order when the link
   is made, and the **seal** of the row ([data.md](data.md#sealed-payments)) lets the server refuse a payment
-  rewritten in its database. What is left: a link without a pin on a compromised server, and a server
+  rewritten in its database. Without the pin the page does not take the payment. What is left: a server
   that was already compromised when it made the link. The merchant detects both (its dashboard and
   webhooks verify every contract against its own key).
 - **The amount is server-sourced too**, with the same two checks. `expected.amount` is the amount the view reports
   (`view.amount`): the browser checks that the contract asks for exactly what the page shows the
   buyer, not that it is the merchant's price. A server could show and contract a different amount;
   the buyer sees it before paying, the merchant detects it (its own payment record and webhooks), and
-  the buyer's browser does when the link carries its pin.
+  so does the buyer's browser, by the link's pin.
 - **Rollback limit** (same as the merchant dashboard, [merchant.md](merchant.md)): a server can
   publish an **older** payout or fee action that was validly signed at the time. The funds still go
   to an address the merchant (or the arbiter) signed, but not necessarily the current one. (The fee
