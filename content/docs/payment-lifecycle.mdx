@@ -19,7 +19,8 @@ description: Every status, every path from created to a terminal state, and what
 The gateway never signs anything to move a status. A **watcher** reads the coins at the payment's
 contract addresses from the Arkade indexer and records what it sees: the 15-minute **tick**, the
 renewal job, and `POST /api/pay/{id}/sync` (called every 10 seconds by an open checkout page) all
-run it. Status changes are compare-and-set and write their webhook event in the same database
+run it. The tick reads payments with money on every run; an expired, unpaid one on every run for 2 hours
+after its deadline, then every 6 hours until `arbitrateBy`. Status changes are compare-and-set and write their webhook event in the same database
 transaction.
 
 ```mermaid
