@@ -133,7 +133,7 @@ function PaymentView({
         address: payment.contractAddress,
       };
   const checkoutUrl = `${typeof window === "undefined" ? "" : window.location.origin}/pay/${payment.id}`;
-  const urgent = actionableFlags(payment.flags);
+  const urgent = actionableFlags(payment.flags, payment.status);
   const quietFlags = payment.flags.filter((flag) => !FLAG_TEXT[flag].actionable);
   const partialRefund =
     payment.partialRefundSupported && (payment.status === "paid" || payment.status === "disputed");
@@ -213,7 +213,7 @@ function PaymentView({
           />
 
           <PaymentVerificationBadge verification={verification} />
-          <PaymentFlags flags={urgent} only="actionable" />
+          <PaymentFlags flags={urgent} status={payment.status} only="actionable" />
 
           {payment.extraCoins.map((extra) => (
             <div

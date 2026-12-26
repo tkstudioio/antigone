@@ -7,7 +7,7 @@ import {
 } from "@tkstudio/design-system";
 import { TriangleAlert } from "lucide-react";
 
-import type { PaymentFlag } from "@/lib/payment-flags";
+import { liveFlags, type PaymentFlag } from "@/lib/payment-flags";
 import type { PaymentStatus } from "@/lib/payment-status";
 
 /** Who is reading the label: the words differ because each one cares about something else. */
@@ -170,14 +170,14 @@ export const FLAG_TEXT: Record<PaymentFlag, FlagText> = {
   },
   spend_failing: {
     label: "Automatic step failing",
-    text: "An automatic payout or return of these funds keeps failing and is still being retried. Contact support if this does not clear up.",
+    text: "An automatic payout or return of these funds failed several times in a row. It is still retried and may have gone through since: contact support if the payment stays like this.",
     actionable: true,
   },
 };
 
-/** The flags the merchant can act on (`PaymentFlags` shows them prominently). */
-export function actionableFlags(flags: PaymentFlag[]): PaymentFlag[] {
-  return flags.filter((flag) => FLAG_TEXT[flag].actionable);
+/** The flags the merchant can act on in this status (`PaymentFlags` shows them prominently). */
+export function actionableFlags(flags: PaymentFlag[], status: PaymentStatus): PaymentFlag[] {
+  return liveFlags(flags, status).filter((flag) => FLAG_TEXT[flag].actionable);
 }
 
 /**
@@ -190,7 +190,7 @@ export function rowNeedsAttention(row: {
   buyerRelease: boolean;
 }): boolean {
   return (
-    actionableFlags(row.flags).length > 0 ||
+    actionableFlags(row.flags, row.status).length > 0 ||
     row.status === "disputed" ||
     (row.buyerRelease && row.status === "paid")
   );
@@ -199,12 +199,14 @@ export function rowNeedsAttention(row: {
 /** Flags with their explanation; nothing when there is none. `only` narrows to who can act. */
 export function PaymentFlags({
   flags,
+  status,
   only = "all",
 }: {
   flags: PaymentFlag[];
+  status: PaymentStatus;
   only?: "all" | "actionable";
 }) {
-  const shown = only === "actionable" ? actionableFlags(flags) : flags;
+  const shown = only === "actionable" ? actionableFlags(flags, status) : liveFlags(flags, status);
   if (shown.length === 0) return null;
   return (
     <Alert action="warning" icon={<TriangleAlert />}>

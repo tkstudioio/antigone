@@ -290,7 +290,7 @@ function PaymentsContent() {
                               Customer confirmed
                             </Badge>
                           )}
-                          {actionableFlags(row.flags).map((flag) => (
+                          {actionableFlags(row.flags, row.status).map((flag) => (
                             <Badge key={flag} variant="soft" action="warning">
                               {FLAG_TEXT[flag].label}
                             </Badge>

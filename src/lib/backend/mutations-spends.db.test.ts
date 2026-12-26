@@ -1,4 +1,5 @@
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { ProviderUnavailableError } from "@arkade-os/sdk";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PendingSpend } from "@/lib/backend/mutations-sync";
 import { readContractArtifacts } from "@/lib/contract/artifacts";
 import { deriveContract, type DerivedContract } from "@/lib/contract/derive";
@@ -363,6 +364,74 @@ describe("submitPendingSpends", () => {
     failWith.clear();
     await run([p]);
     expect(await attempts()).toMatchObject([{ coin: p.coin, failures: 0 }]);
+  });
+
+  const flagsOf = async (p: PendingSpend) =>
+    (await db.payment.findUniqueOrThrow({ where: { id: p.paymentId } })).flags;
+
+  it("an operator outage counts against no spend", async () => {
+    const pending = [await claimOf(), await claimOf(), await claimOf()];
+    for (const p of pending) {
+      failWith.set(`claim:${p.coin}`, new ProviderUnavailableError("arkade unavailable: 502"));
+    }
+    for (let i = 0; i < spends.FAILING_AFTER + 1; i++) await run(pending);
+    for (const p of pending) expect(await flagsOf(p)).toBeNull();
+    expect((await attempts()).map((a) => a.failures)).toEqual([0, 0, 0]);
+  }, 20_000);
+
+  it("nor does an indexer that cannot be read", async () => {
+    const p = await claimOf();
+    const down: typeof ports = {
+      ...ports,
+      getCoin: async () => {
+        throw new Error("indexer down");
+      },
+    };
+    await spends.submitPendingSpends([p], { deadline: Date.now() + 30_000, ports: down });
+    expect(await attempts()).toMatchObject([{ coin: p.coin, failures: 0 }]);
+  });
+
+  it("nor a run in which the operator refuses every one of several payments", async () => {
+    const pending = [await claimOf(), await claimOf(), await claimOf()];
+    for (const p of pending) failWith.set(`claim:${p.coin}`, new Error("internal error"));
+    await run(pending);
+    expect((await attempts()).map((a) => a.failures)).toEqual([0, 0, 0]);
+    // One accepted spend shows the operator works: the refusals are the spends' own.
+    await run([...pending, await claimOf()]);
+    const failures = (await attempts()).map((a) => a.failures).sort();
+    expect(failures).toEqual([0, 1, 1, 1]);
+  });
+
+  it("alternates new bounces and retried ones", async () => {
+    const id = await payment("paid", coin(derived.script, P.amount));
+    let value = 500;
+    const bounce = (): PendingSpend => ({
+      paymentId: id,
+      action: "bounce",
+      coin: coin(derived.script, value++),
+    });
+    const honest = bounce();
+    failWith.set(`bounce:${honest.coin}`, new Error("timeout"));
+    await run([honest]);
+    failWith.clear();
+    const flood = Array.from({ length: spends.MAX_TX_SPENDS_PER_RUN + 5 }, bounce);
+    const report = await run([...flood, honest]);
+    expect(report.results.find((r) => r.coin === honest.coin)?.outcome).toBe("submitted");
+  });
+
+  it("reads the contract of a payment only when it is attempted", async () => {
+    const pending: PendingSpend[] = [];
+    for (let i = 0; i < 3; i++) pending.push(await claimOf());
+    const many = vi.spyOn(db.payment, "findMany");
+    const one = vi.spyOn(db.payment, "findUnique");
+    try {
+      await run(pending, Date.now() - 1);
+      for (const [args] of many.mock.calls) expect(args?.select).not.toHaveProperty("artifact");
+      expect(one).not.toHaveBeenCalled();
+    } finally {
+      many.mockRestore();
+      one.mockRestore();
+    }
   });
 
   it("forgets attempts nobody repeated for a month", async () => {

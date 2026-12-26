@@ -271,11 +271,15 @@ submitted from a browser (**Claim now** on the merchant's payment page, **Pay th
 - **Tick: fair order.** Spends that cannot succeed must not hold back the others, so the tick takes
   them from three queues, two, one and one at a time: settlements (`fallback`, then `claim`) never
   attempted, by turns between merchants; settlements attempted before, least recent first; bounces,
-  new ones first. The last attempt of each spend is a `SpendAttempt` row, written before the
+  a new one and a retried one in turn. The last attempt of each spend is a `SpendAttempt` row, written before the
   attempt (so a run that dies in one also loses its turn) and pruned after 30 days.
-- **Failing spends.** The same row counts the failures in a row (`failed` or `skipped`; `submitted`
-  and `duplicate` reset it). From `FAILING_AFTER` (8, about two hours of ticks) the payment is
-  flagged **`spend_failing`**; the spend keeps its turn among the retries.
+- **Failing spends.** The same row counts the failures in a row: the coin cannot be spent any more
+  (`skipped`) or the operator refused the spend (`failed`); `submitted` and `duplicate` reset it. From
+  `FAILING_AFTER` (8, about two hours of ticks) the payment is flagged **`spend_failing`**; the spend
+  keeps its turn among the retries. An outage counts against no spend: an unreachable operator (5xx,
+  429, network), indexer or database never does, nor does a run in which the operator refused
+  three payments or more and accepted none. Flags are never removed, so the dashboard shows
+  `spend_failing` only while the payment has not settled (`liveFlags`, `src/lib/payment-flags.ts`).
 - **Renewal fee (R-P2-7).** Renewals happen only inside `renewalWindow` (default 24 h), where
   mutinynet charges no intent fee. The pinned SDK (0.5.20) refuses any renewal the operator
   charges for; the renewal is then not made: outcome `renew_fee`, flag `renew_fee` on the payment

@@ -1,3 +1,5 @@
+import type { PaymentStatus } from "@/lib/payment-status";
+
 // The watcher's flags on a payment (docs/lifecycle.md), stored in `payment.flag` as a sorted,
 // comma-separated set ("extra_coin,swept"); null when none. Flags are never removed.
 
@@ -50,4 +52,14 @@ export function addFlag(text: string | null, flag: PaymentFlag): string {
   const flags = parseFlags(text);
   if (flags.includes(flag)) return text!;
   return [...flags, flag].sort().join(",");
+}
+
+const SETTLED: readonly PaymentStatus[] = ["released", "refunded", "resolved"];
+
+/**
+ * The flags still worth showing. Flags are never removed, but `spend_failing` is about a spend
+ * being retried: once the payment settled, it went through (or no longer matters).
+ */
+export function liveFlags(flags: PaymentFlag[], status: PaymentStatus): PaymentFlag[] {
+  return SETTLED.includes(status) ? flags.filter((flag) => flag !== "spend_failing") : flags;
 }
