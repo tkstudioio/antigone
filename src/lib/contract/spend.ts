@@ -500,7 +500,11 @@ async function cosignTwoParty(
   }
 
   const provider = options.provider ?? (client.arkProvider as unknown as SubmitTx & FinalizeTx);
-  const submitted = await submitCosigned(provider, b64(ours), ourCheckpoints.map(b64));
+  const submitted = await submitCosigned(provider, b64(ours), ourCheckpoints.map(b64)).catch(
+    (error: unknown) => {
+      throw sayBusy(error);
+    }
+  );
   // The operator's checkpoints carry its signature; add both parties' (it may have kept them).
   const finals = submitted.checkpoints.map((psbt) => {
     const tx = fromB64(psbt);
@@ -563,23 +567,58 @@ export class RenewFeeError extends Error {
   }
 }
 
-const DUPLICATE_NAMES = new Set([
-  "VTXO_ALREADY_SPENT",
-  "VTXO_NOT_FOUND",
-  "VTXO_ALREADY_REGISTERED",
-]);
+/**
+ * The coin is registered in an intent: a renewal under way, or one abandoned, which may hold the coin
+ * for as long as the operator keeps it (nobody can withdraw it: the contract's `renew` accepts no
+ * `delete`). It is neither spent nor renewed: nothing moved, and the same spend may go through later.
+ */
+export class CoinBusyError extends Error {
+  constructor(readonly reason: string) {
+    super(
+      "A renewal of these funds has started and is not finished: nothing was sent. Try again in a few minutes; if this lasts, contact support"
+    );
+    this.name = "CoinBusyError";
+  }
+}
+
+/**
+ * True for an operator error meaning the coin is registered in an intent, so not spendable now.
+ * "duplicated input" is what a second registration of it answers (SDK 0.5.20, `safeRegisterIntent`);
+ * "duplicated input vin N" is the asset parser's, about something else.
+ */
+export function isCoinBusyError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return (
+    error.name === "VTXO_ALREADY_REGISTERED" ||
+    /VTXO_ALREADY_REGISTERED|already registered|duplicated input(?! vin)/i.test(error.message)
+  );
+}
+
+const DUPLICATE_NAMES = new Set(["VTXO_ALREADY_SPENT", "VTXO_NOT_FOUND"]);
 // "duplicated offchain tx <txid>" is mutinynet's answer to the same Arkade transaction submitted
 // twice (Task 2.9 live check), under the generic INVALID_ARK_PSBT name.
 const DUPLICATE_TEXT =
-  /VTXO_ALREADY_SPENT|VTXO_NOT_FOUND|VTXO_ALREADY_REGISTERED|already spent|already registered|duplicated offchain tx|vtxo[^\n]*not found|not found[^\n]*vtxo/i;
+  /VTXO_ALREADY_SPENT|VTXO_NOT_FOUND|already spent|duplicated offchain tx|vtxo[^\n]*not found|not found[^\n]*vtxo/i;
 
 /**
- * True for an operator error meaning the coin is already spent, registered, or gone, or the very
- * same transaction was already submitted.
+ * True for an operator error meaning the coin is already spent or gone, or the very same
+ * transaction was already submitted. A registered coin is not (`isCoinBusyError`).
  */
 export function isDuplicateSpendError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   return DUPLICATE_NAMES.has(error.name) || DUPLICATE_TEXT.test(error.message);
+}
+
+/** The operator's error as the app says it: a `CoinBusyError` for a busy coin, else unchanged. */
+const sayBusy = (error: unknown) =>
+  isCoinBusyError(error) && !(error instanceof CoinBusyError)
+    ? new CoinBusyError((error as Error).message)
+    : error;
+
+/** What a refused submission means: `duplicate`, or throws (`CoinBusyError` for a busy coin). */
+function outcomeOfError(error: unknown): SubmitOutcome {
+  if (isDuplicateSpendError(error)) return { kind: "duplicate", reason: (error as Error).message };
+  throw sayBusy(error);
 }
 
 /** The fee in the SDK's refusal of a paid renewal, or null for any other error. */
@@ -628,6 +667,19 @@ export function isCoinSpent(coin: {
 }
 
 /**
+ * A coin put on-chain (unrolled) before any spend of the contract or renewal moved it: only `exit`
+ * is left, merchant and buyer together, which no part of the app builds (docs/contract.md). An old
+ * coin unrolled AFTER its spend is not stranded: its money had moved on.
+ */
+export function isStranded(coin: {
+  isUnrolled?: boolean;
+  arkTxId?: string;
+  settledBy?: string;
+}): boolean {
+  return Boolean(coin.isUnrolled && !coin.arkTxId && !coin.settledBy);
+}
+
+/**
  * The coin at `outpoint` (`txid:vout`) as the operator's indexer reports it NOW, never the
  * gateway's word, and which of the payment's two contracts it is at (`derived`: the scripts the
  * browser derived from VERIFIED parameters). Throws a user-facing error when the outpoint is
@@ -668,8 +720,12 @@ export async function submitRefund(
 ): Promise<{ txid: string }> {
   if (spend.fn !== "refund") throw new SpendRefusedError(spend.fn, "not a refund");
   if (!client.identity) throw new SpendRefusedError("refund", "needs the merchant's key");
-  const res = await spendBuilder(client, spend, artifacts).send();
-  return { txid: res.txid };
+  try {
+    const res = await spendBuilder(client, spend, artifacts).send();
+    return { txid: res.txid };
+  } catch (error) {
+    throw sayBusy(error);
+  }
 }
 
 /**
@@ -690,10 +746,7 @@ export async function submitDispute(
     const res = await spendBuilder(client, spend, artifacts).send();
     return { kind: "submitted", txid: res.txid };
   } catch (error) {
-    if (isDuplicateSpendError(error)) {
-      return { kind: "duplicate", reason: (error as Error).message };
-    }
-    throw error;
+    return outcomeOfError(error);
   }
 }
 
@@ -716,10 +769,7 @@ export async function submitRelease(
     const res = await spendBuilder(client, spend, artifacts).send();
     return { kind: "submitted", txid: res.txid };
   } catch (error) {
-    if (isDuplicateSpendError(error)) {
-      return { kind: "duplicate", reason: (error as Error).message };
-    }
-    throw error;
+    return outcomeOfError(error);
   }
 }
 
@@ -741,10 +791,7 @@ export async function submitArbitrate(
     const res = await spendBuilder(client, spend, artifacts).send();
     return { kind: "submitted", txid: res.txid };
   } catch (error) {
-    if (isDuplicateSpendError(error)) {
-      return { kind: "duplicate", reason: (error as Error).message };
-    }
-    throw error;
+    return outcomeOfError(error);
   }
 }
 
@@ -752,7 +799,8 @@ export async function submitArbitrate(
  * Submits a keyless spend (`claim`, `bounce`, `fallback`, `renew`) with no key. A coin already
  * spent or gone is a `duplicate` (two runs, or anyone, may submit the same spend), never an error.
  * `renew` registers one intent for this coin alone (`renewProgramContractOutputs`); a renewal the
- * operator charges for throws `RenewFeeError` (nothing is spent). Any other refusal throws.
+ * operator charges for throws `RenewFeeError` (nothing is spent), a coin registered in a renewal
+ * `CoinBusyError` (for `renew` too: it is registered, not renewed). Any other refusal throws.
  */
 export async function submitUnsigned(
   spend: UnsignedSpend,
@@ -775,11 +823,8 @@ export async function submitUnsigned(
     const res = await spendBuilder(client, spend, options.artifacts).send();
     return { kind: "submitted", txid: res.txid };
   } catch (error) {
-    if (isDuplicateSpendError(error)) {
-      return { kind: "duplicate", reason: (error as Error).message };
-    }
     const sats = renewFeeOf(error);
     if (sats !== null) throw new RenewFeeError(sats);
-    throw error;
+    return outcomeOfError(error);
   }
 }

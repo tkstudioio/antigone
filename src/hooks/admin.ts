@@ -23,7 +23,7 @@ import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { backend } from "@/lib/backend";
 import { syncPaymentNow } from "@/lib/sync-payment";
 import { PaymentCoinError, pickPaymentCoin, readPaymentCoins } from "@/lib/contract/coins";
-import { liveOf, provesDispute, readContractHistory } from "@/lib/contract/history";
+import { liveOf, provesDispute, readContractHistory, strandedOf } from "@/lib/contract/history";
 import { sameId } from "@/lib/same-id";
 import { CONTRACT_DUST } from "@/lib/contract/fee";
 import {
@@ -278,6 +278,8 @@ export type DisputeCheck =
       status: "verified";
       verified: VerifiedDispute;
       coin: VirtualCoin | null;
+      /** The disputed coin put on-chain, where no verdict can move it, when there is no `coin`. */
+      stranded: VirtualCoin | null;
       proven: boolean;
       /** Why there is no coin; null while it is still being read, or when there is one. */
       coinError: string | null;
@@ -314,6 +316,7 @@ export function useDisputeCheck(d: AdminDisputeDetail): DisputeCheck {
     enabled: verified !== null,
     queryFn: async (): Promise<{
       coin: VirtualCoin | null;
+      stranded: VirtualCoin | null;
       proven: boolean;
       error: string | null;
     }> => {
@@ -323,9 +326,12 @@ export function useDisputeCheck(d: AdminDisputeDetail): DisputeCheck {
         const { params } = verified!;
         const coins = liveOf(history);
         const found = pickPaymentCoin({ coins, params, hint: d.coinOutpoint, at: "disputed" });
-        return { coin: found.coin, proven, error: null };
+        return { coin: found.coin, stranded: null, proven, error: null };
       } catch (error) {
-        if (error instanceof PaymentCoinError) return { coin: null, proven, error: error.message };
+        if (error instanceof PaymentCoinError) {
+          const stranded = strandedOf(history.filter((c) => c.at === "disputed"));
+          return { coin: null, stranded, proven, error: error.message };
+        }
         throw error;
       }
     },
@@ -347,6 +353,7 @@ export function useDisputeCheck(d: AdminDisputeDetail): DisputeCheck {
     status: "verified",
     verified: contract.data,
     coin: coin.data?.coin ?? null,
+    stranded: coin.data?.stranded ?? null,
     proven: coin.data?.proven ?? false,
     coinError: coin.isError
       ? "The Arkade operator could not be reached to read the disputed funds"

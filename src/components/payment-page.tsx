@@ -87,7 +87,13 @@ function withPaymentId(url: string, id: string): string {
 }
 
 /** Stages that show the actions on the coin themselves; every other one gets them underneath. */
-const SHOWS_ACTIONS: PayPageStage["kind"][] = ["manage", "underpaid", "unconfirmed", "arriving"];
+const SHOWS_ACTIONS: PayPageStage["kind"][] = [
+  "manage",
+  "underpaid",
+  "unconfirmed",
+  "arriving",
+  "stranded",
+];
 
 const NOTICE_TEXT = (merchant: string): Record<BuyerActionNotice, string> => ({
   confirmed: `You confirmed this order. ${merchant} is being paid.`,
@@ -172,6 +178,9 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
       ? { at: "open", value: coins.coin.value, sinceMs: coins.coin.createdAt.getTime() }
       : null;
 
+  // The money was put on-chain and none of it is left where the buyer can act on it.
+  const stranded = Boolean(coins?.stranded) && seen === null;
+
   const verificationState: VerificationState =
     verification.fetchStatus === "idle" && verification.isPending
       ? { kind: "idle" }
@@ -232,6 +241,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     coin: seen,
     coinRead: coinQuery.isError ? "failed" : coinQuery.isPending ? "pending" : "ok",
     everFunded: coins?.everFunded ?? false,
+    stranded,
     swapped,
     expiresAtMs: v ? Date.parse(v.expiresAt) : Number.NaN,
     nowMs,
@@ -534,6 +544,22 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
             }
           />
         ))
+        .with({ kind: "stranded" }, () => (
+          <div className="space-y-4">
+            {/* What happened and what to do is the first card of the sections. */}
+            {v && verified && key && operator.data && (
+              <ReceiptSections
+                view={v}
+                verified={verified}
+                privateKey={key.privateKey}
+                operator={operator.data}
+                merchant={merchantName}
+                nowMs={nowMs}
+              />
+            )}
+            {codeCard && <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />}
+          </div>
+        ))
         .with({ kind: "underpaid" }, { kind: "unconfirmed" }, { kind: "arriving" }, ({ kind }) => (
           <div className="space-y-4">
             {kind === "arriving" ? (
@@ -566,7 +592,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
         .with({ kind: "manage" }, () =>
           v && verified && contract && key && operator.data ? (
             <div className="space-y-4">
-              {v.refundOffer && (v.status === "paid" || v.status === "disputed") && (
+              {v.refundOffer && !stranded && (v.status === "paid" || v.status === "disputed") && (
                 <ReceiptRefundOfferCard
                   view={v}
                   verified={verified}
@@ -583,6 +609,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
                   arbitrateByMs: verified.params.arbitrateBy * 1000,
                   refundedAmount: v.refundedAmount,
                   justPaid: paidLive,
+                  stranded,
                   nowMs,
                 })}
                 status={status}

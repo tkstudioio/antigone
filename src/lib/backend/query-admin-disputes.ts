@@ -5,7 +5,7 @@ import { db } from "@/db";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
 import { contractVersionOf } from "@/lib/contract/versions";
-import { parseFlags } from "@/lib/payment-flags";
+import { parseFlags, type PaymentFlag } from "@/lib/payment-flags";
 
 export const ADMIN_DISPUTES_PAGE_SIZE = 20;
 
@@ -17,16 +17,19 @@ export type AdminDisputeRow = {
   /** ponytail: no dedicated column yet; the watcher's last write to the row (the transition). */
   disputedAt: string;
   arbitrateBy: string | null;
-  /** "swept" when the operator swept the coin's batch, else null. */
-  flag: "swept" | null;
+  /** Why the payment's funds need a person: put on-chain, or their batch swept. Else null. */
+  flag: "unrolled" | "swept" | null;
 };
+
+const flagOf = (flags: readonly PaymentFlag[]): AdminDisputeRow["flag"] =>
+  flags.includes("unrolled") ? "unrolled" : flags.includes("swept") ? "swept" : null;
 
 export type AdminDisputeFilter = "disputed" | "attention";
 
-// The default view is disputed payments; "attention" is swept ones (any status, they need a person).
+// The default view is disputed payments; "attention" is swept or unrolled ones (any status, they need a person).
 const WHERE: Record<AdminDisputeFilter, Prisma.PaymentWhereInput> = {
   disputed: { status: "disputed" },
-  attention: { flags: { contains: "swept" } },
+  attention: { OR: [{ flags: { contains: "swept" } }, { flags: { contains: "unrolled" } }] },
 };
 // What the detail accepts: either view.
 const DETAIL_WHERE: Prisma.PaymentWhereInput = { OR: [WHERE.disputed, WHERE.attention] };
@@ -55,7 +58,7 @@ export async function listAdminDisputes(
       fee: p.fee,
       disputedAt: p.updatedAt.toISOString(),
       arbitrateBy: p.arbitrateBy?.toISOString() ?? null,
-      flag: parseFlags(p.flags).includes("swept") ? "swept" : null,
+      flag: flagOf(parseFlags(p.flags)),
     })),
     total,
     pageSize,
@@ -85,7 +88,7 @@ export type AdminDisputeDetail = AdminDisputeRow & {
   verdictAction: SignedActionRecord | null;
 };
 
-/** One disputed or swept payment, or null (404). */
+/** One disputed, swept or unrolled payment, or null (404). */
 export async function getAdminDispute(id: string): Promise<AdminDisputeDetail | null> {
   const p = await db.payment.findFirst({
     where: { id, ...DETAIL_WHERE },
@@ -104,7 +107,7 @@ export async function getAdminDispute(id: string): Promise<AdminDisputeDetail | 
     fee: p.fee,
     disputedAt: p.updatedAt.toISOString(),
     arbitrateBy: p.arbitrateBy?.toISOString() ?? null,
-    flag: flags.includes("swept") ? "swept" : null,
+    flag: flagOf(flags),
     status: p.status,
     flags,
     merchantPubkey: p.merchantPubkey,

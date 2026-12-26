@@ -15,7 +15,7 @@ import {
   type WatchedContract,
 } from "@/lib/contract/classify";
 import type { PaymentParams } from "@/lib/contract/params";
-import { CONTRACT_DUST, isCoinSpent, isFundedValue } from "@/lib/contract/spend";
+import { CONTRACT_DUST, isCoinSpent, isFundedValue, isStranded } from "@/lib/contract/spend";
 import { parseRefundOffer } from "@/lib/backend/query-payments";
 import { claimPublicSync, publicSyncWait, setCoinDue, stampSynced } from "@/lib/backend/watch-list";
 import { addFlag, type PaymentFlag } from "@/lib/payment-flags";
@@ -418,15 +418,16 @@ const byAge = (a: IndexedCoin, b: IndexedCoin) =>
  * not money the merchant can count on:
  * - `carries_asset`: the SDK's `.send()` and the operator refuse a spend that does not route the
  *   coin's assets, and none of the app's spends (src/lib/contract/spend.ts) does.
- * - `coin_at_risk`: swept or unrolled (not spendable in Arkade), or without
- *   {@link MIN_PAID_LIFETIME_MS} left. A coin with no expiry time reported is at risk too: the
- *   renewal job could not tell when to renew it.
+ * - `unrolled`: put on-chain with the money still in it (`isStranded`), where no renewal reaches it.
+ * - `coin_at_risk`: swept (not spendable in Arkade), or without {@link MIN_PAID_LIFETIME_MS} left. A
+ *   coin with no expiry time reported is at risk too: the renewal job could not tell when to renew it.
  */
 function unsoundness(coin: IndexedCoin, now: Date): PaymentFlag[] {
   const reasons: PaymentFlag[] = [];
   if (carriesAsset(coin)) reasons.push("carries_asset");
   const left = coin.expiresAt ? coin.expiresAt.getTime() - now.getTime() : 0;
-  if (coin.isSwept || coin.isUnrolled || left < MIN_PAID_LIFETIME_MS) reasons.push("coin_at_risk");
+  if (isStranded(coin)) reasons.push("unrolled");
+  else if (coin.isSwept || left < MIN_PAID_LIFETIME_MS) reasons.push("coin_at_risk");
   return reasons;
 }
 
@@ -677,7 +678,7 @@ async function advance(
     // it carries the whole amount and is sound: it was at risk when recorded and has been renewed.
     // Otherwise a better coin takes its place. Not while the recorded coin is settled by a renewal
     // that is not resolved: the other coin could be that very renewal.
-    const inPlace = !spent(coin) || (coin.isUnrolled && !coin.arkTxId && !coin.settledBy);
+    const inPlace = !spent(coin) || isStranded(coin);
     if (UNPAID.includes(status) && inPlace) {
       if (paidAmount !== null && paidAmount >= params.amount && isSound(coin)) {
         const arrived = openCoins.find((c) => c.txid === txids[0]) ?? coin;
@@ -815,8 +816,12 @@ async function advance(
       continue;
     }
 
-    break; // spent otherwise (e.g. unrolled): nothing the watcher can classify
+    // Put on-chain: only the merchant and the buyer together can move it now. No spend is listed.
+    if (isStranded(coin)) flags.add("unrolled");
+    break; // spent otherwise: nothing the watcher can classify
   }
+  // The same for any other coin of the buyer's (dust says nothing about the payment).
+  if (openCoins.some((c) => isStranded(c) && isFunded(params, c.value))) flags.add("unrolled");
 
   // 3. Every other unspent coin at the open script, judged only when the walk reached the end of
   // the payment's chain (a coin after an unfinished walk may be the payment's own renewal).

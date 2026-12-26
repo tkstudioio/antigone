@@ -5,6 +5,7 @@ import { readContractArtifacts } from "@/lib/contract/artifacts";
 import { deriveContract, type DerivedContract } from "@/lib/contract/derive";
 import { OPERATOR, PAYMENT_PARAMS } from "@/lib/contract/fixtures";
 import {
+  CoinBusyError,
   RenewFeeError,
   type SpendCoin,
   type SubmitOutcome,
@@ -259,6 +260,16 @@ describe("submitPendingSpends", () => {
     expect(submitted).toEqual([]);
   });
 
+  it("leaves an unrolled coin alone: no submission, and never spend_failing", async () => {
+    // What the stored spends of a payment that could not be read would list, run after run.
+    const p = await claimOf({ isUnrolled: true });
+    for (let i = 0; i <= spends.FAILING_AFTER; i++) {
+      expect(outcomes(await run([p]))).toEqual(["claim:duplicate"]);
+    }
+    expect(submitted).toEqual([]);
+    expect((await db.payment.findUniqueOrThrow({ where: { id: p.paymentId } })).flags).toBeNull();
+  });
+
   it("passes a duplicate the operator reports through as a no-op", async () => {
     const ref = coin(derived.script, P.amount);
     const id = await payment("paid", ref);
@@ -402,6 +413,18 @@ describe("submitPendingSpends", () => {
     expect(await attempts()).toMatchObject([{ coin: p.coin, failures: 0 }]);
   });
 
+  it("a coin held by a renewal is busy, not done: flagged once it lasts, and no outage", async () => {
+    // Three payments held at once: refusals of three would read as an operator outage.
+    const held = [await claimOf(), await claimOf(), await claimOf()];
+    for (const p of held) failWith.set(`claim:${p.coin}`, new CoinBusyError("already registered"));
+    for (let i = 1; i < spends.FAILING_AFTER; i++) {
+      expect(outcomes(await run(held))).toEqual(["claim:busy", "claim:busy", "claim:busy"]);
+    }
+    expect(await flagsOf(held[0])).toBeNull();
+    await run(held);
+    for (const p of held) expect(await flagsOf(p)).toBe("spend_failing");
+  });
+
   const flagsOf = async (p: PendingSpend) =>
     (await db.payment.findUniqueOrThrow({ where: { id: p.paymentId } })).flags;
 
@@ -519,6 +542,20 @@ describe("renewPending", () => {
   const HOUR = 60 * MINUTE;
   const renew = (pending: PendingSpend[], deadline = Date.now() + 30_000, with_ = ports) =>
     spends.renewPending(pending, { deadline, ports: with_ });
+
+  it("a renewal of a coin already registered is busy: counted as not renewed", async () => {
+    const ref = coin(derived.script, P.amount, inWindow());
+    const id = await payment("paid", ref);
+    failWith.set(`renew:${ref}`, new CoinBusyError("duplicated input"));
+    const p: PendingSpend = { paymentId: id, action: "renew", coin: ref };
+    const attempts = () => db.spendAttempt.findMany({ where: { action: "renew", coin: ref } });
+    expect(outcomes(await renew([p]))).toEqual(["renew:busy"]);
+    expect(outcomes(await renew([p]))).toEqual(["renew:busy"]);
+    expect(await attempts()).toMatchObject([{ coin: ref, failures: 2 }]);
+    failWith.clear();
+    expect(outcomes(await renew([p]))).toEqual(["renew:submitted"]);
+    expect(await attempts()).toMatchObject([{ coin: ref, failures: 0 }]);
+  });
 
   it("renews a payment's coins at either script, one intent each, one at a time", async () => {
     const open = coin(derived.script, P.amount, inWindow());

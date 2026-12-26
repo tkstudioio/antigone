@@ -15,6 +15,7 @@ const base: Parameters<typeof payPageStage>[0] = {
   coin: null,
   coinRead: "ok",
   everFunded: false,
+  stranded: false,
   swapped: false,
   expiresAtMs: nowMs + 600_000,
   nowMs,
@@ -79,6 +80,15 @@ describe("payPageStage", () => {
   });
   it("lost response, reload (RF2)", () => {
     expect(stage({})).toMatchObject({ kind: "pay" });
+  });
+  it("money put on-chain: neither wait, nor already paid, nor pay", () => {
+    const gone = { stranded: true, everFunded: true };
+    for (const status of ["awaiting_payment", "expired"] as const) {
+      expect(stage({ ...gone, status })).toEqual({ kind: "stranded" });
+      expect(stage({ ...gone, status, paidAmount: 5000 })).toEqual({ kind: "stranded" });
+      expect(stage({ ...gone, status, paidAmount: 4990 })).toEqual({ kind: "stranded" });
+    }
+    expect(stage({ ...gone, status: "paid", paidAmount: 5000 })).toEqual({ kind: "manage" });
   });
   it("started elsewhere", () => {
     expect(stage({ key: null, hasLocalRecord: false })).toEqual({ kind: "locked", unpaid: true });

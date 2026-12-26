@@ -51,9 +51,19 @@ export function receiptHeroText(input: {
   arbitrateByMs: number | null;
   refundedAmount: number | null;
   justPaid: boolean;
+  /** The payment's only coin was put on-chain: no date or reviewer applies to it any more. */
+  stranded?: boolean;
   nowMs: number;
 }): ReceiptHeroText {
   const { status, merchant, nowMs } = input;
+  if (input.stranded && (status === "paid" || status === "disputed")) {
+    return {
+      tone: "warning",
+      title: "Needs you and the merchant",
+      line: `This payment left the network it was made on: contact ${merchant}`,
+      hint: null,
+    };
+  }
   switch (status) {
     case "paid": {
       const title = input.justPaid ? "Payment received" : "Paid";

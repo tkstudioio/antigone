@@ -6,6 +6,7 @@ import { Check, RefreshCw } from "lucide-react";
 
 import { formatDateTime } from "@/components/common/format";
 import { useRenewCoin } from "@/hooks/payments";
+import { CoinBusyError } from "@/lib/contract/spend";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 
 /**
@@ -50,11 +51,17 @@ export function RenewNowButton({
       {renew.isPending && (
         <p className="text-xs text-muted-foreground">Waiting for the next round, up to a minute…</p>
       )}
-      {renew.isSuccess && (
-        <p className="flex items-center gap-1 text-xs text-positive-text">
-          <Check className="size-3" aria-hidden />
-          {renew.data.kind === "submitted" ? "Renewed just now" : "Already renewed"}
-        </p>
+      {renew.isSuccess &&
+        (renew.data.kind === "submitted" ? (
+          <p className="flex items-center gap-1 text-xs text-positive-text">
+            <Check className="size-3" aria-hidden />
+            Renewed just now
+          </p>
+        ) : (
+          <p className="text-xs text-muted-foreground">These funds have already moved</p>
+        ))}
+      {renew.error instanceof CoinBusyError && (
+        <p className="text-xs text-warning-text">Not renewed. {renew.error.message}.</p>
       )}
     </div>
   );

@@ -58,7 +58,7 @@ export function timeLeftAction(arbitrateBy: string | null, now = Date.now()) {
   return ms < URGENT_MS ? ("warning" as const) : ("muted" as const);
 }
 
-/** Disputed payments by arbitration deadline; "Needs attention" lists swept ones. State lives in the URL. */
+/** Disputed payments by arbitration deadline; "Needs attention" lists swept and unrolled ones. State lives in the URL. */
 export function AdminDisputesTable() {
   return (
     <Card size="sm" className="gap-0 py-0">
@@ -133,7 +133,7 @@ function DisputesContent() {
               <EmptyState
                 icon={<ShieldCheck />}
                 title="Nothing needs attention"
-                description="Payments whose coin was swept by the operator are listed here."
+                description="Payments whose funds expired or were forced on-chain are listed here."
               />
             );
           }
@@ -181,7 +181,7 @@ function DisputesContent() {
                           </Badge>
                           {row.flag && (
                             <Badge variant="soft" action="negative">
-                              Swept
+                              {row.flag === "unrolled" ? "On-chain" : "Swept"}
                             </Badge>
                           )}
                         </div>

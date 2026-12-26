@@ -43,7 +43,13 @@ import {
   type ReceiptCode,
 } from "@/lib/receipt-code";
 import { pickPaymentCoin, readPaymentCoins, receiptCoins } from "@/lib/contract/coins";
-import { disputeTxidOf, everFunded, liveOf, readContractHistory } from "@/lib/contract/history";
+import {
+  disputeTxidOf,
+  everFunded,
+  liveOf,
+  readContractHistory,
+  strandedOf,
+} from "@/lib/contract/history";
 import { contractBackup, restoreContract, type ContractBackup } from "@/lib/contract-backup";
 import { walletAddressForKey } from "@/lib/refund-wallet";
 import type { PaymentParams } from "@/lib/contract/params";
@@ -470,6 +476,11 @@ export type ReceiptCoins = {
   disputeTxid: string | null;
   /** A funded coin was there at some time: the buyer is never asked to pay again. */
   everFunded: boolean;
+  /**
+   * The buyer's money put on-chain (`isStranded`): the operator refuses every spend of it, so no
+   * action is offered on it. Null when there is none.
+   */
+  stranded: VirtualCoin | null;
 };
 
 /** `waiting`: the page is asking for the money right now, so look for it every few seconds. */
@@ -493,6 +504,7 @@ export function useReceiptCoin(
         disputed,
         disputeTxid: disputed ? disputeTxidOf(history, disputed) : null,
         everFunded: everFunded(history),
+        stranded: strandedOf(history),
       };
     },
     refetchInterval: (query) => (waiting && !query.state.data?.everFunded ? COIN_POLL_MS : 60_000),

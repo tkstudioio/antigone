@@ -8,10 +8,13 @@ import {
   buildHistory,
   disputeTxidOf,
   everFunded,
+  isOwnCoinStranded,
+  liveOf,
   pickExtraCoin,
   provesDispute,
   readContractHistory,
   receivedState,
+  strandedOf,
 } from "./history";
 import { buildSpend, buildUnsignedTx, type FunctionName } from "./spend";
 
@@ -215,6 +218,38 @@ describe("pickExtraCoin", () => {
     expect(() => pickExtraCoin(history([coin("1"), spent]), outpointOf(spent))).toThrow(
       /no longer/
     );
+  });
+});
+
+describe("strandedOf", () => {
+  it("is funded money put on-chain before anything moved it", () => {
+    const own = coin("1", { isUnrolled: true });
+    expect(strandedOf(history([coin("2"), own]))).toBe(own);
+    expect(strandedOf(history([atDisputed("1", { isUnrolled: true })]))).not.toBeNull();
+    expect(strandedOf(history([coin("1")]))).toBeNull();
+    expect(strandedOf(history([coin("1", { value: 500, isUnrolled: true })]))).toBeNull();
+    // Unrolled after it was spent or renewed: the money had moved on.
+    const moved = [spentBy("release"), { settledBy: COMMIT }];
+    for (const extra of moved) {
+      expect(strandedOf(history([coin("1", { ...extra, isUnrolled: true })]))).toBeNull();
+    }
+    // Nothing is offered on it.
+    expect(liveOf(history([own]))).toEqual([]);
+  });
+});
+
+describe("isOwnCoinStranded", () => {
+  const both = () => [coin("1", { isUnrolled: true }), coin("2")];
+  it("is about the coin the gateway follows, whatever sits beside it", () => {
+    const [gone, live] = both();
+    expect(isOwnCoinStranded(history([gone, live]), outpointOf(gone))).toBe(true);
+    expect(isOwnCoinStranded(history([gone, live]), outpointOf(live))).toBe(false);
+  });
+  it("without a followed coin, is true only when no other one is left", () => {
+    const [gone, live] = both();
+    expect(isOwnCoinStranded(history([gone]), null)).toBe(true);
+    expect(isOwnCoinStranded(history([gone, live]), null)).toBe(false);
+    expect(isOwnCoinStranded(history([live]), null)).toBe(false);
   });
 });
 

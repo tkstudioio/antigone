@@ -25,6 +25,27 @@ describe("flagText", () => {
   });
 });
 
+describe("a coin forced on-chain", () => {
+  it("says who can move it while it may be the payment's own", () => {
+    for (const status of ["paid", "disputed", "awaiting_payment"] as const) {
+      const { text, actionable } = flagText("unrolled", { ...paid, status });
+      expect(text).toMatch(/only you and the customer/);
+      expect(actionable).toBe(true);
+    }
+  });
+
+  it("is about another transfer once the payment's own coin is found, or it settled", () => {
+    const other = { text: expect.stringMatching(/not affected/), actionable: false };
+    expect(flagText("unrolled", { ...paid, ownCoinLive: true })).toMatchObject(other);
+    expect(flagText("unrolled", { ...paid, status: "released" })).toMatchObject(other);
+  });
+
+  it("speaks to the arbiter as such", () => {
+    const { text } = flagText("unrolled", { ...paid, status: "disputed", audience: "admin" });
+    expect(text).toMatch(/only the merchant and the buyer/);
+  });
+});
+
 describe("rowNeedsAttention", () => {
   const row = { ...paid, buyerRelease: false };
 
