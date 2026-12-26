@@ -15,6 +15,9 @@ What the design does not protect against:
   the Arkade operator, which co-signs after running the script. A malicious operator or a thief of
   its key could spend those coins, so it is a trusted party for covenant enforcement, not only for
   liveness.
+- **A forced unilateral exit.** Anyone who pays the on-chain fees can unroll a payment's coin; then only
+  merchant and buyer together can spend it and the arbiter has no say
+  ([contract.md](contract.md#what-the-contract-cannot-enforce)).
 
 ## Keys
 
@@ -49,7 +52,8 @@ use the x-only form (BIP340).
   `v1` also needed the merchant), `partialRefund` needs merchant + buyer +
   operator (a partial refund is the merchant's choice of split, so the buyer must sign too), `refund` merchant + operator, `dispute` buyer + operator, `arbitrate` arbiter + operator; `claim`,
   `bounce`, `fallback` and `renew` need only the operator, which runs the Arkade Script first
-  ([contract.md](contract.md)). The arbiter's `arbitrate` follows the same rule: the admin's browser re-derives the contract from
+  (Bitcoin checks the signatures alone: [contract.md](contract.md#what-the-contract-cannot-enforce)); the unilateral
+  `exit` needs merchant + buyer, without the operator. The arbiter's `arbitrate` follows the same rule: the admin's browser re-derives the contract from
   the stored parameters (the address must match) and reads the coin from the indexer at the derived
   disputed script before it signs. A signer signs only a transaction its own browser built from
   **verified** parameters and a coin read from the operator's indexer; `partialRefund` (and a legacy

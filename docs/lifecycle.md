@@ -388,7 +388,7 @@ coin is renewed no further. The flag and the stale-money alert are what tells a 
 contract (`contractParams`, the open script from `contractAddress`, `disputeScript`, the stored
 artifacts) with `buildSpend` ([contract.md](contract.md#spend-builders)) and submit it with no key
 (`submitUnsigned`): the operator runs the script and cosigns, so the script, not the gateway,
-decides who is paid. The public `/sync` lists spends but never submits them. A `claim` can also be
+decides who is paid (as far as the operator enforces it, [contract.md](contract.md#what-the-contract-cannot-enforce)). The public `/sync` lists spends but never submits them. A `claim` can also be
 submitted from a browser (**Claim now** on the merchant's payment page, **Pay the merchant now** under Advanced on the pay page,
 `useClaimCoin`), so collecting does not depend on the tick.
 
@@ -404,7 +404,9 @@ submitted from a browser (**Claim now** on the merchant's payment page, **Pay th
 - **Duplicates are no-ops.** Identical entries are merged; two overlapping runs may still submit
   the same spend: the operator's "already spent" / "not found" / "duplicated offchain tx" answers
   (`isDuplicateSpendError`) make it a `duplicate`, never an error, logged at info with the
-  operator's reason (so a change in its wording shows up). Nothing retries within a run.
+  operator's reason (so a change in its wording shows up). Nothing retries within a run. A coin the
+  operator says is registered in a renewal is not a duplicate for `claim`, `bounce` and `fallback`: it is `failed`
+  (`CoinBusyError`), counted and retried.
 - **Isolated.** Every spend runs in its own `try`: an operator or network error is logged and
   reported as `failed` (a later run lists it again), the others go on. Neither job throws because
   of a spend.
@@ -589,6 +591,9 @@ windows 300 s / 150 s; about 4,000 sats) covers the dispute outcomes. Details:
 - **An indexer call that times out goes on in the background.** The SDK's reads take no abort signal:
   the job stops waiting, but the SDK keeps that one page's request for up to 30 s an attempt, three attempts,
   in one of its six slots per operator. Six such calls at once hold back the instance's other reads.
+- **An unrolled coin is not flagged.** When the coin of a `paid` or `disputed` payment is put on-chain
+  (`isUnrolled`), the walk stops at it and the status stays: no keyless spend is listed and no flag says why
+  ([contract.md](contract.md#what-the-contract-cannot-enforce)).
 - **`ambiguous_renewal` stops the walk.** When renewals cannot be paired with their old coins, the
   watcher stays at the old `coinOutpoint` (already spent) and moves nothing for that payment until
   the ambiguity is resolved.

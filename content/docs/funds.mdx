@@ -18,6 +18,32 @@ you have to do (usually nothing).
 All outputs are ordinary Arkade coins at those addresses: they are spendable as soon as the Arkade
 transaction is accepted by the operator (seconds), with no on-chain confirmation to wait for.
 
+## Who can move the money
+
+| Who                     | What they can do with a payment's coin                                                           |
+| ----------------------- | ------------------------------------------------------------------------------------------------ |
+| You                     | Refund it. Agree a partial refund with the buyer                                                 |
+| Buyer                   | Release it to you, or dispute it before `claimAt`                                                |
+| Arbiter (gateway owner) | Split it, only after a dispute and before `arbitrateBy`                                          |
+| Gateway server          | Nothing of its own: it has no key. It can submit the automatic paths, like anyone else           |
+| Arkade operator         | Co-signs every path above after checking the contract, and is **trusted to check it**: see below |
+
+**You trust the Arkade operator with the money, not only with staying online.** The contract's rules
+(who is paid, how much, when) are checked by the operator before it co-signs. Bitcoin itself checks only the
+signatures, and the automatic paths (`claim`, `bounce`, `fallback`, `renew`) need the operator's alone. A dishonest
+operator, or someone who stole its key, could take a coin while it is in the contract.
+
+**A coin can be forced on-chain.** Anyone willing to pay the Bitcoin fees can move a payment's coin out of
+Arkade onto the blockchain (a unilateral exit), without any key of the payment. They gain nothing,
+but the contract's paths stop working for that coin: no release, claim, refund, dispute or verdict. Only
+**you and the buyer signing together** can then spend it, after a delay. The arbiter cannot help, the
+dashboard has no button for it, and if the buyer does not answer the money stays stuck. On small payments the
+fees alone exceed the coin.
+
+Once the payment settles, the money is an ordinary Arkade coin of your key: if somebody forces it on-chain
+you can spend it alone. The trust in the operator ends a little later, when your wallet has renewed that coin into a
+new batch: until then the payout still rests on the contract's old coin.
+
 ## Path by path
 
 | Path                         | Who must act, and when                                                                              | You receive                        | Buyer receives             | Gateway | Status / webhook                  |
@@ -149,16 +175,17 @@ part in it. The **Wallet** page lists unfinished ones under **Lightning in progr
 
 ## What can go wrong
 
-| Situation                                               | Effect                                                                                   | What to do                                                                                                                            |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| The tick does not run                                   | No automatic claim, fallback, bounce, expiry or webhook                                  | Schedule `/api/internal/tick` and `/api/internal/renew` with a valid `CRON_SECRET`; meanwhile **Claim now** on the payment page.      |
-| Old payment: the buyer released but you did not co-sign | You are paid at `claimAt` instead of now                                                 | React to `payment.release_signed`: co-sign from the payment page to get paid early. New payments need nothing.                        |
-| Contract verification fails on your page                | Co-sign, refund and renew are disabled                                                   | The page lists each mismatch. Do not sign; contact the gateway operator. If the payout does not match, the contract does not pay you. |
-| `renew_fee` / `renew_overdue`                           | A contract coin was not renewed and is near its expiry                                   | **Renew now** on the payment page, in its last 24 hours.                                                                              |
-| `swept`                                                 | The contract coin's batch was swept                                                      | Contact the gateway operator (recovery is not automated for contract coins).                                                          |
-| `coin_at_risk`                                          | The coin arrived expired or about to expire: not `paid`                                  | Do not ship. If it can still be renewed the payment becomes `paid` by itself; **Renew now** does it at once.                          |
-| `carries_asset`                                         | A coin arrived with an Arkade asset (a token) attached: payout and refund cannot move it | Do not ship if the payment is not `paid`; contact the gateway operator.                                                               |
-| `spend_failing`                                         | An automatic claim, fallback or bounce keeps failing                                     | After `claimAt`, try **Claim now** on the payment page; otherwise contact the gateway operator.                                       |
-| `unreadable`                                            | Somebody sent the payment's address so many tiny coins that it cannot be read in full    | The known coin is still claimed and renewed; check the payment and contact the gateway                                                |
-| Wallet coins near expiry                                | Swept if no wallet tab runs before expiry                                                | **Refresh balance** on the Wallet page, open the app regularly, or send the funds on.                                                 |
-| A dispute                                               | Funds move only by arbitrate, your refund, or fallback                                   | Answer in the dispute chat; refund if the buyer is right.                                                                             |
+| Situation                                                | Effect                                                                                   | What to do                                                                                                                            |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| The tick does not run                                    | No automatic claim, fallback, bounce, expiry or webhook                                  | Schedule `/api/internal/tick` and `/api/internal/renew` with a valid `CRON_SECRET`; meanwhile **Claim now** on the payment page.      |
+| Old payment: the buyer released but you did not co-sign  | You are paid at `claimAt` instead of now                                                 | React to `payment.release_signed`: co-sign from the payment page to get paid early. New payments need nothing.                        |
+| Contract verification fails on your page                 | Co-sign, refund and renew are disabled                                                   | The page lists each mismatch. Do not sign; contact the gateway operator. If the payout does not match, the contract does not pay you. |
+| `renew_fee` / `renew_overdue`                            | A contract coin was not renewed and is near its expiry                                   | **Renew now** on the payment page, in its last 24 hours.                                                                              |
+| `swept`                                                  | The contract coin's batch was swept                                                      | Contact the gateway operator (recovery is not automated for contract coins).                                                          |
+| `coin_at_risk`                                           | The coin arrived expired or about to expire: not `paid`                                  | Do not ship. If it can still be renewed the payment becomes `paid` by itself; **Renew now** does it at once.                          |
+| `carries_asset`                                          | A coin arrived with an Arkade asset (a token) attached: payout and refund cannot move it | Do not ship if the payment is not `paid`; contact the gateway operator.                                                               |
+| The payment's coin was forced on-chain (unilateral exit) | The payment stays `paid` (or `disputed`) and never settles by itself                     | Contact the buyer and the gateway operator: only your signature and the buyer's together can move it.                                 |
+| `spend_failing`                                          | An automatic claim, fallback or bounce keeps failing                                     | After `claimAt`, try **Claim now** on the payment page; otherwise contact the gateway operator.                                       |
+| `unreadable`                                             | Somebody sent the payment's address so many tiny coins that it cannot be read in full    | The known coin is still claimed and renewed; check the payment and contact the gateway                                                |
+| Wallet coins near expiry                                 | Swept if no wallet tab runs before expiry                                                | **Refresh balance** on the Wallet page, open the app regularly, or send the funds on.                                                 |
+| A dispute                                                | Funds move only by arbitrate, your refund, or fallback                                   | Answer in the dispute chat; refund if the buyer is right.                                                                             |

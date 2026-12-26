@@ -10,12 +10,12 @@ SDK paths below are the package's own sources (`src/…`, shipped in its source 
 
 ## Verdict
 
-| Finding                                     | True?                                                           | Contract change                                                                                    |
-| ------------------------------------------- | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| A. A unilateral exit kills the covenant     | True in effect, and wider than stated: anyone can start one     | Possible (the arbiter as tie-breaker), but it moves trust to the arbiter: **owner decision**, not made here |
-| B. Keyless leaves need the operator alone   | True, and it also empties the unilateral exit of its protection | None that fits the design. Disclose                                                                 |
-| C. `renew` accepts `register` proofs only   | True; the effect is a blocked coin, not a lost one              | None: allowing `delete` without a key is worse. Fix how the app reads the operator's answer         |
-| D. A coin with an Arkade asset              | The contract already allows a safe return                       | None: the builders do not route the asset                                                           |
+| Finding                                   | True?                                                           | Contract change                                                                                             |
+| ----------------------------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| A. A unilateral exit kills the covenant   | True in effect, and wider than stated: anyone can start one     | Possible (the arbiter as tie-breaker), but it moves trust to the arbiter: **owner decision**, not made here |
+| B. Keyless leaves need the operator alone | True, and it also empties the unilateral exit of its protection | None that fits the design. Disclose                                                                         |
+| C. `renew` accepts `register` proofs only | True; the effect is a blocked coin, not a lost one              | None: allowing `delete` without a key is worse. Fix how the app reads the operator's answer                 |
+| D. A coin with an Arkade asset            | The contract already allows a safe return                       | None: the builders do not route the asset                                                                   |
 
 **No new contract version ships from this note.** The contract stays as it is (archive: `v1`; `current`
 unchanged). One candidate is worked out below, compiled and checked offline, for the owner to accept or
@@ -69,12 +69,12 @@ Arkade works. No leaf can prevent an unroll or enforce the split after one.
 
 ### Options
 
-| Option | Gain | Cost |
-| --- | --- | --- |
-| A0. Keep, disclose, detect | nothing new to trust or to test | the hostage case stays; it needs a person |
-| A1. Arbiter as tie-breaker: two more exit leaves, merchant + arbiter and buyer + arbiter | either party gets out with an honest arbiter, even when the other never returns | below |
-| A2. One party alone after a longer delay (like `claim` / `fallback`) | works with nobody else | an owner of one key can try to take a coin back after it was settled; the delay must cover the dispute window, which the script cannot read on-chain |
-| A3. Let settlement functions pay an on-chain fee, so `cosignOnchainTx` can run them | keeps the real rules after an unroll | loosens the "nothing left for the submitter" invariant of the keyless paths; depends on operator behaviour nobody here has seen; useless on mutinynet's delay |
+| Option                                                                                   | Gain                                                                            | Cost                                                                                                                                                          |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A0. Keep, disclose, detect                                                               | nothing new to trust or to test                                                 | the hostage case stays; it needs a person                                                                                                                     |
+| A1. Arbiter as tie-breaker: two more exit leaves, merchant + arbiter and buyer + arbiter | either party gets out with an honest arbiter, even when the other never returns | below                                                                                                                                                         |
+| A2. One party alone after a longer delay (like `claim` / `fallback`)                     | works with nobody else                                                          | an owner of one key can try to take a coin back after it was settled; the delay must cover the dispute window, which the script cannot read on-chain          |
+| A3. Let settlement functions pay an on-chain fee, so `cosignOnchainTx` can run them      | keeps the real rules after an unroll                                            | loosens the "nothing left for the submitter" invariant of the keyless paths; depends on operator behaviour nobody here has seen; useless on mutinynet's delay |
 
 **A1, the candidate.** Added to both contracts, before `exit`:
 
@@ -104,7 +104,7 @@ Why it is **not a strict improvement**, and so is not implemented:
 - **It weakens a finished payment.** Until its batch is renewed, a payout is an off-chain transaction on top
   of the old contract coin. Whoever satisfies that coin's exit leaf can unroll the _old_ coin and spend it
   after the delay, unless somebody (normally the operator) publishes the checkpoint in time. Today
-  that needs the merchant _and_ the buyer, so nobody can do it to the other. With A1, buyer + arbiter
+  that needs the merchant _and_ the buyer, so neither can do it to the other (the operator can: finding B). With A1, buyer + arbiter
   could try it on a merchant already paid, and merchant + arbiter on a buyer already refunded. An
   ordinary Arkade payment has the same exposure to its sender, so this is a known kind of risk, but it is new here.
 - **Its failure mode is worse than the problem.** `registerBuyer` uses the current version only. If the
@@ -130,14 +130,14 @@ only that signature: not the outputs, not `claimAt`, not the coin's value.
 
 What the holder of the operator's key can do, by leaf:
 
-| Leaf | Alone | With one more key |
-| --- | --- | --- |
-| `claim`, `bounce`, `fallback`, `renew` | take the whole coin, to any address, at any time, on-chain or off | — |
-| `release`, `dispute` | nothing | with the buyer: any outputs, ignoring the script |
-| `refund` | nothing | with the merchant: any outputs, ignoring the script |
-| `arbitrate` | nothing | with the arbiter: any outputs, any time |
-| `partialRefund` | nothing | needs merchant and buyer |
-| `exit` | not a signer | — |
+| Leaf                                   | Alone                                                             | With one more key                                   |
+| -------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------- |
+| `claim`, `bounce`, `fallback`, `renew` | take the whole coin, to any address, at any time, on-chain or off | —                                                   |
+| `release`, `dispute`                   | nothing                                                           | with the buyer: any outputs, ignoring the script    |
+| `refund`                               | nothing                                                           | with the merchant: any outputs, ignoring the script |
+| `arbitrate`                            | nothing                                                           | with the arbiter: any outputs, any time             |
+| `partialRefund`                        | nothing                                                           | needs merchant and buyer                            |
+| `exit`                                 | not a signer                                                      | —                                                   |
 
 - One leaf is enough, so today **the operator alone can take any payment's coin**, and the signatures on
   the other leaves do not matter against it.
@@ -145,6 +145,8 @@ What the holder of the operator's key can do, by leaf:
   operator can spend at once, while `exit` waits for `older(operatorExitDelay)`.
 - It is also able, like any Arkade operator, to refuse service, to refuse renewals and sweep the batch at
   expiry, and to run its clock early or late (`checkTime` is its own).
+- It lasts a little beyond settlement: a payout rests on the old contract coin until its owner's wallet renews it
+  into a new batch, so until then the operator could unroll that old coin and spend it through a keyless leaf.
 - A thief of the gateway's server gets none of this: the server has no such key.
 
 So the sentence "the script, not the gateway, decides" is right about the gateway, and needs its other half:
@@ -152,12 +154,12 @@ the script is enforced by the operator.
 
 ### Options
 
-| Option | Effect | Why not |
-| --- | --- | --- |
-| B1. The beneficiary signs (`claim` merchant, `fallback` and `bounce` buyer) | the operator needs that party | `renew` stays: a coin lives 7 days and its parties are offline, so somebody absent must be able to renew it. While one keyless leaf remains, nothing is gained. And the buyer's money after a silent arbiter would need the buyer to come back |
-| B2. A gateway key co-signs all four | the operator and the gateway must collude | the server would hold a key without which money does not move: it breaks "the server holds no key", and gives a compromised gateway a veto over `claim`, `fallback` and renewal, so the coin is swept. It trades an operator risk for a gateway one |
-| B3. Bitcoin timelocks (`after(claimAt)`) on `claim` / `fallback` | those two leaves cannot be used early | `bounce` and `renew` can be used at any time, so nothing is gained |
-| B4. Disclose | honest | — |
+| Option                                                                      | Effect                                    | Why not                                                                                                                                                                                                                                             |
+| --------------------------------------------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| B1. The beneficiary signs (`claim` merchant, `fallback` and `bounce` buyer) | the operator needs that party             | `renew` stays: a coin lives 7 days and its parties are offline, so somebody absent must be able to renew it. While one keyless leaf remains, nothing is gained. And the buyer's money after a silent arbiter would need the buyer to come back      |
+| B2. A gateway key co-signs all four                                         | the operator and the gateway must collude | the server would hold a key without which money does not move: it breaks "the server holds no key", and gives a compromised gateway a veto over `claim`, `fallback` and renewal, so the coin is swept. It trades an operator risk for a gateway one |
+| B3. Bitcoin timelocks (`after(claimAt)`) on `claim` / `fallback`            | those two leaves cannot be used early     | `bounce` and `renew` can be used at any time, so nothing is gained                                                                                                                                                                                  |
+| B4. Disclose                                                                | honest                                    | —                                                                                                                                                                                                                                                   |
 
 ### Recommendation
 
@@ -187,12 +189,12 @@ not only with staying online.
 
 ### Options
 
-| Option | Effect |
-| --- | --- |
-| C1. Accept `delete` with no key | anyone could cancel every renewal, for ever, until the coin is swept. Strictly worse than a block that ends |
-| C2. Accept `delete` signed by a party | the renewal job has no key, so it helps nobody who renews; a party could cancel renewals to have the coin swept |
-| C3. Pin `valid_at` / `expire_at` in `renew` | would stop intents parked for later. How the script reads a numeric field was never measured, and a wrong guess makes every coin unrenewable. Not without live test 6 |
-| C4. Keep, and report the block for what it is | fixes the wrong answer |
+| Option                                        | Effect                                                                                                                                                                |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| C1. Accept `delete` with no key               | anyone could cancel every renewal, for ever, until the coin is swept. Strictly worse than a block that ends                                                           |
+| C2. Accept `delete` signed by a party         | the renewal job has no key, so it helps nobody who renews; a party could cancel renewals to have the coin swept                                                       |
+| C3. Pin `valid_at` / `expire_at` in `renew`   | would stop intents parked for later. How the script reads a numeric field was never measured, and a wrong guess makes every coin unrenewable. Not without live test 6 |
+| C4. Keep, and report the block for what it is | fixes the wrong answer                                                                                                                                                |
 
 ### Recommendation
 
