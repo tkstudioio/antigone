@@ -134,7 +134,7 @@ holds, and a quiet chat transfers and re-verifies nothing. It refuses ids that d
 with an empty page, and a chat longer than the caps allow. `useDisputeChat` polls while the page is
 visible: every 30 s, or every 5 minutes when the server says the chat is not writable. That is only the
 server's word, so the reader never stops asking, and the page says that the gateway is not accepting
-messages rather than that the payment is settled. Each read leaves one hash-only `SignedAction`.
+messages rather than that the payment is settled. Each read keeps only its nonce for a few minutes (`evidence: false`), no `SignedAction` row.
 
 ## Chain and verification (browser)
 

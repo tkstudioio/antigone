@@ -407,10 +407,9 @@ describe("POST /api/chat/[id]/read", () => {
       expect(m.action.pubkey).toBe(m.senderPubkey);
       expect(JSON.parse(m.action.body).v).toBe(2);
     }
-    // The read request itself keeps only its hash.
-    expect(
-      (await db.signedAction.findFirstOrThrow({ where: { path: `/api/chat/${p.id}/read` } })).body
-    ).toBeNull();
+    // The read request leaves no evidence row, only its nonce for a few minutes.
+    expect(await db.signedAction.count({ where: { path: `/api/chat/${p.id}/read` } })).toBe(0);
+    expect(await db.signedNonce.count()).toBeGreaterThan(0);
   });
 
   it("refuses a non-party (403), a forged caller (401) and 404s an unknown payment", async () => {
