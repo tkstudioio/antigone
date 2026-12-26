@@ -1,7 +1,13 @@
 import { samePubkey } from "@/lib/auth/verify-signed-action";
 import { derivePubkey } from "@/lib/utils";
 import { partyList, type ChatParties } from "@/lib/chat-chain";
-import { buildEnvelope, openEnvelope } from "@/lib/crypto/message-envelope";
+import {
+  ENVELOPE_VERSION,
+  EnvelopeError,
+  openEnvelope,
+  sealEnvelope,
+  type EnvelopeErrorCode,
+} from "@/lib/crypto/message-envelope";
 import type { ChatMessageInput } from "@/validators/chat";
 
 /**
@@ -9,7 +15,7 @@ import type { ChatMessageInput } from "@/validators/chat";
  * post, this decides what is safe to wrap and how to read it.
  */
 
-/** Refused: the parties the server reports are not the ones this browser expects. */
+/** Refused: the key in use is not one of the parties the caller trusts. */
 export class ChatPartiesError extends Error {
   constructor(message: string) {
     super(message);
@@ -17,62 +23,61 @@ export class ChatPartiesError extends Error {
   }
 }
 
-/**
- * The server's reported parties must equal what the caller already trusts: merchant and buyer from
- * the contract (or the stored dispute), the arbiter from this browser's pin. Anything else would
- * make the sender wrap its message for a key the server chose.
- */
-export function assertChatParties(reported: ChatParties, expected: ChatParties): void {
-  for (const role of ["merchant", "buyer", "arbiter"] as const) {
-    if (!samePubkey(reported[role], expected[role])) {
-      throw new ChatPartiesError(
-        role === "arbiter"
-          ? "The gateway reports another arbiter key than the one this browser pinned"
-          : `The gateway reports another ${role} key than the one expected`
-      );
-    }
-  }
-}
-
 /** The unsigned body of a message: the plaintext sealed for all three parties (sender included). */
 export async function composeChatMessage(params: {
+  paymentId: string;
   privateKey: string;
-  /** Merchant and buyer as the caller trusts them; `arbiter` MUST be the browser's pinned key. */
+  /** The keys the caller trusts, never the server's; `arbiter` MUST be the browser's pinned key. */
   parties: ChatParties;
   plaintext: string;
   prevHash: string;
 }): Promise<ChatMessageInput> {
-  const { privateKey, parties, plaintext, prevHash } = params;
+  const { paymentId, privateKey, parties, plaintext, prevHash } = params;
   const pubkey = derivePubkey(privateKey);
   if (!partyList(parties).some((p) => samePubkey(p, pubkey))) {
     throw new ChatPartiesError("This key is not a party of this chat");
   }
-  const envelope = await buildEnvelope({
-    senderPrivHex: privateKey,
-    senderPubHex: pubkey,
+  const envelope = await sealEnvelope({
+    context: { paymentId, prevHash, senderPubkey: pubkey },
     recipientPubkeys: partyList(parties),
     plaintext,
   });
-  return {
-    pubkey,
-    prevHash,
-    ciphertext: envelope.ciphertext,
-    keys: envelope.keys.map(({ recipientPubkey, wrappedCek }) => ({ recipientPubkey, wrappedCek })),
-  };
+  return { v: ENVELOPE_VERSION, pubkey, prevHash, ...envelope };
 }
 
-/** Decrypt a VERIFIED message's signed body with `privateKey`; null when no key is wrapped for it. */
+/** Why a correctly signed message cannot be read. All of these are the sender's doing. */
+export const ENVELOPE_PROBLEMS: Record<EnvelopeErrorCode, string> = {
+  "not-addressed": "The sender did not address this message to your key",
+  "unwrap-failed": "The sender did not give your key a way to open this message",
+  "commitment-mismatch":
+    "The sender gave your key another content than the one the message commits to",
+  "wraps-mismatch":
+    "The sender did not give all three parties a way to open this message, so it is shown to nobody",
+  "content-failed": "The sender signed a message that does not open",
+};
+
+export type OpenedMessage = { text: string; problem: null } | { text: null; problem: string };
+
+/**
+ * Decrypt a message with `privateKey`. `body` MUST be the signed body `verifyChatMessages` returned
+ * as verified: the envelope alone does not say who wrote it.
+ */
 export async function openChatMessage(
+  paymentId: string,
   privateKey: string,
-  body: Pick<ChatMessageInput, "pubkey" | "ciphertext" | "keys">
-): Promise<string | null> {
-  const own = derivePubkey(privateKey);
-  const key = body.keys.find((k) => samePubkey(k.recipientPubkey, own));
-  if (!key) return null;
-  return openEnvelope({
-    recipientPrivHex: privateKey,
-    wrapperPubHex: body.pubkey,
-    ciphertext: body.ciphertext,
-    wrappedCek: key.wrappedCek,
-  });
+  body: ChatMessageInput
+): Promise<OpenedMessage> {
+  try {
+    const text = await openEnvelope({
+      context: { paymentId, prevHash: body.prevHash, senderPubkey: body.pubkey },
+      envelope: body,
+      recipientPrivateKey: privateKey,
+    });
+    return { text, problem: null };
+  } catch (error) {
+    if (error instanceof EnvelopeError) {
+      return { text: null, problem: ENVELOPE_PROBLEMS[error.code] };
+    }
+    throw error;
+  }
 }

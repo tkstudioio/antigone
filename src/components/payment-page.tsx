@@ -597,6 +597,7 @@ function ReceiptBody({
           privateKey={privateKey}
           merchant={verified.params.merchantPk}
           buyer={verified.params.buyerPk}
+          arbiter={verified.params.arbiterPk}
         />
       )}
       <ReceiptSections

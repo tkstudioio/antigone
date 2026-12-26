@@ -57,8 +57,9 @@ import {
   canonicalSignedMessage,
   loginChallengeMessage,
 } from "@/lib/auth/signed-envelope";
-import { assertChatParties, composeChatMessage, openChatMessage } from "@/lib/dispute-chat";
-import { verifyChatMessages, type ChatParties } from "@/lib/chat-chain";
+import { composeChatMessage } from "@/lib/dispute-chat";
+import type { ChatParties } from "@/lib/chat-chain";
+import { EMPTY_CHAT, extendChat } from "@/lib/chat-view";
 import { newBuyerKey } from "@/lib/checkout-key";
 import {
   CONTRACT_DUST,
@@ -608,33 +609,36 @@ const partiesOf = (p: Payment): ChatParties => ({
 
 /** Read, verify and decrypt the chat with `k`'s key (`useDisputeChat`). */
 async function readChat(p: Payment, k: Key) {
-  const dto = ok(
-    await http("POST", `/api/chat/${p.id}/read`, {
-      json: { pubkey: k.pubkey },
-      sign: k.privateKey,
-    }),
-    "chat read"
-  );
-  assertChatParties(dto.parties, partiesOf(p));
-  const verification = verifyChatMessages({
+  const view = await extendChat({
     paymentId: p.id,
+    privateKey: k.privateKey,
     parties: partiesOf(p),
-    messages: dto.messages,
+    view: EMPTY_CHAT,
+    readPage: async (after) =>
+      ok(
+        await http("POST", `/api/chat/${p.id}/read`, {
+          json: { pubkey: k.pubkey, after },
+          sign: k.privateKey,
+        }),
+        "chat read"
+      ),
   });
-  assert(!verification.hasGap, `${p.label}: the chat chain has no gap`);
-  const texts: (string | null)[] = [];
-  for (const m of dto.messages as { id: number }[]) {
-    const result = verification.results.get(m.id);
-    assert(result?.status === "verified", `${p.label}: message ${m.id} verifies`);
-    texts.push(await openChatMessage(k.privateKey, result.body));
+  assert(!view.hasGap, `${p.label}: the chat chain has no gap`);
+  for (const line of view.lines) {
+    assert(line.problem === null, `${p.label}: message ${line.id} verifies (${line.problem})`);
   }
-  return { texts, tail: verification.tailPrevHash, writable: dto.writable as boolean };
+  return {
+    texts: view.lines.map((line) => line.text),
+    tail: view.end.tailPrevHash,
+    writable: view.writable,
+  };
 }
 
 async function say(p: Payment, k: Key, text: string) {
   const { tail, writable } = await readChat(p, k);
   assert(writable, `${p.label}: the chat is writable`);
   const body = await composeChatMessage({
+    paymentId: p.id,
     privateKey: k.privateKey,
     parties: partiesOf(p),
     plaintext: text,
@@ -744,6 +748,7 @@ async function main() {
   // D1: one message from each party, each readable by the other two, the chain clean.
   const stranger = newBuyerKey();
   const outsider = await composeChatMessage({
+    paymentId: d1.id,
     privateKey: d1.buyer.privateKey,
     parties: partiesOf(d1),
     plaintext: "not mine to send",

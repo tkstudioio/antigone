@@ -11,7 +11,7 @@ read from the operator's indexer ([contract.md](../contract.md#spend-builders)).
 | ---- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | 1    | buyer (receipt key)    | `dispute` before T: the whole coin to the disputed contract (`submitDispute`), then the reason `POST /api/pay/<id>/dispute` signed by the buyer                             | `ReceiptDisputeDialog`, `useOpenDispute` ([checkout.md](../checkout.md#after-payment))                                       |
 | 2    | watcher                | sees the `dispute` transaction: `paid` (or unpaid, with an underpaid coin) → `disputed`, `payment.disputed` webhook, `coinOutpoint` follows output 0                        | [lifecycle.md](../lifecycle.md)                                                                                              |
-| 3    | all three parties      | end-to-end encrypted chat, open while a dispute exists and the payment is `paid` or `disputed`                                                                              | [crypto/chat.md](../crypto/chat.md)                                                                                          |
+| 3    | all three parties      | end-to-end encrypted chat, open as soon as the reason is stored (10 messages per party until step 2) and while `disputed`                                                   | [crypto/chat.md](../crypto/chat.md)                                                                                          |
 | 4a   | arbiter before T2      | `arbitrate`: `[merchant m, buyer V − F − m, fee F]` (`submitArbitrate`), then `POST /api/admin/disputes/<id>/verdict` records `{ buyerAmount, txid }`                       | `AdminVerdictForm`, `useSubmitVerdict` ([admin.md](../admin.md))                                                             |
 | 4b   | the merchant, any time | `refund` of the disputed coin: the whole coin to the buyer (a concession)                                                                                                   | merchant payment detail ([merchant.md](../merchant.md))                                                                      |
 | 4d   | merchant and buyer     | `partialRefund` of the disputed coin: `[merchant m, buyer V − F − m, fee F]`, the merchant picks m and signs first, the buyer co-signs and submits; no arbiter, no deadline | merchant payment detail, receipt ([merchant.md](../merchant.md#partial-refund), [checkout.md](../checkout.md#after-payment)) |
@@ -49,8 +49,10 @@ records are evidence only: the status moves when the watcher sees the transactio
   (`readContractCoin`): that proves the payees (merchant, buyer refund, fee) are the real on-chain
   contract. It cannot check the buyer's or merchant's evidence, so the admin page marks stored
   values as not verified.
-- **Chat** (all parties): the arbiter is the browser's TOFU pin, never the server's word;
-  `verifyChatMessages` checks authorship, signatures and the hash chain before anything is shown.
+- **Chat** (all parties): the keys come from the page (the arbiter must be the browser's TOFU pin),
+  never from the chat API; `verifyChatMessages` checks authorship, signatures, recipients and the hash
+  chain, and the envelope's key commitment that all parties were given the same text, before anything
+  is shown.
 
 ## End-to-end check
 

@@ -155,12 +155,13 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
 
         {d.buyerPubkey ? (
           // The merchant and buyer keys are the gateway's claim here (the arbiter cannot verify the
-          // contract); the arbiter side is this browser's pinned key.
+          // contract); the arbiter is the key unlocked here, which must also be the pinned one.
           <DisputeChatThread
             paymentId={d.id}
             privateKey={key?.privateKey ?? null}
             merchant={d.merchantPubkey}
             buyer={d.buyerPubkey}
+            arbiter={key?.pubkey ?? ""}
           />
         ) : (
           <Alert action="muted">

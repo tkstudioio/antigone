@@ -264,6 +264,7 @@ function PaymentView({
                 privateKey={key?.privateKey ?? null}
                 merchant={verified.params.merchantPk}
                 buyer={verified.params.buyerPk}
+                arbiter={verified.params.arbiterPk}
               />
             ) : (
               <Alert action="muted">

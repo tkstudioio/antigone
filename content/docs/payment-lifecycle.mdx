@@ -132,7 +132,8 @@ sequenceDiagram
 
 Before `claimAt`, the buyer can click **Report a problem** on the payment page: the whole coin moves
 into the dispute contract (this cannot be undone) and the buyer sends a reason. All three parties
-can then talk in an end-to-end encrypted chat. Exactly one of three things ends it:
+can then talk in an end-to-end encrypted chat: every message is signed by its author and readable by
+all three, up to 100 messages each (10 until the network confirms the dispute). Exactly one of three things ends it:
 
 ```mermaid
 flowchart TD
