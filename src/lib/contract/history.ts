@@ -161,6 +161,19 @@ export function strandedOf<C extends HistoryCoin>(history: PastCoin<C>[]): C | n
   return history.find((c) => c.funded && isStranded(c.coin))?.coin ?? null;
 }
 
+/**
+ * Whether the payment's own coin was put on-chain: the one the gateway follows (`followed`), even with
+ * another funded coin still live beside it; or, when that one is not known, all that is left of it.
+ */
+export function isOwnCoinStranded<C extends HistoryCoin>(
+  history: PastCoin<C>[],
+  followed: string | null
+): boolean {
+  const own = history.find((c) => outpointOf(c.coin) === followed);
+  if (own && isStranded(own.coin)) return true;
+  return strandedOf(history) !== null && !history.some((c) => c.funded && c.fate === "live");
+}
+
 export type Received = {
   /** `held`: the whole amount sits in the contract; `settled`: it was there and paid out. */
   state: "held" | "settled" | "none";

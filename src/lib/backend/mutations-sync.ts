@@ -418,15 +418,15 @@ const byAge = (a: IndexedCoin, b: IndexedCoin) =>
  * not money the merchant can count on:
  * - `carries_asset`: the SDK's `.send()` and the operator refuse a spend that does not route the
  *   coin's assets, and none of the app's spends (src/lib/contract/spend.ts) does.
- * - `unrolled`: put on-chain, where no renewal brings it back.
- * - `coin_at_risk`: swept (not spendable in Arkade), or without {@link MIN_PAID_LIFETIME_MS} left. A coin with no expiry time reported is at risk too: the
- *   renewal job could not tell when to renew it.
+ * - `unrolled`: put on-chain with the money still in it (`isStranded`), where no renewal reaches it.
+ * - `coin_at_risk`: swept (not spendable in Arkade), or without {@link MIN_PAID_LIFETIME_MS} left. A
+ *   coin with no expiry time reported is at risk too: the renewal job could not tell when to renew it.
  */
 function unsoundness(coin: IndexedCoin, now: Date): PaymentFlag[] {
   const reasons: PaymentFlag[] = [];
   if (carriesAsset(coin)) reasons.push("carries_asset");
   const left = coin.expiresAt ? coin.expiresAt.getTime() - now.getTime() : 0;
-  if (coin.isUnrolled) reasons.push("unrolled");
+  if (isStranded(coin)) reasons.push("unrolled");
   else if (coin.isSwept || left < MIN_PAID_LIFETIME_MS) reasons.push("coin_at_risk");
   return reasons;
 }

@@ -33,6 +33,7 @@ export type PayPageStage =
   | { kind: "pay-blocked" } // no local record and a stale claimAt
   | { kind: "underpaid" } // no QR; management section below if verified
   | { kind: "unconfirmed" } // the whole amount arrived but does not count (yet); like underpaid
+  | { kind: "stranded" } // reported unpaid, but the money came and was put on-chain: never a QR
   | { kind: "manage" }; // verified, a coin exists or the payment moved on
 
 export function payPageStage(input: {
@@ -54,6 +55,8 @@ export function payPageStage(input: {
   coinRead: "pending" | "failed" | "ok";
   /** A funded coin was at the verified scripts at some time, spent or not. */
   everFunded: boolean;
+  /** The buyer's money was put on-chain and no other coin of it is left (`strandedOf`, `coin` null). */
+  stranded: boolean;
   /** The gateway shows another contract than the one this browser verified and kept (`isSwapped`). */
   swapped: boolean;
   expiresAtMs: number;
@@ -117,6 +120,8 @@ export function payPageStage(input: {
 
   const resting = input.status === "awaiting_payment" || input.status === "expired";
   if (resting && input.coin?.at === "disputed") return { kind: "manage" };
+  // Before "arrived, wait" and "already paid": neither waiting nor the merchant alone solves this.
+  if (resting && input.stranded) return { kind: "stranded" };
   const paid = input.paidAmount ?? input.coin?.value ?? null;
   if (paid !== null && resting) {
     if (paid < input.amount) return { kind: "underpaid" };

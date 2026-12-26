@@ -130,9 +130,14 @@ function PaymentView({
   const found = network.data?.coin ?? null;
   const coin = live ? (network.data ? network.data.outpoint : payment.coinOutpoint) : null;
   const disputedNow = found ? found.at === "disputed" : payment.status === "disputed";
-  // Put on-chain: every action on it would be refused, so none is offered (`coin` is null).
-  const stranded = live && (network.data?.stranded ?? false);
-  const flagged = { ...payment, ownCoinLive: found !== null };
+  // The payment's own coin put on-chain; null until the network was read. No action is offered on it:
+  // `coin` is then null, or another transfer that can still be moved.
+  const stranded = live && network.data ? network.data.stranded : null;
+  // Only the very coin the watcher follows proves that a flag speaks of another one.
+  const flagged = {
+    ...payment,
+    ownCoinLive: found !== null && network.data?.outpoint === payment.coinOutpoint,
+  };
   const fundsMissing =
     network.isSuccess &&
     !found &&

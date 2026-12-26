@@ -8,6 +8,7 @@ import {
   buildHistory,
   disputeTxidOf,
   everFunded,
+  isOwnCoinStranded,
   liveOf,
   pickExtraCoin,
   provesDispute,
@@ -234,6 +235,21 @@ describe("strandedOf", () => {
     }
     // Nothing is offered on it.
     expect(liveOf(history([own]))).toEqual([]);
+  });
+});
+
+describe("isOwnCoinStranded", () => {
+  const both = () => [coin("1", { isUnrolled: true }), coin("2")];
+  it("is about the coin the gateway follows, whatever sits beside it", () => {
+    const [gone, live] = both();
+    expect(isOwnCoinStranded(history([gone, live]), outpointOf(gone))).toBe(true);
+    expect(isOwnCoinStranded(history([gone, live]), outpointOf(live))).toBe(false);
+  });
+  it("without a followed coin, is true only when no other one is left", () => {
+    const [gone, live] = both();
+    expect(isOwnCoinStranded(history([gone]), null)).toBe(true);
+    expect(isOwnCoinStranded(history([gone, live]), null)).toBe(false);
+    expect(isOwnCoinStranded(history([live]), null)).toBe(false);
   });
 });
 

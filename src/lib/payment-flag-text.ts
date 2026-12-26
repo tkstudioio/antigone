@@ -51,7 +51,7 @@ const BASE: Record<PaymentFlag, FlagText> = {
   },
   unrolled: {
     label: "Funds forced off the network",
-    text: "Someone moved these funds out of the Arkade network onto the Bitcoin blockchain. They cannot be paid out, refunded or reviewed from here any more: only you and the customer can move them, together. If you have not shipped, don't; contact support.",
+    text: "Someone moved these funds out of the Arkade network onto the Bitcoin blockchain. They cannot be paid out, refunded or reviewed from here any more: only you and the customer can move them, together (or whoever runs the network, if dishonest). If you have not shipped, don't; contact support.",
     actionable: true,
   },
   late: {
@@ -159,7 +159,7 @@ export function flagText(flag: PaymentFlag, payment: FlagContext): FlagText {
   if (flag === "unrolled" && payment.audience === "admin" && !SETTLED.includes(status)) {
     return {
       label: "Funds on-chain",
-      text: "A coin of this payment was put on-chain. If it is the disputed one, no verdict, refund or automatic step can move it: only the merchant and the buyer can, by signing together.",
+      text: "A coin of this payment was put on-chain. If it is the disputed one, no verdict, refund or automatic step can move it: only the merchant and the buyer can, by signing together (the operator's key could too, against the rules).",
       actionable: true,
     };
   }

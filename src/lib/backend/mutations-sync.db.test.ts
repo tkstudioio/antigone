@@ -887,6 +887,20 @@ describe("syncPayment: the funded coin", () => {
       expect(await row(id)).toMatchObject({ flags: "extra_coin,unrolled", extraCoins: null });
     });
 
+    it("first seen after its renewal, with the old one unrolled since: the renewed coin is paid", async () => {
+      const { id, openScript } = await registered();
+      const C = "f8".repeat(32);
+      const old = coin(openScript, 100_000, { isUnrolled: true, settledBy: C });
+      const renewed = coin(openScript, 100_000, { commitmentTxIds: [C], createdAt: new Date() });
+      const result = await sync.syncPayment(id);
+      expect(result.transitions).toEqual([expect.objectContaining({ to: "paid", txid: old.txid })]);
+      expect(await row(id)).toMatchObject({
+        status: "paid",
+        coinOutpoint: `${renewed.txid}:0`,
+        flags: null,
+      });
+    });
+
     it("not a stranger's dust, nor an old coin unrolled after its renewal", async () => {
       const { id, openScript } = await registered("paid");
       const C = "f7".repeat(32);

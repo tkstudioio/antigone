@@ -181,7 +181,11 @@ export function ReceiptReleaseCard({
     <PaidMoreThanOnce funded={funded} current={coin} claimAt={claimAt} merchant={merchant} />
   );
   const stranded = coins.data?.stranded && (
-    <MoneyOffNetwork value={coins.data.stranded.value} merchant={merchant} />
+    <MoneyOffNetwork
+      value={coins.data.stranded.value}
+      merchant={merchant}
+      unpaid={status === "awaiting_payment" || status === "expired"}
+    />
   );
   if (stranded && !coin && !disputed) return stranded;
   // Nothing left in either contract and the gateway says it ended: nothing to do or to warn about.
@@ -383,14 +387,23 @@ function Breakdown({
 }
 
 /** The buyer's money was put on-chain: nothing on this page can move it, so it offers no action. */
-function MoneyOffNetwork({ value, merchant }: { value: number; merchant: string }) {
+function MoneyOffNetwork({
+  value,
+  merchant,
+  unpaid,
+}: {
+  value: number;
+  merchant: string;
+  /** The payment never counted as paid: the buyer might think of paying again. */
+  unpaid: boolean;
+}) {
   return (
     <Alert action="warning" icon={<Unlink />}>
       <AlertTitle>{formatPrice(value)} can&apos;t be moved from this page</AlertTitle>
       <AlertDescription>
-        Someone moved this money onto the Bitcoin blockchain. It can no longer be confirmed,
-        reported or refunded here: only you and {merchant} can move it, together. Keep your receipt
-        code, you will need it, and contact {merchant}.
+        {unpaid && "Do not pay again. "}Someone moved this money onto the Bitcoin blockchain. It can
+        no longer be confirmed, reported or refunded here: only you and {merchant} can move it,
+        together. Keep your receipt code, you will need it, and contact {merchant}.
       </AlertDescription>
     </Alert>
   );

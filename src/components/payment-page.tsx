@@ -87,7 +87,13 @@ function withPaymentId(url: string, id: string): string {
 }
 
 /** Stages that show the actions on the coin themselves; every other one gets them underneath. */
-const SHOWS_ACTIONS: PayPageStage["kind"][] = ["manage", "underpaid", "unconfirmed", "arriving"];
+const SHOWS_ACTIONS: PayPageStage["kind"][] = [
+  "manage",
+  "underpaid",
+  "unconfirmed",
+  "arriving",
+  "stranded",
+];
 
 const NOTICE_TEXT = (merchant: string): Record<BuyerActionNotice, string> => ({
   confirmed: `You confirmed this order. ${merchant} is being paid.`,
@@ -235,6 +241,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     coin: seen,
     coinRead: coinQuery.isError ? "failed" : coinQuery.isPending ? "pending" : "ok",
     everFunded: coins?.everFunded ?? false,
+    stranded,
     swapped,
     expiresAtMs: v ? Date.parse(v.expiresAt) : Number.NaN,
     nowMs,
@@ -536,6 +543,22 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
               </div>
             }
           />
+        ))
+        .with({ kind: "stranded" }, () => (
+          <div className="space-y-4">
+            {/* What happened and what to do is the first card of the sections. */}
+            {v && verified && key && operator.data && (
+              <ReceiptSections
+                view={v}
+                verified={verified}
+                privateKey={key.privateKey}
+                operator={operator.data}
+                merchant={merchantName}
+                nowMs={nowMs}
+              />
+            )}
+            {codeCard && <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />}
+          </div>
         ))
         .with({ kind: "underpaid" }, { kind: "unconfirmed" }, { kind: "arriving" }, ({ kind }) => (
           <div className="space-y-4">

@@ -52,6 +52,8 @@ export function disputeAccess(input: {
   proven: boolean;
   /** A funded coin sits in the disputed contract now. */
   coinLive: boolean;
+  /** The disputed coin was put on-chain: no verdict can move it. */
+  stranded: boolean;
   /** A verdict record signed by this arbiter for this payment. */
   verdictSigned: boolean;
   status: string;
@@ -66,6 +68,8 @@ export function disputeAccess(input: {
   return {
     trust: proven ? "proven" : verified ? "consistent" : "claimed",
     chat: proven,
-    verdictForm: verified && (coinLive || (input.status === "disputed" && !input.verdictSigned)),
+    verdictForm:
+      verified &&
+      (coinLive || (!input.stranded && input.status === "disputed" && !input.verdictSigned)),
   };
 }

@@ -50,8 +50,8 @@ export function PaymentHero({
   verified: VerifiedPayment | null;
   terms: { amount: number; fee: number; claimAt: string | null };
   coin: string | null;
-  /** The payment's coin was put on-chain: nothing here can move it any more. */
-  stranded: boolean;
+  /** The payment's coin was put on-chain: nothing here can move it any more. Null: not known. */
+  stranded: boolean | null;
   checkoutUrl: string;
 }) {
   const net = formatPrice(terms.amount - terms.fee);
@@ -64,7 +64,25 @@ export function PaymentHero({
         tone="warning"
         icon={<Unlink />}
         title="Funds forced off the network"
-        description="Someone moved this payment onto the Bitcoin blockchain, so it can't be paid out, refunded or reviewed from here. Only you and the customer can move it, together: contact support, and don't ship if you haven't yet."
+        description={`Someone moved this payment onto the Bitcoin blockchain, so it can't be paid out, refunded or reviewed from here. Only you and the customer can move it, together: contact support, and don't ship if you haven't yet.${coin ? " Another transfer to this payment is still here." : ""}`}
+        amount={gross}
+      />
+    );
+  }
+
+  // The watcher's flag alone (no unlocked key, or the network not read yet) does not tell whether it is
+  // this payment's coin or another transfer: promise nothing.
+  if (
+    stranded === null &&
+    payment.flags.includes("unrolled") &&
+    ["awaiting_payment", "expired", "paid", "disputed"].includes(payment.status)
+  ) {
+    return (
+      <StatusHero
+        tone="warning"
+        icon={<Unlink />}
+        title="Check these funds first"
+        description="Funds of this payment were moved onto the Bitcoin blockchain, where they can't be paid out from here. Unlock your account so this page can check whether they are the payment itself. Don't ship until then."
         amount={gross}
       />
     );

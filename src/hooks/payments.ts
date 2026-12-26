@@ -28,11 +28,11 @@ import {
   type PaymentCoin,
 } from "@/lib/contract/coins";
 import {
+  isOwnCoinStranded,
   liveOf,
   pickExtraCoin,
   readContractHistory,
   receivedState,
-  strandedOf,
 } from "@/lib/contract/history";
 import { sameId } from "@/lib/same-id";
 import { CONTRACT_DUST } from "@/lib/contract/fee";
@@ -218,7 +218,8 @@ const freshCoin = async (
 /**
  * The payment's own coin as the network shows it, for the page: `coin` null when there is none (or
  * the gateway's hint leaves it undecided). `isSuccess` with no coin means the funds are not there.
- * `stranded`: there is none because the money was put on-chain (`isStranded`).
+ * `stranded`: the coin the gateway follows was put on-chain (`isStranded`), whatever else is there, or
+ * nothing is left because the money was.
  * `values`: every live coin's value by outpoint (the extra ones too); `firstSeenMs`: when money first
  * reached this contract.
  */
@@ -239,12 +240,13 @@ export function usePaymentCoin(verified: VerifiedPayment | null, hint: string | 
       const facts = {
         values: Object.fromEntries(coins.map(({ coin }) => [outpointOf(coin), coin.value])),
         firstSeenMs: funded.length > 0 ? Math.min(...funded) : null,
+        stranded: isOwnCoinStranded(history, hint),
       };
       try {
         const coin = pickPaymentCoin({ coins, params: verified!.params, hint });
-        return { ...facts, coin, outpoint: outpointOf(coin.coin), stranded: false };
+        return { ...facts, coin, outpoint: outpointOf(coin.coin) };
       } catch {
-        return { ...facts, coin: null, outpoint: null, stranded: strandedOf(history) !== null };
+        return { ...facts, coin: null, outpoint: null };
       }
     },
     refetchInterval: 60_000,
@@ -590,7 +592,8 @@ export function useRenewCoin(id: string) {
       }
     },
     onSuccess: async (outcome) => {
-      toast.success(outcome.kind === "submitted" ? "Renewed" : "Already renewed");
+      if (outcome.kind === "submitted") toast.success("Renewed");
+      else toast.info("Nothing to renew: these funds have already moved");
       await after();
     },
     onError: (err) => toast.error(errorText(err, "Could not renew")),

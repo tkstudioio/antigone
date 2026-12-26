@@ -83,6 +83,7 @@ describe("disputeAccess", () => {
     verified: true,
     proven: true,
     coinLive: true,
+    stranded: false,
     verdictSigned: false,
     status: "disputed",
   };
@@ -104,6 +105,12 @@ describe("disputeAccess", () => {
     expect(
       disputeAccess({ ...base, coinLive: false, verdictSigned: true, status: "resolved" })
     ).toEqual({ trust: "proven", chat: true, verdictForm: false });
+  });
+
+  it("offers no verdict on a coin put on-chain, but keeps the chat; another live coin is decided", () => {
+    const gone = { ...base, coinLive: false, stranded: true };
+    expect(disputeAccess(gone)).toEqual({ trust: "proven", chat: true, verdictForm: false });
+    expect(disputeAccess({ ...gone, coinLive: true }).verdictForm).toBe(true);
   });
 
   it("a verdict record never hides the form while the funds are there", () => {

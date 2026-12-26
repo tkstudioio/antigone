@@ -42,6 +42,20 @@ function awaitingVerdict(d: Dispute): boolean {
   return d.status === "disputed" && !d.verdictAction;
 }
 
+/** Not for a coin put on-chain: there is no verdict to go to. */
+function GoToVerdict({ dispute }: { dispute: Dispute }) {
+  const check = useDisputeCheck(dispute);
+  if (check.status === "verified" && check.stranded) return null;
+  return (
+    <Button asChild variant="outline" action="muted">
+      <a href="#verdict">
+        <Gavel />
+        Go to verdict
+      </a>
+    </Button>
+  );
+}
+
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-0.5">
@@ -66,12 +80,7 @@ export function AdminDisputeDetail({ params }: { params: Promise<{ id: string }>
         }
         actions={
           dispute.data && awaitingVerdict(dispute.data) ? (
-            <Button asChild variant="outline" action="muted">
-              <a href="#verdict">
-                <Gavel />
-                Go to verdict
-              </a>
-            </Button>
+            <GoToVerdict dispute={dispute.data} />
           ) : undefined
         }
         description={
@@ -120,13 +129,22 @@ function VerdictSigned({ body }: { body: { buyerAmount: number; txid: string } }
 /** What this browser established about the dispute, and what is still only the gateway's word. */
 function CheckBanner({ check }: { check: DisputeCheck }) {
   return match(check)
-    .with({ status: "verified" }, ({ coin, coinError, proven }) =>
+    .with({ status: "verified" }, ({ coin, stranded, coinError, proven }) =>
       coin ? (
         <Alert action="positive" icon={<ShieldCheck />}>
           <AlertTitle>Checked in this browser</AlertTitle>
           <AlertDescription>
             The contract names your key and this payment, and {formatPrice(coin.value)} are held in
             it on the network. Names and the description are the gateway&apos;s words.
+          </AlertDescription>
+        </Alert>
+      ) : stranded ? (
+        <Alert action="warning" icon={<ShieldAlert />}>
+          <AlertTitle>The disputed funds were put on-chain: no verdict can move them</AlertTitle>
+          <AlertDescription>
+            {formatPrice(stranded.value)} left Arkade for the Bitcoin blockchain, which anybody can
+            force. Only the merchant and the buyer can move them now, by signing together: use the
+            conversation below to help them agree.
           </AlertDescription>
         </Alert>
       ) : proven ? (
@@ -280,6 +298,7 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
     verified: params !== null,
     proven: check.status === "verified" && check.proven,
     coinLive: coin !== null,
+    stranded: check.status === "verified" && check.stranded !== null,
     verdictSigned: verdict?.ok ?? false,
     status: d.status,
   });
