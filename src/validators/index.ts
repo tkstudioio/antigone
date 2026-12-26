@@ -18,12 +18,47 @@ export const pubkeySchema = z.string().regex(/^0[23][0-9a-f]{64}$/, "Invalid pub
 export const USERNAME_MIN_LENGTH = 2;
 export const USERNAME_MAX_LENGTH = 32;
 
-/** Username rule shared by the create/restore forms and the register endpoint. */
+/** ASCII and accented Latin letters, ASCII digits, space, `.`, `_` and `-`. */
+const USERNAME_CHARS = /^[A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u017F0-9 ._-]*$/;
+
+/** Role and brand names nobody may take, compared without case, spaces, `.`, `_` and `-`. */
+const RESERVED_USERNAMES = new Set([
+  "admin",
+  "administrator",
+  "antigone",
+  "antigonepay",
+  "arbiter",
+  "moderator",
+  "official",
+  "root",
+  "security",
+  "support",
+  "system",
+  "tkstudio",
+]);
+
+/**
+ * Username rule shared by the create/restore forms and the register endpoint. The value is NFKC
+ * normalized, trimmed and its inner whitespace collapsed to one space before it is checked; only
+ * {@link USERNAME_CHARS} are accepted (no look-alike alphabets, no invisible characters).
+ */
 export const usernameSchema = z
   .string()
-  .trim()
-  .min(USERNAME_MIN_LENGTH, `Username must be at least ${USERNAME_MIN_LENGTH} characters`)
-  .max(USERNAME_MAX_LENGTH, `Username must be at most ${USERNAME_MAX_LENGTH} characters`);
+  .transform((value) => value.normalize("NFKC").replace(/\s+/g, " ").trim())
+  .pipe(
+    z
+      .string()
+      .min(USERNAME_MIN_LENGTH, `Username must be at least ${USERNAME_MIN_LENGTH} characters`)
+      .max(USERNAME_MAX_LENGTH, `Username must be at most ${USERNAME_MAX_LENGTH} characters`)
+      .regex(USERNAME_CHARS, "Use only Latin letters, digits, spaces, dots, _ and -")
+      .refine(
+        (value) => !RESERVED_USERNAMES.has(value.toLowerCase().replace(/[ ._-]/g, "")),
+        "This username is reserved"
+      )
+  );
+
+/** Drops control and invisible format characters (zero-width, bidi overrides, BOM). */
+const stripInvisible = (value: string) => value.replace(/[\p{Cc}\p{Cf}]/gu, "");
 
 export const loginSchema = z.object({
   pubkey: pubkeySchema,
@@ -62,7 +97,10 @@ export const arkadeAddressSchema = z
  * Its evidence is what the checkout shows buyers, so it never carries the webhook URL.
  */
 export const merchantSettingsSchema = z.object({
-  displayName: z.string().trim().min(1, "Enter a display name").max(64, "At most 64 characters"),
+  displayName: z
+    .string()
+    .transform(stripInvisible)
+    .pipe(z.string().trim().min(1, "Enter a display name").max(64, "At most 64 characters")),
   payoutAddress: arkadeAddressSchema,
 });
 

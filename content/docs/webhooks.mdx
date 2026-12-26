@@ -179,9 +179,10 @@ the contract checks.
 
 - `src/lib/webhooks/sign.ts`
 - `src/lib/ark/operator.ts`
-- `src/lib/contract/artifacts.ts`, `derive.ts`, `fee.ts`, `params.ts`, `payment-ref.ts`
-- `contracts/artifacts.generated.ts` (the compiled contract: it must match the gateway's
-  contract version)
+- `src/lib/contract/artifacts.ts`, `derive.ts`, `fee.ts`, `params.ts`, `payment-ref.ts`,
+  `versions.ts`
+- `contracts/artifacts.generated.ts` and `contracts/archive.generated.ts` (the compiled contracts,
+  current and earlier versions: they must match the gateway's)
 
 Install the same versions the gateway uses: `@arkade-os/sdk` **0.5.20** (exact: another SDK
 version may derive other addresses), `@noble/hashes` and `@scure/base` 2.x. Set

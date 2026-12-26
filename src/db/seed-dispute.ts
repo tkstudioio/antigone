@@ -4,12 +4,15 @@
  *
  *   pnpm db:seed:dispute
  *
- * Every run adds a new merchant and two payments; nothing existing is touched.
+ * Every run adds a new merchant and two payments; nothing existing is touched. A database that is not
+ * on localhost is refused unless `--allow-remote-db` (or `ALLOW_REMOTE_DB=true`) is given.
  */
 import { randomBytes } from "node:crypto";
 import { db } from "./index";
+import { assertLocalDatabase } from "./local-database";
 
 async function main() {
+  assertLocalDatabase(process.env.DATABASE_URL);
   const tag = randomBytes(4).toString("hex");
   const pubkey = "02" + randomBytes(32).toString("hex"); // seed only: not a usable key
   await db.account.create({ data: { pubkey, username: `seed-${tag}` } });

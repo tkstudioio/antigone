@@ -575,7 +575,7 @@ async function main() {
   log("gateway timing", JSON.stringify(timing));
 
   // Admin: fee settings signed by the arbiter key (ADMIN_PUBKEY).
-  const adminJar = await signUpAndLogin(arbiter, "arbiter");
+  const adminJar = await signUpAndLogin(arbiter, "e2e-arbiter");
   ok(
     await http("PUT", "/api/admin/settings", {
       jar: adminJar,

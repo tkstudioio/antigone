@@ -79,7 +79,7 @@ to clients through `toSignedActionRecord` and re-verified with `verifySignedActi
 2. Envelope verified against the body `pubkey` (see above); a replayed old registration → 409, so it
    cannot revert a username.
 3. Body `{ pubkey, username }` validated with `registerSchema` (`pubkeySchema`; `usernameSchema`:
-   trimmed, 2..32 chars, the same rule the create and restore forms use) → 422.
+   [the username rule](../auth.md#usernames), the same the create and restore forms use) → 422.
 4. `upsert` of the `Account` by `pubkey`; DB error → 500.
 
 Used by account creation (generated mnemonic) and by restore only for a key the server does not know yet
@@ -118,6 +118,8 @@ helper in `signed-envelope.ts`, check in `login-signature.ts`) and calls
 ## Session
 
 - `CredentialsProvider`, `jwt` strategy, 24 h. `NEXTAUTH_SECRET` is read by NextAuth at runtime.
+  It must be at least 32 characters: `src/instrumentation.ts` runs `nextAuthSecret()` (`src/lib/config.ts`)
+  when a server starts, and a production server with a weaker value fails every request.
 - `jwt` callback copies `pubkey`/`username` and sets `isAdmin = (getAdminPubkey() === pubkey)` on every
   call (always false when `ADMIN_PUBKEY` is missing or invalid).
 - `session` callback exposes `session.user = { pubkey, username, isAdmin }`.

@@ -10,7 +10,8 @@ API key, send the buyer to a hosted checkout page, and follow the payment with w
 What makes it different: **every payment sits in its own Arkade covenant contract**. The contract,
 not the gateway, decides who can move the money and where it can go: to your payout address, back
 to the buyer, or (in a dispute) as the arbiter splits it. The gateway never holds funds or private
-keys. A compromised gateway can refuse service, but it cannot redirect a payment.
+keys. A compromised gateway server cannot redirect a payment through its API or database; what you
+still trust (the web app's code, the Arkade operator) is in [Concepts](/docs/concepts#what-you-still-trust).
 
 <Callout type="warn" title="Test network only">
   Antigone Pay runs on **mutinynet** (a Bitcoin signet) today. Coins have no value. Mainnet comes

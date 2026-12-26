@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GatewayNotConfiguredError, appUrl } from "./config";
+import { GatewayNotConfiguredError, appUrl, nextAuthSecret } from "./config";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -19,6 +19,29 @@ describe("appUrl", () => {
     vi.stubEnv("APP_URL", "");
     vi.stubEnv("NODE_ENV", "production");
     expect(() => appUrl()).toThrow(GatewayNotConfiguredError);
+  });
+});
+
+describe("nextAuthSecret", () => {
+  it("returns a secret of 32 characters or more", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("NEXTAUTH_SECRET", "s".repeat(32));
+    expect(nextAuthSecret()).toBe("s".repeat(32));
+  });
+
+  it("refuses a missing or short secret in production, without echoing it", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    for (const weak of ["", "weak-value".padEnd(31, "x")]) {
+      vi.stubEnv("NEXTAUTH_SECRET", weak);
+      expect(() => nextAuthSecret()).toThrow(GatewayNotConfiguredError);
+    }
+    expect(() => nextAuthSecret()).not.toThrow("weak-value");
+  });
+
+  it("is null for a short secret outside production", () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("NEXTAUTH_SECRET", "short");
+    expect(nextAuthSecret()).toBeNull();
   });
 });
 

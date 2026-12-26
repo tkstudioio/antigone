@@ -10,10 +10,12 @@
  *   pnpm exec tsx --env-file=.env.local scripts/backfill-verdict-split.ts --apply  # write
  *
  * Only `refundedAmount` is written, and only where it is still null (re-running is a no-op).
+ * `--apply` on a database that is not on localhost also needs `--allow-remote-db`.
  */
 import { RestIndexerProvider } from "@arkade-os/sdk";
 
 import { db } from "@/db";
+import { assertLocalDatabase } from "@/db/local-database";
 import { OPERATOR_URL } from "@/lib/ark/operator";
 import { buyerAmountOf, type WatchedContract } from "@/lib/contract/classify";
 import type { PaymentParams } from "@/lib/contract/params";
@@ -21,6 +23,7 @@ import type { PaymentParams } from "@/lib/contract/params";
 const apply = process.argv.includes("--apply");
 
 async function main() {
+  if (apply) assertLocalDatabase(process.env.DATABASE_URL);
   const indexer = new RestIndexerProvider(OPERATOR_URL);
   const rows = await db.payment.findMany({
     where: { status: "resolved", refundedAmount: null },
