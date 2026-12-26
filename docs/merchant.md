@@ -206,8 +206,16 @@ mobile app after its signature proved the key, so nobody can spend another merch
 open links ([limits](#creation-limits)). The dialog then shows the amount, the QR of `checkoutUrl` and Copy, and is
 **live**: it polls the payment every 2.5 s while open, and defers the idle lock until the payment expires (at most
 45 minutes, [auth/keys-vault.md](auth/keys-vault.md)). "Waiting for the customer…" becomes "Customer is paying…"
-when the customer starts paying (`awaiting_payment`) and flips to a "Paid" status hero with **View payment** and
-**New payment**; a cancelled or expired link shows that instead. The footer while waiting is a quiet **Cancel link**
+when the customer starts paying (`awaiting_payment`). When the gateway reports `paid` or `released` it says
+"Reported paid, checking…" and flips to the "Paid" status hero with **View payment** and **New payment** only once
+this browser confirmed it: the contract verified with the merchant's key (`useMerchantVerification`) and the whole
+amount found at its scripts on the network (`useReceivedCheck` → `receivedState`: there now with at least 12 h to its
+expiry, or paid out by a `release` or `claim` it read). The gateway chooses everything it answers, the payment's id
+included, so `checkSale` (`src/lib/paid-check.ts`) holds it against what this browser knows: the amount the merchant
+**typed** (also shown: never the gateway's), the created id, the time of the click (money that reached the network more
+than 5 minutes before it is another sale's) and the contracts already counted for other sales while the page is open. A
+different amount is reported even before the customer pays. Once shown, "Paid" stays, also when the account locks. If it
+cannot be confirmed (locked account, failed check, network, a clock more than 5 minutes ahead) it says why and not to hand over the goods; a cancelled or expired link shows that instead. The footer while waiting is a quiet **Cancel link**
 and **Done**. One muted line under the QR says not to open the link on this device (paying from it would make this
 browser the payer).
 
@@ -287,9 +295,14 @@ refund dialog ends on its own "Refund sent" / "Refund offered" screen.
 **Refund the customer** (`RefundDialog`): one "Refund…" button in the page header for the payment's coin (and "Refund extra" on each extra coin)
 opens one dialog. Everything: the whole coin to the customer's refund address, no fee, then a "Refund sent" screen.
 Part of it (status `paid` or `disputed` and `partialRefundSupported`): see Partial refund below. Every action first
-reads the coin from the operator's indexer by outpoint (`readContractCoin`, `src/lib/contract/spend.ts`): spent
-(`isCoinSpent`, the watcher's rule), swept or past its expiry, unknown, or not at the verified open or disputed
-script → refused with a message, nothing signed.
+looks up the coin at the verified open and disputed scripts on the operator's indexer (`readPaymentCoins`,
+`pickPaymentCoin`, `src/lib/contract/coins.ts`; the gateway's outpoint only chooses among several, [contract.md](contract.md#timing-bounds)):
+none there, or several and no valid hint → refused with a message, nothing signed. A refund is also refused when the
+coin's value is not the one the dialog showed, which is always the network's (the button waits for it), and "Refund
+extra" unless the network shows another funded coin that is the payment: still there, or released, claimed, refunded or
+decided (`pickExtraCoin`). A lone coin is the payment itself, whatever status the gateway reports. The page itself uses the
+coin found on the network once read, and warns ("We can't find this payment's funds on the network") when the gateway
+says paid or disputed and there is none.
 
 | Action                                 | Who signs                     | How (`src/lib/contract/spend.ts`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | -------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -322,7 +335,7 @@ have the function, `supportsPartialRefund`); **disabled unless the contract is v
 form (react-hook-form + zod, `usePartialRefundForm`) takes the sats the buyer gets back and previews the merchant,
 buyer and fee legs live (`partialRefundSplit` = `computeVerdictSplit` with the buyer amount above 0; the contract's
 dust and `amount − fee` rules show as field errors). "Review offer" switches the same dialog to a confirm state listing
-the exact outputs (with Back); "Offer refund" re-reads the coin from the operator (`readContractCoin`, open or disputed), rebuilds the spend from the
+the exact outputs (with Back); "Offer refund" re-reads the coin from the operator (`pickPaymentCoin`, open or disputed), rebuilds the spend from the
 VERIFIED parameters, **refuses if its outputs differ from the reviewed ones** (`sameOutputs`), signs input 0 of the
 Arkade transaction and every checkpoint with the unlocked merchant key (`presignPartialRefund`) and posts
 `{ merchantShare, psbt, checkpoints }`. On a disputed coin the same offer settles the dispute without the arbiter

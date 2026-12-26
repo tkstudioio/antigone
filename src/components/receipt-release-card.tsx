@@ -9,7 +9,13 @@ import { TicketSection } from "@/components/common/ticket";
 import { DownloadReceiptButton } from "@/components/download-receipt-button";
 import { ReceiptDisputeDialog } from "@/components/receipt-dispute-dialog";
 import { RenewNowButton } from "@/components/renew-now-button";
-import { canActOnOrder, formatWhen, hoursMinutesLeft } from "@/components/receipt-presentation";
+import { FallbackNowButton } from "@/components/fallback-now-button";
+import {
+  advancedActions,
+  canActOnOrder,
+  formatWhen,
+  hoursMinutesLeft,
+} from "@/components/receipt-presentation";
 import {
   Alert,
   AlertDescription,
@@ -30,12 +36,12 @@ import {
 } from "@tkstudio/design-system";
 import { useBuyerRelease, useReceiptCoin, type CheckoutView } from "@/hooks/checkout";
 import type { PaymentParams } from "@/lib/contract/params";
+import { outpointOf } from "@/lib/contract/coins";
 import { buildSpend } from "@/lib/contract/spend";
 import type { VerifiedPayment } from "@/lib/contract/verify";
+import { coinContradicts, type PaymentStatus } from "@/lib/payment-status";
 import type { ReceiptPdfData } from "@/lib/receipt-pdf";
 import { formatPrice } from "@/lib/utils";
-
-const outpointOf = (coin: { txid: string; vout: number }) => `${coin.txid}:${coin.vout}`;
 
 /**
  * The last part of the paper receipt: **Download receipt** and, while the payment is protected,
@@ -67,8 +73,7 @@ export function ReceiptOrderSection({
   const legacy = !verified.version.buyerOnlyRelease;
   const coin = coins.data?.coin ?? null;
   const outpoint = coin ? outpointOf(coin) : null;
-  const canConfirm =
-    coin !== null && !view.disputeOpened && canActOnOrder(view.status, claimAt, nowMs);
+  const canConfirm = coin !== null && canActOnOrder(coin, claimAt, nowMs);
 
   if (!canConfirm && !pdfData) return null;
   return (
@@ -139,11 +144,16 @@ export function ReceiptOrderSection({
   );
 }
 
+/** What the actions need of the gateway's answer: only a hint and words, so it can also be made up. */
+export type ReceiptView = Pick<CheckoutView, "id" | "status" | "coinOutpoint" | "disputeOpened">;
+
 /**
  * Under the paper receipt, for a VERIFIED contract only: "Report a problem" with the time left while
- * the payment is protected, and what went wrong with the coin (not found, paid twice). System upkeep (paying the
- * merchant after the protection period, renewing the coin) hides under a collapsed "Advanced" and
- * shows only when it is actually available.
+ * the payment is protected, and what went wrong with the coin (not found, paid twice). Everything
+ * depends on the coins this browser found at the verified contract, the verified dates and its
+ * clock; the gateway's status only words the messages. System upkeep (paying the merchant after the
+ * protection period, taking an undecided refund, renewing the coin) hides under a collapsed
+ * "Advanced" and shows only when it is actually available.
  */
 export function ReceiptReleaseCard({
   view,
@@ -152,7 +162,7 @@ export function ReceiptReleaseCard({
   merchant,
   nowMs,
 }: {
-  view: CheckoutView;
+  view: ReceiptView;
   verified: VerifiedPayment;
   privateKey: string;
   merchant: string;
@@ -160,14 +170,20 @@ export function ReceiptReleaseCard({
 }) {
   const coins = useReceiptCoin(verified, view.coinOutpoint);
   const claimAt = verified.params.claimAt * 1000;
+  const status = view.status as PaymentStatus;
 
-  if (view.disputeOpened || coins.isPending) return null;
+  if (coins.isPending) return null;
   const coin = coins.data?.coin ?? null;
+  const disputed = coins.data?.disputed ?? null;
+  const disputeTxid = coins.data?.disputeTxid ?? null;
   const funded = coins.data?.funded ?? [];
   const paidTwice = funded.length > 1 && (
     <PaidMoreThanOnce funded={funded} current={coin} claimAt={claimAt} merchant={merchant} />
   );
-  if (coins.isError || !coin) {
+  // Nothing left in either contract and the gateway says it ended: nothing to do or to warn about.
+  const over = ["released", "refunded", "resolved", "disputed"].includes(status);
+  if (!coins.isError && !coin && !disputed && over) return null;
+  if (coins.isError || (!coin && !disputed)) {
     return (
       <Alert action="muted" icon={<RefreshCw />}>
         <AlertTitle>We can&apos;t check this payment right now</AlertTitle>
@@ -192,25 +208,48 @@ export function ReceiptReleaseCard({
     );
   }
 
-  const outpoint = outpointOf(coin);
-  const expiresAt = coin.expiresAt?.getTime() ?? null;
-  const renewOpens = expiresAt === null ? null : expiresAt - verified.params.renewalWindow * 1000;
-  const canSettle = view.status === "paid" && claimAt <= nowMs;
-  const canRenew = renewOpens !== null && renewOpens <= nowMs;
+  const can = advancedActions({
+    openCoin: coin,
+    disputedCoin: disputed,
+    claimAtMs: claimAt,
+    arbitrateByMs: verified.params.arbitrateBy * 1000,
+    renewalWindowMs: verified.params.renewalWindow * 1000,
+    nowMs,
+  });
+  const renewing = can.renew === "open" ? coin : can.renew === "disputed" ? disputed : null;
 
   return (
     <div className="space-y-4">
       {paidTwice}
-      {canActOnOrder(view.status, claimAt, nowMs) && (
+      {coin && disputed && (
+        <Alert action="warning" icon={<Coins />}>
+          <AlertTitle>Another {formatPrice(coin.value)} is not under review</AlertTitle>
+          <AlertDescription>
+            You paid more than once and reported only one of the payments. This one goes to{" "}
+            {merchant} on {formatWhen(claimAt)} unless you report it too, or {merchant} refunds it
+            before.
+          </AlertDescription>
+        </Alert>
+      )}
+      {coin && !disputed && coinContradicts(status, { at: "open", value: coin.value }) && (
+        <Alert action="warning" icon={<Coins />}>
+          <AlertTitle>{formatPrice(coin.value)} is still held for you</AlertTitle>
+          <AlertDescription>
+            The network still shows this money in the payment, whatever the status above says.
+          </AlertDescription>
+        </Alert>
+      )}
+      {coin && canActOnOrder(coin, claimAt, nowMs) && (
         <div className="flex flex-col items-center gap-1 text-center">
           <ReceiptDisputeDialog
             timeLeft={hoursMinutesLeft(claimAt, nowMs)}
             paymentId={view.id}
             verified={verified}
             coin={coin}
-            outpoint={outpoint}
+            outpoint={outpointOf(coin)}
             privateKey={privateKey}
             merchant={merchant}
+            reasonStored={view.disputeOpened}
           />
           <p className="text-xs text-pretty text-muted-foreground">
             You can report a problem until {formatWhen(claimAt)}. After that {merchant} is paid
@@ -218,14 +257,46 @@ export function ReceiptReleaseCard({
           </p>
         </div>
       )}
-      {(canSettle || canRenew) && (
+      {/* On hold, but the message never reached the gateway (or it says so): send it again. */}
+      {!coin && disputed && disputeTxid && !view.disputeOpened && claimAt > nowMs && (
+        <div className="flex flex-col items-center gap-1 text-center">
+          <ReceiptDisputeDialog
+            timeLeft={hoursMinutesLeft(claimAt, nowMs)}
+            paymentId={view.id}
+            verified={verified}
+            coin={disputed}
+            outpoint={outpointOf(disputed)}
+            privateKey={privateKey}
+            merchant={merchant}
+            reasonStored={false}
+            onHoldTxid={disputeTxid}
+          />
+          <p className="text-xs text-pretty text-muted-foreground">
+            Your payment is on hold, but the reviewer has no message from you yet.
+          </p>
+        </div>
+      )}
+      {(can.settle || can.fallback || renewing) && (
         <Collapsible>
           <CollapsibleTrigger className="group flex items-center gap-1.5 text-sm text-muted-foreground">
             Advanced
             <ChevronDown className="size-4 transition-transform group-aria-expanded:rotate-180 motion-reduce:transition-none" />
           </CollapsibleTrigger>
           <CollapsibleContent className="space-y-3 pt-3">
-            {canSettle && (
+            {can.fallback && disputed && (
+              <div className="space-y-2">
+                <p className="text-sm text-muted-foreground">
+                  The reviewer&apos;s deadline has passed without a decision. Your money comes back
+                  to you automatically, minus the service fee; you can also trigger it now.
+                </p>
+                <FallbackNowButton
+                  paymentId={view.id}
+                  verified={verified}
+                  outpoint={outpointOf(disputed)}
+                />
+              </div>
+            )}
+            {can.settle && coin && (
               <div className="space-y-2">
                 <p className="text-sm text-muted-foreground">
                   The protection period is over. {merchant} is paid automatically; you can also
@@ -234,17 +305,21 @@ export function ReceiptReleaseCard({
                 <ClaimNowButton
                   paymentId={view.id}
                   verified={verified}
-                  outpoint={outpoint}
+                  outpoint={outpointOf(coin)}
                   label="Pay the merchant now"
                 />
               </div>
             )}
-            {canRenew && (
+            {renewing && (
               <div className="space-y-2">
                 <p className="text-sm text-muted-foreground">
                   Your payment is refreshed automatically. You can also refresh it now.
                 </p>
-                <RenewNowButton paymentId={view.id} verified={verified} outpoint={outpoint} />
+                <RenewNowButton
+                  paymentId={view.id}
+                  verified={verified}
+                  outpoint={outpointOf(renewing)}
+                />
               </div>
             )}
           </CollapsibleContent>

@@ -35,6 +35,7 @@ import {
 import { useMerchantKey } from "@/hooks/accounts";
 import { VerdictNotRecordedError, useSubmitVerdict, useVerdictPreview } from "@/hooks/admin";
 import type { AdminDisputeDetail } from "@/lib/backend/query-admin-disputes";
+import type { PaymentParams } from "@/lib/contract/params";
 import { CONTRACT_DUST } from "@/lib/contract/fee";
 import { computeVerdictSplit } from "@/lib/verdict";
 import { cn, formatPrice } from "@/lib/utils";
@@ -62,11 +63,20 @@ function Stat({ label, value }: { label: string; value: string }) {
 /**
  * The arbiter decides how much of a disputed coin the buyer gets and signs it. No side is
  * preselected: the review button stays disabled until a preset (or an amount) is chosen. Nothing is
- * trusted from the gateway: the confirmation shows the outputs of a spend this browser built from
- * re-derived parameters and a coin it read from the operator (`useVerdictPreview`).
+ * trusted from the gateway: the choices are computed from the verified `params` and the value of the
+ * coin this browser read from the operator (null: not there, nothing can be signed), and the
+ * confirmation shows the outputs of a spend it built from them again (`useVerdictPreview`).
  */
-export function AdminVerdictForm({ dispute }: { dispute: AdminDisputeDetail }) {
-  const { coinValue, amount, fee } = dispute;
+export function AdminVerdictForm({
+  dispute,
+  params,
+  coinValue,
+}: {
+  dispute: AdminDisputeDetail;
+  params: Pick<PaymentParams, "amount" | "fee">;
+  coinValue: number | null;
+}) {
+  const { amount, fee } = params;
   const max = Math.max((coinValue ?? 0) - fee, 0);
   const [preset, setPreset] = useState<Preset | null>(null);
   const [custom, setCustom] = useState("");
@@ -87,10 +97,10 @@ export function AdminVerdictForm({ dispute }: { dispute: AdminDisputeDetail }) {
 
   let split: ReturnType<typeof computeVerdictSplit> | null = null;
   let error: string | null = null;
-  if (buyerAmount !== null) {
+  if (buyerAmount !== null && coinValue !== null) {
     try {
       split = computeVerdictSplit({
-        value: coinValue ?? 0,
+        value: coinValue,
         fee,
         dust: CONTRACT_DUST,
         buyerAmount,
@@ -197,7 +207,7 @@ export function AdminVerdictForm({ dispute }: { dispute: AdminDisputeDetail }) {
                   onClick={() =>
                     submit.mutate({
                       dispute,
-                      buyerAmount: buyerAmount ?? 0,
+                      buyerAmount: notRecorded.buyerAmount,
                       txid: notRecorded.txid,
                     })
                   }

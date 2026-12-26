@@ -103,7 +103,9 @@ flowchart TD
 "Registration" is the moment the buyer clicks **Pay \{amount\}** on the payment page (opening the page
 registers nothing): that is
 when the contract (and `claimAt`) is fixed. `GET /api/public/config` publishes the instance's
-timing in seconds.
+timing in seconds. An instance can change these values only within bounds built into the app: dispute
+window and arbitration 1 to 14 days, renewal window 12 to 72 hours, pay window 2 to 60 minutes. The
+buyer's and your browser refuse a payment outside them, whatever the gateway publishes.
 
 ## Glossary
 

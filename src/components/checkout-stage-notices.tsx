@@ -253,6 +253,45 @@ export function CheckoutUnderpaid({
   );
 }
 
+/** This browser sees the money; the gateway has not counted it yet (its first minutes). */
+export function CheckoutArriving({ paid }: { paid: number }) {
+  return (
+    <Alert action="muted" icon={<Spinner />}>
+      <AlertTitle>{formatPrice(paid)} received, confirming…</AlertTitle>
+      <AlertDescription>
+        Your payment reached the network. This page updates by itself in a moment; do not pay again.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/** Reported unpaid, but the money was there and moved on. */
+export function CheckoutAlreadyPaid({ merchant }: { merchant: string }) {
+  return (
+    <Alert action="warning" icon={<TriangleAlert />}>
+      <AlertTitle>This payment was already paid</AlertTitle>
+      <AlertDescription>
+        Do not pay again. The network shows that your money arrived and has moved on since: it was
+        paid out, or sent back to you. If this page does not catch up, contact {merchant}.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/** The gateway shows another contract than the one this browser verified, or none. */
+export function CheckoutSwapped({ merchant }: { merchant: string }) {
+  return (
+    <Alert action="negative" icon={<ShieldAlert />}>
+      <AlertTitle>Don&apos;t pay: these are not the payment details you started with</AlertTitle>
+      <AlertDescription>
+        This browser keeps the payment it checked when you started, and what Antigone Pay shows now
+        is different. If you already paid, your money is in the first one: what you can do with it
+        is below. If you did not, ask {merchant} for a new payment link.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 /** The whole amount arrived, but in a form that does not count as paid (yet). */
 export function CheckoutUnconfirmed({ paid, merchant }: { paid: number; merchant: string }) {
   return (

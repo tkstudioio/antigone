@@ -37,12 +37,29 @@ export function canTransition(from: PaymentStatus, to: PaymentStatus): boolean {
   return ALLOWED[from].includes(to);
 }
 
+/** Where the buyer's browser found the payment's coin on the network. */
+export type SeenCoin = {
+  at: "open" | "disputed";
+  value: number;
+  /** When it reached the network (ms), to tell "just arrived" from "still not counted". */
+  sinceMs?: number;
+};
+
+const SETTLED: readonly PaymentStatus[] = ["released", "refunded", "resolved"];
+
 /**
- * Whether the pay page (after payment) acts on the buyer's coin (release, renew): while the
- * payment is unpaid (`awaiting_payment`, or `expired` with an underpaid coin) or `paid`. Once
- * released, refunded, resolved or in dispute there is nothing for the buyer key to sign.
+ * The status the buyer's page shows: the gateway's, except that a coin this browser found in the
+ * disputed contract is under review whatever the gateway says (a settled status is kept: an extra
+ * coin may be in review after the payment itself ended; the page then says what the network shows).
  */
-export function receiptActsOnCoin(status: PaymentStatus, paidAmount: number | null): boolean {
-  if (status === "expired") return paidAmount !== null;
-  return status === "awaiting_payment" || status === "paid";
+export function shownStatus(status: PaymentStatus, coin: SeenCoin | null): PaymentStatus {
+  return coin?.at === "disputed" && !SETTLED.includes(status) ? "disputed" : status;
+}
+
+/**
+ * True when the gateway reports the payment over, or under review, while the network still shows its
+ * coin in the open contract: the buyer can still act on it, so the page says so.
+ */
+export function coinContradicts(status: PaymentStatus, coin: SeenCoin | null): boolean {
+  return coin?.at === "open" && (status === "disputed" || SETTLED.includes(status));
 }

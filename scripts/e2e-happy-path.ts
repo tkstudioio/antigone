@@ -118,6 +118,8 @@ function assert(condition: unknown, message: string): asserts condition {
 // --- Keys ------------------------------------------------------------------------------------------
 
 type Key = { privateKey: string; pubkey: string };
+// This process runs the browser's and the merchant's checks itself, on the shortened windows.
+process.env.NEXT_PUBLIC_ALLOW_TEST_TIMING = "true";
 const keysFile = process.env.E2E_KEYS ?? "spike/.keys.json";
 if (!existsSync(keysFile)) {
   throw new Error(
@@ -255,6 +257,8 @@ async function startApp(databaseUrl: string) {
     DISPUTE_WINDOW_DAYS: String(DISPUTE_SEC / 86_400),
     ARBITRATION_DAYS: String(ARBITRATION_SEC / 86_400),
     RENEW_WINDOW_HOURS: "24",
+    // These windows are below the app's bounds: lifted in development builds only.
+    NEXT_PUBLIC_ALLOW_TEST_TIMING: "true",
     // Its own build directory, outside `.next`: `next dev` allows one server per distDir, and a
     // developer's may run on `.next`.
     NEXT_DIST_DIR: ".next-e2e",

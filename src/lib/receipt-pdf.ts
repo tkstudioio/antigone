@@ -3,6 +3,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf
 import type { CheckoutView } from "@/hooks/checkout";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import { recordPrivateKey, type CheckoutKeyRecord } from "@/lib/checkout-key";
+import { encodeContractBackup, type ContractBackup } from "@/lib/contract-backup";
 import { verifyPayoutAction } from "@/lib/merchant/settings";
 import { codeFromHex, formatReceiptCode } from "@/lib/receipt-code";
 import { lineTotal, type PaymentItem } from "@/lib/payment-items";
@@ -29,12 +30,16 @@ export type ReceiptPdfData = {
   code: string;
   /** `<origin>/pay/<id>`, without the secret. */
   receiptUrl: string;
+  /** The verified contract as one line (`encodeContractBackup`); null when it could not be built. */
+  recovery: string | null;
 };
 
 export type ReceiptPdfSection = { title: string; rows: [label: string, value: string][] };
 
 export const RECEIPT_CODE_WARNING =
   "Private receipt code: keep it secret, it controls this payment";
+export const RECOVERY_NOTE =
+  "Only if Antigone Pay disappears: with your receipt code, this rebuilds your payment";
 export const RECEIPT_FOOTER = "This is a payment receipt, not a tax invoice";
 
 /** The Windows-1252 (WinAnsi) characters at 0x80..0x9F, where Latin-1 has C1 controls. */
@@ -133,6 +138,18 @@ export function receiptPdfSections(data: ReceiptPdfData): ReceiptPdfSection[] {
         ["Warning", RECEIPT_CODE_WARNING],
       ],
     },
+    // With the code above, enough to rebuild the contract and act on it without the gateway.
+    ...(data.recovery
+      ? [
+          {
+            title: "Recovery data",
+            rows: [
+              ["What it is for", RECOVERY_NOTE] as [string, string],
+              ["Recovery data", s(data.recovery)] as [string, string],
+            ],
+          },
+        ]
+      : []),
   ];
 }
 
@@ -224,9 +241,13 @@ export async function buildReceiptPdf(
     for (const [label, value] of section.rows) {
       const isWarning = isCode && label === "Warning";
       const strong = label === "Total to pay" || isWarning;
-      const valueFont = strong ? bold : label === "Code" ? mono : font;
-      const size =
-        label === "Code" || label === "Payment page" || /key|address/i.test(label) ? 9 : 10;
+      const recovery = label === "Recovery data";
+      const valueFont = strong ? bold : label === "Code" || recovery ? mono : font;
+      const size = recovery
+        ? 7
+        : label === "Code" || label === "Payment page" || /key|address/i.test(label)
+          ? 9
+          : 10;
       const valueW = isWarning ? fullW - QR_SIZE - 12 : fullW;
       const lines = wrap(value, valueFont, size, valueW);
       const labelLines = wrap(label, font, 10, LABEL_W - 10);
@@ -271,7 +292,8 @@ export function receiptPdfData(
   code: string,
   origin: string,
   refundAddress: string,
-  issuedAt: Date = new Date()
+  issuedAt: Date = new Date(),
+  recovery: string | null = null
 ): ReceiptPdfData {
   const { params } = verified;
   const payout = verifyPayoutAction(view.merchant.payoutAction, params.merchantPk);
@@ -297,6 +319,7 @@ export function receiptPdfData(
     network: view.network,
     code,
     receiptUrl: `${origin}/pay/${view.id}`,
+    recovery,
   };
 }
 
@@ -310,13 +333,26 @@ export function receiptCodeCardData(
   view: CheckoutView,
   verified: VerifiedPayment,
   record: CheckoutKeyRecord,
-  origin: string
+  origin: string,
+  backup: ContractBackup | null
 ): { code: string; pdfData: ReceiptPdfData } | null {
   try {
     const bytes = record.code ? codeFromHex(record.code) : null;
     if (!bytes || !recordPrivateKey(record, view.id)) return null;
     const code = formatReceiptCode(bytes);
-    return { code, pdfData: receiptPdfData(view, verified, code, origin, record.refundAddress) };
+    const recovery = backup ? encodeContractBackup(backup) : null;
+    return {
+      code,
+      pdfData: receiptPdfData(
+        view,
+        verified,
+        code,
+        origin,
+        record.refundAddress,
+        new Date(),
+        recovery
+      ),
+    };
   } catch {
     return null;
   }

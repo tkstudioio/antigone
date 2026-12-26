@@ -248,6 +248,13 @@ describe("verifyPaymentEvent", () => {
     await expect(verify(event(), undefined, { timing: bad })).rejects.toThrow(/disputeWindowSec/);
   });
 
+  it("rejects timing outside this app's bounds, even when the merchant recorded it", async () => {
+    const body = await rebuilt({ arbitrateBy: params.claimAt + 60 });
+    await expect(
+      verify(body, undefined, { timing: { arbitrationSec: 60, renewalWindowSec: 86_400 } })
+    ).rejects.toThrow(/outside the accepted bounds/);
+  });
+
   it("rejects params the contract's own rules refuse", async () => {
     await expect(verify(await rebuilt({ fee: 1 }))).rejects.toThrow(/invalid payment parameters/);
   });

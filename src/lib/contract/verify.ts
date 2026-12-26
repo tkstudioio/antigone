@@ -14,20 +14,14 @@ import { deriveContract, type DerivedContract } from "./derive";
 import { computeFee, computeMaxRenewFee } from "./fee";
 import { BATCH_LIFETIME_SEC, validatePaymentParams, type PaymentParams } from "./params";
 import { computePaymentRef } from "./payment-ref";
+import { TIMING_BOUNDS, timingViolations, type GatewayTiming } from "./timing";
 import { CURRENT_VERSION, findContractVersion, type ContractVersion } from "./versions";
 
 // NO server-only import: this is the buyer's browser checking the contract the server built. Every
 // value is compared with evidence the server cannot forge (signatures, the browser's own pin, key
 // and operator info) and the address is re-derived here. A mismatch blocks the payment.
 
-/** Gateway-wide timing, whole seconds, as `GET /api/public/config` publishes it. */
-export type GatewayTiming = {
-  disputeWindowSec: number;
-  arbitrationSec: number;
-  renewalWindowSec: number;
-  /** Time to pay after registering (`PAY_WINDOW_MINUTES`): an unpaid contract is that recent. */
-  payWindowSec: number;
-};
+export type { GatewayTiming };
 
 /**
  * How far `claimAt` may sit from "registration time + dispute window": clock skew between the
@@ -37,6 +31,18 @@ export const CLAIM_AT_TOLERANCE_SEC = 600;
 
 const sats = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const text = z.string().max(200);
+/** Unix seconds a `Date` can hold, so no page fails to print a date. */
+const unixSeconds = sats.max(8_640_000_000_000);
+
+/**
+ * Whether a contract's `claimAt` is one a registration at `anchorSec` (or before) can have: at most the
+ * longest dispute window this app accepts later. Without it a gateway colluding with a buyer could
+ * keep the merchant from ever claiming (`claimAt` ten years away). Independent of the test switch:
+ * test windows are only shorter.
+ */
+export function claimAtWithinBound(claimAt: number, anchorSec: number): boolean {
+  return claimAt <= anchorSec + TIMING_BOUNDS.disputeWindowSec.max + CLAIM_AT_TOLERANCE_SEC;
+}
 
 /** Shape check of the parameters the server returned (values are checked afterwards). */
 export const paymentParamsSchema = z.object({
@@ -48,8 +54,8 @@ export const paymentParamsSchema = z.object({
   merchantScript: text,
   buyerRefundScript: text,
   feeScript: text,
-  claimAt: sats,
-  arbitrateBy: sats,
+  claimAt: unixSeconds,
+  arbitrateBy: unixSeconds,
   renewalWindow: sats,
   maxRenewFee: sats,
   paymentRef: text,
@@ -132,6 +138,7 @@ export const MISMATCH_LABELS: Record<string, string> = {
   maxRenewFee: "The renewal fee cap is not the standard one",
   renewalWindow: "The renewal window is not the gateway's",
   claimAt: "The dispute window is not the gateway's",
+  timing: "The protection, review or refresh period is outside the limits this app accepts",
   arbitrateBy: "The arbitration deadline is not the gateway's",
   merchantPk: "The merchant key is not this checkout's merchant",
   merchantScript: "The payout does not go to the merchant's signed payout address",
@@ -159,6 +166,27 @@ function scriptOf(address: string): string | null {
     return addressToScript(address);
   } catch {
     return null;
+  }
+}
+
+/** Whether `paymentRef` is the hash of this very payment (merchant, id, reference, nonce). */
+function bindsPayment(
+  params: PaymentParams,
+  payment: { paymentId: string; reference: string | null; nonce: string }
+): boolean {
+  try {
+    return (
+      /^[0-9a-f]{64}$/.test(payment.nonce) &&
+      params.paymentRef ===
+        computePaymentRef({
+          merchantPk: params.merchantPk,
+          paymentId: payment.paymentId,
+          reference: payment.reference ?? undefined,
+          nonce: hex.decode(payment.nonce),
+        })
+    );
+  } catch {
+    return false;
   }
 }
 
@@ -202,6 +230,11 @@ export type VerifyMerchantInput = CommonInput & {
    * contract may pay any payout address the merchant ever signed (it may have changed since).
    */
   payoutActions: SignedActionRecord[];
+  /**
+   * Unix seconds the contract existed at the latest: when its coin first reached the network, once
+   * known; default this browser's clock. `claimAt` may not be further than the longest window after it.
+   */
+  knownAtSec?: number;
   expected: CommonInput["expected"] & {
     /** The dispute deadline the dashboard shows (unix seconds). */
     claimAt: number;
@@ -212,12 +245,13 @@ export type VerifyMerchantInput = CommonInput & {
  * The merchant dashboard's check of a payment's contract. `expected.merchantPk` MUST be the key
  * held in this browser (`useMerchantKey`), never the session pubkey: the payout must be signed by
  * it. The buyer side (`buyerPk`, refund address) and `claimAt` can only be compared with what the
- * server shows, which makes the shown values the contract's. Never throws.
+ * server shows, which makes the shown values the contract's; `claimAt` is also bounded
+ * (`claimAtWithinBound`, mismatch `timing`). Never throws.
  */
 export async function verifyMerchantPayment(
   input: VerifyMerchantInput
 ): Promise<VerifyPaymentResult> {
-  return verifyTerms(input, {
+  const result = await verifyTerms(input, {
     payout: (params) => {
       for (const record of input.payoutActions) {
         const signed = verifyMerchantSettings(record, input.expected.merchantPk, input.audience);
@@ -229,6 +263,11 @@ export async function verifyMerchantPayment(
     },
     claimAt: (params) => params.claimAt === input.expected.claimAt,
   });
+  const parsed = paymentParamsSchema.safeParse(input.params);
+  const knownAt = input.knownAtSec ?? Math.floor(Date.now() / 1000);
+  if (!parsed.success || claimAtWithinBound(parsed.data.claimAt, knownAt)) return result;
+  const others = result.ok ? [] : result.mismatches.filter((m) => m !== "timing");
+  return { ok: false, mismatches: [...others, "timing"] };
 }
 
 async function verifyTerms(input: CommonInput, rules: Rules): Promise<VerifyPaymentResult> {
@@ -302,23 +341,19 @@ async function verifyTerms(input: CommonInput, rules: Rules): Promise<VerifyPaym
   check("renewalWindow", params.renewalWindow === gateway.renewalWindowSec);
   check("claimAt", rules.claimAt(params));
   check("arbitrateBy", params.arbitrateBy === params.claimAt + gateway.arbitrationSec);
+  // ...which are only the gateway's word: this app's own bounds decide what it accepts.
+  check(
+    "timing",
+    timingViolations({
+      disputeWindowSec: gateway.disputeWindowSec,
+      payWindowSec: gateway.payWindowSec,
+      arbitrationSec: params.arbitrateBy - params.claimAt,
+      renewalWindowSec: params.renewalWindow,
+    }).length === 0
+  );
 
   // The reference binds the contract to this payment (merchant, id, reference, nonce).
-  let refOk = false;
-  try {
-    refOk =
-      /^[0-9a-f]{64}$/.test(input.nonce) &&
-      params.paymentRef ===
-        computePaymentRef({
-          merchantPk: params.merchantPk,
-          paymentId: input.paymentId,
-          reference: input.reference ?? undefined,
-          nonce: hex.decode(input.nonce),
-        });
-  } catch {
-    refOk = false;
-  }
-  check("paymentRef", refOk);
+  check("paymentRef", bindsPayment(params, input));
 
   // The address: on this browser's operator, and exactly what the parameters derive to.
   check("operator", isOnOperator(input.address, operator.signerPubkey, operator.network));
@@ -358,6 +393,10 @@ export type VerifyArbiterInput = {
   address: string;
   /** The contract version the payment pinned (a label; see `VerifyPaymentInput`). */
   contractVersion?: string | null;
+  /** The payment the page is about: `paymentRef` must bind the contract to it. */
+  paymentId: string;
+  reference: string | null;
+  nonce: string;
   /** The arbiter key held in THIS browser (derived from the unlocked private key). */
   arbiterPubkey: string;
   /** The operator's info as this browser fetched it from the operator itself. */
@@ -375,10 +414,11 @@ export type VerifiedDispute = {
 
 /**
  * What the arbiter can check on its own before signing a verdict: the parameters are well formed,
- * name this browser's arbiter key and the amount and fee the page shows, and re-derive to the
- * gateway's address. The payees (merchant, buyer refund, fee) cannot be checked against buyer or
- * merchant evidence here; the caller proves they are the real on-chain contract by finding the
- * coin at the derived disputed script (`readContractCoin`). Never throws.
+ * name this browser's arbiter key and the amount and fee the page shows, bind THIS payment
+ * (`paymentRef`, so another payment's contract cannot be passed off as this one's), and re-derive to
+ * the gateway's address. The payees (merchant, buyer refund, fee) cannot be checked against buyer
+ * or merchant evidence here; the caller proves they are the real on-chain contract by finding the
+ * coin at the derived disputed script (`readPaymentCoins`). Never throws.
  */
 export async function verifyDisputeForArbiter(
   input: VerifyArbiterInput
@@ -390,6 +430,7 @@ export async function verifyDisputeForArbiter(
   if (!sameKey(params.arbiterPk, input.arbiterPubkey)) mismatches.push("arbiterPk");
   if (params.amount !== input.expected.amount) mismatches.push("amount");
   if (params.fee !== input.expected.fee) mismatches.push("fee");
+  if (!bindsPayment(params, input)) mismatches.push("paymentRef");
   const version =
     input.contractVersion === undefined
       ? CURRENT_VERSION

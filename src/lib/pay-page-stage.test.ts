@@ -4,7 +4,6 @@ import { expiryProgress, payPageStage, registerFailure } from "@/lib/pay-page-st
 
 const nowMs = 1_800_000_000_000;
 const nowSec = nowMs / 1000;
-const DISPUTE_WINDOW = 7 * 24 * 3600;
 
 const base: Parameters<typeof payPageStage>[0] = {
   viewError: null,
@@ -13,6 +12,10 @@ const base: Parameters<typeof payPageStage>[0] = {
   status: "awaiting_payment",
   amount: 5000,
   paidAmount: null,
+  coin: null,
+  coinRead: "ok",
+  everFunded: false,
+  swapped: false,
   expiresAtMs: nowMs + 600_000,
   nowMs,
   hasContract: true,
@@ -23,8 +26,7 @@ const base: Parameters<typeof payPageStage>[0] = {
   key: { source: "local", ours: true },
   hasLocalRecord: true,
   verification: { kind: "ok" },
-  claimAtSec: nowSec + DISPUTE_WINDOW,
-  disputeWindowSec: DISPUTE_WINDOW,
+  registeredAtSec: nowSec - 60,
   payWindowSec: 900,
   lightning: "none",
 };
@@ -114,6 +116,47 @@ describe("payPageStage", () => {
   it("underpaid", () => {
     expect(stage({ paidAmount: 4990 })).toEqual({ kind: "underpaid" });
   });
+  it("a coin this browser found overrules a gateway that says unpaid: no QR", () => {
+    for (const status of ["awaiting_payment", "expired"] as const) {
+      expect(stage({ status, coin: { at: "open", value: 5000 } })).toEqual({ kind: "unconfirmed" });
+      expect(stage({ status, coin: { at: "open", value: 4990 } })).toEqual({ kind: "underpaid" });
+      expect(stage({ status, coin: { at: "disputed", value: 5000 } })).toEqual({ kind: "manage" });
+    }
+  });
+  it("a coin only this browser sees is arriving at first, unconfirmed later", () => {
+    const seen = (sinceMs: number) => stage({ coin: { at: "open", value: 5000, sinceMs } });
+    expect(seen(nowMs - 1_000)).toEqual({ kind: "arriving" });
+    expect(seen(nowMs - 5 * 60_000)).toEqual({ kind: "unconfirmed" });
+    // The gateway saw it and does not count it: never "just a moment".
+    expect(stage({ paidAmount: 5000, coin: { at: "open", value: 5000, sinceMs: nowMs } })).toEqual({
+      kind: "unconfirmed",
+    });
+  });
+  it("money that came and went suppresses the QR", () => {
+    for (const status of ["awaiting_payment", "expired"] as const) {
+      expect(stage({ status, everFunded: true })).toEqual({ kind: "already-paid" });
+    }
+  });
+  it("no QR until the coins were read, nor when the last read failed", () => {
+    expect(stage({ coinRead: "pending" })).toEqual({ kind: "verifying" });
+    expect(stage({ coinRead: "failed" })).toEqual({ kind: "unverifiable" });
+  });
+  it("no QR long after registering, even for the browser that did", () => {
+    // Pay window 900 s and 600 s of tolerance; the gateway keeps moving expiresAt.
+    expect(stage({ registeredAtSec: nowSec - 1_500 })).toMatchObject({ kind: "pay" });
+    expect(stage({ registeredAtSec: nowSec - 1_501 })).toEqual({ kind: "expired" });
+    expect(stage({ registeredAtSec: null })).toEqual({ kind: "expired" });
+    // A late coin is still found.
+    expect(stage({ registeredAtSec: nowSec - 9_999, coin: { at: "open", value: 5000 } })).toEqual({
+      kind: "unconfirmed",
+    });
+  });
+  it("another contract than the one kept here blocks everything", () => {
+    for (const status of ["created", "awaiting_payment", "paid", "expired"] as const) {
+      expect(stage({ status, swapped: true })).toEqual({ kind: "swapped" });
+      expect(stage({ ...fresh, status, swapped: true })).toEqual({ kind: "swapped" });
+    }
+  });
   it("underpaid after expiry", () => {
     expect(stage({ status: "expired", paidAmount: 4990 })).toEqual({ kind: "underpaid" });
   });
@@ -127,7 +170,7 @@ describe("payPageStage", () => {
       stage({
         key: { source: "code", ours: true },
         hasLocalRecord: false,
-        claimAtSec: nowSec - 7200 + DISPUTE_WINDOW,
+        registeredAtSec: nowSec - 7200,
       })
     ).toEqual({ kind: "pay-blocked" });
   });
@@ -147,7 +190,7 @@ describe("payPageStage", () => {
   });
   it("typed code, unknown claimAt", () => {
     expect(
-      stage({ key: { source: "code", ours: true }, hasLocalRecord: false, claimAtSec: null })
+      stage({ key: { source: "code", ours: true }, hasLocalRecord: false, registeredAtSec: null })
     ).toEqual({ kind: "pay-blocked" });
   });
   it("paid", () => {

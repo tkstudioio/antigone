@@ -196,7 +196,7 @@ verifyPaymentEvent(body: string, header: string, secret: string, toleranceSec = 
 It runs the HMAC check, the shape check, then: `params.merchantPk` is yours, `params.merchantScript`
 is one of your payout scripts, amounts match, `params.arbiterPk` is your pinned arbiter, the
 contract's own rules hold with the operator's dust, the fee is at most `maxFeeBps`, the renewal cap
-and timing match, `paymentRef` (binding the contract to this payment id, reference and nonce) is
+and timing match (and the timing is inside the bounds built into the app), `paymentRef` (binding the contract to this payment id, reference and nonce) is
 recomputed, the contract version is the one the code derives with, and
 `deriveContract(params)` gives `contractAddress`; `claimAt` is at most one dispute window from now. Only `payment.expired` without a contract skips
 the contract checks.
@@ -246,6 +246,7 @@ src/lib/contract/derive.ts
 src/lib/contract/fee.ts
 src/lib/contract/params.ts
 src/lib/contract/payment-ref.ts
+src/lib/contract/timing.ts
 src/lib/contract/versions.ts
 src/lib/memoize.ts
 src/lib/webhooks/sign.ts

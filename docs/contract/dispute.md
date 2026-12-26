@@ -15,7 +15,7 @@ read from the operator's indexer ([contract.md](../contract.md#spend-builders)).
 | 4a   | arbiter before T2      | `arbitrate`: `[merchant m, buyer V − F − m, fee F]` (`submitArbitrate`), then `POST /api/admin/disputes/<id>/verdict` records `{ buyerAmount, txid }`                       | `AdminVerdictForm`, `useSubmitVerdict` ([admin.md](../admin.md))                                                             |
 | 4b   | the merchant, any time | `refund` of the disputed coin: the whole coin to the buyer (a concession)                                                                                                   | merchant payment detail ([merchant.md](../merchant.md))                                                                      |
 | 4d   | merchant and buyer     | `partialRefund` of the disputed coin: `[merchant m, buyer V − F − m, fee F]`, the merchant picks m and signs first, the buyer co-signs and submits; no arbiter, no deadline | merchant payment detail, receipt ([merchant.md](../merchant.md#partial-refund), [checkout.md](../checkout.md#after-payment)) |
-| 4c   | nobody, after T2       | `fallback` (keyless, the tick): `[buyer V − F, fee F]`                                                                                                                      | `submitPendingSpends` ([lifecycle.md](../lifecycle.md#keyless-spends-srclibbackendmutations-spendsts))                       |
+| 4c   | nobody, after T2       | `fallback` (keyless, the tick or the buyer's **Get my refund now**): `[buyer V − F, fee F]`                                                                                 | `submitPendingSpends` ([lifecycle.md](../lifecycle.md#keyless-spends-srclibbackendmutations-spendsts)), `useFallbackCoin`    |
 
 ## The four outcomes
 
@@ -41,14 +41,26 @@ records are evidence only: the status moves when the watcher sees the transactio
 ## What each browser verifies
 
 - **Buyer**: the whole contract (`verifyPaymentContract`) before it signs `dispute`; the coin must be
-  at the verified open script; the disputed script is the one it derived itself.
+  at the verified open script; the disputed script is the one it derived itself. **Report a problem**
+  is offered from that coin, the verified `claimAt` and the browser's clock, never from the status the
+  gateway reports, and also for an underpaid (funded) coin, which the contract lets the buyer dispute.
+  If the message did not reach the gateway, the page offers to send it again before `claimAt` while the
+  coin is on hold without one, with the txid of the `dispute` transaction itself (`disputeTxidOf`; not
+  offered when that cannot be read: a renewed coin carries another txid). The chat shows as soon as this
+  browser finds the coin on hold, with or without a reason. With a second payment still in the open
+  contract the page warns that it is not under review.
 - **Merchant**: `verifyMerchantPayment` against its own key; the chat parties come from the verified
   contract.
 - **Arbiter**: `verifyDisputeForArbiter` (params shape, its own key as `arbiterPk`, amount and fee,
-  re-derived address), then the coin must sit at the derived **disputed** script
-  (`readContractCoin`): that proves the payees (merchant, buyer refund, fee) are the real on-chain
-  contract. It cannot check the buyer's or merchant's evidence, so the admin page marks stored
-  values as not verified.
+  `paymentRef` recomputed from the payment's id, reference and nonce, re-derived address), then a coin
+  must sit, or have sat, **funded**, at the derived **disputed** script (`readContractHistory`): that proves the keys and payees
+  (merchant, buyer refund, fee) are the real on-chain contract. The page checks this when it opens
+  (`useDisputeCheck`), before anything on it is presented as true: the buyer's reason is shown as
+  evidence only from the body signed by the contract's `buyerPk` for this payment
+  (`verifyDisputeReason`), the chat runs with the contract's keys, and the verdict form computes its
+  choices from the value of the coin on the network. Without such a coin the contract is only
+  "consistent, not proven" (`disputeAccess`): the gateway could have invented it with its own keys, so
+  nothing is called the buyer's and the chat stays closed. Names and the description stay the gateway's words.
 - **Chat** (all parties): the keys come from the page (the arbiter must be the browser's TOFU pin),
   never from the chat API; `verifyChatMessages` checks authorship, signatures, recipients and the hash
   chain, and the envelope's key commitment that all parties were given the same text, before anything

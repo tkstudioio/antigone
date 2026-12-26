@@ -1,5 +1,7 @@
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
+import { contractBackupSchema, type ContractBackup } from "@/lib/contract-backup";
+import { samePubkey } from "@/lib/auth/verify-signed-action";
 import { codeFromHex, receiptKeyFromCode } from "@/lib/receipt-code";
 import { derivePubkey } from "@/lib/utils";
 
@@ -36,6 +38,12 @@ export type CheckoutKeyRecord = {
    * buyer saved the code. Absent on legacy records (random key, typed refund address).
    */
   kind?: "code";
+  /**
+   * The contract as this browser VERIFIED it: with the key above, all that is needed to dispute or
+   * recover the payment when the gateway is gone. Absent until the verification succeeded, then
+   * never replaced: a gateway that later shows another contract is caught by the difference.
+   */
+  contract?: ContractBackup;
 };
 
 /** Attempts kept per payment (the oldest are dropped). */
@@ -103,6 +111,15 @@ function parseRecord(value: unknown, paymentId: string): CheckoutKeyRecord | nul
   }
   // A code record written before `kind` existed is still code-born.
   if (v.kind === "code" || record.code) record.kind = "code";
+  // A damaged backup, or one of another payment or key, drops only itself: the key still works.
+  const backup = contractBackupSchema.safeParse(v.contract);
+  if (
+    backup.success &&
+    backup.data.paymentId === paymentId &&
+    samePubkey(backup.data.params.buyerPk, record.pubkey)
+  ) {
+    record.contract = backup.data;
+  }
   return record;
 }
 
@@ -173,10 +190,51 @@ export function touchAttempt(
   storage: CheckoutStorage | null = defaultCheckoutStorage()
 ): boolean {
   const keys = readCheckoutKeys(paymentId, storage);
-  if (!findCheckoutKey(keys, pubkey)) return false;
+  // An attempt with a contract was accepted: its time is evidence and stays.
+  if (!findCheckoutKey(keys, pubkey) || pinnedAttempt(keys)) return false;
   return writeKeys(
     paymentId,
     keys.map((record) => (record.pubkey === pubkey ? { ...record, registeredAt } : record)),
+    storage
+  );
+}
+
+/**
+ * The attempt whose contract this browser verified and kept, or null. From then on this is THE
+ * contract of the payment here: any other the gateway shows is a swap (`isSwapped`).
+ */
+export function pinnedAttempt(
+  records: CheckoutKeyRecord[]
+): (CheckoutKeyRecord & { contract: ContractBackup }) | null {
+  const found = records.find((r) => r.contract);
+  return found?.contract ? { ...found, contract: found.contract } : null;
+}
+
+/** True when the gateway shows another contract than the pinned one, or none at all. */
+export function isSwapped(
+  pinned: { contract: ContractBackup } | null,
+  shown: { address: string } | null
+): boolean {
+  return pinned !== null && shown?.address !== pinned.contract.address;
+}
+
+/**
+ * Store the verified contract next to the attempt whose key it names. Write-once per payment: once
+ * any attempt has a contract nothing is written again. Returns true only when something was.
+ */
+export function saveContractBackup(
+  paymentId: string,
+  pubkey: string,
+  contract: ContractBackup,
+  storage: CheckoutStorage | null = defaultCheckoutStorage()
+): boolean {
+  const keys = readCheckoutKeys(paymentId, storage);
+  const record = findCheckoutKey(keys, pubkey);
+  const backup = contractBackupSchema.safeParse(contract);
+  if (!record || !backup.success || pinnedAttempt(keys)) return false;
+  return writeKeys(
+    paymentId,
+    keys.map((k) => (k === record ? { ...k, contract: backup.data } : k)),
     storage
   );
 }
@@ -186,11 +244,14 @@ export function touchAttempt(
  * `resolve`: the view's contract names one of our keys, the earlier request committed.
  * `touch`: the view was fetched and has no contract, so the attempt was never accepted.
  * `post`: anything else (fetch failed, or a contract naming another key): send as is.
+ * `refuse`: this browser already verified a contract of the payment, so there is nothing to register
+ * again, whatever the gateway shows now.
  */
 export function retryAction(
   view: { contract: { buyerPubkey: string } | null } | null,
   records: CheckoutKeyRecord[]
-): "resolve" | "touch" | "post" {
+): "resolve" | "touch" | "post" | "refuse" {
+  if (pinnedAttempt(records)) return "refuse";
   if (!view) return "post";
   if (!view.contract) return "touch";
   return findCheckoutKey(records, view.contract.buyerPubkey) ? "resolve" : "post";
