@@ -2,6 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readContractArtifacts } from "@/lib/contract/artifacts";
 import { deriveContract } from "@/lib/contract/derive";
 import { OPERATOR, PAYMENT_PARAMS } from "@/lib/contract/fixtures";
+import { currentAudience } from "@/lib/auth/audience";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
 import { signMessage } from "@/lib/auth/signature";
 import { testKey } from "@/test/sign-request";
@@ -68,11 +69,13 @@ async function signedPut(key: ReturnType<typeof testKey>, path: string, json: un
   const body = JSON.stringify(json);
   const bodySha256 = bodySha256Hex(new TextEncoder().encode(body));
   const [ts, nonce] = [Date.now(), crypto.randomUUID()];
-  const envelope = canonicalSignedMessage({ method: "PUT", path, ts, nonce, bodySha256 });
+  const audience = currentAudience();
+  const envelope = canonicalSignedMessage({ audience, method: "PUT", path, ts, nonce, bodySha256 });
   const signature = signMessage(envelope, key.privateKey);
   return db.signedAction.create({
     data: {
       pubkey: key.pubkey,
+      audience,
       method: "PUT",
       path,
       ts: BigInt(ts),
