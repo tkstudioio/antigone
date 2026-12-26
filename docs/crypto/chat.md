@@ -14,10 +14,29 @@ signed requests [auth/flows.md](../auth/flows.md).
   - `disputed`: the watcher saw the `dispute` transaction on the indexer, so the server knows; or
   - `paid` with a reason the buyer signed (`disputeActionId`): only the buyer's word. The server
     cannot check the `txid` in it, and the watcher may not have read a real dispute yet, so the chat
-    opens on that word.
+    opens at once but with a small budget (below) until the status becomes `disputed`.
 
   Once `released`, `refunded` or `resolved` the chat is closed for writing (409) but the three
   parties can still read it. The `Chat` row is created lazily by the first message.
+
+## Limits
+
+Constants in `src/validators/chat.ts`, checked by `sendChatMessage` on the database (so they hold
+across server instances), on top of the per-IP rate limit.
+
+| Limit                                              | Value         | Answer |
+| -------------------------------------------------- | ------------- | ------ |
+| Messages per sender                                | 100           | 409    |
+| Messages per sender while the payment is `paid`    | 10            | 409    |
+| Messages per sender in 10 minutes                  | 20            | 429    |
+| Messages per chat                                  | 300 (3 × 100) | 409    |
+| Request body                                       | 10 KiB        | 413    |
+| Text per message (composer; the server sees bytes) | 2,000 chars   |        |
+
+The caps are per sender so that no party can use up the room of another. The counts are read after
+the chain tail, and a message is stored only if that tail is still the last one, so concurrent sends
+cannot exceed a cap. A message refused by `sendChatMessage` leaves only its hash and nonce: the body
+`signedRoute` stored is cleared.
 
 ## Envelope
 
@@ -65,7 +84,7 @@ the only place clients read it from.
 Server checks (`sendChatMessage`, `mutations-chat.ts`): payment exists (404), chat writable (409),
 the envelope is wrapped for exactly the three parties (422, an unwrapped or extra key is refused),
 `prevHash` is the current tail (409 `CHAT_CHAIN_CONFLICT_MESSAGE`; the unique `(chatId, prevHash)`
-index decides a race, so concurrent sends cannot both extend one tail). The client reads the tail
+index decides a race, so concurrent sends cannot both extend one tail), and the [limits](#limits). The client reads the tail
 fresh and retries up to three times on that 409.
 
 ## Reading

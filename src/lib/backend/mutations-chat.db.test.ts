@@ -10,7 +10,13 @@ import { OPERATOR } from "@/lib/contract/fixtures";
 import { FEE_SETTINGS_PATH } from "@/lib/fee-address";
 import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
 import { signedRequest, testKey } from "@/test/sign-request";
-import { CHAT_PAGE_SIZE, CHAT_WINDOW_MS } from "@/validators/chat";
+import {
+  CHAT_MAX_MESSAGES_PER_SENDER,
+  CHAT_MAX_PER_WINDOW,
+  CHAT_MAX_UNCONFIRMED_PER_SENDER,
+  CHAT_PAGE_SIZE,
+  CHAT_WINDOW_MS,
+} from "@/validators/chat";
 
 vi.mock("@/lib/ark/operator", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/ark/operator")>()),
@@ -291,7 +297,47 @@ describe("POST /api/chat/[id]/messages", () => {
   });
 });
 
-describe("refused messages", () => {
+describe("chat limits", () => {
+  it("one sender's full budget does not take the others' room", async () => {
+    const p = await paymentWithBuyer({ dispute: true, status: "disputed" });
+    await backfill(p.id, p.buyer, CHAT_MAX_MESSAGES_PER_SENDER - 1, LONG_AGO);
+    expect((await say(p, p.buyer)).status).toBe(201);
+    const full = await say(p, p.buyer);
+    expect(full.status).toBe(409);
+    expect((await full.json()).error).toMatch(/full/);
+    expect((await say(p, p.merchant)).status).toBe(201);
+    expect((await say(p, arbiter)).status).toBe(201);
+  });
+
+  it("allows only a few messages until the watcher confirms the dispute", async () => {
+    const p = await paymentWithBuyer({ dispute: true, status: "paid" });
+    await backfill(p.id, p.buyer, CHAT_MAX_UNCONFIRMED_PER_SENDER - 1, LONG_AGO);
+    expect((await say(p, p.buyer)).status).toBe(201);
+    expect((await say(p, p.buyer)).status).toBe(409);
+    expect((await say(p, p.merchant)).status).toBe(201);
+    // The watcher saw the dispute transaction: the full budget applies.
+    await db.payment.update({ where: { id: p.id }, data: { status: "disputed" } });
+    expect((await say(p, p.buyer)).status).toBe(201);
+  });
+
+  it("limits a burst per sender (429), counted on the database", async () => {
+    const p = await paymentWithBuyer({ dispute: true, status: "disputed" });
+    await backfill(p.id, p.merchant, CHAT_MAX_PER_WINDOW, new Date());
+    expect((await say(p, p.merchant)).status).toBe(429);
+    expect((await say(p, p.buyer)).status).toBe(201);
+    await db.message.updateMany({ data: { sentAt: LONG_AGO } });
+    expect((await say(p, p.merchant)).status).toBe(201);
+  });
+
+  it("two messages racing for the last place cannot both be stored", async () => {
+    const p = await paymentWithBuyer({ dispute: true, status: "disputed" });
+    await backfill(p.id, p.buyer, CHAT_MAX_MESSAGES_PER_SENDER - 1, LONG_AGO);
+    const tail = await tailOf(p.id);
+    const both = [1, 2].map(() => send(p.id, p.buyer, messageBody(p.buyer, p, tail)));
+    const statuses = (await Promise.all(both)).map((r) => r.status).sort();
+    expect(statuses).toEqual([201, 409]);
+  });
+
   it("keeps the nonce but not the body of a refused message", async () => {
     const p = await paymentWithBuyer({ dispute: false });
     expect((await say(p, p.buyer)).status).toBe(409);
