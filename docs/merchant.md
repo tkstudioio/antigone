@@ -195,7 +195,9 @@ link". `POST /api/merchant/payments` (`signedRoute`, signer `session`, `merchant
 fields without metadata, `successUrl`/`cancelUrl` optional: left out is the merchant's default, `null` is none) runs `createMerchantPayment` (`mutations-payments.ts`):
 403 for a suspended merchant (the API-key check does not run on a session) or one without settings, 422 with
 `minimum` for an amount too small, 503 when the gateway is not configured, 429 past 30 creations a minute per
-merchant (`rateLimit`, keyed by pubkey). The dialog then shows the amount, the QR of `checkoutUrl` and Copy, and is
+merchant (`DASHBOARD_PAYMENTS_PER_MINUTE`; for a session checked before the signed action is stored, for the
+mobile app after its signature proved the key, so nobody can spend another merchant's budget) or at the cap of
+open links ([limits](#creation-limits)). The dialog then shows the amount, the QR of `checkoutUrl` and Copy, and is
 **live**: it polls the payment every 2.5 s while open, and defers the idle lock until the payment expires (at most
 45 minutes, [auth/keys-vault.md](auth/keys-vault.md)). "Waiting for the customer…" becomes "Customer is paying…"
 when the customer starts paying (`awaiting_payment`) and flips to a "Paid" status hero with **View payment** and
@@ -261,7 +263,7 @@ plus **Cancel link**; `paid` shows "Paid" and the date it reaches the wallet (`c
 (`/wallet?tx=<last txid>`, the wallet highlights the row); `refunded` says how much went back (Partially refunded
 when less than was paid); `disputed` says "Under review" with the chat right underneath. Under the hero: the
 verification alert if needed, the flags the merchant can act on (`PaymentFlags only="actionable"`: underpaid, paid
-twice, paid late, arrived with a token or close to expiry, renewal overdue, recovery needed; `flagText` in
+twice, paid late, arrived with a token or close to expiry, renewal overdue, recovery needed, automatic step failing (until the payment settles); `flagText` in
 `src/lib/payment-flag-text.ts`, which depends on where the payment stands: a flag that speaks of another
 coin never tells the merchant of a `paid` payment not to ship, and once a payment settles only what an extra
 coin still needs stays actionable, [lifecycle.md](lifecycle.md#flags)), the pending refund offer,
@@ -448,7 +450,7 @@ buyer on settlement) and is a coin the merchant can count on: no Arkade asset (f
 payment unpaid with the flag `underpaid`: the merchant may refund it, and after the dispute window
 anyone may claim it (it then settles, paying the merchant less). `flags` lists the watcher's flags
 (`underpaid`, `carries_asset`, `coin_at_risk`, `late`, `extra_coin`, `bounced`, `swept`, `unclassified`, `no_watch_data`,
-`ambiguous_renewal`, `renew_fee`, `renew_overdue`, `unspendable`; see
+`ambiguous_renewal`, `renew_fee`, `renew_overdue`, `unspendable`, `spend_failing`; see
 [lifecycle.md](lifecycle.md#flags)). `refundedAmount` is the sats the buyer received when the payment was refunded (the whole coin for a
 refund, the buyer's leg for a partial refund; null otherwise). `items` are the line items sent at creation and
 `refundedItems` which of them a refund gave back (`[{ index, amount }]`; both empty arrays when none). `extraCoins` lists other funded coins at the same address
@@ -466,7 +468,17 @@ the funding coin's txid then each Arkade transaction that spent the payment's co
 | 403    | The merchant is suspended, or has no settings (no payout address) yet                                          |
 | 404    | `GET` only: unknown payment id, or one that belongs to another merchant                                        |
 | 422    | Invalid fields (`issues`); bad `Idempotency-Key`; same key with a different body; amount too small (`minimum`) |
+| 429    | Past the merchant's calls per minute, or its open payment links ([limits](#creation-limits))                   |
 | 503    | The gateway has no valid signed fee address yet, or (production) `APP_URL` is not set                          |
+
+<a id="creation-limits"></a>
+
+**Creation limits.** Per merchant, whatever the API key, answered with 429: `API_PAYMENTS_PER_MINUTE` (60)
+calls a minute to `POST /api/v1/payments`, replays included, checked right after the key;
+`DASHBOARD_PAYMENTS_PER_MINUTE` (30) creations a minute from the dashboard and the app; and, on both routes,
+`MAX_OPEN_PAYMENTS` (1,000) payments in status `created` at once (`TooManyOpenPaymentsError`; an idempotent
+replay is still answered). The cap bounds what one account can pile up for the tick to expire. The defaults
+are constants in `src/lib/config.ts`. The per-minute limits are in memory, per server instance.
 
 **Minimum amount.** The amount is refused (422, with `minimum` in the JSON) unless
 `amount − fee − 4 × maxRenewFee ≥ dust`, with `maxRenewFee = ceil(amount × 0.2 %)`: the contract's

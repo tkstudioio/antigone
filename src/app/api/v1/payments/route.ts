@@ -1,18 +1,27 @@
 import { apiError, requireApiKey } from "@/lib/api-route";
+import { rateLimit } from "@/lib/auth/rate-limit";
 import {
   IdempotencyConflictError,
   MerchantNotReadyError,
   PaymentAmountTooSmallError,
+  TooManyOpenPaymentsError,
   createPayment,
 } from "@/lib/backend/mutations-payments";
 import { GatewayNotConfiguredError } from "@/lib/backend/query-settings";
+import { config } from "@/lib/config";
 import { createPaymentSchema, idempotencyKeySchema } from "@/validators/payments";
 
 // POST /api/v1/payments — create a payment (API-key auth, optional `Idempotency-Key`).
-// 201 for a new payment, 200 when the idempotency key replays an existing one.
+// 201 for a new payment, 200 when the idempotency key replays an existing one. 429 past the
+// merchant's calls per minute (all its keys together, replays included) or its open links.
 export async function POST(request: Request) {
   const auth = await requireApiKey(request);
   if (!auth.ok) return auth.response;
+  if (
+    !rateLimit(`api-create-payment:${auth.merchantPubkey}`, config.apiPaymentsPerMinute, 60_000)
+  ) {
+    return apiError(429, "Too many payments created. Try again in a minute.");
+  }
 
   const rawKey = request.headers.get("idempotency-key");
   const key = rawKey === null ? undefined : idempotencyKeySchema.safeParse(rawKey);
@@ -41,6 +50,7 @@ export async function POST(request: Request) {
     return Response.json(payment, { status: created ? 201 : 200 });
   } catch (error) {
     if (error instanceof MerchantNotReadyError) return apiError(403, error.message);
+    if (error instanceof TooManyOpenPaymentsError) return apiError(429, error.message);
     if (error instanceof PaymentAmountTooSmallError) {
       return apiError(422, error.message, { minimum: error.minimum });
     }

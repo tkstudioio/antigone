@@ -2,8 +2,8 @@ import { apiError } from "@/lib/api-route";
 import { isCronAuthorized } from "@/lib/cron-auth";
 import { runTick } from "@/lib/tick";
 
-// Indexer reads for every open payment, the expiry pass, then webhook delivery and the keyless
-// Arkade transactions side by side, the spends within SPEND_BUDGET_MS (45 s) of the start
+// Indexer reads for the open payments (time-boxed), then the expiry pass, webhook delivery and the
+// keyless Arkade transactions side by side, each within its budget from the start
 // (docs/lifecycle.md). Renewals have their own route (/api/internal/renew).
 export const maxDuration = 60;
 

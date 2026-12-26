@@ -90,6 +90,11 @@ const BASE: Record<PaymentFlag, FlagText> = {
     text: "An automatic step on these funds is refused by the rules and will not go through on its own.",
     actionable: false,
   },
+  spend_failing: {
+    label: "Automatic step failing",
+    text: "An automatic payout or return of these funds failed several times in a row. It is still retried and may have gone through since: contact support if the payment stays like this.",
+    actionable: true,
+  },
 };
 
 const SETTLED: readonly PaymentStatus[] = ["released", "refunded", "resolved"];

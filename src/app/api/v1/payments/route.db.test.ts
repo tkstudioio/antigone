@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { config } from "@/lib/config";
 import { testKey } from "@/test/sign-request";
 
 const DUST = 330;
@@ -94,6 +95,51 @@ function get(secret: string | null, id: string) {
     { params: Promise.resolve({ id }) }
   );
 }
+
+describe("POST /api/v1/payments: limits", () => {
+  it("429 past the merchant's budget per minute, whatever the key, others unaffected", async () => {
+    const { pubkey, secret } = await merchant();
+    const second = (await createApiKey(pubkey, "second"))!;
+    const other = await merchant();
+    const limit = config.apiPaymentsPerMinute;
+    config.apiPaymentsPerMinute = 2;
+    try {
+      expect((await post(secret, BODY)).status).toBe(201);
+      expect((await post(second.secret, BODY)).status).toBe(201);
+      const refused = await post(secret, BODY);
+      expect(refused.status).toBe(429);
+      expect((await refused.json()).error).toMatch(/too many payments/i);
+      expect(await db.payment.count({ where: { merchantPubkey: pubkey } })).toBe(2);
+      expect((await post(other.secret, BODY)).status).toBe(201);
+    } finally {
+      config.apiPaymentsPerMinute = limit;
+    }
+  });
+
+  it("429 at the cap of open links; a replay still answers, a closed link frees a place", async () => {
+    const { pubkey, secret } = await merchant();
+    const cap = config.maxOpenPayments;
+    config.maxOpenPayments = 2;
+    try {
+      const first = await post(secret, BODY, { "idempotency-key": "k1" });
+      expect(first.status).toBe(201);
+      expect((await post(secret, BODY)).status).toBe(201);
+      const refused = await post(secret, BODY);
+      expect(refused.status).toBe(429);
+      expect((await refused.json()).error).toMatch(/2 open payment links/);
+      expect((await post(secret, BODY, { "idempotency-key": "k1" })).status).toBe(200);
+
+      await db.payment.updateMany({
+        where: { id: (await first.json()).id },
+        data: { status: "expired" },
+      });
+      expect((await post(secret, BODY)).status).toBe(201);
+      expect(await db.payment.count({ where: { merchantPubkey: pubkey } })).toBe(3);
+    } finally {
+      config.maxOpenPayments = cap;
+    }
+  });
+});
 
 describe("POST /api/v1/payments", () => {
   it("201 with the documented shape", async () => {

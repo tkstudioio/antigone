@@ -34,6 +34,7 @@ contract parameters), the watcher's view of the Arkade indexer, or secrets encry
 | `Payment` (`payment`)                                                | below                                                                                                                                                                                                                                                                                                                                                                                               | [merchant.md](merchant.md), [checkout.md](checkout.md), [lifecycle.md](lifecycle.md) |
 | `WebhookEvent` (`webhook_event`)                                     | the outbox: one row per status change, written in the transaction of the change; `payload` (exact JSON sent), `status`, `attempts`, `next_attempt_at` (also the delivery claim)                                                                                                                                                                                                                     | [merchant/webhooks.md](merchant/webhooks.md)                                         |
 | `Chat` / `Message` / `MessageKey` (`chat`, `message`, `message_key`) | the dispute chat of a payment: one `Chat` per payment (created by its first message), `Message` = sender pubkey (plain text, not an `Account` FK: the buyer has none), `ciphertext` TEXT, `prev_hash` (unique per chat: the linear hash chain), `signed_action_id` (unique), `MessageKey` = the content key wrapped for each of the 3 parties. Text only, no attachments                            | [crypto/chat.md](crypto/chat.md)                                                     |
+| `SpendAttempt` (`spend_attempt`)                                     | the jobs' bookkeeping, one row per keyless spend they attempted (`action` + `coin`): `payment_id`, `last_attempt_at` (the least recent is retried first), `failures` in a row (flag `spend_failing`); pruned after 30 days                                                                                                                                                                          | [lifecycle.md](lifecycle.md)                                                         |
 | `WebhookDelivery` (`webhook_delivery`)                               | one row per attempt (unique per event and attempt): HTTP status or error, never the response body                                                                                                                                                                                                                                                                                                   | [merchant/webhooks.md](merchant/webhooks.md)                                         |
 
 ## `Payment`
@@ -52,7 +53,8 @@ written only by the watcher. Grouped by who writes it:
 | Arbiter verdict       | `verdict_action_id` (the arbiter's signed `POST /api/admin/disputes/[id]/verdict`, first only; [admin.md](admin.md#verdict-split-signed-in-the-browser))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 Statuses and transitions: [lifecycle.md](lifecycle.md#statuses-and-transitions). Indexes:
-`(merchant_pubkey, created_at)` (dashboard list), `status` (the tick's watch list).
+`(merchant_pubkey, created_at)` (dashboard list), `(merchant_pubkey, status)` (the cap of open links), `status` (the tick's watch list), `(status, expires_at)`
+(the tick's expiry pass, oldest deadline first).
 
 ## Secrets
 
@@ -76,3 +78,8 @@ migration). The local development database (`pnpm db:start`, :5433) is never mig
 `pnpm build` runs `prisma migrate deploy` against `DATABASE_URL`. The Prisma CLI (`prisma.config.ts`)
 reads `.env.local` then `.env` (like Next) and prefers `DATABASE_URL_UNPOOLED`, so `pnpm db:migrate`
 works against the database `next dev` uses; a variable already exported in the shell wins.
+
+Index migrations use a plain `CREATE INDEX`, not `CONCURRENTLY`: writes to the table (for `payment`,
+creating and updating payments) wait while the index is built. On a large table, create the index by
+hand with `CREATE INDEX CONCURRENTLY` first and mark the migration as applied
+(`prisma migrate resolve --applied <name>`).

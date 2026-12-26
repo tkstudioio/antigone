@@ -260,6 +260,9 @@ export function buildOpenApiDocument(): Json {
             "422": error(
               "Invalid fields (`issues`); bad `Idempotency-Key`; the key reused with another body; amount too small (`minimum`)."
             ),
+            "429": error(
+              "More than 60 calls per minute for the merchant, or 1,000 open (`created`) payments (defaults; the gateway may set others)."
+            ),
             "503": error(
               "Gateway not configured: no valid arbiter-signed fee settings, no `ADMIN_PUBKEY`, or (production) no `APP_URL`."
             ),

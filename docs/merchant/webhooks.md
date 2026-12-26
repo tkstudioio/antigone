@@ -234,7 +234,7 @@ export async function POST(request: Request) {
 | Resource           | Endpoint / caller                                                | Backend                                                       |
 | ------------------ | ---------------------------------------------------------------- | ------------------------------------------------------------- |
 | Write an event     | `transition()` (tick and `/api/pay/[id]/sync`), same transaction | `createPaymentEvent` (`src/lib/webhooks/events.ts`)           |
-| Deliver due events | `GET /api/internal/tick` → `runTick` step 3                      | `deliverDue(now)` (`src/lib/webhooks/deliver.ts`)             |
+| Deliver due events | `GET /api/internal/tick` → `runTick` steps 2–3                   | `deliverDue(now)` (`src/lib/webhooks/deliver.ts`)             |
 | List deliveries    | `GET /api/merchant/webhook-deliveries?page=N` (session)          | `listWebhookDeliveries` (`src/lib/backend/query-webhooks.ts`) |
 | Sign / verify      | merchant code                                                    | `signWebhook`, `verifyPaymentEvent` (`sign.ts`)               |
 
@@ -263,6 +263,9 @@ exact body sent on every attempt), `status` (`pending` | `delivered` | `failed` 
   (the unique `(eventId, attempt)` cannot conflict; should it, the event's state still moves on).
   The result (delivery row + event update, the latter only while the claim still holds) is written
   in one transaction.
+- **Batches.** One tick calls `deliverDue` again and again, 25 events at a time, until none is due; no
+  batch starts later than 40 s into the run ([../lifecycle.md](../lifecycle.md#the-tick)). Batches are
+  not shared out between merchants: an event waits for those due before it, whoever they belong to.
 - **Crash.** A run that dies mid-attempt leaves the event due again once the 2-minute claim lapses,
   as the next attempt: the interrupted one counts (it may have been sent) and has no delivery row,
   and the merchant may get the same event id twice. If the interrupted attempt was the 6th, the

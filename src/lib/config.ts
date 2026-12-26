@@ -10,6 +10,13 @@ function num(name: string, fallback: number): number {
   return process.env[name] && Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
+/** `POST /api/v1/payments` calls per minute and merchant (`API_PAYMENTS_PER_MINUTE`). */
+export const DEFAULT_API_PAYMENTS_PER_MINUTE = 60;
+/** Dashboard and app payment creations per minute and merchant (`DASHBOARD_PAYMENTS_PER_MINUTE`). */
+export const DEFAULT_DASHBOARD_PAYMENTS_PER_MINUTE = 30;
+/** Payment links (`created` payments) a merchant may have open at once (`MAX_OPEN_PAYMENTS`). */
+export const DEFAULT_MAX_OPEN_PAYMENTS = 1000;
+
 export const config = {
   network: "mutinynet" as const,
   // Read from NEXT_PUBLIC_ARK_OPERATOR_URL so the buyer's browser sees the same operator.
@@ -24,6 +31,13 @@ export const config = {
   disputeWindowMs: num("DISPUTE_WINDOW_DAYS", 7) * DAY,
   arbitrationMs: num("ARBITRATION_DAYS", 3) * DAY,
   renewWindowMs: num("RENEW_WINDOW_HOURS", 24) * HOUR,
+  // Limits on payment creation, per merchant (429 beyond them).
+  apiPaymentsPerMinute: num("API_PAYMENTS_PER_MINUTE", DEFAULT_API_PAYMENTS_PER_MINUTE),
+  dashboardPaymentsPerMinute: num(
+    "DASHBOARD_PAYMENTS_PER_MINUTE",
+    DEFAULT_DASHBOARD_PAYMENTS_PER_MINUTE
+  ),
+  maxOpenPayments: num("MAX_OPEN_PAYMENTS", DEFAULT_MAX_OPEN_PAYMENTS),
 };
 
 /**

@@ -8,7 +8,7 @@ import {
 import { TriangleAlert } from "lucide-react";
 
 import { actionableFlags, flagText, type FlagContext } from "@/lib/payment-flag-text";
-import type { PaymentFlag } from "@/lib/payment-flags";
+import { liveFlags, type PaymentFlag } from "@/lib/payment-flags";
 import type { PaymentStatus } from "@/lib/payment-status";
 
 /** Who is reading the label: the words differ because each one cares about something else. */
@@ -117,7 +117,8 @@ export function PaymentFlags({
   payment: FlagContext & { flags: PaymentFlag[] };
   only?: "all" | "actionable";
 }) {
-  const shown = only === "actionable" ? actionableFlags(payment) : payment.flags;
+  const shown =
+    only === "actionable" ? actionableFlags(payment) : liveFlags(payment.flags, payment.status);
   if (shown.length === 0) return null;
   return (
     <Alert action="warning" icon={<TriangleAlert />}>

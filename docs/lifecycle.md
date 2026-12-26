@@ -231,6 +231,7 @@ depends on the payment's status (`flagText`, `src/lib/payment-flag-text.ts`)
 | `renew_fee`         | the operator charged for a renewal the job submitted: the coin was **not** renewed (below)                                             |
 | `renew_overdue`     | a coin listed for `renew` has less than 12 h to its batch expiry: it is about to be swept                                              |
 | `unspendable`       | a keyless spend of one of its coins never goes (the builder refuses it, or it is the bounce of a coin with an asset): ask a person     |
+| `spend_failing`     | a `claim`, `bounce` or `fallback` of one of its coins failed 8 runs in a row (still retried)                                           |
 
 ### `classifySpend(contract, coin, spend)` (`src/lib/contract/classify.ts`)
 
@@ -272,15 +273,27 @@ registered before these columns existed) is flagged `no_watch_data` and not watc
    open and disputed scripts, deduplicated, go to the indexer in batches of **≤ 200 scripts per
    `getVtxos` call** (`SCRIPTS_PER_CALL`); a
    failed batch skips its payments until the next run; a payment that throws is logged and skipped
-   (both reported in `skipped`).
-2. Expire unpaid checkouts: `created`/`awaiting_payment` past `expiresAt` → `expired`, each by
-   compare-and-set, **after** the sync so a payment that just arrived is paid, not expired. A
-   payment the sync skipped in this run is not expired: its coins are unknown.
-3. At the same time: deliver the due webhook events (`deliverDue(now)`,
-   [merchant/webhooks.md](merchant/webhooks.md)): those steps 1–2 wrote, those the public sync
-   (or the renewal job) wrote since the last run, and due retries; and submit the `claim`,
-   `bounce` and `fallback` spends the sync listed (`submitPendingSpends`, below). Renewals are not
-   the tick's: the renewal job submits them ([below](#the-renewal-job)).
+   (both reported in `skipped`). The sync is time-boxed (`syncWithin`, `SYNC_BUDGET_MS`, 25 s):
+   chunks of `SYNC_CHUNK` (25) payments, four at a time, so that even a chunk of slow walks (a
+   transaction read per payment) ends within about 3 s of the deadline; a chunk still unanswered
+   5 s after it is given up. Two chunks of payments that have a coin for each chunk of unpaid
+   checkouts, each kind from a random starting point (`syncOrder`, `src/lib/sync-order.ts`), so
+   a flood of unpaid checkouts cannot hold back the payments with money in them. Payments a run
+   does not reach, or gives up, count as `skipped`.
+2. Then three steps **at the same time**, each with its own budget from the start of the run, so
+   none starves another:
+   - submit the `claim`, `bounce` and `fallback` spends the sync listed (`submitPendingSpends`,
+     below; 45 s). Renewals are not the tick's: the renewal job submits them
+     ([below](#the-renewal-job));
+   - deliver the due webhook events (`deliverDue(now)`, [merchant/webhooks.md](merchant/webhooks.md)),
+     batch after batch until none is due (no batch started past 40 s): those of this run, those the
+     public sync (or the renewal job) wrote since the last run, and due retries;
+   - expire unpaid checkouts (`expireStale`): `created`/`awaiting_payment` past `expiresAt` →
+     `expired`, oldest deadline first, each by compare-and-set with its `payment.expired` event, at
+     most `MAX_EXPIRED_PER_RUN` (2,000) and none started past 45 s; the rest wait for the next run.
+     It runs **after** the sync, so a payment that just arrived is paid, not expired. A payment the
+     sync skipped in this run is not expired: its coins are unknown.
+3. Deliver the events the expiries wrote, if there is time left (else the next run does).
 4. Report `{ watched, transitions, pending, spends, webhooks }` (`webhooks`: attempted, delivered,
    retrying, failed, noEndpoint). `pending` lists the keyless spends due: `bounce` (unfunded coins
    other than the payment's), `claim` (the payment's coin unless disputed, and extra coins, past
@@ -316,9 +329,21 @@ submitted from a browser (**Claim now** on the merchant's payment page, **Pay th
 - **Isolated.** Every spend runs in its own `try`: an operator or network error is logged and
   reported as `failed` (a later run lists it again), the others go on. Neither job throws because
   of a spend.
-- **Tick: order and cap.** `fallback` → `claim` → `bounce`, one by one, at most
-  `MAX_TX_SPENDS_PER_RUN` (8), none started past `SPEND_BUDGET_MS` (45 s from the start of the
+- **Tick: cap.** One by one, until `MAX_TX_SPENDS_PER_RUN` (8) were **submitted** (an attempt that
+  submits nothing does not count), none started past `SPEND_BUDGET_MS` (45 s from the start of the
   run; the tick's `maxDuration` is 60 s); the rest is `deferred`. `renew` entries are ignored.
+- **Tick: fair order.** Spends that cannot succeed must not hold back the others, so the tick takes
+  them from three queues, two, one and one at a time: settlements (`fallback`, then `claim`) never
+  attempted, by turns between merchants; settlements attempted before, least recent first; bounces,
+  a new one and a retried one in turn. The last attempt of each spend is a `SpendAttempt` row, written before the
+  attempt (so a run that dies in one also loses its turn) and pruned after 30 days.
+- **Failing spends.** The same row counts the failures in a row: the coin cannot be spent any more
+  (`skipped`) or the operator refused the spend (`failed`); `submitted` and `duplicate` reset it. From
+  `FAILING_AFTER` (8, about two hours of ticks) the payment is flagged **`spend_failing`**; the spend
+  keeps its turn among the retries. An outage counts against no spend: an unreachable operator (5xx,
+  429, network), indexer or database never does, nor does a run in which the operator refused
+  three payments or more and accepted none. Flags are never removed, so the dashboard shows
+  `spend_failing` only while the payment has not settled (`liveFlags`, `src/lib/payment-flags.ts`).
 - **Renewal fee (R-P2-7).** Renewals happen only inside `renewalWindow` (default 24 h), where
   mutinynet charges no intent fee. The pinned SDK (0.5.20) refuses any renewal the operator
   charges for; the renewal is then not made: outcome `renew_fee`, flag `renew_fee` on the payment
@@ -332,7 +357,7 @@ submitted from a browser (**Claim now** on the merchant's payment page, **Pay th
 | `skipped`   | swept, past its expiry, or (renewal) held while the tick spends the coin                 |
 | `refused`   | the contract or a rule above forbids it: never submitted (flag `unspendable` if builder) |
 | `renew_fee` | the operator charges for the renewal: not renewed, flag `renew_fee`                      |
-| `failed`    | the operator or the network failed, or the renewal was aborted at the deadline           |
+| `failed`    | the operator or the network failed, or the renewal was aborted out of time               |
 | `deferred`  | not attempted (cap or deadline): a later run lists it again                              |
 
 What a spend did is recorded by the next sync, which sees it on the indexer and classifies it
@@ -353,13 +378,22 @@ A renewal is an intent that waits for the operator's next batch (14–61 s on mu
 for the tick's budget, so renewals have their own route and schedule (R-P2-31):
 `runRenewals(now)` (`src/lib/renew.ts`), served by `GET /api/internal/renew`.
 
-1. The tick's sync over the same payments (`watchedRows`, `syncRows`): transitions are
+1. The tick's sync over the same payments (`watchedRows`, `syncWithin`, within 60 s): transitions are
    compare-and-set as in the tick, so the two jobs overlap safely; the webhook events it writes
    are delivered by the next tick; it expires no checkout.
 2. `renewPending(pending, { deadline: start + RENEW_BUDGET_MS })`: each coin listed for `renew`,
-   **one intent per coin and one at a time**, none started past `RENEW_BUDGET_MS` (240 s, the
-   rest `deferred`). The one in flight is aborted at the deadline (outcome `failed`, "aborted at
-   the deadline"): the SDK deletes an intent aborted before the batch's forfeits and finishes one
+   **one intent per coin**, at most `RENEW_CONCURRENCY` (8) in flight, none started past
+   `RENEW_BUDGET_MS` (240 s, the rest `deferred`). Order (`renewalOrder`), on each coin's expiry
+   read again from the indexer: coins less than 12 h from expiry first, then the others, nearest
+   expiry first; within each of the two, a merchant's coins beyond `RENEWALS_PER_MERCHANT` (4) wait
+   for everyone else's, then use the time left. One start in four goes to a coin whose last renewal
+   failed (its `SpendAttempt` row), so it keeps a turn without going first every run. A renewal is
+   aborted after `RENEW_TIMEOUT_MS` (90 s), and its slot is freed at most 30 s later even if it
+   never answers, so hung renewals cannot stop the job. Concurrent intents of the keyless client are independent (own
+   signing session, event stream and abort in the SDK), but two coins of the **same payment** are
+   never renewed at the same time: in one commitment the watcher might not tell them apart
+   (`ambiguous_renewal`). Those in flight are aborted at the deadline (outcome `failed`, "aborted, out
+   of time"): the SDK deletes an intent aborted before the batch's forfeits and finishes one
    already forfeiting, which is what the 60 s left to `maxDuration` (300 s) is for. A coin the tick
    is also spending (`claim`, `bounce` or `fallback` listed) is held (`skipped`) unless it is less
    than 12 h from expiry, so the two do not race for it while there is time.

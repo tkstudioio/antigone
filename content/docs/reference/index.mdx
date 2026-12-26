@@ -30,7 +30,9 @@ Every other route of the gateway (dashboard, admin, login, jobs) is internal: se
   ([Errors](/docs/errors)). Branch on the HTTP status, not on the text.
 - **Server to server**: there is no CORS; never call `/api/v1` from a browser (it would expose
   your API key).
-- **No rate limit** on `/api/v1`. The public sync endpoint allows 30 calls per minute per IP.
+- **Rate limits** (429): `POST /api/v1/payments` allows 60 calls per minute per merchant and 1,000
+  open (`created`) payments at once, unless your gateway sets other values. The public sync endpoint
+  allows 30 calls per minute per IP.
 - **IDs**: payments `pay_` + 32 hex characters; events `evt_` + 32 hex characters.
 
 ## Create a payment
@@ -103,23 +105,23 @@ The payment as the watcher last saw it: the same object `POST` returns. Unknown 
 merchants' payments are **404**. Use it as the source of truth when a webhook arrives, and as a
 polling fallback (every 30–60 seconds is plenty; the state changes at most once per sync).
 
-| Field             | Meaning                                                                                                        |
-| ----------------- | -------------------------------------------------------------------------------------------------------------- |
-| `id`              | `pay_…`                                                                                                        |
-| `reference`       | Your reference, or `null`.                                                                                     |
-| `status`          | See [Payment lifecycle](/docs/payment-lifecycle).                                                              |
-| `checkoutUrl`     | `${APP_URL}/pay/<id>`: send the buyer here.                                                                    |
-| `amount`, `fee`   | Sats. You receive `amount − fee` when it is released.                                                          |
+| Field             | Meaning                                                                                                               |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `id`              | `pay_…`                                                                                                               |
+| `reference`       | Your reference, or `null`.                                                                                            |
+| `status`          | See [Payment lifecycle](/docs/payment-lifecycle).                                                                     |
+| `checkoutUrl`     | `${APP_URL}/pay/<id>`: send the buyer here.                                                                           |
+| `amount`, `fee`   | Sats. You receive `amount − fee` when it is released.                                                                 |
 | `expiresAt`       | While `created`: the link's deadline. From **Pay \{amount\}** on: the pay deadline (10 min). Not a contract deadline. |
-| `contractAddress` | The contract's Arkade address; `null` until the buyer registers.                                               |
-| `paidAt`          | When the paying coin was created.                                                                              |
-| `paidAmount`      | The coin's value: above `amount` if overpaid, below it if underpaid (`underpaid` flag; status stays unpaid).   |
-| `items`           | The line items sent at creation (`{ name, unitPrice, quantity }`); `[]` without items.                         |
-| `refundedItems`   | Once `refunded`: which lines went back, `{ index, amount }` (position in `items`, sats); `[]` otherwise.       |
-| `flags`           | Watcher alerts ([list](/docs/payment-lifecycle#flags)).                                                        |
-| `extraCoins`      | Other funded coins at the address: `{ outpoint, value }`.                                                      |
-| `settledAt`       | When the gateway saw a terminal status.                                                                        |
-| `txids`           | The funding txid, then each Arkade transaction that spent the coin.                                            |
+| `contractAddress` | The contract's Arkade address; `null` until the buyer registers.                                                      |
+| `paidAt`          | When the paying coin was created.                                                                                     |
+| `paidAmount`      | The coin's value: above `amount` if overpaid, below it if underpaid (`underpaid` flag; status stays unpaid).          |
+| `items`           | The line items sent at creation (`{ name, unitPrice, quantity }`); `[]` without items.                                |
+| `refundedItems`   | Once `refunded`: which lines went back, `{ index, amount }` (position in `items`, sats); `[]` otherwise.              |
+| `flags`           | Watcher alerts ([list](/docs/payment-lifecycle#flags)).                                                               |
+| `extraCoins`      | Other funded coins at the address: `{ outpoint, value }`.                                                             |
+| `settledAt`       | When the gateway saw a terminal status.                                                                               |
+| `txids`           | The funding txid, then each Arkade transaction that spent the coin.                                                   |
 
 Not returned: `description`, `metadata`, `successUrl`, `cancelUrl`, `claimAt`, `arbitrateBy`, the
 buyer's key and refund address. `claimAt` (when the automatic claim becomes possible) is in the
@@ -145,11 +147,11 @@ them; your shop may too.
 
 ## Hosted pages
 
-| Page         | Who       | What it does                                                                                                                                                                                                                                                                                                                                                                           |
-| ------------ | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Page         | Who       | What it does                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------ | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/pay/{id}`  | the buyer | **Pay \{amount\}** (nothing is registered before the click) → contract verified in the browser → QR code with countdown. Polls every 10 s while awaiting payment. After payment it follows the payment (unlocked by this browser's key or the receipt code): the receipt code, **Confirm the order**, **Report a problem** (before `claimAt`), **Accept refund** for a refund you offered, the refund wallet, the dispute chat. |
-| `successUrl` | your shop | Linked as **Return to (shop name)** (with `?payment_id=pay_…`) once the payment is received. No automatic redirect.                                                                                                                                                                                                                                                                    |
-| `cancelUrl`  | your shop | Linked as **Back to** the merchant's name while the payment is being prepared, waiting for payment, expired, or started on another device. Nothing is recorded.                                                                                                                                                                                                                        |
+| `successUrl` | your shop | Linked as **Return to (shop name)** (with `?payment_id=pay_…`) once the payment is received. No automatic redirect.                                                                                                                                                                                                                                                                                                             |
+| `cancelUrl`  | your shop | Linked as **Back to** the merchant's name while the payment is being prepared, waiting for payment, expired, or started on another device. Nothing is recorded.                                                                                                                                                                                                                                                                 |
 
 ## Regenerating this reference
 
