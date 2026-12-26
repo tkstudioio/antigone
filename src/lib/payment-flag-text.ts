@@ -95,6 +95,11 @@ const BASE: Record<PaymentFlag, FlagText> = {
     text: "An automatic payout or return of these funds failed several times in a row. It is still retried and may have gone through since: contact support if the payment stays like this.",
     actionable: true,
   },
+  unreadable: {
+    label: "Hard to follow",
+    text: "This payment's address could not be read in full several times in a row, usually because someone sent it a great many tiny transfers. Its status may be late: check the funds in technical details, and contact support if it stays like this.",
+    actionable: true,
+  },
 };
 
 const SETTLED: readonly PaymentStatus[] = ["released", "refunded", "resolved"];
