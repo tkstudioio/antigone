@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { currentAudience } from "@/lib/auth/audience";
 import { signMessage } from "@/lib/auth/signature";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
@@ -17,7 +18,13 @@ function record(
 ): SignedActionRecord {
   const text = JSON.stringify(body);
   const bodySha256 = bodySha256Hex(new TextEncoder().encode(text));
-  const envelope = { method, path, ts: 1_700_000_000_000, nonce: crypto.randomUUID() };
+  const envelope = {
+    audience: currentAudience(),
+    method,
+    path,
+    ts: 1_700_000_000_000,
+    nonce: crypto.randomUUID(),
+  };
   return {
     id: 1,
     pubkey: key.pubkey,

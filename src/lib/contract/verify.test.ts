@@ -491,6 +491,8 @@ describe("timing bounds", () => {
     vi.stubEnv("NEXT_PUBLIC_ALLOW_TEST_TIMING", "true");
     vi.stubEnv("NODE_ENV", "development");
     expect(await mismatches(await consistentLie({ disputeWindowSec: 240 }))).toEqual([]);
+    // In production the evidence audience comes from APP_URL only: keep it the one the fixtures signed for.
+    vi.stubEnv("APP_URL", "http://localhost:3000");
     vi.stubEnv("NODE_ENV", "production");
     expect(await mismatches(await consistentLie({ disputeWindowSec: 240 }))).toEqual(["timing"]);
   });
