@@ -110,7 +110,7 @@ save again.
    `https://shop.example/api/antigone/webhook`). `http://` is accepted only for `localhost` and
    `127.0.0.1`, and only a gateway running outside production will deliver to it. Leave it empty
    to turn webhooks off. Click **Save**.
-2. A **Signing secret** (`whsec_…`) is created by the first save and then shows in the same card. Use the eye button to reveal it
+2. A **Signing secret** (`whsec_…`) is created by the first save and then shows in the same card. Use the eye button to reveal it (your key signs the request)
    and the copy button to copy it into your shop's environment (`ANTIGONE_WEBHOOK_SECRET`).
 3. **Rotate** replaces it right after you confirm: update your shop at the same time,
    or deliveries signed with the new secret will fail your check.

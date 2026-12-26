@@ -1,17 +1,8 @@
-import { requireSessionRoute } from "@/lib/auth/session";
 import { signedRoute } from "@/lib/auth/signed-route";
 import { rotateWebhookSecret } from "@/lib/backend/mutations-merchant";
-import { getWebhookSecret } from "@/lib/backend/query-merchant";
 import { rotateWebhookSecretSchema } from "@/validators";
 
-// The only place the secret is ever revealed (session-authenticated).
-export async function GET() {
-  const auth = await requireSessionRoute();
-  if (!auth.ok) return auth.response;
-  const secret = await getWebhookSecret(auth.session.user.pubkey);
-  return Response.json({ secret }, { headers: { "Cache-Control": "no-store" } });
-}
-
+// POST /api/merchant/webhook-secret: rotate. Revealing it is its own signed route (`./reveal`).
 export const POST = signedRoute({
   schema: rotateWebhookSecretSchema,
   signer: "session",

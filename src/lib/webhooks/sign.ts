@@ -6,7 +6,8 @@
 // evidence, so the helper requires it — the merchant's key and the payout scripts it accepts — and
 // checks the contract against them, then recomputes `paymentRef` and the address. The arbiter key,
 // the fee and the timing are set by the gateway too, so the helper also requires the merchant's
-// own pins for them. The merchant still reads the coin from the Arkade indexer before shipping.
+// own pins for them. None of this proves that anybody paid: `verifyPaymentCoin` (`verify-coin.ts`)
+// reads the coin from the Arkade indexer, and a merchant calls it before shipping.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { hex } from "@scure/base";
 import { getOperatorInfo, type OperatorInfo } from "@/lib/ark/operator";
@@ -53,6 +54,12 @@ export type PaymentEvent = {
   createdAt: string;
   data: {
     paymentId: string;
+    /**
+     * 1, 2, 3, … per payment, in the order the changes happened. Deliveries can arrive out of order
+     * (each event is retried on its own): ignore an event whose `sequence` is not above the highest
+     * one processed for this payment. Absent in events written before it existed.
+     */
+    sequence?: number;
     reference: string | null;
     /** 32-byte hex, an input of `paymentRef`. */
     nonce: string;
@@ -75,6 +82,10 @@ export type PaymentEvent = {
      */
     items?: { name: string; unitPrice: number; quantity: number }[];
     refundedItems?: { index: number; amount: number }[];
+    /**
+     * The watcher's flags as of the change (docs/lifecycle.md#flags). `late`: paid by a coin created
+     * after the pay deadline; it is on `payment.paid` and on every later event of that payment.
+     */
     flags: string[];
     /** The contract version the payment pinned ({@link contractVersionOf}), 64 hex. */
     contractVersion: string;
@@ -151,7 +162,12 @@ export type VerifyPaymentEventOptions = {
    * The gateway's published timing (`timing` of `GET /api/public/config`, recorded by the
    * merchant): `params.renewalWindow` and `params.arbitrateBy - params.claimAt` must equal it.
    */
-  timing: { arbitrationSec: number; renewalWindowSec: number };
+  timing: {
+    arbitrationSec: number;
+    renewalWindowSec: number;
+    /** Optional: bounds how far away `params.claimAt` may be (default: 14 days). */
+    disputeWindowSec?: number;
+  };
   /**
    * The Arkade operator's info, fetched by the merchant from the operator itself. Default:
    * `getOperatorInfo()` (`GET <operator>/v1/info`, `NEXT_PUBLIC_ARK_OPERATOR_URL`).
@@ -186,6 +202,13 @@ function assertOptions(options: VerifyPaymentEventOptions | undefined) {
     throw new Error("options.maxFeeBps (the highest accepted fee, 0..10000 bps) is required");
   }
   const timing = options.timing;
+  if (
+    isObject(timing) &&
+    timing.disputeWindowSec !== undefined &&
+    !isSats(timing.disputeWindowSec)
+  ) {
+    throw new Error("options.timing.disputeWindowSec must be whole seconds");
+  }
   if (!isObject(timing) || !isSats(timing.arbitrationSec) || !isSats(timing.renewalWindowSec)) {
     throw new Error(
       "options.timing (the gateway's arbitrationSec and renewalWindowSec) is required"
@@ -204,6 +227,9 @@ function assertShape(event: unknown): asserts event is PaymentEvent {
   if (typeof event.createdAt !== "string") fail("createdAt");
   if (data.status !== statusOfEvent(event.type as PaymentEventType)) fail("status");
   if (typeof data.paymentId !== "string") fail("paymentId");
+  if (data.sequence !== undefined && (!isSats(data.sequence) || data.sequence < 1)) {
+    fail("sequence");
+  }
   if (data.reference !== null && typeof data.reference !== "string") fail("reference");
   if (typeof data.nonce !== "string" || !HEX32.test(data.nonce)) fail("nonce");
   if (!isSats(data.amount) || !isSats(data.fee)) fail("amount");
@@ -237,8 +263,8 @@ function assertShape(event: unknown): asserts event is PaymentEvent {
  *
  * Only `payment.expired` may come without a contract (a checkout that expired before the buyer
  * registered). Async: deriving the address goes through the Arkade SDK. What remains for the
- * merchant: compare `reference`/`amount` with its order and read the coin at `contractAddress` on
- * the Arkade indexer before shipping.
+ * merchant: compare `reference`/`amount` with its order and call `verifyPaymentCoin`
+ * (`verify-coin.ts`) before shipping: a valid event is not proof that a coin exists.
  */
 export async function verifyPaymentEvent(
   body: string,
@@ -331,5 +357,25 @@ export async function verifyPaymentEvent(
   if (address !== data.contractAddress) {
     throw new Error("contractAddress is not the address params derive to");
   }
+  assertClaimWindow(params.claimAt, options);
   return event;
+}
+
+/** The longest dispute window accepted when the merchant recorded none: 14 days. */
+const MAX_DISPUTE_WINDOW_SEC = 14 * 24 * 60 * 60;
+/** What the gateway's clock may be ahead of the merchant's. */
+const CLOCK_TOLERANCE_SEC = 600;
+
+/**
+ * `claimAt` is the buyer's registration plus the dispute window, and the registration is in the past:
+ * a `claimAt` further away than one window from now would keep the merchant's money open to a dispute
+ * for longer than published. There is no lower bound to check: a `claimAt` that has passed is normal
+ * for a late event, and an early one pays the merchant sooner.
+ */
+function assertClaimWindow(claimAt: number, options: VerifyPaymentEventOptions): void {
+  const windowSec = options.timing.disputeWindowSec ?? MAX_DISPUTE_WINDOW_SEC;
+  const nowSec = Math.floor((options.now ?? new Date()).getTime() / 1000);
+  if (!(claimAt <= nowSec + windowSec + CLOCK_TOLERANCE_SEC)) {
+    throw new Error("claimAt is further away than the gateway's published dispute window");
+  }
 }

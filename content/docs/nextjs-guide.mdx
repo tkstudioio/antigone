@@ -396,13 +396,16 @@ const indexer = new RestIndexerProvider("https://mutinynet.arkade.sh");
 export async function isFundedOnIndexer(contractAddress: string, amount: number) {
   const script = hex.encode(ArkAddress.decode(contractAddress).pkScript);
   const { vtxos } = await indexer.getVtxos({ scripts: [script], spendableOnly: true });
-  return vtxos.some((coin) => !coin.isSwept && coin.value >= amount);
+  return vtxos.some(
+    (coin) =>
+      coin.script === script && !coin.isSwept && !coin.assets?.length && coin.value >= amount
+  );
 }
 ```
 
 Call it in `syncOrderFromPayment` before `startFulfilment` when the status is `paid`. For the full
 check (that the contract pays **your** payout address under the arbiter key you pinned), use
-`verifyPaymentEvent`: see [Webhooks](/docs/webhooks#verifypaymentevent).
+`verifyPaymentEvent` and `verifyPaymentCoin`: see [Webhooks](/docs/webhooks#verifypaymentevent).
 
 ## 7. The success and cancel pages
 

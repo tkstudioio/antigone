@@ -130,6 +130,9 @@ export type MerchantCheckoutSettings = z.infer<typeof merchantCheckoutSettingsSc
 /** Body of the signed `POST /api/merchant/webhook-secret` (rotate): nothing but the signature. */
 export const rotateWebhookSecretSchema = z.object({});
 
+/** Body of the signed `POST /api/merchant/webhook-secret/reveal`: nothing but the signature. */
+export const revealWebhookSecretSchema = z.object({});
+
 /** Query of `GET /api/merchant/webhook-deliveries`. */
 export const webhookDeliveriesQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(10_000).default(1),

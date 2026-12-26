@@ -44,8 +44,8 @@ import {
 } from "@/hooks/merchant";
 import { WEBHOOK_FIELD_LABELS } from "@/lib/merchant/settings";
 
-/** The signing secret: hidden until revealed, rotatable. */
-function SecretRow() {
+/** The signing secret: hidden until revealed, rotatable. Both are signed with the merchant key. */
+function SecretRow({ blocked }: { blocked: boolean }) {
   const [secret, setSecret] = useState<string | null>(null);
   const reveal = useRevealWebhookSecret();
   const rotate = useRotateWebhookSecret();
@@ -77,6 +77,7 @@ function SecretRow() {
               action="muted"
               size="icon-sm"
               loading={reveal.isPending}
+              disabled={blocked && !secret}
               aria-label={secret ? "Hide secret" : "Reveal secret"}
               onClick={toggle}
             >
@@ -88,7 +89,13 @@ function SecretRow() {
       action={
         <AlertDialog>
           <AlertDialogTrigger asChild>
-            <Button type="button" variant="outline" action="muted" loading={rotate.isPending}>
+            <Button
+              type="button"
+              variant="outline"
+              action="muted"
+              loading={rotate.isPending}
+              disabled={blocked}
+            >
               Rotate
             </Button>
           </AlertDialogTrigger>
@@ -243,7 +250,7 @@ export function WebhookSettingsCard() {
           />
         </form>
         {merchant.hasWebhookSecret ? (
-          <SecretRow />
+          <SecretRow blocked={blocked} />
         ) : (
           <p className="border-t border-border px-5 py-5 text-sm text-muted-foreground">
             Saving a URL creates a signing secret. Your server uses it to check that each call

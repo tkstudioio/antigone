@@ -170,6 +170,10 @@ export const paymentEventSchema = z
     createdAt: isoDate.meta({ description: "When the status changed." }),
     data: z.object({
       paymentId: z.string(),
+      sequence: z.number().int().optional().meta({
+        description:
+          "1, 2, 3, … per payment, in the order the changes happened. Events can arrive out of order: ignore one whose `sequence` is not above the highest you processed for the payment. Absent in events written before it existed.",
+      }),
       reference: z.string().nullable(),
       nonce: hex64.meta({ description: "32-byte hex, an input of `paymentRef`." }),
       status: z
@@ -178,7 +182,10 @@ export const paymentEventSchema = z
       amount: sats,
       fee: sats,
       paidAmount: sats.nullable(),
-      flags: z.array(z.string()),
+      flags: z.array(z.string()).meta({
+        description:
+          "The watcher's flags (`PaymentFlag`) as of the change. `late`: paid by a coin created after the pay deadline, so check the price before you ship; it is on `payment.paid` and on every later event of the payment.",
+      }),
       contractVersion: hex64,
       contractAddress: z.string().nullable(),
       params: paymentParamsSchema.nullable(),

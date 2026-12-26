@@ -1,54 +1,115 @@
 // NOTE: intentionally NOT `import "server-only"`: this module uses node:crypto + process.env, so it
 // cannot run in a browser bundle anyway, and tsx-run scripts would throw on the marker.
 //
-// Server-side AES-256-GCM for secrets at rest (webhook secrets, API-key material). The key comes
-// from `AT_REST_KEY`. It protects stored secrets only: it can never move funds.
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+// Server-side AES-256-GCM for secrets at rest (webhook secrets). It protects stored secrets only: it
+// can never move funds. Two properties beyond plain encryption (docs/data.md#secrets):
+//  - every ciphertext is BOUND TO ITS PLACE (row and field) through the GCM additional data, so one
+//    copied into another merchant's row does not decrypt there;
+//  - it names the key it was made with, so `AT_REST_KEY` can be rotated: new values use the current
+//    key, old ones are read with the keys listed in `AT_REST_KEY_PREVIOUS`.
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 
-let cachedKey: Buffer | null = null;
+type AtRestKey = { id: Buffer; key: Buffer };
 
-function getKey(): Buffer {
-  if (cachedKey) return cachedKey;
-  const b64 = process.env.AT_REST_KEY;
-  if (!b64) {
+const KEY_ID_LEN = 8;
+
+function parseKey(b64: string, name: string): AtRestKey {
+  const key = Buffer.from(b64.trim(), "base64");
+  if (key.length !== 32) throw new Error(`${name} must decode to exactly 32 bytes (256-bit).`);
+  // Derived, so nobody has to name keys; one-way, so it says nothing about the key.
+  const id = createHash("sha256").update("antigone-pay:at-rest-key-id").update(key).digest();
+  return { id: id.subarray(0, KEY_ID_LEN), key };
+}
+
+/** The current key first, then the previous ones. Read per call, so tests and scripts can set it. */
+function keyring(): [AtRestKey, ...AtRestKey[]] {
+  const current = process.env.AT_REST_KEY;
+  if (!current) {
     throw new Error("AT_REST_KEY is required (32-byte base64) to encrypt secrets at rest.");
   }
-  const key = Buffer.from(b64, "base64");
-  if (key.length !== 32) {
-    throw new Error("AT_REST_KEY must decode to exactly 32 bytes (256-bit).");
+  const previous = (process.env.AT_REST_KEY_PREVIOUS ?? "").split(",").filter((k) => k.trim());
+  return [
+    parseKey(current, "AT_REST_KEY"),
+    ...previous.map((k) => parseKey(k, "Each key of AT_REST_KEY_PREVIOUS")),
+  ];
+}
+
+/** Where a secret is stored: part of its authentication, so it opens nowhere else. */
+export type SecretContext = readonly [table: string, row: string, field: string];
+
+/** The context of `merchant.webhook_secret_enc` of this merchant. */
+export const webhookSecretContext = (merchantPubkey: string): SecretContext => [
+  "merchant",
+  merchantPubkey,
+  "webhook_secret_enc",
+];
+
+// v2: [0x02][8-byte key id][12-byte iv][16-byte tag][ciphertext], bound to its context.
+// v1 (legacy): [0x01][12-byte iv][16-byte tag][ciphertext], no key id and bound to nothing.
+const V1 = 0x01;
+const V2 = 0x02;
+const IV_LEN = 12;
+const TAG_LEN = 16;
+
+const additionalData = (keyId: Buffer, context: SecretContext) =>
+  Buffer.from(JSON.stringify(["antigone-pay:at-rest", V2, keyId.toString("hex"), ...context]));
+
+function open(key: Buffer, sealed: Buffer, aad?: Buffer): string {
+  const decipher = createDecipheriv("aes-256-gcm", key, sealed.subarray(0, IV_LEN), {
+    authTagLength: TAG_LEN,
+  });
+  if (aad) decipher.setAAD(aad);
+  decipher.setAuthTag(sealed.subarray(IV_LEN, IV_LEN + TAG_LEN));
+  const text = [decipher.update(sealed.subarray(IV_LEN + TAG_LEN)), decipher.final()];
+  return Buffer.concat(text).toString("utf8");
+}
+
+/** Encrypt a string with the current key, bound to `context`; base64, for a text column. */
+export function encryptString(plaintext: string, context: SecretContext): string {
+  const [{ id, key }] = keyring();
+  const iv = randomBytes(IV_LEN);
+  const cipher = createCipheriv("aes-256-gcm", key, iv, { authTagLength: TAG_LEN });
+  cipher.setAAD(additionalData(id, context));
+  const ct = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+  return Buffer.concat([Buffer.from([V2]), id, iv, cipher.getAuthTag(), ct]).toString("base64");
+}
+
+/**
+ * Inverse of {@link encryptString}. Throws for another context, an unknown key, or a malformed or
+ * changed value. A v1 value is refused unless `allowV1` (default: `AT_REST_ALLOW_V1=true`, meant only
+ * for the time between a deploy and `pnpm secrets:reencrypt`): nothing says which row it belongs to.
+ */
+export function decryptString(
+  encoded: string,
+  context: SecretContext,
+  { allowV1 = process.env.AT_REST_ALLOW_V1 === "true" }: { allowV1?: boolean } = {}
+): string {
+  const blob = Buffer.from(encoded, "base64");
+  const keys = keyring();
+  if (blob[0] === V2 && blob.length >= 1 + KEY_ID_LEN + IV_LEN + TAG_LEN) {
+    const id = blob.subarray(1, 1 + KEY_ID_LEN);
+    const match = keys.find((k) => k.id.equals(id));
+    if (!match) throw new Error("Encrypted with a key that is not in the at-rest keyring");
+    return open(match.key, blob.subarray(1 + KEY_ID_LEN), additionalData(id, context));
   }
-  cachedKey = key;
-  return key;
-}
-
-// Layout: [1-byte version][12-byte iv][16-byte tag][ciphertext].
-const VERSION = 0x01;
-const HEADER_LEN = 29;
-
-/** Encrypt bytes into the versioned binary container. */
-export function encryptBytes(plaintext: Buffer): Buffer {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", getKey(), iv);
-  const ct = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-  return Buffer.concat([Buffer.from([VERSION]), iv, cipher.getAuthTag(), ct]);
-}
-
-/** Decrypt a container produced by {@link encryptBytes}. Throws if malformed or tampered with. */
-export function decryptBytes(blob: Buffer): Buffer {
-  if (blob.length < HEADER_LEN || blob[0] !== VERSION) {
-    throw new Error("Not an encrypted blob");
+  if (blob[0] === V1 && blob.length >= 1 + IV_LEN + TAG_LEN) {
+    if (!allowV1) throw new Error("Legacy v1 secret: run `pnpm secrets:reencrypt`");
+    for (const { key } of keys) {
+      try {
+        return open(key, blob.subarray(1));
+      } catch {
+        // v1 names no key: try the next one.
+      }
+    }
+    throw new Error("Legacy v1 secret: no key of the at-rest keyring opens it");
   }
-  const decipher = createDecipheriv("aes-256-gcm", getKey(), blob.subarray(1, 13));
-  decipher.setAuthTag(blob.subarray(13, 29));
-  return Buffer.concat([decipher.update(blob.subarray(29)), decipher.final()]);
+  throw new Error("Not an encrypted value");
 }
 
-/** Encrypt a string to base64 (for a text column). */
-export function encryptString(plaintext: string): string {
-  return encryptBytes(Buffer.from(plaintext, "utf8")).toString("base64");
-}
-
-/** Inverse of {@link encryptString}. */
-export function decryptString(encoded: string): string {
-  return decryptBytes(Buffer.from(encoded, "base64")).toString("utf8");
+/** What a stored value still needs: `current` (nothing), `old-key`, or `v1` (the legacy format). */
+export function storedFormat(encoded: string): "current" | "old-key" | "v1" {
+  const blob = Buffer.from(encoded, "base64");
+  if (blob[0] === V1) return "v1";
+  const [{ id }] = keyring();
+  return blob[0] === V2 && blob.subarray(1, 1 + KEY_ID_LEN).equals(id) ? "current" : "old-key";
 }

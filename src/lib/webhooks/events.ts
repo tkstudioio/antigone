@@ -58,6 +58,13 @@ export async function createPaymentEvent(
       merchant: { select: { webhookUrl: true } },
     },
   });
+  // The caller's write of the payment row holds its lock, so two events of a payment never read the
+  // same maximum.
+  const { _max } = await tx.webhookEvent.aggregate({
+    where: { paymentId },
+    _max: { sequence: true },
+  });
+  const sequence = (_max.sequence ?? 0) + 1;
   const id = newEventId();
   const event: PaymentEvent = {
     id,
@@ -65,6 +72,7 @@ export async function createPaymentEvent(
     createdAt: at.toISOString(),
     data: {
       paymentId,
+      sequence,
       reference: row.reference,
       nonce: row.nonce,
       status: row.status,
@@ -87,6 +95,7 @@ export async function createPaymentEvent(
       id,
       paymentId,
       type,
+      sequence,
       payload: JSON.stringify(event),
       status: endpoint ? "pending" : "no_endpoint",
       nextAttemptAt: endpoint ? at : null,

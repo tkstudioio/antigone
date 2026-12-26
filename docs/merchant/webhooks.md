@@ -2,9 +2,9 @@
 
 When one of your payments changes status, the gateway `POST`s a signed JSON event to the webhook URL
 you set on the **Webhooks** page (spec 7.4). Do not trust the event because it is signed: the
-signature only proves the gateway sent it. Verify the contract it describes as well
-([below](#verify-an-event-verifypaymentevent)), then read the coin from the Arkade indexer before
-you ship.
+signature only proves that somebody holding the webhook secret sent it. Verify the contract it
+describes as well ([below](#verify-an-event-verifypaymentevent)), then
+[read the coin](#check-the-coin) from the Arkade indexer before you ship.
 
 ## Events
 
@@ -39,6 +39,7 @@ the buyer disputes sends `payment.disputed` the same way.
   "createdAt": "2026-12-09T12:00:00.000Z",
   "data": {
     "paymentId": "pay_…",
+    "sequence": 1,
     "reference": "order-42",
     "nonce": "…64 hex…",
     "status": "paid",
@@ -71,8 +72,12 @@ the buyer disputes sends `payment.disputed` the same way.
 }
 ```
 
-- `flags` of `payment.paid` contains `late` when the coin was created after the pay deadline: check
-  that the price still holds before shipping.
+- `sequence` numbers the events of one payment, 1, 2, 3, …, in the order the changes happened
+  ([ordering](#ordering)). Absent in events written before it existed.
+- `flags` are the payment's flags as of the change, on every event type. `payment.paid` contains
+  `late` when the coin was created after the pay deadline: check that the price still holds before
+  shipping. It is written with the status change, so the event always has it, and as flags are never
+  removed every later event of that payment carries it too.
 - `id` is the same on every retry of the event: deduplicate on it (delivery is at least once).
 - `data.status` is the status after the change (always the type without `payment.`); `amount`,
   `fee`, `paidAmount` are integer sats
@@ -93,7 +98,16 @@ the buyer disputes sends `payment.disputed` the same way.
   `contracts/payment_disputed.artifact.json`). After a contract upgrade, a verifier keeps the
   artifact sets it knows by version and derives each event's address with the matching one
   (`contracts/archive/` and `src/lib/contract/versions.ts` hold every released version).
-- Events are not ordered across retries: compare `data.status` with what you stored.
+
+### Ordering
+
+Deliveries of one payment can arrive out of order: each event is retried on its own schedule. Keep the
+highest `data.sequence` you processed per payment and ignore (with a 2xx) an event that is not above
+it. The gateway numbers events instead of holding a later one back until the earlier one is
+delivered, because the retry schedule spans about 15 hours: one `payment.paid` your server keeps
+refusing would hide the `payment.disputed` that tells you to stop shipping. What the gateway does
+guarantee is that one run never sends two events of a payment side by side, and sends those that are
+due oldest first.
 
 ## Signature
 
@@ -108,26 +122,76 @@ Signing (`signWebhook(secret, body, t)` in `src/lib/webhooks/sign.ts`) and check
 
 ## Delivery and retries
 
-- `POST` with `content-type: application/json`, a 10 s timeout, **no redirects followed** (a 3xx is a
-  failed attempt). Any 2xx is success; the response body is never read nor stored.
+- `POST` with `content-type: application/json`, a 10 s timeout for everything (name resolution
+  included), **no redirects followed** (a 3xx is a failed attempt). Any 2xx is success; the connection
+  is closed once the response headers (at most 16 KiB) are in: the body is never read nor stored.
 - A failed attempt (non-2xx, 3xx, timeout, network error) is retried after at least **1 m, 5 m,
   30 m, 2 h, 12 h**; after the 6th failed attempt the event is `failed` and not sent again.
   Attempts go out from the tick (every 15 minutes), each at the first run after its due time: the
   1-minute retry in practice arrives about 15 minutes after the first attempt.
-- The URL must be `https:`. `http:` is accepted for `localhost` / `127.0.0.1` in development only:
-  in production such a URL fails every attempt. An `https:` URL whose host is private or
-  link-local (e.g. `10.x`, `192.168.x`, `169.254.x`) is accepted today: the gateway only learns the
-  status code, never the body (a blind oracle); resolving and refusing such hosts is a later phase.
+- Runs share the deliveries out between merchants, and leave an endpoint that keeps failing alone for
+  a while ([Fairness and backoff](#fairness-and-backoff)).
 - Events are sent by the gateway's periodic tick (every 15 minutes), so an event may arrive up to a
   quarter of an hour after the change.
 - Without a webhook URL the events are still recorded (shown as **No endpoint**) and never sent,
   not even after you set a URL later. If you remove the URL, pending events become **No endpoint**.
 
+### Where an event is sent
+
+- **The signed URL.** The target is the URL in the body of the merchant's signed
+  `PUT /api/merchant/webhook`, re-verified at each attempt against the merchant's key
+  (`verifyMerchantWebhook`), never the `webhook_url` column next to it: somebody who can write to the
+  database cannot redirect events. A URL with no valid signature fails the attempt (`url_not_signed`): saving it once on the Webhooks page fixes it. Known limit, as
+  everywhere signed records are used: an **older** action the merchant really signed still verifies.
+- **Public addresses only** (`src/lib/webhooks/send.ts`). The host is resolved once and refused
+  (`not_public_address`) if any of its addresses is private, loopback, link-local (cloud
+  metadata), carrier-grade NAT, multicast, reserved or an IPv6 form that wraps an IPv4 address. The
+  socket is then pinned to the addresses that were checked, so a name that changes its answer (DNS
+  rebinding) gains nothing; TLS still checks the certificate for the host name. Names are asked to the
+  name servers directly (IPv4 and IPv6, at most 3 s, cancelled with the attempt), not through the
+  system's `getaddrinfo`, whose few threads a handful of silent name servers could block for the whole
+  process. A name that exists only in the machine's `hosts` file is therefore not found.
+- **`https:` only**, with no credentials in the URL. Outside production `localhost` / `127.0.0.1` are
+  accepted too, `http:` included.
+
+### Fairness and backoff
+
+One run is a rolling pool: a slot freed by one attempt is taken by the next at once, so nobody waits for
+the slowest request (`deliverDue`, `src/lib/webhooks/deliver.ts`).
+
+- **Turns.** Within a lane (below), next is an event of the merchant that has had the fewest attempts in
+  this run, so nobody gets a second attempt before everybody had a first, however old or long their backlog is. At
+  most `MERCHANT_RUN` (200) events per merchant in a run.
+- **Two lanes.** An endpoint whose last answer was quick (3 s, `SLOW_ANSWER_MS`) and not a 5xx uses the
+  responsive lane (20 slots, at most 5 per merchant). Everybody else, a **slow 2xx** and a **new URL**
+  included, is on probation (5 slots, one per merchant), so slow endpoints only delay each other. One
+  quick answer moves it back (`merchant.webhook_responsive`).
+- **In a run**, an endpoint that is down is left alone after one slow failure or three quick ones in a
+  row (`RUN_FAILURES`).
+- **Across runs**, `merchant.webhook_failures` counts the runs in a row in which the endpoint was
+  **down**: no answer (timeout, connection, TLS, DNS) or a 5xx. From the third on its **retries** are
+  paused (`webhook_paused_until`) for 15, 30, 60, then at most 120 minutes. **First attempts still go
+  out**: a new `payment.paid` or `payment.disputed` never waits behind a pause, and its delivery ends
+  it. A pause uses up no attempt. A 4xx never pauses: the server is up and refuses that event.
+- What a run learned is written by compare-and-set on the count, the signed action and the secret it was
+  judged on: a new URL, a rotated secret or an overlapping run wins.
+- **The gateway's own faults cost nothing.** When a secret cannot be decrypted (a missing key, a legacy
+  value) nothing is sent, no attempt is used, the event stays due and the endpoint is not blamed. The run
+  logs one error for the operator and counts the events as `held`.
+
 The **Deliveries** table on the Webhooks page lists every event of your payments, newest first:
 type, payment, status (Pending, Delivered, Failed, No endpoint), attempts, the last response (HTTP
 status or error) and the next attempt.
 
+Answer **2xx to every event you have understood**, also one you have nothing to do for (a payment made at
+your point of sale, an unknown `reference`). A non-2xx asks for the same event again.
+
 ## Verify an event: `verifyPaymentEvent`
+
+> **What this does not prove.** The HMAC and the contract check together say who sent the event and that
+> the contract it names would pay you. They do **not** say that anybody paid: whoever has the webhook
+> secret (a leak, or a compromised gateway) can announce `payment.paid` for a real contract nobody
+> funded. Only the coin proves it: [check the coin](#check-the-coin) before you ship.
 
 The gateway holds the webhook secret, so a valid HMAC proves only that the gateway sent the event.
 A compromised gateway can make an event internally consistent — build `params` with its own
@@ -139,15 +203,15 @@ requires all of them.
 `verifyPaymentEvent(body, header, secret, toleranceSec = 300, options)` (`src/lib/webhooks/sign.ts`),
 with **required** `options`:
 
-| Option          | Required | Meaning                                                                                                                                    |
-| --------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `merchantPk`    | yes      | your public key (33-byte compressed hex); `params.merchantPk` must be it                                                                   |
-| `payoutScripts` | yes      | the pkScripts (`5120…` hex) of the payout addresses you accept (current and older ones); `params.merchantScript` in it                     |
-| `arbiterPk`     | yes      | the arbiter key you pinned once (the gateway's `ADMIN_PUBKEY`, `arbiterPubkey` of `GET /api/public/config`); `params.arbiterPk` must be it |
-| `maxFeeBps`     | yes      | the highest fee percentage you accept, basis points (0..10000); `params.fee ≤ computeFee(amount, maxFeeBps, dust)`                         |
-| `timing`        | yes      | `{ arbitrationSec, renewalWindowSec }` as you recorded them from `timing` of `GET /api/public/config`                                      |
-| `operator`      | no       | the operator's info; default `getOperatorInfo()` (`GET <operator>/v1/info`), fetched from the operator, never the gateway                  |
-| `now`           | no       | the clock for the timestamp check                                                                                                          |
+| Option          | Required | Meaning                                                                                                                                                                  |
+| --------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `merchantPk`    | yes      | your public key (33-byte compressed hex); `params.merchantPk` must be it                                                                                                 |
+| `payoutScripts` | yes      | the pkScripts (`5120…` hex) of the payout addresses you accept (current and older ones); `params.merchantScript` in it                                                   |
+| `arbiterPk`     | yes      | the arbiter key you pinned once (the gateway's `ADMIN_PUBKEY`, `arbiterPubkey` of `GET /api/public/config`); `params.arbiterPk` must be it                               |
+| `maxFeeBps`     | yes      | the highest fee percentage you accept, basis points (0..10000); `params.fee ≤ computeFee(amount, maxFeeBps, dust)`                                                       |
+| `timing`        | yes      | `{ arbitrationSec, renewalWindowSec, disputeWindowSec? }` as you recorded them from `timing` of `GET /api/public/config`; without `disputeWindowSec` 14 days are allowed |
+| `operator`      | no       | the operator's info; default `getOperatorInfo()` (`GET <operator>/v1/info`), fetched from the operator, never the gateway                                                |
+| `now`           | no       | the clock for the timestamp check                                                                                                                                        |
 
 A missing, empty or malformed required option throws: the check can never be
 skipped by an unset environment variable. Then, in order (any mismatch throws):
@@ -169,11 +233,54 @@ skipped by an unset environment variable. Then, in order (any mismatch throws):
    bound to this payment, so the gateway cannot claim the money paid for order X settled order Y;
 7. `data.contractVersion` is a contract version this code knows (`findContractVersion`: the current one
    or an archived one), and `deriveContract(params, operator, version)` (the Arkade SDK, offline, with
-   that version's artifacts) gives `data.contractAddress`.
+   that version's artifacts) gives `data.contractAddress`;
+8. `params.claimAt` is at most one dispute window (plus 10 minutes) from now: the registration it counts
+   from is in the past, so a later one would keep your money open to a dispute for longer than published.
+   An earlier or past `claimAt` is fine: a late event has one, and it pays you sooner.
 
 It returns the parsed event. What remains for you: compare `reference` / `amount` with your order,
-and **read the coin at `contractAddress` from the Arkade indexer** (unspent, at least `amount`,
-not swept) before shipping — the event is a notification, the indexer is the evidence.
+and check the coin.
+
+### Check the coin
+
+`verifyPaymentCoin(event, { indexerUrl, minLifetimeMs?, now? })` (`src/lib/webhooks/verify-coin.ts`)
+reads the coins at the event's contract address from the Arkade operator's indexer. Pass the event
+`verifyPaymentEvent` **returned** (that is what re-derived the address) and the operator's URL from
+your own configuration. It answers `{ ok: true, coin: { outpoint, value } }` when one unspent coin
+carries the contract's whole `amount` (coins are not added up, as in the contract) and is not swept,
+unrolled, carrying an Arkade asset or within `minLifetimeMs` (default 12 hours, the gateway's own rule for `payment.paid`) of its batch expiry.
+Otherwise `{ ok: false, reason }`:
+
+| `reason`      | Meaning                                                                  | Do                                                                              |
+| ------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| `no-coin`     | nothing was ever sent to the contract                                    | do not ship; an event that says `paid` here is suspicious                       |
+| `underfunded` | only coins below the amount                                              | do not ship                                                                     |
+| `unsafe`      | the coin may not last (swept, unrolled, near its expiry) or has an asset | hold and check again (the gateway renews a coin near its expiry within minutes) |
+| `spent`       | the coin was there and moved on (released, refunded, disputed) since     | read the payment's current status first                                         |
+
+It throws when the indexer cannot be read: answer 5xx and let the gateway retry. The check is meant for
+`payment.paid`; after a payment settles its coin is `spent` by definition.
+
+### Files to copy
+
+There is no package. Copy these files with their relative layout and replace the `@/` imports (a test,
+`copy-list.test.ts`, keeps the list complete). Copy `contracts/*.generated.ts` again after a contract
+upgrade: events name their contract version and an unknown one is refused.
+
+```text title="Files to copy"
+contracts/archive.generated.ts
+contracts/artifacts.generated.ts
+src/lib/ark/operator-url.ts
+src/lib/ark/operator.ts
+src/lib/contract/artifacts.ts
+src/lib/contract/derive.ts
+src/lib/contract/fee.ts
+src/lib/contract/params.ts
+src/lib/contract/payment-ref.ts
+src/lib/contract/versions.ts
+src/lib/webhooks/sign.ts
+src/lib/webhooks/verify-coin.ts
+```
 
 Dependencies: `node:crypto`, `@scure/base`, `@noble/hashes` (`computePaymentRef`,
 `contractVersionOf`) and `@arkade-os/sdk` with the compiled contract (`deriveContract`,
@@ -185,6 +292,7 @@ every released artifact set and pick it by `contractVersion`.
 import { ArkAddress } from "@arkade-os/sdk";
 import { hex } from "@scure/base";
 import { verifyPaymentEvent } from "./sign";
+import { verifyPaymentCoin } from "./verify-coin";
 
 // Your own evidence, from your configuration — never from the gateway.
 const MERCHANT_PUBKEY = requiredEnv("MERCHANT_PUBKEY"); // throws when unset
@@ -218,12 +326,18 @@ export async function POST(request: Request) {
   if (await alreadyProcessed(event.id)) return new Response(null, { status: 200 });
   if (event.type === "payment.paid") {
     const order = await findOrder(event.data.reference);
-    if (!order || order.amountSats !== event.data.amount)
-      return new Response(null, { status: 422 });
-    // The indexer, not the gateway: the coin at the contract address must exist and carry the
-    // amount (e.g. `indexer.getVtxos({ scripts: [script of contractAddress] })`, unspent, ≥ amount).
-    await assertFundedOnIndexer(event.data.contractAddress!, event.data.amount);
-    await markOrderPaid(order, event.data);
+    // Not this shop's (a point of sale or dashboard payment of the same account): nothing to do, and
+    // nothing a retry would change, so a 2xx.
+    if (!order) return new Response(null, { status: 200 });
+    if (order.amountSats !== event.data.amount) {
+      await holdForReview(order, "amount");
+      return new Response(null, { status: 200 });
+    }
+    // The indexer, not the gateway: the coin must exist. Throws when it cannot be read (5xx: retry).
+    const paid = await verifyPaymentCoin(event, { indexerUrl: requiredEnv("ARKADE_OPERATOR_URL") });
+    if (!paid.ok) await holdForReview(order, paid.reason);
+    else if (event.data.flags.includes("late")) await holdForReview(order, "late");
+    else await markOrderPaid(order, event.data);
   }
   return new Response(null, { status: 200 });
 }
@@ -231,12 +345,14 @@ export async function POST(request: Request) {
 
 ## Resource → endpoint → backend
 
-| Resource           | Endpoint / caller                                                | Backend                                                       |
-| ------------------ | ---------------------------------------------------------------- | ------------------------------------------------------------- |
-| Write an event     | `transition()` (tick and `/api/pay/[id]/sync`), same transaction | `createPaymentEvent` (`src/lib/webhooks/events.ts`)           |
-| Deliver due events | `GET /api/internal/tick` → `runTick` steps 2–3                   | `deliverDue(now)` (`src/lib/webhooks/deliver.ts`)             |
-| List deliveries    | `GET /api/merchant/webhook-deliveries?page=N` (session)          | `listWebhookDeliveries` (`src/lib/backend/query-webhooks.ts`) |
-| Sign / verify      | merchant code                                                    | `signWebhook`, `verifyPaymentEvent` (`sign.ts`)               |
+| Resource           | Endpoint / caller                                                | Backend                                                                                 |
+| ------------------ | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Write an event     | `transition()` (tick and `/api/pay/[id]/sync`), same transaction | `createPaymentEvent` (`src/lib/webhooks/events.ts`)                                     |
+| Deliver due events | `GET /api/internal/tick` → `runTick` steps 2–3                   | `deliverDue(now)` (`src/lib/webhooks/deliver.ts`)                                       |
+| List deliveries    | `GET /api/merchant/webhook-deliveries?page=N` (session)          | `listWebhookDeliveries` (`src/lib/backend/query-webhooks.ts`)                           |
+| Send one request   | `deliverDue`                                                     | `sendWebhook` (`src/lib/webhooks/send.ts`)                                              |
+| Reveal the secret  | `POST /api/merchant/webhook-secret/reveal` (signed)              | `getWebhookSecret` (`query-merchant.ts`)                                                |
+| Sign / verify      | merchant code                                                    | `signWebhook`, `verifyPaymentEvent` (`sign.ts`), `verifyPaymentCoin` (`verify-coin.ts`) |
 
 UI: `WebhookDeliveriesTable` (`src/components/webhook-deliveries-table.tsx`, `?page` via nuqs) on
 `/webhooks`, hook `useWebhookDeliveries` (`src/hooks/merchant.ts`). The list returns 20 events per
@@ -244,28 +360,31 @@ page (`{ data, total, pageSize }`), never the payload nor the secret.
 
 ## Entities and mechanics
 
-`WebhookEvent` (`webhook_event`): `id` (`evt_…`), `paymentId` (FK, cascade), `type`, `payload` (the
+`WebhookEvent` (`webhook_event`): `id` (`evt_…`), `paymentId` (FK, cascade), `type`, `sequence`
+(unique per payment, taken under the lock of the payment row), `payload` (the
 exact body sent on every attempt), `status` (`pending` | `delivered` | `failed` | `no_endpoint`),
 `attempts`, `nextAttemptAt` (null when nothing is left to do), `createdAt` (the status change).
 `WebhookDelivery` (`webhook_delivery`): one row per attempt, unique on `(eventId, attempt)` —
 `eventId`, `attempt` (1..6), `status`
-(`delivered` | `retrying` | `failed`), `httpStatus?`, `error?` (≤ 200 chars, never a body),
+(`delivered` | `retrying` | `failed`), `httpStatus?`, `error?` (one of the codes of
+`src/lib/webhooks/errors.ts`, never a body nor node's message, which names addresses and ports),
 `nextAttemptAt?`, `createdAt`.
 
 - **Outbox.** `transition()` writes the event in the same database transaction as its winning
   compare-and-set ([../lifecycle.md](../lifecycle.md#statuses-and-transitions)): a crash cannot keep
   the status change without its event, and the loser of a race writes none. The payload is the
   payment as of the change (read inside the transaction).
-- **Claim.** `deliverDue` reads up to 25 due `pending` events (`nextAttemptAt ≤ now`) and claims each
+- **Claim.** `deliverDue` reads the due `pending` events (`nextAttemptAt ≤ now`) and claims each
   (`claimAttempt`) with one compare-and-set on the `nextAttemptAt` and `attempts` it read: it moves
   `nextAttemptAt` to `now + 2 min` and counts the attempt (`attempts + 1`). Claims are serialized
   by it, so two overlapping runs never send the same attempt and every attempt has its own number
   (the unique `(eventId, attempt)` cannot conflict; should it, the event's state still moves on).
   The result (delivery row + event update, the latter only while the claim still holds) is written
   in one transaction.
-- **Batches.** One tick calls `deliverDue` again and again, 25 events at a time, until none is due; no
-  batch starts later than 40 s into the run ([../lifecycle.md](../lifecycle.md#the-tick)). Batches are
-  not shared out between merchants: an event waits for those due before it, whoever they belong to.
+- **Budget.** One tick calls `deliverDue` with a deadline: no attempt starts later than 40 s into the run
+  ([../lifecycle.md](../lifecycle.md#the-tick)). An attempt ends within 10 s whatever the endpoint does
+  (the sender races everything against its timeout, and `deliverOne` has a second deadline at 11 s), so
+  a run always ends in time.
 - **Crash.** A run that dies mid-attempt leaves the event due again once the 2-minute claim lapses,
   as the next attempt: the interrupted one counts (it may have been sent) and has no delivery row,
   and the merchant may get the same event id twice. If the interrupted attempt was the 6th, the

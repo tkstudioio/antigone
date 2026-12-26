@@ -9,14 +9,14 @@ same database transaction as the change, so a change never happens without its e
 
 ## Events
 
-| Type                     | Sent when                                                                                                                                                                                            | Typical shop action                                                                                                                  |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `payment.paid`           | A coin with the whole amount is at the contract address (also for a late payment after expiry)                                                                                                       | Mark the order paid, start fulfilment                                                                                                |
-| `payment.disputed`       | The buyer opened a dispute before `claimAt`                                                                                                                                                          | Hold or stop fulfilment, answer in the chat                                                                                          |
-| `payment.released`       | The coin was paid out by `release` or `claim`: `amount − fee` is in your wallet                                                                                                                      | Mark the order **settled** (funds collected)                                                                                         |
-| `payment.refunded`       | The coin went back to the buyer, in full or in part (`data.refundAmount`, `data.refundedItems`)                                                                                                      | Cancel or close the order                                                                                                            |
-| `payment.resolved`       | A dispute ended (arbiter split, or fallback to the buyer)                                                                                                                                            | Close the order according to the outcome                                                                                             |
-| `payment.expired`        | The link or the pay window expired unpaid, or you cancelled the link                                                                                                                                 | Release reserved stock; a late `payment.paid` may still follow                                                                       |
+| Type                     | Sent when                                                                                                                                                                                                   | Typical shop action                                                                                                           |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `payment.paid`           | A coin with the whole amount is at the contract address (also for a late payment after expiry)                                                                                                              | Mark the order paid, start fulfilment                                                                                         |
+| `payment.disputed`       | The buyer opened a dispute before `claimAt`                                                                                                                                                                 | Hold or stop fulfilment, answer in the chat                                                                                   |
+| `payment.released`       | The coin was paid out by `release` or `claim`: `amount − fee` is in your wallet                                                                                                                             | Mark the order **settled** (funds collected)                                                                                  |
+| `payment.refunded`       | The coin went back to the buyer, in full or in part (`data.refundAmount`, `data.refundedItems`)                                                                                                             | Cancel or close the order                                                                                                     |
+| `payment.resolved`       | A dispute ended (arbiter split, or fallback to the buyer)                                                                                                                                                   | Close the order according to the outcome                                                                                      |
+| `payment.expired`        | The link or the pay window expired unpaid, or you cancelled the link                                                                                                                                        | Release reserved stock; a late `payment.paid` may still follow                                                                |
 | `payment.release_signed` | **Old payments only.** The buyer clicked **Confirm the order**; `data.status` stays `paid`. Sent again if the buyer re-signs. Never sent for a current payment: the buyer's release pays you with no action | Alert whoever runs the dashboard: **Get paid now** to collect now ([why](/docs/funds#after-the-buyer-releases-nothing-to-do)) |
 
 There is no event for `awaiting_payment` (the buyer opened the checkout). `payment.release_signed`
@@ -40,6 +40,7 @@ x-gateway-signature: t=1765535400,v1=5f2b…(64 hex)
   "createdAt": "2026-12-12T10:12:44.000Z",
   "data": {
     "paymentId": "pay_6f1c…",
+    "sequence": 1,
     "reference": "order-1042",
     "nonce": "64 hex",
     "status": "paid",
@@ -70,12 +71,16 @@ x-gateway-signature: t=1765535400,v1=5f2b…(64 hex)
 ```
 
 - `id` (`evt_` + 32 hex) is the same on every retry: **deduplicate on it**.
+- `data.sequence` numbers the events of one payment (1, 2, 3, …) in the order the changes happened:
+  ignore an event whose `sequence` is not above the highest you processed for that payment. Absent in
+  events from before it existed.
 - `data.status` is the status after the change (the type without `payment.`).
 - `params` and `contractAddress` are `null` only for `payment.expired` of a checkout the buyer
   never opened.
 - `flags` are the watcher's alerts ([list](/docs/payment-lifecycle#flags)). A `payment.paid` with
   **`late`** was paid after its pay deadline: hold the order for review instead of shipping it
   automatically, as the price may be stale ([late payments](/docs/payment-lifecycle#path-4-expiry-and-late-payments)).
+  Every later event of that payment carries `late` too.
 - `metadata` and `description` are never in the payload: look the order up by `reference` (or by
   `paymentId` you stored at creation).
 
@@ -90,8 +95,17 @@ The schema of every event is in the [API reference](/docs/reference) (Webhooks s
 - Retries after at least **1 min, 5 min, 30 min, 2 h and 12 h**, each at the first tick after the
   wait: **6 attempts** in total, then the event is **Failed** and never sent again.
 - At-least-once: a crash during an attempt can deliver the same event twice (same `id`).
-- **No ordering** across events: `payment.released` can arrive before a retried `payment.paid`.
-  Use `data.status` and your own state machine, not arrival order.
+- **Arrival order is not guaranteed**: `payment.released` can arrive before a retried `payment.paid`.
+  Use `data.sequence`, not arrival order. An event you keep refusing never holds back the next ones.
+- The URL must be `https://` and its host must resolve to **public** addresses only: private, loopback
+  and link-local addresses are refused (a gateway running outside production also accepts
+  `localhost`). Events go to the URL **you signed** when you saved it on the Webhooks page.
+- When your endpoint is down (no answer, or a 5xx) for several runs in a row, its **retries** are paused for
+  15 minutes to 2 hours. New events still get their first attempt, and one delivery, or saving the URL
+  again, ends the pause. A 4xx never pauses.
+- Answer within **3 seconds** if you can: slower endpoints are served one event at a time, after the others.
+- Answer **2xx for events you have nothing to do for**, such as a payment made in the dashboard or at your
+  point of sale whose `reference` is not an order of this shop. Anything else asks for the same event again.
 - Events recorded while you had no URL are **No endpoint** and are never sent later.
 
 Answer fast (under 10 s) with a 2xx and do slow work afterwards.
@@ -139,6 +153,13 @@ This is the same algorithm as the gateway's `verifyWebhookSignature`
 
 ## Do not trust the event blindly
 
+<Callout type="warn" title="A valid event is not proof of payment">
+  The HMAC proves that somebody holding the webhook secret sent the event, and contract verification
+  that the contract it names would pay **you**. Neither proves that anybody **paid**: with a leaked
+  secret, or a compromised gateway, a `payment.paid` can name a real contract that nobody funded.
+  Only the coin on the Arkade indexer proves it. Check it before you ship anything of value.
+</Callout>
+
 The gateway holds the webhook secret, so a valid HMAC proves only that **the gateway** sent the
 event. The whole point of Antigone Pay is that you do not have to trust the gateway with funds. Pick
 a level:
@@ -151,7 +172,8 @@ a level:
 3. **Full contract verification with `verifyPaymentEvent`**: also checks that the contract pays
    **your** payout script, under the arbiter key you pinned, with a fee you accept and the
    published timing, and re-derives the contract address with the Arkade SDK. A compromised gateway
-   cannot forge this.
+   cannot forge this. Then `verifyPaymentCoin` reads the coin at that verified address: together they
+   are the complete check.
 
 ### `verifyPaymentEvent`
 
@@ -161,7 +183,11 @@ verifyPaymentEvent(body: string, header: string, secret: string, toleranceSec = 
   payoutScripts: readonly string[]; // pkScripts (5120…) of the payout addresses you accept
   arbiterPk: string;                // arbiterPubkey of GET /api/public/config, recorded once
   maxFeeBps: number;                // highest fee you accept, basis points
-  timing: { arbitrationSec: number; renewalWindowSec: number }; // from GET /api/public/config
+  timing: {                         // from GET /api/public/config, recorded once
+    arbitrationSec: number;
+    renewalWindowSec: number;
+    disputeWindowSec?: number;      // bounds claimAt; 14 days when left out
+  };
   operator?: OperatorInfo;          // default: fetched from the Arkade operator
   now?: Date;
 }): Promise<PaymentEvent>           // throws an Error on any mismatch
@@ -172,20 +198,58 @@ is one of your payout scripts, amounts match, `params.arbiterPk` is your pinned 
 contract's own rules hold with the operator's dust, the fee is at most `maxFeeBps`, the renewal cap
 and timing match, `paymentRef` (binding the contract to this payment id, reference and nonce) is
 recomputed, the contract version is the one the code derives with, and
-`deriveContract(params)` gives `contractAddress`. Only `payment.expired` without a contract skips
+`deriveContract(params)` gives `contractAddress`; `claimAt` is at most one dispute window from now. Only `payment.expired` without a contract skips
 the contract checks.
 
-<Callout type="warn" title="Not published as a package">
-  `verifyPaymentEvent` lives in the gateway repository (`src/lib/webhooks/sign.ts`). There is **no
-  npm package** yet. To use it in your shop, copy these files, keeping their relative layout, and
-  replace the `@/` imports with relative paths:
+### `verifyPaymentCoin`
 
-- `src/lib/webhooks/sign.ts`
-- `src/lib/ark/operator.ts`
-- `src/lib/contract/artifacts.ts`, `derive.ts`, `fee.ts`, `params.ts`, `payment-ref.ts`,
-  `versions.ts`
-- `contracts/artifacts.generated.ts` and `contracts/archive.generated.ts` (the compiled contracts,
-  current and earlier versions: they must match the gateway's)
+```ts
+verifyPaymentCoin(event: PaymentEvent, options: { // the event verifyPaymentEvent returned
+  indexerUrl: string;      // the Arkade operator, from your configuration
+  minLifetimeMs?: number;  // least time left before the coin's batch expiry, default 12 hours
+  now?: Date;
+}): Promise<
+  | { ok: true; coin: { outpoint: string; value: number } }
+  | { ok: false; reason: "no-coin" | "underfunded" | "unsafe" | "spent" }
+>                          // throws when the indexer cannot be read: answer 5xx, the gateway retries
+```
+
+```ts
+const event = await verifyPaymentEvent(rawBody, header, secret, 300, options);
+if (event.type === "payment.paid") {
+  const paid = await verifyPaymentCoin(event, { indexerUrl: "https://mutinynet.arkade.sh" });
+  if (!paid.ok) return holdForReview(event, paid.reason); // never ship on the event alone
+}
+```
+
+| `reason`      | Meaning                                                                                                                                |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `no-coin`     | Nothing was ever sent to the contract: do not ship.                                                                                    |
+| `underfunded` | Only coins below the contract's amount (coins are not added up): do not ship.                                                          |
+| `unsafe`      | The coin was swept, left Arkade, is close to its expiry (the gateway renews it within minutes: check again) or carries an asset: hold. |
+| `spent`       | The coin was there and has moved on since (released, refunded, disputed): read the current status.                                     |
+
+<Callout type="warn" title="Not published as a package">
+  `verifyPaymentEvent` (`src/lib/webhooks/sign.ts`) and `verifyPaymentCoin` (`src/lib/webhooks/verify-coin.ts`)
+  live in the gateway repository. There is **no npm package** yet. To use them in your shop, copy **all**
+  these files, keeping their relative layout, and replace the `@/` imports with relative paths. The two
+  `*.generated.ts` files hold the compiled contracts, current and earlier versions: they must match the
+  gateway's.
+
+```text title="Files to copy"
+contracts/archive.generated.ts
+contracts/artifacts.generated.ts
+src/lib/ark/operator-url.ts
+src/lib/ark/operator.ts
+src/lib/contract/artifacts.ts
+src/lib/contract/derive.ts
+src/lib/contract/fee.ts
+src/lib/contract/params.ts
+src/lib/contract/payment-ref.ts
+src/lib/contract/versions.ts
+src/lib/webhooks/sign.ts
+src/lib/webhooks/verify-coin.ts
+```
 
 Install the same versions the gateway uses: `@arkade-os/sdk` **0.5.20** (exact: another SDK
 version may derive other addresses), `@noble/hashes` and `@scure/base` 2.x. Set

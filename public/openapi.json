@@ -1240,6 +1240,10 @@
               "paymentId": {
                 "type": "string"
               },
+              "sequence": {
+                "description": "1, 2, 3, … per payment, in the order the changes happened. Events can arrive out of order: ignore one whose `sequence` is not above the highest you processed for the payment. Absent in events written before it existed.",
+                "type": "integer"
+              },
               "reference": {
                 "type": [
                   "string",
@@ -1278,7 +1282,8 @@
                 "type": "array",
                 "items": {
                   "type": "string"
-                }
+                },
+                "description": "The watcher's flags (`PaymentFlag`) as of the change. `late`: paid by a coin created after the pay deadline, so check the price before you ship; it is on `payment.paid` and on every later event of the payment."
               },
               "contractVersion": {
                 "type": "string",

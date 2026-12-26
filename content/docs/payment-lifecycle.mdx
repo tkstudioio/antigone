@@ -162,7 +162,7 @@ moves it to `paid` (a second `payment.*` event follows). Treat `payment.expired`
 abandoned", not as "will never be paid".
 
 A payment whose coin was created after the pay deadline carries the flag **`late`**, in the API and in
-the `payment.paid` event (`data.flags`); one that arrived in time and was only seen later does not.
+the `payment.paid` event and every later one of the payment (`data.flags`); one that arrived in time and was only seen later does not.
 The amount is in sats and was fixed when you created the payment, so if your prices are in another
 currency **review late orders before you ship**: accept the price, or refund the buyer.
 
