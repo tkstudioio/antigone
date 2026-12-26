@@ -3,6 +3,19 @@
 Every key, signature and hash the gateway relies on, and who checks what. The rule: the server
 never holds a key that moves funds, and no client takes the server's word for anything about funds.
 
+## Trust limits
+
+What the design does not protect against:
+
+- **Served code.** On the web, the gateway serves the JavaScript that handles merchant keys and
+  receipt codes: whoever controls the deployment or a build dependency could ship code that steals
+  them. Browser-side verification defends against wrong data from the server, not against wrong code.
+  The installed mobile app is not exposed in the same way.
+- **The operator.** The keyless leaves (`claim`, `bounce`, `renew`, `fallback`) are enforced only by
+  the Arkade operator, which co-signs after running the script. A malicious operator or a thief of
+  its key could spend those coins, so it is a trusted party for covenant enforcement, not only for
+  liveness.
+
 ## Keys
 
 | Key                              | Who holds it                                                                                                                                                                                      | Used for                                                                                                             |

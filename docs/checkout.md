@@ -20,7 +20,8 @@ with one obvious thing to do**:
 The receipt code carries the key: this browser keeps it in `pay:<id>`, and any other device opens
 the page by typing it.
 
-The rule: the browser never trusts the server for anything about funds. A malicious server can
+The rule: the browser never trusts the server for anything about funds (the code it runs is served by
+the gateway, though: [trust limits](crypto.md#trust-limits)). A malicious server can
 refuse service (404, 409, 503, a wrong contract), but any contract that would pay someone else,
 another amount, under another arbiter or on another operator is **blocked**: no QR, no address.
 
