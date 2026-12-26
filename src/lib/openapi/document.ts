@@ -287,6 +287,7 @@ export function buildOpenApiDocument(): Json {
             "401": error("Missing, malformed, unknown or revoked API key."),
             "403": error("The merchant is suspended."),
             "404": error("Unknown id, or another merchant's payment."),
+            "429": error("More than 600 `/api/v1` calls per minute from one IP address."),
           },
         },
       },
@@ -301,6 +302,7 @@ export function buildOpenApiDocument(): Json {
           responses: {
             "200": json(ref("CheckoutView"), "The checkout view."),
             "404": error("Unknown or malformed id."),
+            "429": error("More than 240 calls per minute from one IP address."),
           },
         },
       },
@@ -338,7 +340,10 @@ export function buildOpenApiDocument(): Json {
           description:
             "The arbiter key (pin it once: `verifyPaymentEvent` needs it), the arbiter-signed fee settings, the network and the contract timing in seconds.",
           tags: ["Public"],
-          responses: { "200": json(ref("PublicConfig"), "The public configuration.") },
+          responses: {
+            "200": json(ref("PublicConfig"), "The public configuration."),
+            "429": error("Rate limit."),
+          },
         },
       },
     },

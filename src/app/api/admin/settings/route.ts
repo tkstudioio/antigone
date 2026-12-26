@@ -8,7 +8,7 @@ import { adminSettingsSchema } from "@/validators";
 export async function GET() {
   const auth = await requireAdminRoute();
   if (!auth.ok) return auth.response;
-  return Response.json(await getSettingsRow());
+  return Response.json(await getSettingsRow(), { headers: { "Cache-Control": "no-store" } });
 }
 
 // The signed body is the evidence of the whole fee state, so every save sends all fields.

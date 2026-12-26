@@ -8,7 +8,8 @@ import { merchantSettingsSchema } from "@/validators";
 export async function GET() {
   const auth = await requireSessionRoute();
   if (!auth.ok) return auth.response;
-  return Response.json(await getMerchantSettings(auth.session.user.pubkey));
+  const settings = await getMerchantSettings(auth.session.user.pubkey);
+  return Response.json(settings, { headers: { "Cache-Control": "no-store" } });
 }
 
 // The signed body is the evidence of the whole public settings state, so every save sends all
