@@ -18,6 +18,15 @@ type CoinFields = Pick<VirtualCoin, "txid" | "vout" | "value"> &
 
 export const outpointOf = (coin: { txid: string; vout: number }) => `${coin.txid}:${coin.vout}`;
 
+/** Oldest first, then by outpoint: the watcher's order (`byAge` in mutations-sync.ts). */
+type Aged = { txid: string; vout: number; createdAt?: Date };
+export const byAge = (a: Aged, b: Aged) =>
+  (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0) ||
+  outpointOf(a).localeCompare(outpointOf(b));
+
+/** Same least lifetime as the watcher's `paid` (`MIN_PAID_LIFETIME_MS` in mutations-sync.ts). */
+export const MIN_RECEIVED_LIFETIME_MS = 12 * 60 * 60 * 1000;
+
 const homeOf = (coin: CoinFields, scripts: Scripts): ContractName | null => {
   const script = coin.script?.toLowerCase();
   if (script === scripts.script) return "open";
@@ -43,27 +52,17 @@ export function liveCoins<C extends CoinFields>(
         carriesAsset(coin);
       return at && !dead ? [{ coin, at }] : [];
     })
-    .sort((a, b) => (a.coin.createdAt?.getTime() ?? 0) - (b.coin.createdAt?.getTime() ?? 0));
+    .sort((a, b) => byAge(a.coin, b.coin));
 }
 
-/** Every coin ever at the two scripts, as the indexer reports it now (the SDK pages the query). */
-async function readAt(client: Arkade, scripts: Scripts, spendableOnly: boolean) {
+/** The payment's live coins; `derived` are the scripts THIS browser derived (the SDK pages the query). */
+export async function readPaymentCoins(client: Arkade, derived: Scripts): Promise<PaymentCoin[]> {
   if (!client.indexer) throw new Error("No Arkade indexer");
   const { vtxos } = await client.indexer.getVtxos({
-    scripts: [scripts.script, scripts.disputeScript],
-    ...(spendableOnly ? { spendableOnly } : {}),
+    scripts: [derived.script, derived.disputeScript],
+    spendableOnly: true,
   });
-  return vtxos;
-}
-
-/** The payment's live coins; `derived` are the scripts THIS browser derived. */
-export async function readPaymentCoins(client: Arkade, derived: Scripts): Promise<PaymentCoin[]> {
-  return liveCoins(await readAt(client, derived, true), derived);
-}
-
-/** Every coin at the payment's scripts, spent ones included. */
-export function readPaymentHistory(client: Arkade, derived: Scripts): Promise<VirtualCoin[]> {
-  return readAt(client, derived, false);
+  return liveCoins(vtxos, derived);
 }
 
 /** No coin of the payment can be acted on, or it cannot be told which one. */
@@ -78,11 +77,46 @@ export class PaymentCoinError extends Error {
 }
 
 /**
- * The payment's own coin among its live ones (`at`: only in that contract). `hint` is the
- * gateway's outpoint: it only chooses among several FUNDED coins. A stale or false hint is ignored
- * when one funded coin is there, and refused when it would decide between several without naming
- * one. A coin that is not funded (anyone can send dust to the address) is taken only when nothing
- * funded is there and the hint names it.
+ * The coin the watcher would follow among `coins`: the oldest that carries the whole amount and has
+ * life enough to count as paid, else the oldest funded one. Null when none is funded.
+ */
+export function defaultCoin<C extends CoinFields>(
+  coins: C[],
+  params: PaymentParams,
+  nowMs = Date.now()
+): C | null {
+  const funded = coins.filter((c) => isFundedValue(params, c.value)).sort(byAge);
+  const sound = funded.find(
+    (c) =>
+      c.value >= params.amount && (c.expiresAt?.getTime() ?? 0) - nowMs >= MIN_RECEIVED_LIFETIME_MS
+  );
+  return sound ?? funded[0] ?? null;
+}
+
+/**
+ * The receipt's view of the unspent coins at one VERIFIED script: `funded`, every funded coin (more
+ * than one: the buyer paid more than once), and `coin`, the one to act on: the coin the gateway says
+ * it follows (`tracked`) when it is a funded one of them, else the watcher's own choice
+ * (`defaultCoin`). So neither a stale nor a false `tracked`, nor a stranger's dust, can hide or
+ * replace a funded coin.
+ */
+export function receiptCoins<C extends CoinFields>(
+  coins: C[],
+  params: PaymentParams,
+  tracked: string | null
+): { coin: C | null; funded: C[] } {
+  const funded = coins.filter((c) => isFundedValue(params, c.value));
+  const own = funded.find((c) => outpointOf(c) === tracked);
+  return { coin: own ?? defaultCoin(funded, params), funded };
+}
+
+/**
+ * The payment's own coin among its live ones (`at`: only in that contract), for a party that signs a
+ * spend of it. Only a coin that is FUNDED for the contract (at most `RENEWALS × maxRenewFee` short of
+ * the amount) counts, in both contracts: `dispute` moves only a funded coin and a renewal costs
+ * nothing today, while anyone can send a few hundred sats to either address. `hint` is the gateway's
+ * outpoint: it only chooses among several. Stale or false, it is ignored when one funded coin is
+ * there and refused when it would leave several undecided; with no hint the watcher's rule decides.
  */
 export function pickPaymentCoin<C extends CoinFields>(input: {
   coins: PaymentCoin<C>[];
@@ -93,16 +127,24 @@ export function pickPaymentCoin<C extends CoinFields>(input: {
   const { params, hint, at } = input;
   const here = input.coins.filter((c) => !at || c.at === at);
   const funded = here.filter((c) => isFundedValue(params, c.coin.value));
-  const hinted = (funded.length > 0 ? funded : here).find((c) => outpointOf(c.coin) === hint);
+  const hinted = funded.find((c) => outpointOf(c.coin) === hint);
   if (hinted) return hinted;
   if (funded.length === 1) return funded[0];
   if (funded.length === 0) {
+    const where = at === "disputed" ? "in the disputed contract" : "at this payment's contract";
     throw new PaymentCoinError(
       "none",
-      at === "disputed"
-        ? "The Arkade operator shows no funds in the disputed contract"
-        : "The Arkade operator shows no funds at this payment's contract"
+      here.length > 0
+        ? `Only sums smaller than the payment sit ${where}: none of them is the payment`
+        : `The Arkade operator shows no funds ${where}`
     );
+  }
+  if (hint === null) {
+    const chosen = defaultCoin(
+      funded.map((c) => c.coin),
+      params
+    );
+    return funded.find((c) => c.coin === chosen) ?? funded[0];
   }
   throw new PaymentCoinError(
     "ambiguous",
@@ -110,66 +152,7 @@ export function pickPaymentCoin<C extends CoinFields>(input: {
   );
 }
 
-/**
- * An EXTRA coin (a second payment) the gateway lists. While the payment itself should still have
- * its coin (`mainLive`), the only funded coin there is the payment, not an extra: refused, so a
- * false list cannot make the merchant refund the payment as a surplus.
- */
-export function pickExtraCoin<C extends CoinFields>(input: {
-  coins: PaymentCoin<C>[];
-  params: PaymentParams;
-  outpoint: string;
-  mainLive: boolean;
-}): PaymentCoin<C> {
-  const found = input.coins.find((c) => outpointOf(c.coin) === input.outpoint);
-  if (!found) throw new PaymentCoinError("none", "This extra payment is no longer there");
-  const funded = input.coins.filter((c) => isFundedValue(input.params, c.coin.value));
-  if (input.mainLive && funded.length === 1 && funded[0] === found) {
-    throw new PaymentCoinError(
-      "not-extra",
-      "The network shows only one payment here: this is the payment itself, not an extra one"
-    );
-  }
-  return found;
-}
-
 /** Whether a coin's value is the reviewed one, give or take what renewals may have taken. */
 export function isReviewedValue(params: PaymentParams, value: number, reviewed: number): boolean {
   return Math.abs(value - reviewed) <= RENEWALS * params.maxRenewFee;
-}
-
-/** Same least lifetime as the watcher's `paid` (`MIN_PAID_LIFETIME_MS` in mutations-sync.ts). */
-export const MIN_RECEIVED_LIFETIME_MS = 12 * 60 * 60 * 1000;
-
-/**
- * What the network says about "did the customer pay the whole amount?", from every coin ever at the
- * payment's scripts (`readPaymentHistory`):
- * - `held`: a live open coin carries the whole amount and is not about to expire;
- * - `settled`: such a coin was there and was spent, and nothing funded is left at either contract
- *   (paid out, or refunded by the merchant's own signature);
- * - `none`: anything else, a dispute included.
- */
-export function receivedState(
-  vtxos: CoinFields[],
-  scripts: Scripts,
-  params: PaymentParams,
-  nowMs = Date.now()
-): "held" | "settled" | "none" {
-  const live = liveCoins(vtxos, scripts, nowMs);
-  const whole = (coin: CoinFields) => coin.value >= params.amount;
-  if (
-    live.some(
-      ({ coin, at }) =>
-        at === "open" &&
-        whole(coin) &&
-        (coin.expiresAt?.getTime() ?? 0) - nowMs >= MIN_RECEIVED_LIFETIME_MS
-    )
-  ) {
-    return "held";
-  }
-  const funded = vtxos.filter((c) => isFundedValue(params, c.value) && !carriesAsset(c));
-  const disputed = funded.some((c) => homeOf(c, scripts) === "disputed");
-  const open = funded.filter((c) => homeOf(c, scripts) === "open");
-  const allSpent = open.every((c) => isCoinSpent(c));
-  return !disputed && allSpent && open.some(whole) ? "settled" : "none";
 }

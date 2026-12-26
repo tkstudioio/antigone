@@ -121,22 +121,6 @@ export function isFundedValue(params: PaymentParams, value: number): boolean {
 const isSats = (value: number) => Number.isSafeInteger(value) && value > 0;
 
 /**
- * The receipt's view of the unspent coins at the VERIFIED open script: `funded`, every funded coin
- * (more than one: the buyer paid more than once), and `coin`, the one to act on: the coin the
- * gateway says it follows (`tracked`) when it is a funded one of them, else the oldest funded coin
- * (the watcher's own rule). So neither a stale nor a false `tracked` can hide a funded coin.
- */
-export function receiptCoins<
-  C extends { txid: string; vout: number; value: number; createdAt?: Date },
->(coins: C[], params: PaymentParams, tracked: string | null): { coin: C | null; funded: C[] } {
-  const funded = coins.filter((c) => isFundedValue(params, c.value));
-  const own = funded.find((c) => `${c.txid}:${c.vout}` === tracked);
-  const age = (c: C) => c.createdAt?.getTime() ?? Number.MAX_SAFE_INTEGER;
-  const oldest = funded.length > 0 ? funded.reduce((a, b) => (age(b) < age(a) ? b : a)) : null;
-  return { coin: own ?? oldest, funded };
-}
-
-/**
  * The spend of `ctx.vtxo` through `fn`, with exactly the payouts `fn`'s script requires. Throws
  * `SpendRefusedError` when the script would refuse it (e.g. `bounce` of a funded coin, `claim` of
  * one that is not funded, an arbitration share the contract forbids). Time conditions (`claimAt`,

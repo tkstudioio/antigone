@@ -1,11 +1,12 @@
 import { networks } from "@arkade-os/sdk";
-import { base64urlnopad } from "@scure/base";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { createBase58check } from "@scure/base";
 import { z } from "zod";
 import type { NetworkName, OperatorInfo } from "@/lib/ark/operator";
-import { deriveContract, type DerivedContract } from "@/lib/contract/derive";
-import type { PaymentParams } from "@/lib/contract/params";
+import { samePubkey } from "@/lib/auth/verify-signed-action";
+import { deriveContract } from "@/lib/contract/derive";
 import { paymentParamsSchema, type VerifiedPayment } from "@/lib/contract/verify";
-import { findContractVersion, type ContractVersion } from "@/lib/contract/versions";
+import { findContractVersion } from "@/lib/contract/versions";
 
 // What a buyer needs, besides the receipt code, to act on the payment when the gateway is gone: the
 // receipt code gives the key, this gives the contract. Holds no secret. Written only from a VERIFIED
@@ -22,6 +23,9 @@ export const contractBackupSchema = z.object({
   contractVersion: hexText(64),
   address: z.string().max(200),
   params: paymentParamsSchema,
+  /** The merchant's signed name and the arbiter-signed fee rate, for display. */
+  displayName: z.string().max(200),
+  feeBps: z.number().int().nonnegative(),
   /** The operator's numbers the address was derived with: they may change later. */
   operator: z.object({
     signerPubkey: hexText(66),
@@ -47,6 +51,8 @@ export function contractBackup(
     contractVersion: verified.version.id,
     address: verified.address,
     params: verified.params,
+    displayName: verified.displayName,
+    feeBps: verified.feeBps,
     operator: {
       signerPubkey: operator.signerPubkey,
       emulatorPubkey: operator.emulatorPubkey,
@@ -56,19 +62,23 @@ export function contractBackup(
   };
 }
 
-const PREFIX = "agpay1.";
+const PREFIX = "agpay1";
+const base58check = createBase58check(sha256);
 
-/** One line without spaces, so it survives a PDF's line wrapping and copy-paste. */
+/**
+ * One word of letters and digits (base58 with a 4-byte checksum): a PDF viewer may break the line
+ * anywhere, drop or add a hyphen there, and it still reads back.
+ */
 export function encodeContractBackup(backup: ContractBackup): string {
-  return PREFIX + base64urlnopad.encode(new TextEncoder().encode(JSON.stringify(backup)));
+  return PREFIX + base58check.encode(new TextEncoder().encode(JSON.stringify(backup)));
 }
 
-/** The backup in `text` (white space ignored), or null when it is not one. */
+/** The backup in `text` (anything but letters and digits is ignored), or null: a typo is caught. */
 export function decodeContractBackup(text: string): ContractBackup | null {
-  const compact = text.replace(/\s+/g, "");
+  const compact = text.replace(/[^0-9A-Za-z]/g, "");
   if (!compact.startsWith(PREFIX)) return null;
   try {
-    const json = new TextDecoder().decode(base64urlnopad.decode(compact.slice(PREFIX.length)));
+    const json = new TextDecoder().decode(base58check.decode(compact.slice(PREFIX.length)));
     return contractBackupSchema.parse(JSON.parse(json));
   } catch {
     return null;
@@ -76,18 +86,31 @@ export function decodeContractBackup(text: string): ContractBackup | null {
 }
 
 /**
- * The contract of a backup, re-derived with no gateway: the parameters, scripts and artifacts every
- * spend builder takes. Throws when the contract version is unknown or the derived address is not
- * the saved one (a damaged backup).
+ * The contract of a backup, re-derived with no gateway, as the spend builders take it. `buyerPubkey`
+ * is the key the buyer holds (the attempt's, or the one the receipt code derives): a backup of a
+ * contract for another key is someone else's, whatever it says. Throws on that, on an unknown
+ * contract version, and when the derived address is not the saved one (a damaged backup).
  */
 export async function restoreContract(
-  backup: ContractBackup
-): Promise<{ params: PaymentParams; derived: DerivedContract; version: ContractVersion }> {
+  backup: ContractBackup,
+  buyerPubkey: string
+): Promise<VerifiedPayment> {
+  if (!samePubkey(backup.params.buyerPk, buyerPubkey)) {
+    throw new Error("The recovery data is not for this receipt code");
+  }
   const version = findContractVersion(backup.contractVersion);
   if (!version) throw new Error("This app does not know the backup's contract version");
   const derived = await deriveContract(backup.params, backup.operator, version);
   if (derived.address !== backup.address) {
     throw new Error("The backup is damaged: it does not give its own contract address");
   }
-  return { params: backup.params, derived, version };
+  return {
+    ok: true,
+    params: backup.params,
+    address: derived.address,
+    derived,
+    version,
+    displayName: backup.displayName,
+    feeBps: backup.feeBps,
+  };
 }

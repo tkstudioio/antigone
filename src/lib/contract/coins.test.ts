@@ -4,10 +4,10 @@ import {
   isReviewedValue,
   liveCoins,
   outpointOf,
-  pickExtraCoin,
+  defaultCoin,
   pickPaymentCoin,
   readPaymentCoins,
-  receivedState,
+  receiptCoins,
   type PaymentCoin,
 } from "./coins";
 import { PAYMENT_PARAMS } from "./fixtures";
@@ -75,11 +75,12 @@ describe("pickPaymentCoin", () => {
     }
   });
 
-  it("lets the hint choose among several funded coins, and refuses without it", () => {
+  it("lets the hint choose among several funded coins, and refuses a false one", () => {
     const coins = [open(main), open(other)];
     expect(pick(coins, outpointOf(other)).coin).toBe(other);
     expect(() => pick(coins, outpointOf(dust))).toThrow(PaymentCoinError);
-    expect(() => pick(coins, null)).toThrow(/reload/);
+    // No hint at all: the watcher's own rule, never the gateway's silence.
+    expect(pick(coins, null).coin).toBe(main);
   });
 
   it("looks only in the contract asked for", () => {
@@ -87,27 +88,16 @@ describe("pickPaymentCoin", () => {
     expect(() => pick([open(main)], outpointOf(main), "disputed")).toThrow(/no funds/);
   });
 
-  it("takes a coin that is not funded only when it is all there is and the hint names it", () => {
-    expect(pick([open(dust)], outpointOf(dust)).coin).toBe(dust);
-    expect(() => pick([open(dust)], null)).toThrow(/no funds/);
-  });
-});
-
-describe("pickExtraCoin", () => {
-  const main = coin("a", A);
-  const extra = coin("b", A);
-  const pick = (coins: PaymentCoin<Coin>[], mainLive: boolean) =>
-    pickExtraCoin({ coins, params: P, outpoint: outpointOf(extra), mainLive });
-
-  it("refuses the payment itself passed off as an extra", () => {
-    expect(() => pick([open(extra)], true)).toThrow(/the payment itself/);
-    expect(pick([open(main), open(extra)], true).coin).toBe(extra);
-    expect(pick([disputed(main), open(extra)], true).coin).toBe(extra);
-  });
-
-  it("allows it alone once the payment settled, and refuses one that is gone", () => {
-    expect(pick([open(extra)], false).coin).toBe(extra);
-    expect(() => pick([open(main)], false)).toThrow(/no longer there/);
+  // Anyone can send a few hundred sats to either address: a verdict signed on them would leave the
+  // real dispute undecided.
+  it("never takes a coin that is not funded, even when the hint names it", () => {
+    for (const home of [open, disputed]) {
+      expect(() => pick([home(dust)], outpointOf(dust))).toThrow(/smaller than the payment/);
+      expect(() => pick([home(dust)], outpointOf(dust), "disputed")).toThrow(PaymentCoinError);
+    }
+    const short = coin("d", A - 801);
+    expect(() => pick([disputed(short)], outpointOf(short), "disputed")).toThrow(PaymentCoinError);
+    expect(pick([disputed(coin("d", A - 800))], null, "disputed").coin.value).toBe(A - 800);
   });
 });
 
@@ -119,27 +109,44 @@ describe("isReviewedValue", () => {
   });
 });
 
-describe("receivedState", () => {
-  const state = (...coins: Coin[]) => receivedState(coins, S, P, NOW);
+describe("receiptCoins", () => {
+  const tracked = coin("a", A);
+  const second = coin("b", A);
+  const dust = coin("c", 500);
 
-  it("is held only for the whole amount, live, open, and not about to expire", () => {
-    expect(state(coin("a", A))).toBe("held");
-    expect(state(coin("a", A - 1))).toBe("none");
-    expect(state(coin("a", A, { expiresAt: new Date(NOW + 3_600_000) }))).toBe("none");
-    expect(state(coin("a", A, { expiresAt: undefined }))).toBe("none");
-    expect(state(coin("a", A, { assets: [{ assetId: "x", amount: 1 }] }))).toBe("none");
-    expect(state()).toBe("none");
+  it("acts on the coin the watcher follows, and lists every funded coin", () => {
+    expect(receiptCoins([dust, second, tracked], P, outpointOf(tracked))).toEqual({
+      coin: tracked,
+      funded: [second, tracked],
+    });
   });
 
-  it("is settled once spent with nothing left, never when it went to dispute or was swept", () => {
-    const spent = coin("a", A, { isSpent: true });
-    expect(state(spent)).toBe("settled");
-    expect(state(spent, coin("b", A, { script: S.disputeScript }))).toBe("none");
-    expect(state(spent, coin("b", A, { script: S.disputeScript, isSpent: true }))).toBe("none");
-    expect(state(coin("a", A, { isSwept: true }))).toBe("none");
+  it("acts on the tracked coin even when underpaid (it can still be renewed)", () => {
+    const short = coin("d", A - 500);
+    expect(receiptCoins([short], P, outpointOf(short)).coin).toBe(short);
   });
 
-  it("follows a renewal: the old coin settled, the new one held", () => {
-    expect(state(coin("a", A, { settledBy: "12".repeat(32) }), coin("b", A))).toBe("held");
+  it("a false hint, or a stranger's dust it names, hides nothing", () => {
+    expect(receiptCoins([dust, second], P, outpointOf(dust)).coin).toBe(second);
+    expect(receiptCoins([dust, second], P, `${"e".repeat(64)}:0`).coin).toBe(second);
+    expect(receiptCoins([dust], P, outpointOf(dust))).toEqual({ coin: null, funded: [] });
+  });
+});
+
+describe("defaultCoin (the watcher's rule)", () => {
+  const at = (ms: number, extra: object = {}) => ({ createdAt: new Date(ms), ...extra });
+
+  it("prefers the oldest sound coin with the whole amount, then the oldest funded one", () => {
+    const short = coin("1", A - 500, at(1));
+    const dying = coin("2", A, at(2, { expiresAt: new Date(NOW + 3_600_000) }));
+    const whole = coin("3", A, at(3));
+    const later = coin("4", A, at(4));
+    expect(defaultCoin([later, whole, dying, short], P, NOW)).toBe(whole);
+    expect(defaultCoin([dying, short], P, NOW)).toBe(short);
+    expect(defaultCoin([coin("5", 500)], P, NOW)).toBeNull();
+  });
+
+  it("breaks a tie by outpoint", () => {
+    expect(defaultCoin([coin("b", A), coin("a", A)], P, NOW)?.txid[0]).toBe("a");
   });
 });

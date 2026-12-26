@@ -14,7 +14,7 @@ import { deriveContract, type DerivedContract } from "./derive";
 import { computeFee, computeMaxRenewFee } from "./fee";
 import { BATCH_LIFETIME_SEC, validatePaymentParams, type PaymentParams } from "./params";
 import { computePaymentRef } from "./payment-ref";
-import { timingViolations, type GatewayTiming } from "./timing";
+import { TIMING_BOUNDS, timingViolations, type GatewayTiming } from "./timing";
 import { CURRENT_VERSION, findContractVersion, type ContractVersion } from "./versions";
 
 // NO server-only import: this is the buyer's browser checking the contract the server built. Every
@@ -33,6 +33,16 @@ const sats = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const text = z.string().max(200);
 /** Unix seconds a `Date` can hold, so no page fails to print a date. */
 const unixSeconds = sats.max(8_640_000_000_000);
+
+/**
+ * Whether a contract's `claimAt` is one a registration at `anchorSec` (or before) can have: at most the
+ * longest dispute window this app accepts later. Without it a gateway colluding with a buyer could
+ * keep the merchant from ever claiming (`claimAt` ten years away). Independent of the test switch:
+ * test windows are only shorter.
+ */
+export function claimAtWithinBound(claimAt: number, anchorSec: number): boolean {
+  return claimAt <= anchorSec + TIMING_BOUNDS.disputeWindowSec.max + CLAIM_AT_TOLERANCE_SEC;
+}
 
 /** Shape check of the parameters the server returned (values are checked afterwards). */
 export const paymentParamsSchema = z.object({
@@ -206,6 +216,11 @@ export type VerifyMerchantInput = CommonInput & {
    * contract may pay any payout address the merchant ever signed (it may have changed since).
    */
   payoutActions: SignedActionRecord[];
+  /**
+   * Unix seconds the contract existed at the latest: when its coin first reached the network, once
+   * known; default this browser's clock. `claimAt` may not be further than the longest window after it.
+   */
+  knownAtSec?: number;
   expected: CommonInput["expected"] & {
     /** The dispute deadline the dashboard shows (unix seconds). */
     claimAt: number;
@@ -216,12 +231,13 @@ export type VerifyMerchantInput = CommonInput & {
  * The merchant dashboard's check of a payment's contract. `expected.merchantPk` MUST be the key
  * held in this browser (`useMerchantKey`), never the session pubkey: the payout must be signed by
  * it. The buyer side (`buyerPk`, refund address) and `claimAt` can only be compared with what the
- * server shows, which makes the shown values the contract's. Never throws.
+ * server shows, which makes the shown values the contract's; `claimAt` is also bounded
+ * (`claimAtWithinBound`, mismatch `timing`). Never throws.
  */
 export async function verifyMerchantPayment(
   input: VerifyMerchantInput
 ): Promise<VerifyPaymentResult> {
-  return verifyTerms(input, {
+  const result = await verifyTerms(input, {
     payout: (params) => {
       for (const record of input.payoutActions) {
         const signed = verifyMerchantSettings(record, input.expected.merchantPk);
@@ -233,6 +249,11 @@ export async function verifyMerchantPayment(
     },
     claimAt: (params) => params.claimAt === input.expected.claimAt,
   });
+  const parsed = paymentParamsSchema.safeParse(input.params);
+  const knownAt = input.knownAtSec ?? Math.floor(Date.now() / 1000);
+  if (!parsed.success || claimAtWithinBound(parsed.data.claimAt, knownAt)) return result;
+  const others = result.ok ? [] : result.mismatches.filter((m) => m !== "timing");
+  return { ok: false, mismatches: [...others, "timing"] };
 }
 
 async function verifyTerms(input: CommonInput, rules: Rules): Promise<VerifyPaymentResult> {

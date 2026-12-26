@@ -4,6 +4,7 @@ import {
   checkoutStorageKey,
   readCheckoutKeys,
   recordPrivateKey,
+  retryAction,
   saveContractBackup,
   touchAttempt,
   type CheckoutStorage,
@@ -56,9 +57,9 @@ function memoryStorage(): CheckoutStorage & { map: Map<string, string> } {
 describe("encodeContractBackup", () => {
   it("is one line without spaces that survives a PDF's line breaks", () => {
     const text = encodeContractBackup(backup);
-    expect(text).toMatch(/^agpay1\.[A-Za-z0-9_-]+$/);
+    expect(text).toMatch(/^agpay1[1-9A-HJ-NP-Za-km-z]+$/);
     expect(decodeContractBackup(text)).toEqual(backup);
-    expect(decodeContractBackup(` ${text.replace(/(.{80})/g, "$1\r\n")} `)).toEqual(backup);
+    expect(decodeContractBackup(` ${text.replace(/(.{80})/g, "$1-\r\n")} `)).toEqual(backup);
   });
 
   it("carries no secret", () => {
@@ -67,8 +68,15 @@ describe("encodeContractBackup", () => {
     expect(text).not.toContain(buyer.privateKey);
   });
 
+  it("catches a character lost or changed on the way", () => {
+    const text = encodeContractBackup(backup);
+    const swapped = text[40] === "a" ? "b" : "a";
+    expect(decodeContractBackup(text.slice(0, 40) + text.slice(41))).toBeNull();
+    expect(decodeContractBackup(text.slice(0, 40) + swapped + text.slice(41))).toBeNull();
+  });
+
   it("is null for anything else", () => {
-    for (const bad of ["", "agpay1.", "agpay1.e30", "agpay1.%%", "hello"]) {
+    for (const bad of ["", "agpay1", "agpay1e30", "agpay1%%", "hello"]) {
       expect(decodeContractBackup(bad)).toBeNull();
     }
   });
@@ -76,7 +84,7 @@ describe("encodeContractBackup", () => {
 
 describe("restoreContract", () => {
   it("gives, with no gateway, what a dispute needs", async () => {
-    const restored = await restoreContract(backup);
+    const restored = await restoreContract(backup, buyer.pubkey);
     expect(restored.derived.address).toBe(backup.address);
     const spend = buildSpend("dispute", {
       params: restored.params,
@@ -91,15 +99,26 @@ describe("restoreContract", () => {
   it("restores an older contract version with its own artifacts", async () => {
     const v1 = CONTRACT_VERSIONS.find((v) => v.label === "v1")!;
     const { address } = await deriveContract(params, OPERATOR, v1);
-    const restored = await restoreContract({ ...backup, contractVersion: v1.id, address });
+    const restored = await restoreContract(
+      { ...backup, contractVersion: v1.id, address },
+      buyer.pubkey
+    );
     expect(restored.version.id).toBe(v1.id);
   });
 
   it("refuses a damaged backup and an unknown version", async () => {
     const damaged = { ...backup, params: { ...backup.params, claimAt: 1 } };
-    await expect(restoreContract(damaged)).rejects.toThrow(/damaged/);
-    await expect(restoreContract({ ...backup, contractVersion: "00".repeat(32) })).rejects.toThrow(
-      /version/
+    await expect(restoreContract(damaged, buyer.pubkey)).rejects.toThrow(/damaged/);
+    await expect(
+      restoreContract({ ...backup, contractVersion: "00".repeat(32) }, buyer.pubkey)
+    ).rejects.toThrow(/version/);
+  });
+});
+
+describe("restoreContract: whose contract it is", () => {
+  it("refuses a sound contract that is another key's", async () => {
+    await expect(restoreContract(backup, PAYMENT_PARAMS.merchantPk)).rejects.toThrow(
+      /not for this receipt code/
     );
   });
 });
@@ -124,6 +143,31 @@ describe("saveContractBackup", () => {
     expect(saveContractBackup(ID, buyer.pubkey, { ...backup }, storage)).toBe(false);
   });
 
+  it("is never replaced by another contract for the same key, nor its time rewritten", () => {
+    const storage = memoryStorage();
+    addCheckoutAttempt(ID, attempt, storage);
+    saveContractBackup(ID, buyer.pubkey, backup, storage);
+    const second = { ...backup, address: "tark1second", nonce: "ef".repeat(32) };
+    expect(saveContractBackup(ID, buyer.pubkey, second, storage)).toBe(false);
+    expect(touchAttempt(ID, buyer.pubkey, attempt.registeredAt + 9_999, storage)).toBe(false);
+    const records = readCheckoutKeys(ID, storage);
+    expect(records).toEqual([{ ...attempt, contract: backup }]);
+    // "No contract yet" from the gateway does not start it again.
+    expect(retryAction({ contract: null }, records)).toBe("refuse");
+    expect(retryAction({ contract: { buyerPubkey: buyer.pubkey } }, records)).toBe("refuse");
+    expect(retryAction(null, records)).toBe("refuse");
+  });
+
+  it("drops a stored contract that is another key's", () => {
+    const storage = memoryStorage();
+    const foreign = { ...backup, params: { ...backup.params, buyerPk: PAYMENT_PARAMS.buyerPk } };
+    storage.setItem(
+      checkoutStorageKey(ID),
+      JSON.stringify({ keys: [{ ...attempt, contract: foreign }] })
+    );
+    expect(readCheckoutKeys(ID, storage)).toEqual([attempt]);
+  });
+
   it("writes nothing for a key this browser does not hold", () => {
     const storage = memoryStorage();
     addCheckoutAttempt(ID, attempt, storage);
@@ -131,12 +175,9 @@ describe("saveContractBackup", () => {
     expect(readCheckoutKeys(ID, storage)[0].contract).toBeUndefined();
   });
 
-  it("survives other writes, and a damaged one costs only itself", () => {
+  it("a damaged one costs only itself", () => {
     const storage = memoryStorage();
     addCheckoutAttempt(ID, attempt, storage);
-    saveContractBackup(ID, buyer.pubkey, backup, storage);
-    touchAttempt(ID, buyer.pubkey, 1_800_000_100, storage);
-    expect(readCheckoutKeys(ID, storage)[0].contract).toEqual(backup);
     storage.setItem(
       checkoutStorageKey(ID),
       JSON.stringify({ keys: [{ ...attempt, contract: { ...backup, nonce: 1 } }] })

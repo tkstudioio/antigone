@@ -2,7 +2,8 @@
 import type { Wallet } from "@arkade-os/sdk";
 
 import type { CheckoutView } from "@/lib/backend/query-checkout";
-import { readOpenCoins, receiptCoins } from "@/lib/contract/spend";
+import { receiptCoins } from "@/lib/contract/coins";
+import { readOpenCoins } from "@/lib/contract/spend";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import { forwardAmount, forwardRefusal, type ForwardRefusal } from "@/lib/lightning/guards";
 import { withLock } from "@/lib/lightning/lock";

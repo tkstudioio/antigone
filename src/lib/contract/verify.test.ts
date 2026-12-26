@@ -346,6 +346,7 @@ describe("verifyMerchantPayment", () => {
       arbiterPin: arbiter.pubkey,
       operator,
       gateway: GATEWAY,
+      knownAtSec: REGISTERED_AT,
       expected: {
         amount: AMOUNT,
         merchantPk: merchant.pubkey,
@@ -406,6 +407,26 @@ describe("verifyMerchantPayment", () => {
     expect(
       await merchantMismatches({ expected: { ...shown, buyerRefundAddress: arkAddress() } })
     ).toEqual(["buyerRefundScript"]);
+  });
+
+  // The displayed claimAt is the server's too: a gateway colluding with a buyer shows the one it
+  // registered, and the merchant could never claim.
+  it("blocks a claimAt further away than the longest window, whatever the server shows", async () => {
+    const far = async (claimAt: number) => ({
+      ...(await tampered({ claimAt, arbitrateBy: claimAt + GATEWAY.arbitrationSec })),
+      expected: { ...merchantInput().expected, claimAt },
+    });
+    const max = REGISTERED_AT + 14 * 86_400;
+    expect(await merchantMismatches(await far(REGISTERED_AT + 10 * 365 * 86_400))).toEqual([
+      "timing",
+    ]);
+    expect(await merchantMismatches(await far(max + 601))).toEqual(["timing"]);
+    expect(await merchantMismatches(await far(max + 600))).toEqual([]);
+    // By default the anchor is this browser's clock.
+    const now = Math.floor(Date.now() / 1000);
+    expect(
+      await merchantMismatches({ ...(await far(now + 365 * 86_400)), knownAtSec: undefined })
+    ).toEqual(["timing"]);
   });
 
   it("blocks without any signed payout", async () => {
