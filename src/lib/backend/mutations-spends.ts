@@ -12,6 +12,7 @@ import {
 import { config } from "@/lib/config";
 import type { PaymentParams } from "@/lib/contract/params";
 import {
+  CoinBusyError,
   RenewFeeError,
   SpendRefusedError,
   buildSpend,
@@ -73,6 +74,8 @@ export type SpendOutcome =
   | "skipped"
   /** The payment's contract would refuse it, or a rule forbids it: never submitted. */
   | "refused"
+  /** Registered in a renewal that has not finished: neither spent nor renewed, so not done. */
+  | "busy"
   /** The operator charges for the renewal (flag `renew_fee`): not renewed. */
   | "renew_fee"
   /** The operator or the network failed, or the renewal was aborted out of time. */
@@ -252,7 +255,8 @@ async function recordSuccess({ action, coin }: PendingSpend): Promise<void> {
  * spend's own when its coin cannot be spent any more (`skipped`) or the operator refused it
  * (`failed`, not `unavailable`); but when the operator refused {@link OUTAGE_PAYMENTS} payments or
  * more and accepted none, the operator is what failed, and those refusals count against nobody. A
- * `refused` spend has its own flag (`unspendable`), set at once.
+ * coin held by a renewal (`busy`) counts, and is no sign of an outage: one run is a renewal passing by,
+ * {@link FAILING_AFTER} in a row are an abandoned one, which a person must know about. A `refused` spend has its own flag (`unspendable`), set at once.
  */
 async function countFailures(results: SpendResult[]): Promise<void> {
   const refusals = results.filter((r) => r.outcome === "failed" && !r.unavailable);
@@ -261,7 +265,7 @@ async function countFailures(results: SpendResult[]): Promise<void> {
     new Set(refusals.map((r) => r.paymentId)).size >= OUTAGE_PAYMENTS;
   if (operatorDown) console.error("[spends] the operator refused every spend of this run");
   const own = [
-    ...results.filter((r) => r.outcome === "skipped"),
+    ...results.filter((r) => r.outcome === "skipped" || r.outcome === "busy"),
     ...(operatorDown ? [] : refusals),
   ];
   for (const r of own) {
@@ -486,7 +490,10 @@ export async function renewPending(
       if (result.outcome === "submitted" || result.outcome === "duplicate") await recordSuccess(p);
       // Failed on its own account: refused by the operator, or given its whole time in vain.
       const timedOut = result.detail?.startsWith("aborted") && ms === timeoutMs;
-      if (result.outcome === "failed" && (!result.unavailable || timedOut)) await recordFailure(p);
+      // A coin still held by another registration waits among the retries too (its alert is
+      // `renew_overdue`, which the sync raises whatever happens here).
+      const failed = result.outcome === "failed" && (!result.unavailable || timedOut);
+      if (failed || result.outcome === "busy") await recordFailure(p);
       slots.delete(slot);
     });
     slots.add(slot);
@@ -606,6 +613,10 @@ async function attempt(
       console.warn("[spends] refused", p.paymentId, p.coin, error.message);
       await flag(p.paymentId, "unspendable");
       return result("refused", { detail: error.message });
+    }
+    if (error instanceof CoinBusyError) {
+      console.warn("[spends] coin held by a renewal", p.action, p.paymentId, p.coin, error.reason);
+      return result("busy", { detail: error.reason });
     }
     if (error instanceof RenewFeeError) {
       console.warn("[spends] renewal charged", p.paymentId, p.coin, error.message);
