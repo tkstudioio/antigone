@@ -7,7 +7,12 @@
  */
 export type WatchTier = "due" | "money" | "waiting" | "tail";
 
-export type WatchItem = { id: string; tier: WatchTier };
+export type WatchItem = {
+  id: string;
+  tier: WatchTier;
+  /** Its last read failed, or its address is too long to read whole: it shares no call. */
+  troubled?: boolean;
+};
 
 /**
  * Payments per `syncRows` call. One with a coin may read transactions one after the other (a spend
@@ -22,7 +27,7 @@ export const CHUNK_SIZE: Record<WatchTier, number> = {
 };
 
 /** The items in chunks of one kind each, in the order given. */
-export function chunkItems(items: WatchItem[]): string[][] {
+function chunkItems(items: WatchItem[]): string[][] {
   const chunks: string[][] = [];
   let tier: WatchTier | null = null;
   for (const item of items) {
@@ -35,4 +40,15 @@ export function chunkItems(items: WatchItem[]): string[][] {
     }
   }
   return chunks;
+}
+
+/**
+ * What a run syncs, each list in the order given: the chunks, and apart from them, one by one, the
+ * payments that were hard to read last time, so that they cost nobody else a slow call.
+ */
+export function planSync(items: WatchItem[]): { chunks: string[][]; troubled: string[][] } {
+  return {
+    chunks: chunkItems(items.filter((item) => !item.troubled)),
+    troubled: items.filter((item) => item.troubled).map(({ id }) => [id]),
+  };
 }

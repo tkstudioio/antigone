@@ -220,6 +220,22 @@ describe("submitPendingSpends", () => {
     }
   );
 
+  it("takes a merchant's settlements the longest due first", async () => {
+    const pending: PendingSpend[] = [];
+    for (const hours of [1, 3, 2]) {
+      const ref = coin(derived.script, P.amount);
+      const id = await payment("paid", ref);
+      await db.payment.update({
+        where: { id },
+        data: { claimAt: new Date(Date.now() - hours * 60 * MINUTE) },
+      });
+      pending.push({ paymentId: id, action: "claim", coin: ref });
+    }
+    const report = await run(pending);
+    const [one, three, two] = pending;
+    expect(report.results.map((r) => r.coin)).toEqual([three.coin, two.coin, one.coin]);
+  });
+
   it("leaves renewals to the renew route (never submits one)", async () => {
     const ref = coin(derived.script, P.amount);
     const id = await payment("paid", ref);

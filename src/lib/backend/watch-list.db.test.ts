@@ -97,6 +97,8 @@ describe("watchPage", () => {
       [await one({ ...COIN, status: "expired", arbitrateBy: at(-1), claimAt: null })]: "money",
       [await one({ status: "awaiting_payment" })]: "waiting",
       [await one({ status: "expired", coinDueAt: at(-DAY) })]: "waiting",
+      // Past its arbitrateBy too, as long as there is something to bounce.
+      [await one({ status: "expired", coinDueAt: at(-DAY), arbitrateBy: at(-1) })]: "waiting",
       [await one({ status: "expired", lastSyncedAt: at(-lists.TAIL_INTERVAL_MS) })]: "tail",
       // Kept fresh by public syncs: the tick still looks.
       [await one({ status: "expired", watchedAt: at(-lists.TAIL_INTERVAL_MS) })]: "tail",
@@ -217,12 +219,30 @@ describe("renewalPage", () => {
     expect(page.due).toBe(due.length + 6_000);
   }, 60_000);
 
-  it("beyond the page, one merchant's coins do not push out another's", async () => {
-    const [attacker, m] = [await merchant(), await merchant()];
-    await payments(attacker, 600, { ...COIN, coinDueAt: at(-12 * HOUR) });
-    const [other] = await payments(m, 1, { ...COIN, coinDueAt: at(-HOUR) });
-    const { items } = await lists.renewalPage(NOW, { due: 550 });
-    expect(items.map((i) => i.id)).toContain(other);
+  it("beyond the page, no number of merchants with many coins keeps another's out", async () => {
+    // Ten throwaway merchants, each with a batch expiring just before the victim's.
+    for (let i = 0; i < 10; i++) {
+      await payments(await merchant(), 100, { ...COIN, coinDueAt: at(-2 * HOUR) });
+    }
+    const m = await merchant();
+    const [soon] = await payments(m, 1, { ...COIN, coinDueAt: at(-HOUR) });
+    const [overdue] = await payments(m, 1, { ...COIN, coinDueAt: at(-13 * HOUR) });
+    const ids = (await lists.renewalPage(NOW, { due: 100 })).items.map((i) => i.id);
+    expect(ids[0]).toBe(overdue);
+    expect(ids.indexOf(soon)).toBeGreaterThan(0);
+    expect(ids.indexOf(soon)).toBeLessThanOrEqual(41);
+  });
+
+  it("payments that can never be read do not hold the places of the money not read", async () => {
+    const m = await merchant();
+    await payments(m, 30, { ...COIN, lastSyncedAt: null, readFailures: 9 });
+    const others = await payments(m, 5, { ...COIN, lastSyncedAt: at(-3 * HOUR) });
+    const page = async () =>
+      (await lists.renewalPage(NOW, { backstop: 10 })).items.map((i) => i.id);
+    const [a, b] = [await page(), await page()];
+    expect(a.slice(0, 5)).toEqual(others);
+    // The rest of the places go round.
+    expect(a.slice(5)).not.toEqual(b.slice(5));
   });
 });
 

@@ -163,7 +163,7 @@ function byTurns(items: PendingSpend[], rows: Map<string, PaymentRow>): PendingS
 /**
  * The order spends are attempted in, so that none can hold the others back. Three queues, taken
  * two, one and one at a time: settlements (`fallback`, then `claim`) never attempted, by turns
- * between merchants; settlements attempted before, the least recent first; and bounces (which
+ * between merchants (each merchant's longest due first); settlements attempted before, the least recent first; and bounces (which
  * cost an attacker only dust), a new one and a retried one in turn: an unfunded coin is never
  * renewed, so its bounce cannot wait forever.
  */
@@ -177,7 +177,13 @@ function fairOrder(
   const news = (list: PendingSpend[]) => byTurns(list.filter(isNew), rows);
   const retries = (list: PendingSpend[]) =>
     list.filter((p) => !isNew(p)).sort((a, b) => last(a)! - last(b)!);
-  const sorted = [...txs].sort((a, b) => TX_ORDER.indexOf(a.action) - TX_ORDER.indexOf(b.action));
+  const dueSince = (p: PendingSpend) => {
+    const row = rows.get(p.paymentId);
+    return (p.action === "fallback" ? row?.arbitrateBy : row?.claimAt)?.getTime() ?? 0;
+  };
+  const sorted = [...txs].sort(
+    (a, b) => TX_ORDER.indexOf(a.action) - TX_ORDER.indexOf(b.action) || dueSince(a) - dueSince(b)
+  );
   const settlements = sorted.filter((p) => p.action !== "bounce");
   const bounces = sorted.filter((p) => p.action === "bounce");
 
@@ -275,6 +281,8 @@ type PaymentRow = {
   merchantPubkey: string;
   coinOutpoint: string | null;
   vtxoExpiresAt: Date | null;
+  claimAt: Date | null;
+  arbitrateBy: Date | null;
 };
 
 /** What building a spend needs of a payment (~65 KB with the artifacts: read per attempt). */
@@ -495,6 +503,8 @@ async function loadPayments(ids: string[]): Promise<Map<string, PaymentRow>> {
       merchantPubkey: true,
       coinOutpoint: true,
       vtxoExpiresAt: true,
+      claimAt: true,
+      arbitrateBy: true,
     },
   });
   return new Map(rows.map((row) => [row.id, row]));

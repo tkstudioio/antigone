@@ -27,22 +27,62 @@ const chain = vi.hoisted(() => ({
   coins: [] as unknown[],
   txs: new Map<string, string>(),
   getVtxosCalls: [] as string[][],
+  outpointCalls: [] as string[][],
+  /** Reads by outpoint throw. */
+  failOutpoints: false,
   /** How long each `getVirtualTxs` call takes (Infinity: it never answers). */
   txDelayMs: 0,
   /** Scripts whose `getVtxos` batch throws. */
   failScripts: new Set<string>(),
   /** Scripts whose `getVtxos` batch never answers. */
   hangScripts: new Set<string>(),
+  /** Scripts with endless history (spent coins): read whole they never end, page after page. */
+  stuffedScripts: new Set<string>(),
 }));
 vi.mock("@/lib/ark/indexer", () => ({
   getIndexer: () => ({
-    async getVtxos(opts: { scripts?: string[] }) {
+    async getVtxos(opts: {
+      scripts?: string[];
+      outpoints?: { txid: string; vout: number }[];
+      spendableOnly?: boolean;
+      pageIndex?: number;
+      pageSize?: number;
+    }) {
+      const all = chain.coins as FakeCoin[];
+      if (opts.outpoints) {
+        chain.outpointCalls.push(opts.outpoints.map((o) => `${o.txid}:${o.vout}`));
+        if (chain.failOutpoints) throw new Error("indexer down");
+        const wanted = new Set(chain.outpointCalls.at(-1));
+        return { vtxos: all.filter((c) => wanted.has(`${c.txid}:${c.vout}`)) };
+      }
       const scripts = opts.scripts ?? [];
       chain.getVtxosCalls.push(scripts);
       if (scripts.some((s) => chain.failScripts.has(s))) throw new Error("indexer down");
       if (scripts.some((s) => chain.hangScripts.has(s))) await new Promise(() => {});
+      const stuffed = scripts.find((s) => chain.stuffedScripts.has(s));
+      if (stuffed && !opts.spendableOnly) {
+        // The SDK pages a query with no page out itself: a thousand requests before it answers.
+        if (opts.pageIndex === undefined) await new Promise(() => {});
+        await new Promise((r) => setTimeout(r, 5));
+        const index = Math.max(1, opts.pageIndex ?? 1);
+        const vtxos = Array.from({ length: opts.pageSize ?? 500 }, (_, i) => ({
+          txid: "f" + (index * 1_000 + i).toString(16).padStart(63, "0"),
+          vout: 0,
+          value: 400,
+          script: stuffed,
+          createdAt: new Date(0),
+          isSpent: true,
+          spentBy: "ab".repeat(32),
+          arkTxId: "cd".repeat(32),
+        }));
+        return { vtxos, page: { current: index, next: index + 1, total: 1_000 } };
+      }
       return {
-        vtxos: (chain.coins as FakeCoin[]).filter((c) => scripts.includes(c.script)),
+        vtxos: all.filter(
+          (c) =>
+            scripts.includes(c.script) &&
+            (!opts.spendableOnly || !(c.isSpent || c.isSwept || c.settledBy || c.arkTxId))
+        ),
       };
     },
     async getVirtualTxs(txids: string[]) {
@@ -57,6 +97,8 @@ vi.mock("@/lib/ark/indexer", () => ({
 // mutations-spends.db.test.ts): recorded here, never submitted.
 const spendCalls = vi.hoisted(() => [] as unknown[][]);
 const spendFailure = vi.hoisted(() => ({ error: null as Error | null }));
+/** What the operator does when a renewal is submitted. */
+const renewHook = vi.hoisted(() => ({ run: null as ((coin: string) => void) | null }));
 const renewCalls = vi.hoisted(() => [] as { pending: unknown[]; deadline: number }[]);
 vi.mock("@/lib/backend/mutations-spends", () => ({
   submitPendingSpends: async (pending: { paymentId: string; action: string; coin: string }[]) => {
@@ -70,6 +112,7 @@ vi.mock("@/lib/backend/mutations-spends", () => ({
   ) => {
     renewCalls.push({ pending, deadline: options.deadline });
     const renewals = pending.filter((p) => p.action === "renew");
+    for (const { coin } of renewals) renewHook.run?.(coin);
     return { results: renewals.map((p) => ({ ...p, outcome: "submitted", txid: "c" })) };
   },
 }));
@@ -111,6 +154,10 @@ beforeEach(async () => {
   chain.getVtxosCalls = [];
   chain.failScripts.clear();
   chain.hangScripts.clear();
+  chain.stuffedScripts.clear();
+  chain.outpointCalls = [];
+  chain.failOutpoints = false;
+  renewHook.run = null;
   chain.txDelayMs = 0;
   spendCalls.length = 0;
   renewCalls.length = 0;
@@ -344,7 +391,7 @@ describe("syncPayment: funding (Review Focus 2)", () => {
     const { id, openScript } = await registered();
     const band = coin(openScript, 100_000 - 800);
     const result = await sync.syncPayment(id);
-    expect(result).toEqual({ transitions: [], pending: [], skipped: [] });
+    expect(result).toMatchObject({ transitions: [], pending: [], skipped: [] });
     expect(await row(id)).toMatchObject({
       status: "awaiting_payment",
       paidAt: null,
@@ -413,7 +460,7 @@ describe("syncPayment: funding (Review Focus 2)", () => {
       chain.coins = [short];
       coin(openScript, 100_000); // the stale run sees another coin only
       const result = await sync.syncRows([stale], new Date());
-      expect(result).toEqual({ transitions: [], pending: [], skipped: [] });
+      expect(result).toMatchObject({ transitions: [], pending: [], skipped: [] });
       expect(await row(id)).toMatchObject({ status: "paid", coinOutpoint: `${x.txid}:0` });
       expect(await db.webhookEvent.count({ where: { paymentId: id } })).toBe(1);
     });
@@ -740,7 +787,7 @@ describe("syncPayment: funding (Review Focus 2)", () => {
 
   it("does nothing for a payment without a contract", async () => {
     const { id } = await registered("created", { contractAddress: null, contractParams: null });
-    expect(await sync.syncPayment(id)).toEqual({ transitions: [], pending: [], skipped: [] });
+    expect(await sync.syncPayment(id)).toMatchObject({ transitions: [], pending: [], skipped: [] });
     expect(chain.getVtxosCalls).toEqual([]);
   });
 
@@ -1015,7 +1062,7 @@ describe("syncPayment: spends of real fixtures", () => {
       disputeScript: null,
       contractLeaves: null,
     });
-    expect(await sync.syncPayment(id)).toEqual({ transitions: [], pending: [], skipped: [] });
+    expect(await sync.syncPayment(id)).toMatchObject({ transitions: [], pending: [], skipped: [] });
     expect(chain.getVtxosCalls).toEqual([]);
     expect((await row(id)).flags).toBe("no_watch_data");
   });
@@ -1560,11 +1607,11 @@ describe("runTick", () => {
     }
     const { items } = await lists.watchPage(new Date());
     await sync.syncRows(await sync.loadRows(items.map((i) => i.id)), new Date());
-    // Each payment watches its open and its disputed script (shared here: same params): 206.
-    expect(chain.getVtxosCalls).toHaveLength(2);
+    // Each payment watches its open and its disputed script (shared here: same params): 206. A
+    // payment's scripts are never split between calls: 100 payments go in one.
+    expect(chain.getVtxosCalls).toHaveLength(3);
     for (const call of chain.getVtxosCalls) expect(call.length).toBeLessThanOrEqual(200);
     expect(new Set(chain.getVtxosCalls.flat()).size).toBe(206);
-    expect(chain.getVtxosCalls.flat()).toHaveLength(206);
   }, 30_000);
 
   it("does not expire a payment whose indexer batch failed in this run", async () => {
@@ -1782,7 +1829,10 @@ describe("the watch loop", () => {
     }
     const result = await sync.syncRows(await sync.loadRows(ids), new Date());
     expect(result.skipped.sort()).toEqual(ids.sort());
-    expect(chain.getVtxosCalls).toHaveLength(1 + 4);
+    // The shared call, then a few alone (four, and those started as they failed), each by its history
+    // and by its unspent coins.
+    expect(chain.getVtxosCalls.length).toBeGreaterThanOrEqual(1 + 4 * 2);
+    expect(chain.getVtxosCalls.length).toBeLessThanOrEqual(1 + 7 * 2);
   });
 
   it("an indexer that never answers does not hold the run past its budget", async () => {
@@ -1868,7 +1918,7 @@ describe("the watch loop", () => {
       claimAt: new Date(Date.now() - MINUTE),
     });
     await sync.syncPayment(id);
-    expect(await sync.storedRenewals([id], new Date())).toEqual([
+    expect(await sync.storedSpends([id], new Date())).toEqual([
       { paymentId: id, action: "renew", coin: ref },
       { paymentId: id, action: "claim", coin: ref },
     ]);
@@ -1904,9 +1954,13 @@ describe("the watch loop", () => {
 
     // Paid a moment later: told from the database within the interval, read right after it.
     coin(scriptOf(1), 100_000);
-    expect(await at(lists.PUBLIC_SYNC_INTERVAL_MS - 1)).toEqual({ status: "awaiting_payment" });
+    expect(await at(lists.PUBLIC_SYNC_INTERVAL_MS - 1)).toEqual({
+      status: "awaiting_payment",
+      read: false,
+      retryAfterMs: 1,
+    });
     expect(chain.getVtxosCalls).toHaveLength(1);
-    expect(await at(lists.PUBLIC_SYNC_INTERVAL_MS)).toEqual({ status: "paid" });
+    expect(await at(lists.PUBLIC_SYNC_INTERVAL_MS)).toEqual({ status: "paid", read: true });
     expect(chain.getVtxosCalls).toHaveLength(2);
   });
 
@@ -1914,17 +1968,314 @@ describe("the watch loop", () => {
     const { id } = await own(1, "awaiting_payment");
     chain.failScripts.add(scriptOf(1));
     for (let i = 0; i < 5; i++) await sync.syncPublicPayment(id);
-    expect(chain.getVtxosCalls).toHaveLength(1);
+    expect(chain.getVtxosCalls).toHaveLength(2); // one read: the history, then the unspent coins
     expect(await row(id)).toMatchObject({ lastSyncedAt: null, watchedAt: null });
   });
 
   it("the public sync reads nothing for a payment that cannot move", async () => {
     const created = await registered("created", { contractAddress: null, contractParams: null });
     const released = await own(1, "released");
-    expect(await sync.syncPublicPayment(created.id)).toEqual({ status: "created" });
-    expect(await sync.syncPublicPayment(released.id)).toEqual({ status: "released" });
+    expect(await sync.syncPublicPayment(created.id)).toEqual({ status: "created", read: false });
+    expect(await sync.syncPublicPayment(released.id)).toEqual({ status: "released", read: false });
     expect(await sync.syncPublicPayment("pay_unknown")).toBeNull();
     expect(chain.getVtxosCalls).toEqual([]);
+  });
+});
+
+describe("addresses that cannot be read whole", () => {
+  const scriptOf = (n: number) => "5120" + (0x9000 + n).toString(16).padStart(64, "0");
+  const DAY = 24 * 60 * MINUTE;
+  const own = (n: number, status: Status = "paid", extra: Record<string, unknown> = {}) =>
+    registered(status, {
+      contractAddress: addressOf(scriptOf(n), OPERATOR),
+      disputeScript: scriptOf(0x800 + n),
+      ...extra,
+    });
+  const withCoin = async (n: number, expiresAt: Date, extra: Record<string, unknown> = {}) => {
+    const c = coin(scriptOf(n), 100_000, { expiresAt });
+    const ref = `${c.txid}:0`;
+    const { id } = await own(n, "paid", { coinOutpoint: ref, vtxoExpiresAt: expiresAt, ...extra });
+    return { id, ref, c };
+  };
+
+  it("two scripts that never answer do not cost their chunk its sync (B1)", async () => {
+    const ids: string[] = [];
+    for (let n = 0; n < 25; n++) ids.push((await own(n)).id);
+    chain.hangScripts.add(scriptOf(3)).add(scriptOf(17));
+    const report = await tick.runTick(new Date());
+    expect(report).toMatchObject({ covered: 23, deferred: 2 });
+    for (const [n, id] of ids.entries()) {
+      expect(Boolean((await row(id)).lastSyncedAt)).toBe(n !== 3 && n !== 17);
+    }
+  }, 60_000);
+
+  it("claims the coin of a stuffed payment (B2)", async () => {
+    const { id, ref } = await withCoin(1, new Date(Date.now() + 5 * DAY), {
+      claimAt: new Date(Date.now() - MINUTE),
+    });
+    chain.stuffedScripts.add(scriptOf(1));
+    const report = await tick.runTick(new Date());
+    expect(report.pending).toContainEqual({ paymentId: id, action: "claim", coin: ref });
+  }, 60_000);
+
+  it("renews the coin of a stuffed payment again and again as it moves (B2)", async () => {
+    const { id, ref, c } = await withCoin(1, new Date(Date.now() + DAY / 2));
+    chain.stuffedScripts.add(scriptOf(1));
+    let current = c;
+    let renewals = 0;
+    renewHook.run = (coinRef) => {
+      expect(coinRef).toBe(`${current.txid}:0`);
+      const commitment = (0xc000 + ++renewals).toString(16).padStart(64, "0");
+      Object.assign(current, { isSpent: true, settledBy: commitment });
+      // Close to its expiry again at once, so that the next run renews it.
+      current = coin(scriptOf(1), 100_000, {
+        commitmentTxIds: [commitment],
+        expiresAt: new Date(Date.now() + DAY / 2),
+      });
+    };
+    for (let i = 1; i <= 3; i++) {
+      const report = await renew.runRenewals(new Date());
+      expect(report.renewals).toHaveLength(1);
+      expect(renewals).toBe(i);
+      // Recorded by the job itself: the browsers' Claim now and Renew now spend this coin.
+      expect((await row(id)).coinOutpoint).toBe(`${current.txid}:0`);
+    }
+    expect(ref).not.toBe(`${current.txid}:0`);
+  }, 90_000);
+
+  it("a chunk that runs out of time keeps the payments read by then", async () => {
+    const ids: string[] = [];
+    for (let n = 0; n < 25; n++) ids.push((await own(n)).id);
+    chain.hangScripts.add(scriptOf(3)).add(scriptOf(17));
+    const { items } = await lists.watchPage(new Date());
+    const started = Date.now();
+    const result = await syncWithin(items, new Date(), started + 100, { graceMs: 2_900 });
+    expect(Date.now() - started).toBeLessThan(4_500);
+    expect(result.synced).toBe(23);
+    expect(result.skipped.sort()).toEqual([ids[3], ids[17]].sort());
+  }, 30_000);
+
+  it("reads a payment on its own after a read that was not whole, and shares again after one that was", async () => {
+    const { id } = await withCoin(1, new Date(Date.now() + 5 * DAY));
+    await own(2);
+    await own(3);
+    chain.stuffedScripts.add(scriptOf(1));
+    await tick.runTick(new Date());
+    expect(await row(id)).toMatchObject({ readFailures: 1, flags: null });
+    // Its unspent and known coins were all read: that counts as a sync.
+    expect((await row(id)).lastSyncedAt).not.toBeNull();
+
+    const shared = () => chain.getVtxosCalls.filter((scripts) => scripts.length > 2);
+    chain.getVtxosCalls = [];
+    await tick.runTick(new Date());
+    expect(shared()).toHaveLength(1);
+    expect(shared()[0]).not.toContain(scriptOf(1));
+
+    chain.stuffedScripts.clear();
+    await tick.runTick(new Date());
+    expect((await row(id)).readFailures).toBe(0);
+    chain.getVtxosCalls = [];
+    await tick.runTick(new Date());
+    expect(shared()[0]).toContain(scriptOf(1));
+  });
+
+  it("never asks for a query without naming the page, nor for more pages than its cap", async () => {
+    await withCoin(1, new Date(Date.now() + 5 * DAY));
+    chain.stuffedScripts.add(scriptOf(1));
+    await tick.runTick(new Date());
+    // Four pages of history, then the unspent coins (one page): the thousand are never read.
+    expect(chain.getVtxosCalls).toHaveLength(5);
+  });
+
+  it("flags a payment unreadable after 8 ticks, and nobody while the indexer is down", async () => {
+    const { id } = await withCoin(1, new Date(Date.now() + 5 * DAY));
+    const other = await own(2);
+    chain.failScripts.add(scriptOf(1)).add(scriptOf(2));
+    // Neither answers: not even the known coin, which this makes unknown.
+    const known = chain.coins;
+    chain.failOutpoints = true;
+    await tick.runTick(new Date());
+    expect((await row(id)).readFailures).toBe(0);
+
+    chain.failOutpoints = false;
+    chain.coins = known;
+    chain.failScripts.delete(scriptOf(2));
+    for (let i = 0; i < 8; i++) {
+      expect((await row(id)).flags).toBeNull();
+      await tick.runTick(new Date());
+    }
+    expect(await row(id)).toMatchObject({ readFailures: 8, flags: "unreadable" });
+    expect(await row(other.id)).toMatchObject({ readFailures: 0, flags: null });
+  });
+
+  it("follows the known coin of a payment whose scripts do not answer at all", async () => {
+    const { id, ref } = await withCoin(1, new Date(Date.now() + 5 * DAY), {
+      claimAt: new Date(Date.now() - MINUTE),
+      extraCoins: JSON.stringify([{ outpoint: `${"ee".repeat(32)}:0`, value: 100_000 }]),
+    });
+    chain.failScripts.add(scriptOf(1));
+    const report = await tick.runTick(new Date());
+    expect(report.pending).toContainEqual({ paymentId: id, action: "claim", coin: ref });
+    // Some coin may be missing: not a sync, and the extra coin is not taken for gone.
+    expect(report).toMatchObject({ covered: 0, deferred: 1 });
+    expect((await row(id)).extraCoins).not.toBeNull();
+  });
+
+  it("the tick settles the known coins of money due it had no time to read", async () => {
+    const past = { claimAt: new Date(Date.now() - MINUTE) };
+    const paid = await withCoin(1, new Date(Date.now() + 5 * DAY), past);
+    const far = await withCoin(2, new Date(Date.now() + 5 * DAY));
+    const extra = `${"ee".repeat(32)}:0`;
+    const disputed = await withCoin(3, new Date(Date.now() + 5 * DAY), {
+      ...past,
+      status: "disputed",
+      arbitrateBy: new Date(Date.now() - MINUTE),
+      extraCoins: JSON.stringify([{ outpoint: extra, value: 100_000 }]),
+    });
+    await db.payment.updateMany({ data: { lastSyncedAt: new Date() } });
+    const report = await tick.runTick(new Date(), { syncBudgetMs: 0 });
+    const spend = (paymentId: string, action: string, c: string) => ({
+      paymentId,
+      action,
+      coin: c,
+    });
+    expect(new Set(report.pending)).toEqual(
+      new Set([
+        spend(paid.id, "claim", paid.ref),
+        spend(disputed.id, "fallback", disputed.ref),
+        spend(disputed.id, "claim", extra),
+      ])
+    );
+    expect(report.pending.map((x) => x.paymentId)).not.toContain(far.id);
+  });
+
+  it("marks a stuffed payment paid by its unspent coin", async () => {
+    const { id } = await own(1, "awaiting_payment");
+    chain.stuffedScripts.add(scriptOf(1));
+    const c = coin(scriptOf(1), 100_000);
+    await tick.runTick(new Date());
+    expect(await row(id)).toMatchObject({ status: "paid", coinOutpoint: `${c.txid}:0` });
+  });
+
+  it("follows the dispute of a stuffed payment to a coin already spent", async () => {
+    // Nothing in the unspent coins leads there: each step is looked up by outpoint.
+    const { id, c } = await withCoin(1, new Date(Date.now() + 5 * DAY));
+    chain.stuffedScripts.add(scriptOf(1));
+    Object.assign(c, { isSpent: true, spentBy: "ab".repeat(32), arkTxId: "cd".repeat(32) });
+    await tick.runTick(new Date());
+    expect(chain.outpointCalls.flat()).toContain(`${c.txid}:0`);
+    expect((await row(id)).status).toBe("paid"); // the transaction is not indexed: nothing judged
+  });
+
+  it("covers mixed kinds across short runs while some addresses never answer", async () => {
+    const ids: string[] = [];
+    for (let n = 0; n < 160; n++) {
+      const kind = n % 4;
+      if (kind === 0) ids.push((await withCoin(n, new Date(Date.now() + 5 * DAY))).id);
+      else if (kind === 1)
+        ids.push((await own(n, "awaiting_payment", { expiresAt: new Date(Date.now() + DAY) })).id);
+      else if (kind === 2)
+        ids.push(
+          (
+            await withCoin(n, new Date(Date.now() + 5 * DAY), {
+              claimAt: new Date(Date.now() - MINUTE),
+            })
+          ).id
+        );
+      else
+        ids.push(
+          (
+            await own(n, "expired", {
+              expiresAt: new Date(Date.now() - DAY),
+              arbitrateBy: new Date(Date.now() + 5 * DAY),
+            })
+          ).id
+        );
+    }
+    const hung = [5, 8, 42, 63, 99, 130];
+    for (const n of hung) chain.hangScripts.add(scriptOf(n));
+    const unread = async () =>
+      (await db.payment.findMany({ where: { lastSyncedAt: null }, select: { id: true } })).map(
+        (r) => r.id
+      );
+    let runs = 0;
+    while ((await unread()).length > hung.length && runs < 6) {
+      await tick.runTick(new Date(), { syncBudgetMs: 1_500 });
+      runs++;
+    }
+    expect((await unread()).sort()).toEqual(hung.map((n) => ids[n]).sort());
+    expect(runs).toBeLessThanOrEqual(3);
+  }, 120_000);
+
+  it("expires a checkout nobody could read a day after its deadline, not before", async () => {
+    const at = (ms: number) => ({ expiresAt: new Date(Date.now() - ms) });
+    const old = await own(1, "awaiting_payment", at(DAY + MINUTE));
+    const recent = await own(2, "awaiting_payment", at(DAY - 5 * MINUTE));
+    chain.failScripts.add(scriptOf(1)).add(scriptOf(2));
+    const report = await tick.runTick(new Date());
+    expect(report.transitions.map((t) => t.paymentId)).toEqual([old.id]);
+    expect((await row(recent.id)).status).toBe("awaiting_payment");
+    // A coin found later still counts.
+    chain.failScripts.clear();
+    coin(scriptOf(1), 100_000);
+    await tick.runTick(new Date());
+    expect((await row(old.id)).status).toBe("paid");
+  });
+
+  it("keeps bouncing after arbitrateBy, until the coins to bounce are gone", async () => {
+    const { id } = await own(1, "expired", {
+      expiresAt: new Date(Date.now() - 9 * DAY),
+      arbitrateBy: new Date(Date.now() + MINUTE),
+    });
+    const dust = coin(scriptOf(1), 400);
+    await tick.runTick(new Date());
+    const later = new Date(Date.now() + 5 * MINUTE);
+    expect((await tick.runTick(later)).pending).toEqual([
+      { paymentId: id, action: "bounce", coin: `${dust.txid}:0` },
+    ]);
+    chain.coins = [];
+    await tick.runTick(later);
+    expect((await lists.watchPage(later)).items).toEqual([]);
+  });
+
+  it("the renewals go on when the bookkeeping around them fails", async () => {
+    const { ref } = await withCoin(1, new Date(Date.now() + DAY / 2));
+    const original = db.$queryRaw.bind(db);
+    // The review of the watch list is the only selection of the job outside a transaction.
+    const spy = vi
+      .spyOn(db, "$queryRaw")
+      .mockImplementation(((...args: unknown[]) =>
+        String((args[0] as { raw?: string[] }).raw ?? "").includes("AS minutes")
+          ? Promise.reject(new Error("database down"))
+          : (original as (...a: unknown[]) => unknown)(...args)) as never);
+    try {
+      const report = await renew.runRenewals(new Date());
+      expect(report.renewals.map((r) => r.coin)).toEqual([ref]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("the public sync backs off after a failed read, and says when to ask again", async () => {
+    const { id } = await own(1, "awaiting_payment");
+    chain.failScripts.add(scriptOf(1));
+    const now = Date.now();
+    const at = (ms: number) => sync.syncPublicPayment(id, new Date(now + ms));
+    expect(await at(0)).toEqual({
+      status: "awaiting_payment",
+      read: false,
+      retryAfterMs: lists.PUBLIC_SYNC_FAILED_MS,
+    });
+    const calls = chain.getVtxosCalls.length;
+    expect(await at(20_000)).toMatchObject({ read: false, retryAfterMs: 10_000 });
+    expect(chain.getVtxosCalls).toHaveLength(calls);
+    chain.failScripts.clear();
+    expect(await at(30_000)).toEqual({ status: "awaiting_payment", read: true });
+
+    // Hard to read for the tick: rarer still, even though each read succeeds.
+    await db.payment.update({ where: { id }, data: { readFailures: 1 } });
+    expect(await at(60_000)).toMatchObject({ read: false, retryAfterMs: 30_000 });
+    expect(await at(90_000)).toMatchObject({ read: true });
   });
 });
 
@@ -1942,9 +2293,14 @@ describe("routes", () => {
     coin(openScript, 100_000);
     const res = await SYNC_POST(req(id, "POST"), ctx(id));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ id, status: "paid" });
+    expect(await res.json()).toEqual({ id, status: "paid", read: true });
     const again = await SYNC_GET(req(id), ctx(id));
-    expect(await again.json()).toEqual({ id, status: "paid" });
+    expect(await again.json()).toEqual({
+      id,
+      status: "paid",
+      read: false,
+      retryAfterMs: expect.any(Number),
+    });
   });
 
   it("404s an unknown payment and rate-limits per IP", async () => {

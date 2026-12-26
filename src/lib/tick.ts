@@ -6,7 +6,12 @@ import {
   type SpendPorts,
   type SpendResult,
 } from "@/lib/backend/mutations-spends";
-import { transition, type PendingSpend, type Transition } from "@/lib/backend/mutations-sync";
+import {
+  transition,
+  withStoredSpends,
+  type PendingSpend,
+  type Transition,
+} from "@/lib/backend/mutations-sync";
 import { syncWithin } from "@/lib/backend/sync-within";
 import { reviewWatchList, watchPage } from "@/lib/backend/watch-list";
 import type { PaymentStatus } from "@/lib/payment-status";
@@ -23,6 +28,11 @@ export const EXPIRE_BUDGET_MS = 45_000;
 /** How long the tick may keep starting webhook batches, each lasting at most the timeout. */
 export const DELIVERY_BUDGET_MS = 50_000 - DELIVERY_TIMEOUT_MS;
 
+/**
+ * How long past its deadline a checkout whose coins nobody could read is expired all the same: a coin
+ * found later still makes it paid (`expired → paid`).
+ */
+export const EXPIRE_UNREAD_AFTER_MS = 24 * 60 * 60 * 1000;
 /** Checkouts expired per run, oldest deadline first; the rest wait for the next run. */
 export const MAX_EXPIRED_PER_RUN = 2_000;
 /** Checkouts the expiry pass reads at a time. */
@@ -51,8 +61,9 @@ export type TickReport = {
  * Expire the checkouts still unpaid past `expiresAt` (`created`/`awaiting_payment → expired`),
  * oldest first: at most `limit`, none started past `deadline` (epoch ms). One with a contract is
  * expired only once a sync has read its coins after its deadline (`lastSyncedAt`): until then a
- * payment may be there, unseen. Each is a compare-and-set that writes its `payment.expired` event,
- * so an overlapping run changes nothing. A database error leaves that payment for the next run.
+ * payment may be there, unseen; but no longer than {@link EXPIRE_UNREAD_AFTER_MS}. Each is a
+ * compare-and-set that writes its `payment.expired` event, so an overlapping run changes nothing. A
+ * database error leaves that payment for the next run.
  */
 export async function expireStale(
   now: Date,
@@ -74,6 +85,10 @@ export async function expireStale(
                 {
                   status: "awaiting_payment",
                   lastSyncedAt: { gte: db.payment.fields.expiresAt },
+                },
+                {
+                  status: "awaiting_payment",
+                  expiresAt: { lte: new Date(now.getTime() - EXPIRE_UNREAD_AFTER_MS) },
                 },
               ],
             },
@@ -139,7 +154,8 @@ async function deliverUntil(now: Date, deadline: number, report: DeliveryReport)
  * 1. Sync a page of the watch list against the indexer (`watchPage`, at most `TICK_PAGE` payments;
  *    `syncWithin`, within {@link SYNC_BUDGET_MS}): payments with money first, then the checkouts
  *    waiting for it, then the expired ones that may still be paid late, taking turns so that every
- *    payment is reached within a few runs whatever the others are.
+ *    payment is reached within a few runs whatever the others are. Money due that could not be read
+ *    is still settled, from the coins the database knows of (`storedSpends`).
  * 2. Then, at the same time, so that none can starve another:
  *    - submit the `claim`, `bounce` and `fallback` spends the sync listed (`submitPendingSpends`,
  *      within {@link SPEND_BUDGET_MS} and the per-run cap). Renewals are left to the renewal job
@@ -156,17 +172,26 @@ export async function runTick(
   options: { spendPorts?: SpendPorts; syncBudgetMs?: number } = {}
 ): Promise<TickReport> {
   const started = Date.now();
-  const page = await watchPage(now);
+  // Out of time or in error, the selection must not take the expiries and the webhooks with it.
+  const page = await isolated("selection", watchPage(now), { items: [], due: 0 });
   const synced = await syncWithin(
     page.items,
     now,
     started + (options.syncBudgetMs ?? SYNC_BUDGET_MS),
     { turns: true }
   );
+  // The money due that could not be read is settled from what the database knows of it.
+  const due = new Set(page.items.filter((i) => i.tier === "due").map((i) => i.id));
+  const unread = synced.skipped.filter((id) => due.has(id));
+  const pending = await isolated(
+    "stored spends",
+    withStoredSpends(synced.pending, unread, now, (p) => p.action !== "renew"),
+    synced.pending
+  );
   const watched = await isolated("review", reviewWatchList(now, "tick"), page.due);
 
   // Renewals are the renew route's (`runRenewals`, R-P2-31): they wait for a batch.
-  const txs = synced.pending.filter((p) => p.action !== "renew");
+  const txs = pending.filter((p) => p.action !== "renew");
   const webhooks = { attempted: 0, delivered: 0, retrying: 0, failed: 0, noEndpoint: 0 };
   const deliveryDeadline = started + DELIVERY_BUDGET_MS;
   const [spends, expired] = await Promise.all([
@@ -198,7 +223,7 @@ export async function runTick(
     covered: synced.synced,
     deferred: page.due - synced.synced,
     transitions: [...synced.transitions, ...expired],
-    pending: synced.pending,
+    pending,
     spends: spends.results,
     webhooks,
   };
