@@ -42,6 +42,7 @@ import {
   type MerchantPaymentDetail,
   type MerchantVerification,
 } from "@/hooks/payments";
+import { anchorVerification } from "@/lib/merchant/verification";
 import { formatPrice } from "@/lib/utils";
 
 /** Statuses in which the payment's own funds are still in a contract (refundable, renewable). */
@@ -56,7 +57,13 @@ const BACK = { href: "/dashboard", label: "Payments" };
 export function PaymentDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const payment = useMerchantPayment(id);
-  const verification = useMerchantVerification(payment.data);
+  const checked = useMerchantVerification(payment.data);
+  // Once the network has told when its money arrived, the contract's dates are held against that.
+  const network = usePaymentCoin(
+    checked.status === "verified" ? checked.verified : null,
+    payment.data?.coinOutpoint ?? null
+  );
+  const verification = anchorVerification(checked, network.data?.firstSeenMs ?? null);
 
   return match(payment)
     .with({ isPending: true }, () => (
@@ -101,7 +108,7 @@ export function PaymentDetail({ params }: { params: Promise<{ id: string }> }) {
       );
     })
     .with({ isSuccess: true }, ({ data }) => (
-      <PaymentView payment={data} verification={verification} />
+      <PaymentView payment={data} verification={verification} network={network} />
     ))
     .otherwise(() => null);
 }
@@ -109,19 +116,19 @@ export function PaymentDetail({ params }: { params: Promise<{ id: string }> }) {
 function PaymentView({
   payment,
   verification,
+  network,
 }: {
   payment: MerchantPaymentDetail;
   verification: MerchantVerification;
+  network: ReturnType<typeof usePaymentCoin>;
 }) {
   const verified = verification.status === "verified" ? verification.verified : null;
   const key = useMerchantKey();
   const live = COIN_LIVE.includes(payment.status);
   // The payment's funds as the network shows them at the verified contract. The gateway's own
-  // outpoint and value are used only until that read answers.
-  const network = usePaymentCoin(live ? verified : null, payment.coinOutpoint);
+  // outpoint is used only until that read answers, and its value never for a refund.
   const found = network.data?.coin ?? null;
   const coin = live ? (network.data ? network.data.outpoint : payment.coinOutpoint) : null;
-  const coinValue = found?.coin.value ?? payment.paidAmount;
   const disputedNow = found ? found.at === "disputed" : payment.status === "disputed";
   const fundsMissing =
     network.isSuccess && !found && (payment.status === "paid" || payment.status === "disputed");
@@ -202,7 +209,7 @@ function PaymentView({
               paymentId={payment.id}
               verified={verified}
               outpoint={coin}
-              lastSeenValue={coinValue}
+              lastSeenValue={found?.coin.value ?? null}
               refundAddress={payment.buyerRefundAddress}
               allowPartial={partialRefund}
               disputed={disputedNow}
@@ -242,7 +249,7 @@ function PaymentView({
             >
               <div className="flex min-w-0 flex-col">
                 <span className="text-sm font-sans-medium text-foreground">
-                  Extra payment · {formatPrice(extra.value)}
+                  Extra payment · {formatPrice(network.data?.values[extra.outpoint] ?? extra.value)}
                 </span>
                 <span className="text-xs text-muted-foreground">
                   Refund it before the review period ends, or it pays out to you.
@@ -252,10 +259,10 @@ function PaymentView({
                 paymentId={payment.id}
                 verified={verified}
                 outpoint={extra.outpoint}
-                lastSeenValue={extra.value}
+                lastSeenValue={network.data?.values[extra.outpoint] ?? null}
                 refundAddress={payment.buyerRefundAddress}
                 label="Refund extra"
-                extra={{ mainLive: live }}
+                extra
               />
             </div>
           ))}

@@ -41,6 +41,7 @@ import { CopyButton } from "@/components/common/copy-button";
 import { StatusHero } from "@/components/common/status-hero";
 import { useMerchantSettingsQuery } from "@/hooks/merchant";
 import {
+  createPaymentBody,
   emptyItem,
   emptyPaymentForm,
   errorText,
@@ -56,13 +57,22 @@ import {
   type PaymentDto,
 } from "@/hooks/payments";
 import { holdIdleLock } from "@/lib/auth/idle-lock";
-import { isConfirmedPaid, reportedPaidProblem } from "@/lib/paid-check";
+import { checkSale, createSaleBook, saleSinceMs, type Sale } from "@/lib/paid-check";
 import { LINK_TTL_PRESETS, linkTtlLabel } from "@/lib/payment-link";
 import { MAX_PAYMENT_ITEMS } from "@/lib/payment-items";
 import { formatPrice } from "@/lib/utils";
 
 /** How often the open dialog asks whether the customer has paid. */
 const LIVE_POLL_MS = 2_500;
+
+/** The contracts already counted as paid while this page lives, and for which sale. */
+const saleBook = createSaleBook();
+
+/** What the merchant asks for and when, kept here: the gateway's answers are held against it. */
+const startSale = (values: CreatePaymentFormValues): Sale => ({
+  amount: createPaymentBody(values).amount,
+  startedAtMs: Date.now(),
+});
 
 /** Text inputs bound to one form field each; the dialog's secondary fields share this shape. */
 function TextField({
@@ -96,14 +106,17 @@ function TextField({
 /**
  * The created payment, live. While the customer has not paid it shows the QR to scan and what the
  * customer is doing; the moment the payment lands it flips to an unmistakable "Paid" with the
- * way to the payment. "Paid" is this browser's own finding (the contract verified with the merchant's
- * key, the money read from the network), never the gateway's word: until then it says it is checking. The dialog polls the payment for as long as it is open.
+ * way to the payment. "Paid" is this browser's own finding (`checkSale`: the contract verified with the
+ * merchant's key for the amount the merchant typed, the money read from the network and no older than
+ * the sale), never the gateway's word: until then it says it is checking. Once found it stays. The dialog polls the payment for as long as it is open.
  */
 function LivePayment({
+  sale,
   payment,
   onDone,
   onCreateAnother,
 }: {
+  sale: Sale;
   payment: PaymentDto;
   onDone: () => void;
   onCreateAnother: () => void;
@@ -111,7 +124,8 @@ function LivePayment({
   const live = useMerchantPayment(payment.id, { pollMs: LIVE_POLL_MS });
   const status = live.data?.status ?? payment.status;
   const cancelled = live.data ? wasCancelled(live.data) : false;
-  const amount = formatPrice(payment.amount);
+  // The merchant's own amount: the gateway's is compared with it, never shown.
+  const amount = formatPrice(sale.amount);
 
   // The QR stands on the counter with nobody touching this device: do not lock over it.
   const expiresAt = live.data?.expiresAt ?? payment.expiresAt;
@@ -119,14 +133,31 @@ function LivePayment({
 
   // The gateway says paid: this browser checks the contract with the merchant's key and looks for the
   // money itself before saying so to a merchant who is about to hand over the goods.
-  const reported = status === "paid" || status === "released";
+  const [paidAmount, setPaidAmount] = useState<number | null>(null);
   const verification = useMerchantVerification(live.data);
   const verified = verification.status === "verified" ? verification.verified : null;
-  const received = useReceivedCheck(verified, reported);
-  const confirmed = isConfirmedPaid(status, received.data);
+  const reported = status === "paid" || status === "released";
+  const received = useReceivedCheck(verified, saleSinceMs(sale), reported && paidAmount === null);
+  const address = verified?.address ?? null;
+  const check = checkSale({
+    sale,
+    created: payment,
+    detail: live.data,
+    verification: verified
+      ? { status: "verified", amount: verified.params.amount }
+      : { status: verification.status === "verified" ? "loading" : verification.status },
+    received: received.data,
+    networkError: received.isError,
+    alreadyCounted: address !== null && saleBook.isCounted(address, sale),
+  });
+  // Latched: locking the account, or a later answer of the gateway, does not undo what was found.
+  if (check.kind === "paid" && paidAmount === null) setPaidAmount(check.amount);
+  useEffect(() => {
+    if (check.kind === "paid" && address !== null) saleBook.count(address, sale);
+  }, [check.kind, address, sale]);
 
-  if (reported && !confirmed) {
-    const problem = reportedPaidProblem(verification.status, received.isError);
+  if (paidAmount === null && (check.kind === "checking" || check.kind === "problem")) {
+    const problem = check.kind === "problem" ? check.text : null;
     return (
       <div className="flex flex-col gap-4">
         <DialogHeader>
@@ -135,7 +166,13 @@ function LivePayment({
         <StatusHero
           tone={problem ? "warning" : "muted"}
           icon={problem ? <TriangleAlert /> : <Spinner />}
-          title={problem ? "Reported paid, not confirmed" : "Reported paid, checking…"}
+          title={
+            !problem
+              ? "Reported paid, checking…"
+              : reported
+                ? "Reported paid, not confirmed"
+                : "Something is wrong with this payment"
+          }
           description={
             problem ??
             "Looking for the money on the network. Wait for Paid before you hand over the goods."
@@ -151,7 +188,7 @@ function LivePayment({
     );
   }
 
-  if (reported) {
+  if (paidAmount !== null) {
     return (
       <div className="flex flex-col gap-4">
         <DialogHeader>
@@ -162,7 +199,7 @@ function LivePayment({
           icon={<CircleCheck />}
           title="Paid"
           description="The customer paid. It reaches your wallet automatically."
-          amount={amount}
+          amount={formatPrice(paidAmount)}
           actions={
             <>
               <Button asChild>
@@ -380,7 +417,7 @@ function CounterFlow({ onClose }: { onClose: () => void }) {
 /** The counter flow: amount first, one button, then the live payment. */
 function CounterForm({ onClose, defaults }: { onClose: () => void; defaults: PaymentDefaults }) {
   const defaultTtl = defaults.linkTtlMinutes;
-  const [created, setCreated] = useState<PaymentDto | null>(null);
+  const [created, setCreated] = useState<{ payment: PaymentDto; sale: Sale } | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const form = useCreatePaymentForm(defaults);
   const items = useFieldArray({ control: form.control, name: "items" });
@@ -399,12 +436,21 @@ function CounterForm({ onClose, defaults }: { onClose: () => void; defaults: Pay
   }
 
   async function onSubmit(values: CreatePaymentFormValues) {
+    const sale = startSale(values);
     const payment = await create.mutateAsync(values).catch(() => null);
-    if (payment) setCreated(payment);
+    if (payment) setCreated({ payment, sale });
   }
 
   if (created) {
-    return <LivePayment payment={created} onDone={onClose} onCreateAnother={createAnother} />;
+    return (
+      <LivePayment
+        key={created.payment.id}
+        sale={created.sale}
+        payment={created.payment}
+        onDone={onClose}
+        onCreateAnother={createAnother}
+      />
+    );
   }
 
   return (
