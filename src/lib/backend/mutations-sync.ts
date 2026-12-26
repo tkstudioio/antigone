@@ -6,6 +6,7 @@ import { addressToScript } from "@/lib/ark/address";
 import { getIndexer, type IndexedCoin } from "@/lib/ark/indexer";
 import {
   buyerAmountOf,
+  carriesAsset,
   classifySpend,
   renewalOf,
   type ContractLeaves,
@@ -70,6 +71,15 @@ const MAX_STEPS = 8;
  * `renew_overdue` (R-P2-31): its renewals have been failing, and it is about to be swept.
  */
 export const RENEW_OVERDUE_MS = 12 * 60 * 60 * 1000;
+/**
+ * The least time a coin must have left to its batch expiry for the payment to become `paid`. The
+ * merchant ships on `paid`, and only a renewal keeps the coin alive through the dispute window.
+ * The renewal job runs every 15 minutes, up to 15 minutes late, and renews one coin at a time, each
+ * waiting for the operator's next batch: 12 h leaves it some 24 to 48 runs, enough to outlast a
+ * queue or an operator outage of a few hours. It is also where a coin counts as overdue for
+ * renewal, so no payment becomes `paid` on a coin that is already late.
+ */
+export const MIN_PAID_LIFETIME_MS = RENEW_OVERDUE_MS;
 
 /**
  * Move `paymentId` from `from` to `to` if — and only if — it is still in `from`
@@ -167,6 +177,7 @@ const WATCH_SELECT = {
   disputeScript: true,
   contractLeaves: true,
   coinOutpoint: true,
+  paidAmount: true,
   extraCoins: true,
   txids: true,
   claimAt: true,
@@ -181,14 +192,14 @@ export const watchSelect = WATCH_SELECT;
 
 /** Statuses whose own coin can still move the payment. */
 const OPEN: readonly PaymentStatus[] = ["awaiting_payment", "expired", "paid", "disputed"];
-/** Unpaid statuses: the payment's coin, if any, is underpaid. */
+/** Unpaid statuses: the payment's coin, if any, is underpaid or one it cannot count on. */
 const UNPAID: readonly PaymentStatus[] = ["awaiting_payment", "expired"];
 
 /**
  * The payments the periodic jobs (tick, renew) sync: `awaiting_payment`, `paid`, `disputed`;
  * `expired` payments with a contract until their `arbitrateBy` (a late payment still moves
- * `expired → paid`) or with a coin (an underpaid one, until it settles); and any payment with extra
- * coins, whatever its status.
+ * `expired → paid`) or with a coin (one that did not make it paid, until it settles); and any
+ * payment with extra coins, whatever its status.
  */
 export function watchedRows(now: Date): Promise<WatchRow[]> {
   return db.payment.findMany({
@@ -306,6 +317,32 @@ const byAge = (a: IndexedCoin, b: IndexedCoin) =>
   a.createdAt.getTime() - b.createdAt.getTime() || outpoint(a).localeCompare(outpoint(b));
 
 /**
+ * Why `coin`, whatever its value, cannot make a payment `paid` (empty: it can). The value alone is
+ * not money the merchant can count on:
+ * - `carries_asset`: the SDK's `.send()` and the operator refuse a spend that does not route the
+ *   coin's assets, and none of the app's spends (src/lib/contract/spend.ts) does.
+ * - `coin_at_risk`: swept or unrolled (not spendable in Arkade), or without
+ *   {@link MIN_PAID_LIFETIME_MS} left. A coin with no expiry time reported is at risk too: the
+ *   renewal job could not tell when to renew it.
+ */
+function unsoundness(coin: IndexedCoin, now: Date): PaymentFlag[] {
+  const reasons: PaymentFlag[] = [];
+  if (carriesAsset(coin)) reasons.push("carries_asset");
+  const left = coin.expiresAt ? coin.expiresAt.getTime() - now.getTime() : 0;
+  if (coin.isSwept || coin.isUnrolled || left < MIN_PAID_LIFETIME_MS) reasons.push("coin_at_risk");
+  return reasons;
+}
+
+/**
+ * Whether the tick can submit an Arkade transaction (claim, bounce, fallback) spending `coin`. One
+ * that carries an asset, or is swept or past its expiry, would fail on every run and take one of
+ * the run's few slots from a spend that works.
+ */
+function isSubmittable(coin: IndexedCoin, now: Date): boolean {
+  return !carriesAsset(coin) && !coin.isSwept && !(coin.expiresAt && coin.expiresAt <= now);
+}
+
+/**
  * The contract's own rule (`funded` in payment.ark): short of `amount` by at most the budget. The
  * same function the spend builders check (`bounce` refuses a funded coin, settlement an unfunded).
  */
@@ -410,14 +447,25 @@ async function advance(
   let status = row.status;
   let coinRef = row.coinOutpoint;
   let txids = row.txids ? (JSON.parse(row.txids) as string[]) : [];
+  // What the buyer paid: the value of the coin first recorded, whatever renewals took since.
+  let paidAmount = row.paidAmount === null ? null : Number(row.paidAmount);
 
   // 1. Funding: the first coin the contract counts as funded becomes the payment's coin. `paid`
-  // only when it carries the whole `amount` (R-P2-27); a coin within the renewal budget short of
-  // it is `underpaid`: the payment stays unpaid, the coin is still followed (refund, claim). Both
-  // writes require that no coin was recorded meanwhile.
+  // only when it carries the whole `amount` (R-P2-27) and is money the merchant can count on
+  // (`unsoundness`). A coin within the renewal budget short of the amount is `underpaid`; either
+  // way the payment stays unpaid and the coin is still followed (refund, renewal, claim). A sound
+  // full coin seen in the same run goes before an unsound older one. Both writes require that no
+  // coin was recorded meanwhile.
   if (UNPAID.includes(status) && !coinRef) {
-    const first = openCoins.filter((coin) => isFunded(params, coin.value)).sort(byAge)[0];
+    const funded = openCoins.filter((coin) => isFunded(params, coin.value)).sort(byAge);
+    const isSound = (coin: IndexedCoin) => unsoundness(coin, now).length === 0;
+    const first =
+      funded[0] && !isSound(funded[0])
+        ? (funded.find((coin) => coin.value >= params.amount && isSound(coin)) ?? funded[0])
+        : funded[0];
     if (first) {
+      const reasons = unsoundness(first, now);
+      paidAmount = first.value;
       txids = appendTxid(txids, first.txid);
       const patch = {
         paidAmount: BigInt(first.value),
@@ -425,7 +473,7 @@ async function advance(
         vtxoExpiresAt: first.expiresAt ?? null,
         txids: JSON.stringify(txids),
       };
-      if (first.value >= params.amount) {
+      if (first.value >= params.amount && reasons.length === 0) {
         const won = await transition(
           row.id,
           status,
@@ -449,7 +497,8 @@ async function advance(
           data: patch,
         });
         if (count === 0) return await lost();
-        wonFlags.add("underpaid");
+        if (first.value < params.amount) wonFlags.add("underpaid");
+        for (const reason of reasons) wonFlags.add(reason);
       }
       coinRef = outpoint(first);
     }
@@ -471,13 +520,43 @@ async function advance(
         });
         if (count === 0) return await lost();
       }
-      if (coin.isSwept) flags.add("swept");
-      // Never `bounce` for the payment's own coin: it was funded when it became the payment's.
-      if (status !== "disputed" && claimDue) {
-        pending.push({ paymentId: row.id, action: "claim", coin: coinRef! });
+      // The whole amount, on a coin that was at risk when it was recorded and has been renewed:
+      // now it is paid. An underpaid coin never gets here, nor one that carries an asset.
+      if (
+        UNPAID.includes(status) &&
+        paidAmount !== null &&
+        paidAmount >= params.amount &&
+        unsoundness(coin, now).length === 0
+      ) {
+        const arrived = openCoins.find((c) => c.txid === txids[0]) ?? coin;
+        const won = await transition(
+          row.id,
+          status,
+          "paid",
+          { paidAt: arrived.createdAt },
+          { coinOutpoint: coinRef },
+          { at: now }
+        );
+        if (!won) return await lost();
+        transitions.push({
+          paymentId: row.id,
+          from: status,
+          to: "paid",
+          at: now,
+          txid: arrived.txid,
+        });
+        status = "paid";
       }
-      if (status === "disputed" && fallbackDue) {
-        pending.push({ paymentId: row.id, action: "fallback", coin: coinRef! });
+      if (coin.isSwept) flags.add("swept");
+      if (carriesAsset(coin)) flags.add("carries_asset");
+      // Never `bounce` for the payment's own coin: it was funded when it became the payment's.
+      if (isSubmittable(coin, now)) {
+        if (status !== "disputed" && claimDue) {
+          pending.push({ paymentId: row.id, action: "claim", coin: coinRef! });
+        }
+        if (status === "disputed" && fallbackDue) {
+          pending.push({ paymentId: row.id, action: "fallback", coin: coinRef! });
+        }
       }
       if (renewDue(coin)) pending.push({ paymentId: row.id, action: "renew", coin: coinRef! });
       stop = "settled";
@@ -592,12 +671,17 @@ async function advance(
     for (const coin of [...openCoins].sort(byAge)) {
       const ref = outpoint(coin);
       if (spent(coin) || ref === coinRef) continue;
+      const submittable = isSubmittable(coin, now);
       if (!isFunded(params, coin.value)) {
-        others.push({ paymentId: row.id, action: "bounce", coin: ref });
+        if (submittable) others.push({ paymentId: row.id, action: "bounce", coin: ref });
+        // Not `carries_asset`: anybody can send dust here, and it says nothing about the payment.
+        else if (carriesAsset(coin)) flags.add("unspendable");
         continue;
       }
       extras.push({ outpoint: ref, value: coin.value });
-      if (claimDue) others.push({ paymentId: row.id, action: "claim", coin: ref });
+      if (coin.isSwept) flags.add("swept");
+      if (carriesAsset(coin)) flags.add("carries_asset");
+      if (claimDue && submittable) others.push({ paymentId: row.id, action: "claim", coin: ref });
       if (renewDue(coin)) others.push({ paymentId: row.id, action: "renew", coin: ref });
     }
     const extraCoins = extras.length > 0 ? JSON.stringify(extras) : null;
@@ -620,6 +704,8 @@ async function advance(
     for (const coin of all.filter((c) => !spent(c)).sort(byAge)) {
       const ref = outpoint(coin);
       if (renewDue(coin)) pending.push({ paymentId: row.id, action: "renew", coin: ref });
+      if (carriesAsset(coin) && isFunded(params, coin.value)) flags.add("carries_asset");
+      if (!isSubmittable(coin, now)) continue;
       if (
         claimDue &&
         status !== "disputed" &&

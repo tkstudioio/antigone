@@ -438,10 +438,12 @@ After creation the status moves as [lifecycle.md](lifecycle.md) describes (the w
 tick). `paidAmount` is the value, in sats, of the payment's coin (the first coin at the contract
 address that the contract counts as funded). The payment is `paid` only when it carries the whole
 `amount` (above it for an overpayment, whose surplus above 330 sats the contract returns to the
-buyer on settlement). A coin short of `amount` by at most `4 × maxRenewFee` (≤ 0.8 %) leaves the
+buyer on settlement) and is a coin the merchant can count on: no Arkade asset (flag
+`carries_asset`) and at least 12 h from its batch expiry (flag `coin_at_risk`), see
+[lifecycle.md](lifecycle.md#sound-coins). A coin short of `amount` by at most `4 × maxRenewFee` (≤ 0.8 %) leaves the
 payment unpaid with the flag `underpaid`: the merchant may refund it, and after the dispute window
 anyone may claim it (it then settles, paying the merchant less). `flags` lists the watcher's flags
-(`underpaid`, `extra_coin`, `bounced`, `swept`, `unclassified`, `no_watch_data`,
+(`underpaid`, `carries_asset`, `coin_at_risk`, `extra_coin`, `bounced`, `swept`, `unclassified`, `no_watch_data`,
 `ambiguous_renewal`, `renew_fee`, `renew_overdue`, `unspendable`; see
 [lifecycle.md](lifecycle.md#flags)). `refundedAmount` is the sats the buyer received when the payment was refunded (the whole coin for a
 refund, the buyer's leg for a partial refund; null otherwise). `items` are the line items sent at creation and

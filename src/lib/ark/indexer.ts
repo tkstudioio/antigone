@@ -24,6 +24,8 @@ export type IndexedCoin = {
   /** Commitment that settled the coin (a batch, e.g. a renewal); "" when none. */
   settledBy?: string;
   commitmentTxIds?: string[];
+  /** Arkade assets the coin carries besides its sats; absent or empty when none. */
+  assets?: { assetId: string; amount: bigint }[];
 };
 
 /** The two indexer reads the watcher needs (R3: one `getVtxos` call per ≤ 200 scripts). */

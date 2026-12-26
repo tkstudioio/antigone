@@ -128,6 +128,16 @@ export const FLAG_TEXT: Record<PaymentFlag, FlagText> = {
     text: "More than one payment arrived for this link. Refund the extra one before the review period ends, or it pays out to you.",
     actionable: true,
   },
+  carries_asset: {
+    label: "Unsupported token",
+    text: "The funds arrived with a token attached, so they cannot be paid out or refunded from here. Do not ship on this payment: contact support.",
+    actionable: true,
+  },
+  coin_at_risk: {
+    label: "Arrived close to expiry",
+    text: "The funds arrived expired or about to expire on the network. The payment counts as paid only once they are renewed: ship only if its status is Paid.",
+    actionable: true,
+  },
   bounced: {
     label: "Returned to customer",
     text: "The payment went back to the customer automatically.",

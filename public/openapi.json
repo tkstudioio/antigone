@@ -1059,6 +1059,8 @@
         "enum": [
           "swept",
           "underpaid",
+          "carries_asset",
+          "coin_at_risk",
           "bounced",
           "extra_coin",
           "unclassified",
