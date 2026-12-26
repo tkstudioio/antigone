@@ -70,6 +70,11 @@ export type VerifyPaymentInput = {
   reference: string | null;
   /** 32-byte hex, the payment's nonce (`paymentRef` input). */
   nonce: string;
+  /**
+   * Origin of the gateway the signed settings must have been made for. Omitted: this gateway
+   * (`currentAudience`, the page's own origin in a browser).
+   */
+  audience?: string;
   /** The merchant's signed payout settings (`PUT /api/merchant/settings`). */
   merchantSettingsAction: SignedActionRecord | null;
   /** The arbiter's signed fee settings (`PUT /api/admin/settings`). */
@@ -172,7 +177,11 @@ export async function verifyPaymentContract(
 ): Promise<VerifyPaymentResult> {
   return verifyTerms(input, {
     payout: (params) => {
-      const payout = verifyPayoutAction(input.merchantSettingsAction, params.merchantPk);
+      const payout = verifyPayoutAction(
+        input.merchantSettingsAction,
+        params.merchantPk,
+        input.audience
+      );
       return payout.ok ? payout.body : null;
     },
     // Anchored on this browser's own registration time.
@@ -206,7 +215,7 @@ export async function verifyMerchantPayment(
   return verifyTerms(input, {
     payout: (params) => {
       for (const record of input.payoutActions) {
-        const signed = verifyMerchantSettings(record, input.expected.merchantPk);
+        const signed = verifyMerchantSettings(record, input.expected.merchantPk, input.audience);
         if (signed.ok && scriptOf(signed.body.payoutAddress) === params.merchantScript) {
           return signed.body;
         }
@@ -260,7 +269,7 @@ async function verifyTerms(input: CommonInput, rules: Rules): Promise<VerifyPaym
   // The arbiter is the key pinned in this browser; the fee settings must be signed by that key.
   const pin = input.arbiterPin;
   check("arbiterPk", pin !== null && sameKey(params.arbiterPk, pin));
-  const fee = pin === null ? null : verifyFeeSettings(input.feeAddressAction, pin);
+  const fee = pin === null ? null : verifyFeeSettings(input.feeAddressAction, pin, input.audience);
   check(
     "feeScript",
     fee !== null &&

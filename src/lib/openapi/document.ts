@@ -256,7 +256,9 @@ export function buildOpenApiDocument(): Json {
             "200": json(ref("Payment"), "Idempotent replay: the existing payment, as it is now."),
             "400": error("The body is not valid JSON."),
             "401": error("Missing, malformed, unknown or revoked API key."),
-            "403": error("The merchant is suspended, or has no settings (no payout address) yet."),
+            "403": error(
+              "The merchant is suspended, is the arbiter's account, or has no settings (no payout address) yet."
+            ),
             "422": error(
               "Invalid fields (`issues`); bad `Idempotency-Key`; the key reused with another body; amount too small (`minimum`)."
             ),
@@ -285,7 +287,7 @@ export function buildOpenApiDocument(): Json {
           responses: {
             "200": json(ref("Payment"), "The payment."),
             "401": error("Missing, malformed, unknown or revoked API key."),
-            "403": error("The merchant is suspended."),
+            "403": error("The merchant is suspended, or is the arbiter's account."),
             "404": error("Unknown id, or another merchant's payment."),
           },
         },

@@ -2,6 +2,7 @@ import { ArkAddress } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { describe, expect, it } from "vitest";
+import { currentAudience } from "@/lib/auth/audience";
 import { signMessage } from "@/lib/auth/signature";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
@@ -32,7 +33,13 @@ function record(
 ): SignedActionRecord {
   const text = JSON.stringify(body);
   const bodySha256 = bodySha256Hex(new TextEncoder().encode(text));
-  const base = { method: "PUT", path, ts: 1700000000000, nonce: "n-1" };
+  const base = {
+    audience: currentAudience(),
+    method: "PUT",
+    path,
+    ts: 1700000000000,
+    nonce: "n-1",
+  };
   return {
     id: 1,
     pubkey: signer.pubkey,

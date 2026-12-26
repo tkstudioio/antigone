@@ -202,6 +202,10 @@ export const signedActionSchema = z
   .object({
     id: z.number().int(),
     pubkey,
+    audience: z.string().meta({
+      description:
+        "Origin of the gateway the request was signed for. Part of the signed message: compare it with the origin you trust.",
+    }),
     method: z.string(),
     path: z.string(),
     ts: z.number().int(),

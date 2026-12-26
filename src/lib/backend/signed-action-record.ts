@@ -7,6 +7,7 @@ import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 export const SIGNED_ACTION_SELECT = {
   id: true,
   pubkey: true,
+  audience: true,
   method: true,
   path: true,
   ts: true,
@@ -29,6 +30,7 @@ export function toSignedActionRecord(
   return {
     id: row.id,
     pubkey: row.pubkey,
+    audience: row.audience,
     method: row.method,
     path: row.path,
     ts: Number(row.ts),

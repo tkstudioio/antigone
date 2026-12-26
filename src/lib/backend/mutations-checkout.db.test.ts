@@ -3,6 +3,7 @@ import { schnorr } from "@noble/curves/secp256k1.js";
 import { hex } from "@scure/base";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { addressToScript } from "@/lib/ark/address";
+import { currentAudience } from "@/lib/auth/audience";
 import { signMessage } from "@/lib/auth/signature";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
 import { deriveContract } from "@/lib/contract/derive";
@@ -56,6 +57,7 @@ async function signedPut(key: ReturnType<typeof testKey>, path: string, body: ob
   const text = JSON.stringify(body);
   const bodySha256 = bodySha256Hex(new TextEncoder().encode(text));
   const envelope = {
+    audience: currentAudience(),
     method: "PUT",
     path,
     ts: Date.now(),

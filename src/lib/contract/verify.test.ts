@@ -4,6 +4,7 @@ import { hex } from "@scure/base";
 import { beforeAll, describe, expect, it } from "vitest";
 import { addressToScript } from "@/lib/ark/address";
 import type { OperatorInfo } from "@/lib/ark/operator";
+import { currentAudience } from "@/lib/auth/audience";
 import { signMessage } from "@/lib/auth/signature";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
@@ -46,7 +47,13 @@ function arkAddress(serverKey: Uint8Array = signerXOnly): string {
 function signPut(key: ReturnType<typeof testKey>, path: string, body: unknown): SignedActionRecord {
   const text = JSON.stringify(body);
   const bodySha256 = bodySha256Hex(new TextEncoder().encode(text));
-  const envelope = { method: "PUT", path, ts: 1_700_000_000_000, nonce: crypto.randomUUID() };
+  const envelope = {
+    audience: currentAudience(),
+    method: "PUT",
+    path,
+    ts: 1_700_000_000_000,
+    nonce: crypto.randomUUID(),
+  };
   return {
     id: 1,
     pubkey: key.pubkey,

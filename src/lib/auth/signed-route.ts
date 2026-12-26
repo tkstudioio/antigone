@@ -6,9 +6,11 @@ import type { Session } from "next-auth";
 import type { NextRequest } from "next/server";
 import type { z } from "zod";
 import { db } from "@/db";
+import { currentAudience } from "@/lib/auth/audience";
 import { clientIp, rateLimit } from "@/lib/auth/rate-limit";
 import { requireAdminRoute, requireSessionRoute } from "@/lib/auth/session";
 import {
+  AUDIENCE_HEADER,
   bodySha256Hex,
   canonicalSignedMessage,
   NONCE_HEADER,
@@ -18,6 +20,7 @@ import {
   SIGNED_REQUEST_TTL_MS,
   TIMESTAMP_HEADER,
 } from "@/lib/auth/signed-envelope";
+import { GatewayNotConfiguredError } from "@/lib/app-url";
 import { ARBITER_NOT_MERCHANT, isArbiterKey } from "@/lib/backend/admin-key";
 import { chatPartyKeys } from "@/lib/backend/query-chat";
 import { toXOnly } from "@/lib/utils";
@@ -27,8 +30,8 @@ import { pubkeySchema } from "@/validators";
  * The single server-side entry point for signed mutations. A route exports
  * `signedRoute({ ... })` instead of a bare handler; there is no other way to verify a signature.
  *
- * Pipeline: auth gating -> read raw body (capped) -> pre-storage rate limit -> freshness
- * -> rebuild the v2 envelope and Schnorr verify against the signer pubkey
+ * Pipeline: auth gating -> audience -> read raw body (capped) -> pre-storage rate limit -> freshness
+ * -> rebuild the v3 envelope for THIS gateway's audience and Schnorr verify against the signer pubkey
  * -> validate the payload with the Zod schema -> persist a `SignedAction` row (the unique nonce is the
  * anti-replay store; with `evidence: false` a short-lived `SignedNonce`) -> call the handler.
  *
@@ -300,6 +303,30 @@ async function verifySignedRequest(
     return { ok: false, response: fail(401, "Request timestamp out of range") };
   }
 
+  // 2b. Audience. The header is only the client's claim, used for a readable error: the signature is
+  // verified against this gateway's own origin below, never against the header.
+  let audience: string;
+  try {
+    audience = currentAudience();
+  } catch (error) {
+    if (!(error instanceof GatewayNotConfiguredError)) throw error;
+    console.error("[signed-route]", error.message);
+    return { ok: false, response: fail(503, "The gateway cannot take signed requests right now") };
+  }
+  const claimedAudience = req.headers.get(AUDIENCE_HEADER);
+  if (!claimedAudience) {
+    return {
+      ok: false,
+      response: fail(401, "Missing request audience: reload the page or update the app"),
+    };
+  }
+  if (claimedAudience !== audience) {
+    return {
+      ok: false,
+      response: fail(401, `This request was signed for another address. Use ${audience}`),
+    };
+  }
+
   // 3. Raw body, size-capped in both modes (declared length first, then the bytes actually read).
   const declared = Number(req.headers.get("content-length") ?? "0");
   if (declared > opts.maxBytes) {
@@ -433,6 +460,7 @@ async function verifySignedRequest(
   const bodySha256 = bodySha256Hex(bytes);
   const message = new TextEncoder().encode(
     canonicalSignedMessage({
+      audience,
       method: req.method.toUpperCase(),
       path: `${url.pathname}${url.search}`,
       ts,
@@ -474,6 +502,7 @@ async function verifySignedRequest(
     const row = await db.signedAction.create({
       data: {
         pubkey,
+        audience,
         method: req.method.toUpperCase(),
         path: `${url.pathname}${url.search}`,
         ts: BigInt(ts),

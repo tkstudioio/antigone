@@ -21,11 +21,12 @@ function verifyPut<T>(
   record: SignedActionRecord | null | undefined,
   merchantPubkey: string,
   path: string,
-  schema: z.ZodType<T>
+  schema: z.ZodType<T>,
+  audience?: string
 ): Verified<T> {
   const result = verifySignedAction(
     record,
-    { pubkey: merchantPubkey, method: "PUT", path },
+    { pubkey: merchantPubkey, method: "PUT", path, audience },
     schema
   );
   return result.ok ? { ok: true, body: result.body } : { ok: false, reason: result.message };
@@ -33,13 +34,21 @@ function verifyPut<T>(
 
 /**
  * Verify that `record` is a settings change really signed by `merchantPubkey` (author, method
- * `PUT`, path, hash, Schnorr signature) and return the settings from its SIGNED body.
+ * `PUT`, path, hash, Schnorr signature) and return the settings from its SIGNED body. `audience`: the
+ * gateway origin it must be signed for (default: this one).
  */
 export function verifyMerchantSettings(
   record: SignedActionRecord | null | undefined,
-  merchantPubkey: string
+  merchantPubkey: string,
+  audience?: string
 ): Verified<MerchantSettings> {
-  return verifyPut(record, merchantPubkey, MERCHANT_SETTINGS_PATH, merchantSettingsSchema);
+  return verifyPut(
+    record,
+    merchantPubkey,
+    MERCHANT_SETTINGS_PATH,
+    merchantSettingsSchema,
+    audience
+  );
 }
 
 const PAYOUT_BODY_KEYS = ["displayName", "payoutAddress"];
@@ -71,12 +80,13 @@ export function isPayoutOnlyAction(record: SignedActionRecord | null | undefined
  */
 export function verifyPayoutAction(
   record: SignedActionRecord | null | undefined,
-  merchantPubkey: string
+  merchantPubkey: string,
+  audience?: string
 ): Verified<MerchantSettings> {
   if (record && !isPayoutOnlyAction(record)) {
     return { ok: false, reason: "The signed payout settings carry fields other than the payout" };
   }
-  return verifyMerchantSettings(record, merchantPubkey);
+  return verifyMerchantSettings(record, merchantPubkey, audience);
 }
 
 /** Same as `verifyMerchantSettings`, for the webhook action (`PUT /api/merchant/webhook`). */

@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { SIGNED_REQUEST_TTL_MS } from "@/lib/auth/signed-envelope";
 import { signedRequest, testKey } from "@/test/sign-request";
@@ -82,6 +82,59 @@ describe("signedRoute (body-pubkey)", () => {
       ctx
     );
     expect(res.status).toBe(401);
+  });
+});
+
+describe("signedRoute audience", () => {
+  const stored = (nonce: string) => db.signedAction.findUnique({ where: { nonce } });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("stores the audience with the evidence", async () => {
+    const { privateKey, pubkey } = testKey();
+    const nonce = crypto.randomUUID();
+    const body = { pubkey, note: "hi" };
+    expect((await route(signedRequest({ privateKey, path: PATH, body, nonce }), ctx)).status).toBe(
+      200
+    );
+    expect((await stored(nonce))?.audience).toBe("http://localhost:3000");
+  });
+
+  it("refuses a request signed for another deployment, also when the header lies", async () => {
+    const { privateKey, pubkey } = testKey();
+    const nonce = crypto.randomUUID();
+    const args = { privateKey, path: PATH, body: { pubkey, note: "x" }, nonce };
+    const preview = "https://preview.example";
+    const honest = await route(signedRequest({ ...args, audience: preview }), ctx);
+    expect(honest.status).toBe(401);
+    expect((await honest.json()).error).toContain("http://localhost:3000");
+    const lying = await route(
+      signedRequest({ ...args, audience: preview, claimedAudience: "http://localhost:3000" }),
+      ctx
+    );
+    expect(lying.status).toBe(401);
+    expect(await lying.json()).toEqual({ error: "Invalid signature" });
+    expect(await stored(nonce)).toBeNull();
+  });
+
+  it("refuses a request without the audience header (an old client)", async () => {
+    const { privateKey, pubkey } = testKey();
+    const req = signedRequest({ privateKey, path: PATH, body: { pubkey, note: "x" } });
+    req.headers.delete("x-request-audience");
+    expect((await route(req, ctx)).status).toBe(401);
+  });
+
+  it("uses APP_URL, never the request's host, and answers 503 without it in production", async () => {
+    const { privateKey, pubkey } = testKey();
+    const args = { privateKey, path: PATH, body: { pubkey, note: "x" } };
+    vi.stubEnv("APP_URL", "https://pay.example/");
+    expect((await route(signedRequest(args), ctx)).status).toBe(200);
+    // The test request's own host.
+    const byHost = signedRequest({ ...args, audience: "http://localhost" });
+    expect((await route(byHost, ctx)).status).toBe(401);
+    const req = signedRequest(args);
+    vi.stubEnv("APP_URL", "");
+    vi.stubEnv("NODE_ENV", "production");
+    expect((await route(req, ctx)).status).toBe(503);
   });
 });
 

@@ -204,7 +204,7 @@
             }
           },
           "403": {
-            "description": "The merchant is suspended, or has no settings (no payout address) yet.",
+            "description": "The merchant is suspended, is the arbiter's account, or has no settings (no payout address) yet.",
             "content": {
               "application/json": {
                 "schema": {
@@ -296,7 +296,7 @@
             }
           },
           "403": {
-            "description": "The merchant is suspended.",
+            "description": "The merchant is suspended, or is the arbiter's account.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1431,6 +1431,10 @@
             "pattern": "^0[23][0-9a-f]{64}$",
             "description": "33-byte compressed secp256k1 public key, hex."
           },
+          "audience": {
+            "type": "string",
+            "description": "Origin of the gateway the request was signed for. Part of the signed message: compare it with the origin you trust."
+          },
           "method": {
             "type": "string"
           },
@@ -1460,6 +1464,7 @@
         "required": [
           "id",
           "pubkey",
+          "audience",
           "method",
           "path",
           "ts",

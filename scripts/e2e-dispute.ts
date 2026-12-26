@@ -52,6 +52,7 @@ import {
   NONCE_HEADER,
   SIGNATURE_HEADER,
   TIMESTAMP_HEADER,
+  AUDIENCE_HEADER,
   bodySha256Hex,
   canonicalSignedMessage,
   loginChallengeMessage,
@@ -84,6 +85,8 @@ const PG_PORT = 5438;
 const APP_PORT = 3202;
 const HOOK_PORT = 3203;
 const APP = `http://localhost:${APP_PORT}`;
+// This script signs for, and verifies evidence as, the gateway it starts (`currentAudience`).
+process.env.APP_URL = APP;
 const AMOUNT = 2_000;
 // D3: the buyer gets 700 back; the merchant keeps 970 after the 330-sat gateway fee (dust floor).
 const PARTIAL_BUYER_AMOUNT = 700;
@@ -292,7 +295,7 @@ type HttpOptions = {
   form?: Record<string, string>;
   jar?: Jar;
   bearer?: string;
-  /** Sign the request (the v2 envelope, as `requestSigned`) with this private key. */
+  /** Sign the request (the v3 envelope, as `requestSigned`) with this private key. */
   sign?: string;
 };
 
@@ -320,11 +323,12 @@ async function http(
     const nonce = randomUUID();
     const bodySha256 = bodySha256Hex(new TextEncoder().encode(body ?? ""));
     headers[SIGNATURE_HEADER] = signMessage(
-      canonicalSignedMessage({ method, path, ts, nonce, bodySha256 }),
+      canonicalSignedMessage({ audience: APP, method, path, ts, nonce, bodySha256 }),
       opts.sign
     );
     headers[TIMESTAMP_HEADER] = String(ts);
     headers[NONCE_HEADER] = nonce;
+    headers[AUDIENCE_HEADER] = APP;
   }
   if (opts.bearer) headers.authorization = `Bearer ${opts.bearer}`;
   if (opts.jar?.size) headers.cookie = [...opts.jar].map(([k, v]) => `${k}=${v}`).join("; ");
