@@ -3,7 +3,8 @@ import {
   ALLOWED,
   PAYMENT_STATUSES,
   canTransition,
-  receiptActsOnCoin,
+  coinContradicts,
+  shownStatus,
   type PaymentStatus,
 } from "./payment-status";
 
@@ -72,18 +73,24 @@ describe("payment status machine", () => {
   });
 });
 
-describe("receiptActsOnCoin", () => {
-  it("is true while the buyer's coin can still be released or renewed from the receipt", () => {
-    expect(receiptActsOnCoin("paid", 100_000)).toBe(true);
-    expect(receiptActsOnCoin("awaiting_payment", null)).toBe(true);
-    expect(receiptActsOnCoin("awaiting_payment", 99_500)).toBe(true);
-    expect(receiptActsOnCoin("expired", 99_500)).toBe(true); // underpaid
+describe("what the buyer's browser sees against the gateway's status", () => {
+  const open = { at: "open", value: 1000 } as const;
+  const disputed = { at: "disputed", value: 1000 } as const;
+
+  it("shows a payment under review when its coin is, unless the payment is over", () => {
+    expect(shownStatus("paid", disputed)).toBe("disputed");
+    expect(shownStatus("awaiting_payment", disputed)).toBe("disputed");
+    expect(shownStatus("resolved", disputed)).toBe("resolved");
+    expect(shownStatus("paid", open)).toBe("paid");
+    expect(shownStatus("paid", null)).toBe("paid");
   });
 
-  it("is false once the coin settled, went to dispute, or nothing was paid", () => {
-    for (const status of ["released", "refunded", "resolved", "disputed", "created"] as const) {
-      expect(receiptActsOnCoin(status, 100_000)).toBe(false);
+  it("flags a status that says it is over or under review while the coin is still open", () => {
+    for (const status of ["released", "refunded", "resolved", "disputed"] as const) {
+      expect(coinContradicts(status, open)).toBe(true);
+      expect(coinContradicts(status, disputed)).toBe(false);
+      expect(coinContradicts(status, null)).toBe(false);
     }
-    expect(receiptActsOnCoin("expired", null)).toBe(false);
+    expect(coinContradicts("paid", open)).toBe(false);
   });
 });

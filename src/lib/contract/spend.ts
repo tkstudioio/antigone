@@ -121,18 +121,19 @@ export function isFundedValue(params: PaymentParams, value: number): boolean {
 const isSats = (value: number) => Number.isSafeInteger(value) && value > 0;
 
 /**
- * The receipt's view of the unspent coins at the VERIFIED open script: `coin` is the one to act
- * on (the coin the watcher follows, `tracked`, when it is among them, else the only funded coin,
- * else none) and `funded` every funded coin (more than one: the buyer paid more than once).
+ * The receipt's view of the unspent coins at the VERIFIED open script: `funded`, every funded coin
+ * (more than one: the buyer paid more than once), and `coin`, the one to act on: the coin the
+ * gateway says it follows (`tracked`) when it is a funded one of them, else the oldest funded coin
+ * (the watcher's own rule). So neither a stale nor a false `tracked` can hide a funded coin.
  */
-export function receiptCoins<C extends { txid: string; vout: number; value: number }>(
-  coins: C[],
-  params: PaymentParams,
-  tracked: string | null
-): { coin: C | null; funded: C[] } {
+export function receiptCoins<
+  C extends { txid: string; vout: number; value: number; createdAt?: Date },
+>(coins: C[], params: PaymentParams, tracked: string | null): { coin: C | null; funded: C[] } {
   const funded = coins.filter((c) => isFundedValue(params, c.value));
-  const own = coins.find((c) => `${c.txid}:${c.vout}` === tracked);
-  return { coin: own ?? (funded.length === 1 ? funded[0] : null), funded };
+  const own = funded.find((c) => `${c.txid}:${c.vout}` === tracked);
+  const age = (c: C) => c.createdAt?.getTime() ?? Number.MAX_SAFE_INTEGER;
+  const oldest = funded.length > 0 ? funded.reduce((a, b) => (age(b) < age(a) ? b : a)) : null;
+  return { coin: own ?? oldest, funded };
 }
 
 /**

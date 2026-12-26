@@ -111,9 +111,37 @@ export function receiptHeroText(input: {
   }
 }
 
-/** The buyer can still confirm the order or report a problem only while the payment is protected. */
-export function canActOnOrder(status: string, claimAtMs: number | null, nowMs: number): boolean {
-  return status === "paid" && claimAtMs !== null && claimAtMs > nowMs;
+/**
+ * The buyer can confirm the order or report a problem while a funded coin sits in the open contract
+ * and the protection period runs. Decided from what this browser knows (the coin it read from the
+ * network, the VERIFIED `claimAt`, its clock), never from the status the gateway reports: a gateway
+ * that says "released" or "unpaid" must not hide "Report a problem".
+ */
+export function canActOnOrder(
+  openCoin: { value: number } | null,
+  claimAtMs: number,
+  nowMs: number
+): boolean {
+  return openCoin !== null && claimAtMs > nowMs;
+}
+
+/** What "Advanced" offers: the keyless spends whose time has come (contract terms, not status). */
+export function advancedActions(input: {
+  openCoin: { value: number; expiresAt?: Date } | null;
+  disputedCoin: { value: number; expiresAt?: Date } | null;
+  claimAtMs: number;
+  arbitrateByMs: number;
+  renewalWindowMs: number;
+  nowMs: number;
+}): { settle: boolean; fallback: boolean; renew: "open" | "disputed" | null } {
+  const { openCoin, disputedCoin, nowMs } = input;
+  const renewable = (coin: { expiresAt?: Date } | null) =>
+    Boolean(coin?.expiresAt && coin.expiresAt.getTime() - input.renewalWindowMs <= nowMs);
+  return {
+    settle: openCoin !== null && input.claimAtMs <= nowMs,
+    fallback: disputedCoin !== null && input.arbitrateByMs <= nowMs,
+    renew: renewable(openCoin) ? "open" : renewable(disputedCoin) ? "disputed" : null,
+  };
 }
 
 /** The status in the buyer's words (the merchant's labels are about payouts, not orders). */

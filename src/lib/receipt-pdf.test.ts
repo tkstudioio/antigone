@@ -49,6 +49,7 @@ const data: ReceiptPdfData = {
   network: "mutinynet",
   code: "0123-4567-89AB-CDEF-0123-4567-89AB-CDEF-AAAA",
   receiptUrl: "https://example.com/pay/pay_x",
+  recovery: "agpay1." + "Ab0_-".repeat(320),
 };
 
 describe("receiptPdfSections", () => {
@@ -76,6 +77,12 @@ describe("receiptPdfSections", () => {
     const flat = rows("Receipt code").flat();
     expect(flat).toContain(data.code);
     expect(flat).toContain("Private receipt code: keep it secret, it controls this payment");
+  });
+
+  it("prints the recovery data only when there is some", () => {
+    expect(rows("Recovery data").flat()).toContain(data.recovery);
+    const without = receiptPdfSections({ ...data, recovery: null });
+    expect(without.some((s) => s.title === "Recovery data")).toBe(false);
   });
 
   it("is WinAnsi-safe", () => {

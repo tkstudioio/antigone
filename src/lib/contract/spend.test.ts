@@ -400,12 +400,19 @@ describe("receiptCoins", () => {
     expect(receiptCoins([short], P, `${short.txid}:0`).coin).toBe(short);
   });
 
-  it("without the tracked coin, acts on the only funded coin, and on none of several", () => {
+  it("without the tracked coin, acts on the oldest funded one: a false hint hides nothing", () => {
     expect(receiptCoins([dust, second], P, null)).toEqual({ coin: second, funded: [second] });
-    expect(receiptCoins([tracked, second], P, `${"e".repeat(64)}:0`)).toEqual({
-      coin: null,
-      funded: [tracked, second],
+    const newer = { ...tracked, createdAt: new Date(2000) };
+    const older = { ...second, createdAt: new Date(1000) };
+    expect(receiptCoins([newer, older], P, `${"e".repeat(64)}:0`)).toEqual({
+      coin: older,
+      funded: [newer, older],
     });
+  });
+
+  it("never acts on a coin that is not funded, even when the gateway names it", () => {
+    expect(receiptCoins([dust, second], P, `${dust.txid}:0`).coin).toBe(second);
+    expect(receiptCoins([dust], P, `${dust.txid}:0`)).toEqual({ coin: null, funded: [] });
   });
 });
 

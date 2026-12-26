@@ -1,6 +1,6 @@
 import type { ReceiptKeySource } from "@/lib/checkout-key";
 import { CLAIM_AT_TOLERANCE_SEC } from "@/lib/contract/verify";
-import type { PaymentStatus } from "@/lib/payment-status";
+import type { PaymentStatus, SeenCoin } from "@/lib/payment-status";
 
 /** Where the browser's own verification of the contract stands. */
 export type VerificationState =
@@ -42,6 +42,11 @@ export function payPageStage(input: {
   /** The order's amount: the VERIFIED one when verified, else the view's. */
   amount: number;
   paidAmount: number | null;
+  /**
+   * The funded coin THIS browser found at the verified scripts, null when none or not read yet. It
+   * overrules a gateway that reports the payment unpaid: no QR, and the buyer's actions show.
+   */
+  coin: SeenCoin | null;
   expiresAtMs: number;
   nowMs: number;
   hasContract: boolean;
@@ -99,12 +104,15 @@ export function payPageStage(input: {
   const expired: PayPageStage = { kind: input.lightning === "none" ? "expired" : "lightning-late" };
 
   const resting = input.status === "awaiting_payment" || input.status === "expired";
-  if (input.paidAmount !== null && resting) {
-    // The whole amount, and still unpaid: it arrived about to expire, or with a token attached.
-    return { kind: input.paidAmount >= input.amount ? "unconfirmed" : "underpaid" };
+  if (resting && input.coin?.at === "disputed") return { kind: "manage" };
+  const paid = input.paidAmount ?? input.coin?.value ?? null;
+  if (paid !== null && resting) {
+    // The whole amount, and still unpaid: it arrived about to expire, or with a token attached, or
+    // the gateway has not seen it yet (or does not say so).
+    return { kind: paid >= input.amount ? "unconfirmed" : "underpaid" };
   }
 
-  if (input.status === "awaiting_payment" && input.paidAmount === null) {
+  if (input.status === "awaiting_payment") {
     if (pastExpiry) return expired;
     if (!input.hasLocalRecord) {
       // Without this browser's own record `claimAt` is only the gateway's word: an unpaid contract was

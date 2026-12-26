@@ -59,9 +59,8 @@ export function ReceiptRefundOfferCard({
   const coin = useOfferCoin(verified, view.coinOutpoint);
   const accept = useAcceptPartialRefund(view.id);
 
-  const noCoin = view.coinOutpoint === null;
-  if (offer.isPending || (coin.isPending && !noCoin)) return <Skeleton className="h-32 w-full" />;
-  if (offer.isError || !offer.data || noCoin || coin.isError || !coin.data) {
+  if (offer.isPending || coin.isPending) return <Skeleton className="h-32 w-full" />;
+  if (offer.isError || !offer.data || coin.isError || !coin.data) {
     return (
       <Alert action="muted" icon={<Scale />}>
         <AlertTitle>{merchant} offered you a refund</AlertTitle>

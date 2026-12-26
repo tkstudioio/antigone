@@ -13,6 +13,7 @@ const base: Parameters<typeof payPageStage>[0] = {
   status: "awaiting_payment",
   amount: 5000,
   paidAmount: null,
+  coin: null,
   expiresAtMs: nowMs + 600_000,
   nowMs,
   hasContract: true,
@@ -113,6 +114,13 @@ describe("payPageStage", () => {
   });
   it("underpaid", () => {
     expect(stage({ paidAmount: 4990 })).toEqual({ kind: "underpaid" });
+  });
+  it("a coin this browser found overrules a gateway that says unpaid: no QR", () => {
+    for (const status of ["awaiting_payment", "expired"] as const) {
+      expect(stage({ status, coin: { at: "open", value: 5000 } })).toEqual({ kind: "unconfirmed" });
+      expect(stage({ status, coin: { at: "open", value: 4990 } })).toEqual({ kind: "underpaid" });
+      expect(stage({ status, coin: { at: "disputed", value: 5000 } })).toEqual({ kind: "manage" });
+    }
   });
   it("underpaid after expiry", () => {
     expect(stage({ status: "expired", paidAmount: 4990 })).toEqual({ kind: "underpaid" });

@@ -10,7 +10,7 @@ import { toast } from "@tkstudio/design-system";
 import { z } from "zod";
 import { checkArbiter, trustedArbiter, type ArbiterCheck } from "@/lib/arbiter-pin";
 import { getOperatorInfo, type OperatorInfo } from "@/lib/ark/operator";
-import { postSigned } from "@/lib/auth/signed-request";
+import { SignedRequestError, postSigned } from "@/lib/auth/signed-request";
 import { registerFailure } from "@/lib/pay-page-stage";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { backend } from "@/lib/backend";
@@ -18,6 +18,7 @@ import type { CheckoutView } from "@/lib/backend/query-checkout";
 import type { StoredRefundOffer } from "@/lib/backend/query-payments";
 import {
   addCheckoutAttempt,
+  saveContractBackup,
   checkoutStorageKey,
   defaultCheckoutStorage,
   findCheckoutKey,
@@ -39,6 +40,8 @@ import {
   receiptKeyFromCode,
   type ReceiptCode,
 } from "@/lib/receipt-code";
+import { pickPaymentCoin, readPaymentCoins, type PaymentCoin } from "@/lib/contract/coins";
+import { contractBackup } from "@/lib/contract-backup";
 import { walletAddressForKey } from "@/lib/refund-wallet";
 import type { PaymentParams } from "@/lib/contract/params";
 import {
@@ -47,7 +50,6 @@ import {
   cosignPartialRefund,
   presignRelease,
   readContractCoin,
-  readOpenCoins,
   receiptCoins,
   submitDispute,
   submitRelease,
@@ -185,6 +187,23 @@ export function useCheckoutKeys(id: string): {
         : { loaded: true, writable: canWrite, records: parseCheckoutKeys(raw, id) },
     [raw, canWrite, id]
   );
+}
+
+/**
+ * Keep, next to this browser's key, everything needed to rebuild the contract without the gateway
+ * (`contractBackup`). Written only from a VERIFIED contract, once.
+ */
+export function useSaveContractBackup(input: {
+  view: CheckoutView | undefined;
+  verified: VerifiedPayment | null;
+  operator: OperatorInfo | undefined;
+}) {
+  const { view, verified, operator } = input;
+  useEffect(() => {
+    if (!view || !verified || !operator) return;
+    const backup = contractBackup(view, verified, operator);
+    if (saveContractBackup(view.id, verified.params.buyerPk, backup)) notify();
+  }, [view, verified, operator]);
 }
 
 type RegisterResponse = { params: PaymentParams; address: string; nonce: string };
@@ -415,17 +434,39 @@ export function useReceiptUnlock(
 
 /**
  * The payment's coins as the Arkade operator's indexer reports them (never the gateway's word), at
- * the VERIFIED open script (`receiptCoins`): `coin`, the one to act on (the coin the watcher
- * follows when it is among them, else the only funded one; null when none or several could be
- * it), and `funded`, every funded coin (more than one: the buyer paid more than once).
+ * the VERIFIED scripts. At the open one (`receiptCoins`): `coin`, the one to act on, and `funded`,
+ * every funded coin (more than one: the buyer paid more than once). `disputed` is the coin at the
+ * disputed one, null when there is none. What the buyer can do depends on these, the verified dates
+ * and this browser's clock, never on the status the gateway reports.
  */
+export type ReceiptCoins = {
+  coin: VirtualCoin | null;
+  funded: VirtualCoin[];
+  disputed: VirtualCoin | null;
+};
+
+function disputedCoin(coins: PaymentCoin[], params: PaymentParams, hint: string | null) {
+  try {
+    return pickPaymentCoin({ coins, params, hint, at: "disputed" }).coin;
+  } catch {
+    // None, or several and no hint: the oldest funded one (they all pay the same buyer).
+    const funded = coins.filter((c) => c.at === "disputed").map((c) => c.coin);
+    return receiptCoins(funded, params, hint).coin;
+  }
+}
+
 export function useReceiptCoin(verified: VerifiedPayment | null, coinOutpoint: string | null) {
   return useQuery({
     queryKey: ["receipt-coin", verified?.derived.script, coinOutpoint],
     enabled: Boolean(verified),
-    queryFn: async (): Promise<{ coin: VirtualCoin | null; funded: VirtualCoin[] }> => {
-      const vtxos = await readOpenCoins(verified!.derived.script);
-      return receiptCoins(vtxos, verified!.params, coinOutpoint);
+    queryFn: async (): Promise<ReceiptCoins> => {
+      const { derived, params } = verified!;
+      const coins = await readPaymentCoins(await connectSpendClient(), derived);
+      const open = coins.filter((c) => c.at === "open").map((c) => c.coin);
+      return {
+        ...receiptCoins(open, params, coinOutpoint),
+        disputed: disputedCoin(coins, params, coinOutpoint),
+      };
     },
     refetchInterval: 60_000,
   });
@@ -506,17 +547,17 @@ export function useRefundOffer(id: string, enabled: boolean) {
 }
 
 /**
- * The coin the offer acts on, read from the operator's indexer by the outpoint the watcher follows
- * (never the gateway's word about its value), with the contract it is at: the offer applies to a
- * paid coin (open contract) and to a disputed one.
+ * The coin the offer acts on, found at the verified scripts on the operator's indexer (the
+ * gateway's outpoint only chooses among several), with the contract it is at: the offer applies to
+ * a paid coin (open contract) and to a disputed one.
  */
 export function useOfferCoin(verified: VerifiedPayment | null, coinOutpoint: string | null) {
   return useQuery({
     queryKey: ["refund-offer-coin", verified?.derived.script, coinOutpoint],
-    enabled: Boolean(verified && coinOutpoint),
+    enabled: Boolean(verified),
     queryFn: async () => {
-      const client = await connectSpendClient();
-      return readContractCoin(client, verified!.derived, coinOutpoint!);
+      const coins = await readPaymentCoins(await connectSpendClient(), verified!.derived);
+      return pickPaymentCoin({ coins, params: verified!.params, hint: coinOutpoint });
     },
     retry: false,
     refetchInterval: 60_000,
@@ -599,7 +640,8 @@ export class DisputeReasonNotSentError extends Error {
  * signs it with the receipt key and submits it; then the reason is posted (`POST
  * /api/pay/<id>/dispute`, signed by that key). With `txid` set (a retry after
  * `DisputeReasonNotSentError`) only the reason is posted. The status moves when the watcher sees
- * the transaction: `/sync` is asked to read it now.
+ * the transaction: `/sync` is asked to read it now. `reasonStored`: the gateway already holds a
+ * reason (a second coin is being reported), so its refusal of another one is not a failure.
  */
 export function useOpenDispute(id: string) {
   const queryClient = useQueryClient();
@@ -611,12 +653,14 @@ export function useOpenDispute(id: string) {
       privateKey,
       reason,
       txid: known,
+      reasonStored = false,
     }: {
       verified: VerifiedPayment;
       outpoint: string;
       privateKey: string;
       reason: string;
       txid?: string;
+      reasonStored?: boolean;
     }) => {
       let txid = known;
       if (!txid) {
@@ -642,7 +686,9 @@ export function useOpenDispute(id: string) {
           : error instanceof Error
             ? error.message
             : "unknown error";
-        throw new DisputeReasonNotSentError(txid, detail);
+        if (!(reasonStored && error instanceof SignedRequestError && error.status === 409)) {
+          throw new DisputeReasonNotSentError(txid, detail);
+        }
       }
       await backend.post(`/pay/${id}/sync`).catch(() => null);
     },

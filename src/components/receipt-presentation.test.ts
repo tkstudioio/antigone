@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  advancedActions,
   canActOnOrder,
   hoursMinutesLeft,
   receiptHeroText,
@@ -88,10 +89,48 @@ describe("hoursMinutesLeft", () => {
 });
 
 describe("canActOnOrder", () => {
-  it("only while paid and protected", () => {
-    expect(canActOnOrder("paid", NOW + 1, NOW)).toBe(true);
-    expect(canActOnOrder("paid", NOW, NOW)).toBe(false);
-    expect(canActOnOrder("paid", null, NOW)).toBe(false);
-    expect(canActOnOrder("disputed", NOW + 1, NOW)).toBe(false);
+  it("only while a coin is in the open contract and the payment is protected", () => {
+    const coin = { value: 1000 };
+    expect(canActOnOrder(coin, NOW + 1, NOW)).toBe(true);
+    expect(canActOnOrder(coin, NOW, NOW)).toBe(false);
+    expect(canActOnOrder(null, NOW + 1, NOW)).toBe(false);
+  });
+});
+
+describe("advancedActions", () => {
+  const DAY = 86_400_000;
+  const coin = { value: 1000, expiresAt: new Date(NOW + 5 * DAY) };
+  const base = {
+    openCoin: null,
+    disputedCoin: null,
+    claimAtMs: NOW - 2 * DAY,
+    arbitrateByMs: NOW - DAY,
+    renewalWindowMs: DAY,
+    nowMs: NOW,
+  };
+
+  it("offers the refund only for a disputed coin after the reviewer's deadline", () => {
+    expect(advancedActions({ ...base, disputedCoin: coin })).toEqual({
+      settle: false,
+      fallback: true,
+      renew: null,
+    });
+    expect(advancedActions({ ...base, disputedCoin: coin, arbitrateByMs: NOW + 1 }).fallback).toBe(
+      false
+    );
+    expect(advancedActions({ ...base, openCoin: coin }).fallback).toBe(false);
+  });
+
+  it("offers the payout only for an open coin after the protection period", () => {
+    expect(advancedActions({ ...base, openCoin: coin }).settle).toBe(true);
+    expect(advancedActions({ ...base, openCoin: coin, claimAtMs: NOW + 1 }).settle).toBe(false);
+    expect(advancedActions(base).settle).toBe(false);
+  });
+
+  it("offers a refresh of whichever coin is inside its renewal window", () => {
+    const ageing = { value: 1000, expiresAt: new Date(NOW + DAY) };
+    expect(advancedActions({ ...base, openCoin: ageing }).renew).toBe("open");
+    expect(advancedActions({ ...base, disputedCoin: ageing }).renew).toBe("disputed");
+    expect(advancedActions({ ...base, disputedCoin: { value: 1 } }).renew).toBeNull();
   });
 });
