@@ -5,10 +5,10 @@ import { NuqsAdapter } from "nuqs/adapters/next/app";
 import { ThemeProvider } from "next-themes";
 import { SessionProvider } from "next-auth/react";
 import { WalletRuntime } from "@/components/wallet-runtime";
-import { UnlockDialog } from "@/components/unlock-dialog";
+import { KeyLock, UnlockDialog } from "@/components/unlock-dialog";
 import { Toaster } from "@tkstudio/design-system";
 
-import { ReactNode, useState } from "react";
+import { ReactNode, Suspense, useState } from "react";
 
 export function AppProviders({ children }: { children: ReactNode }) {
   // A single instance for the app lifetime: recreating it on every render would reset the cache.
@@ -20,7 +20,10 @@ export function AppProviders({ children }: { children: ReactNode }) {
         <SessionProvider>
           <NuqsAdapter>
             {children}
-            <UnlockDialog />
+            <KeyLock />
+            <Suspense fallback={null}>
+              <UnlockDialog />
+            </Suspense>
             <WalletRuntime />
             <Toaster />
           </NuqsAdapter>

@@ -15,8 +15,12 @@ The passphrase plays **two roles with a single secret**:
    mnemonic before it is saved. See `src/lib/auth/vault.ts` (`encryptMnemonic`/`decryptMnemonic`).
 
 **New passphrases** (`/create`, `newPassphraseSchema` over `passphraseProblem`,
-`src/lib/auth/passphrase.ts`) need at least 12 characters, must not be only numbers, must not repeat
-themselves and must not be a common word with a few characters added. Signing in, unlocking and
+`src/lib/auth/passphrase.ts`) need at least 12 characters, must not be only numbers or repeat
+themselves, and must reach a rough estimate of 44 bits, which is four unrelated dictionary words. The
+estimate knows the 2048 BIP39 words and about 50 fragments that guessing lists start from
+(`password`, `qwerty`, `liverpool`, …), also spelled with digits and symbols (`Passw0rd2024!`);
+every other character counts for itself. It does not know names, dates or other languages, so it is a
+floor and not a guarantee. Signing in, unlocking and
 restoring never apply the rule: an existing passphrase, however weak, is part of the key, and refusing
 it would lock its funds away. Restore's "Create it anyway" only warns about a weak one.
 
@@ -49,17 +53,34 @@ The key is dropped from memory (`clear()` of the profile store) by:
 - a **reload** or closing the tab. Each tab unlocks on its own;
 - **15 minutes without activity** in the tab (`IDLE_LOCK_MS`, `startIdleLock` in
   `src/lib/auth/idle-lock.ts`): pointer, key, wheel and touch events count, coming back to the tab does
-  not. A computer that slept past the limit locks at the first event;
-- **sign out**, in this tab or another one (NextAuth tells the other tabs), and an expired session. A
-  session that cannot be read (offline) counts as ended.
+  not. A computer that slept past the limit, or a clock set back by more than a minute, locks at the
+  first event;
+- **sign out**, in this tab or another one (NextAuth tells the other tabs), and an expired session.
 
-When the key goes, `useWalletAutoInit` clears the wallet store, which **disposes** the SDK wallet (its
-background renewals hold the key), and the Lightning session stops. While locked nothing renews coins
-or claims Lightning payments: a paid Lightning invoice must be claimed within ~2 h
-([../wallet/lightning.md](../wallet/lightning.md)).
+**Holds.** Two things are meant to be waited for hands off, so they defer the idle lock
+(`holdIdleLock`) until they expire, and never past 45 minutes from the last activity
+(`IDLE_HOLD_MAX_MS`): the live QR of **New payment**, while that dialog is open, and a Lightning
+invoice, from its creation to 2 minutes past its expiry even with the dialog closed (its payment is
+claimed only while the key is unlocked). Locking or signing out drops every hold.
 
-`UnlockDialog` (`src/components/unlock-dialog.tsx`, mounted globally in `AppProviders`) runs when the
-NextAuth session is authenticated. Every comparison uses the pubkey **derived from the private key**
+**A session that cannot be read ends nothing.** NextAuth's client reports a failed request as "no
+session", and never asks again by itself. On `unauthenticated`, `KeyLock`
+(`src/components/unlock-dialog.tsx`, mounted on every page) therefore reads `/api/auth/session` itself
+(`settleSession`, `src/lib/auth/session-check.ts`): only a 200 with an empty session means signed out,
+which drops the key and sends a page behind a session to `/login`. Any failure keeps the key (the idle
+lock still bounds it) and asks again on `online`, on `focus` and every 10 seconds; once the server
+answers with a session, NextAuth is told to read it again.
+
+When the key goes, `useWalletAutoInit` clears the wallet store: the wallet disappears from the page at
+once and is torn down in order (`tearDown`, `src/stores/wallet.ts`): the Lightning session stops (a
+claim in flight finishes), then sends and renewals in flight finish, both within 90 seconds
+(`DRAIN_TIMEOUT_MS`), then the SDK wallet is **disposed** and can no longer rebuild the managers that
+hold the key. While locked nothing renews coins or claims Lightning payments: a paid Lightning invoice
+must be claimed within ~2 h ([../wallet/lightning.md](../wallet/lightning.md)).
+
+`UnlockDialog` (`src/components/unlock-dialog.tsx`, mounted in `AppProviders`) shows only on the pages
+behind a session (`isGatedPath`, `src/lib/auth/gated-paths.ts`, the paths `src/proxy.ts` gates) and only when
+the NextAuth session is authenticated: `/`, `/docs` and `/pay/*` never ask for the passphrase. Every comparison uses the pubkey **derived from the private key**
 (`pubkeyOf`), never the stored `pubkey` label:
 
 - **Key in memory, same identity as the session**: nothing to do.

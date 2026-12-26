@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { useIsClient } from "usehooks-ts";
 import { signOut, useSession } from "next-auth/react";
@@ -22,15 +23,51 @@ import {
 import { Identicon } from "@/components/identicon";
 import { pubkeyOf, useAccountsList } from "@/hooks/accounts";
 import useProfileStore from "@/stores/profile";
+import { isGatedPath } from "@/lib/auth/gated-paths";
 import { startIdleLock } from "@/lib/auth/idle-lock";
+import { refreshNextAuthSession, settleSession } from "@/lib/auth/session-check";
 import { decryptMnemonic } from "@/lib/auth/vault";
 import { mnemonicToPrivateKey } from "@/lib/utils";
 
 /**
- * Unlocks and locks the in-memory identity. When the session is authenticated but the key is not in
- * memory (reload, new tab, idle lock) it asks for the passphrase (decrypts the stored mnemonic,
- * derives the key with the passphrase as 13th word). It drops the key when the session ends, in
- * this tab or another, and after `IDLE_LOCK_MS` without activity.
+ * Drops the in-memory key, on every page: after `IDLE_LOCK_MS` without activity, and when the
+ * session has really ended, in this tab or another (then a page behind a session goes to /login).
+ * A session that could not be read ends nothing: it is asked again until the server answers.
+ */
+export function KeyLock() {
+  const { status } = useSession();
+  const unlocked = useProfileStore((s) => Boolean(s.account));
+  const clear = useProfileStore((s) => s.clear);
+  const queryClient = useQueryClient();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (unlocked) return startIdleLock({ onLock: clear });
+  }, [unlocked, clear]);
+
+  useEffect(() => {
+    if (status !== "unauthenticated") return;
+    // Not `usePathname`: it would suspend this component on dynamic routes.
+    const gated = () => isGatedPath(window.location.pathname);
+    if (!unlocked && !gated()) return; // an anonymous visitor: nothing to settle
+    return settleSession({
+      onSignedIn: refreshNextAuthSession,
+      onSignedOut: () => {
+        clear();
+        queryClient.clear();
+        if (gated()) router.replace("/login");
+      },
+    });
+  }, [status, unlocked, clear, queryClient, router]);
+
+  return null;
+}
+
+/**
+ * Unlocks the in-memory identity on the pages behind a session (public pages never need the key).
+ * When the session is authenticated but the key is not in memory (reload, new tab, idle lock) it
+ * asks for the passphrase (decrypts the stored mnemonic, derives the key with the passphrase as
+ * 13th word). It reads the pathname, so it is mounted behind `Suspense`.
  * Every comparison uses the pubkey DERIVED from the private key, never a stored label. When the
  * unlocked key is not the session's identity it never proceeds silently: it asks to sign out or
  * to unlock the right account. Renders nothing when there is nothing to do.
@@ -48,16 +85,9 @@ export function UnlockDialog() {
 
   const sessionPubkey = status === "authenticated" ? session.user.pubkey : undefined;
 
-  useEffect(() => {
-    if (status === "unauthenticated") clear();
-  }, [status, clear]);
+  const gated = isGatedPath(usePathname());
 
-  const unlocked = Boolean(account);
-  useEffect(() => {
-    if (unlocked) return startIdleLock({ onLock: clear });
-  }, [unlocked, clear]);
-
-  if (!sessionPubkey) return null;
+  if (!sessionPubkey || !gated) return null;
   const lockedAccount = accounts.find((a) => a.pubkey === sessionPubkey);
 
   const handleSignOut = async (callbackUrl = "/login") => {

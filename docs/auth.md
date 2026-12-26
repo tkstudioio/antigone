@@ -31,7 +31,7 @@ account exists, `AccountCreatedScene` completes the coin over the full screen an
 
 `(auth)/layout.tsx` also redirects signed-in users to `/dashboard`. After login the user lands on
 `/dashboard` (`(merchant)/dashboard`: `PaymentsHome`: the account setup (`MerchantSetup`) until it is done, then the summary and the merchant's `PaymentsTable`, see [merchant.md](./merchant.md); sign out
-lives in the user menu of the `AppShell`). `UnlockDialog` (global, in `AppProviders`) restores the in-memory key after a
+lives in the user menu of the `AppShell`). `UnlockDialog` (in `AppProviders`, shown on the merchant and admin pages only) restores the in-memory key after a
 reload or after 15 minutes without activity (the key is only ever in memory); see [auth/keys-vault.md](./auth/keys-vault.md).
 
 ### Client to API
