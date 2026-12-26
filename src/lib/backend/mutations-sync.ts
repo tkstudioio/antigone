@@ -16,6 +16,7 @@ import {
 import type { PaymentParams } from "@/lib/contract/params";
 import { CONTRACT_DUST, isCoinSpent, isFundedValue } from "@/lib/contract/spend";
 import { parseRefundOffer } from "@/lib/backend/query-payments";
+import { claimPublicSync, setCoinDue, stampSynced } from "@/lib/backend/watch-list";
 import { addFlag, type PaymentFlag } from "@/lib/payment-flags";
 import {
   fullItemRefunds,
@@ -26,6 +27,7 @@ import {
 } from "@/lib/payment-items";
 import { canTransition, type PaymentStatus } from "@/lib/payment-status";
 import { EVENT_TYPE_FOR, createPaymentEvent } from "@/lib/webhooks/events";
+import { abortable } from "@/lib/within";
 
 // The payment watcher (docs/lifecycle.md): reads the coins at a payment's two contract scripts from
 // the Arkade indexer and drives the status machine with compare-and-set transitions. Only values
@@ -64,6 +66,14 @@ export type ExtraCoin = { outpoint: string; value: number };
 
 /** Scripts per indexer call (R3: one `getVtxos` answers ≤ 200 scripts in ~130 ms). */
 export const SCRIPTS_PER_CALL = 200;
+/** How long one indexer call may take (~130 ms for 200 scripts; it pages out crowded ones). */
+export const INDEXER_TIMEOUT_MS = 8_000;
+/** How long one payment's walk may take: a transaction read per spend it follows. */
+export const PAYMENT_TIMEOUT_MS = 8_000;
+/** How long a public sync may take in all. */
+const PUBLIC_SYNC_TIMEOUT_MS = 10_000;
+/** Payments read at the same time when the call they shared failed. */
+const ISOLATED_CONCURRENCY = 4;
 /** Spends followed per payment per run (dispute → arbitration, renewals): a loop guard. */
 const MAX_STEPS = 8;
 /**
@@ -184,119 +194,185 @@ const WATCH_SELECT = {
   arbitrateBy: true,
   expiresAt: true,
   vtxoExpiresAt: true,
+  coinDueAt: true,
   flags: true,
 } satisfies Prisma.PaymentSelect;
 
 export type WatchRow = Prisma.PaymentGetPayload<{ select: typeof WATCH_SELECT }>;
-
-export const watchSelect = WATCH_SELECT;
 
 /** Statuses whose own coin can still move the payment. */
 const OPEN: readonly PaymentStatus[] = ["awaiting_payment", "expired", "paid", "disputed"];
 /** Unpaid statuses: the payment's coin, if any, is underpaid or one it cannot count on. */
 const UNPAID: readonly PaymentStatus[] = ["awaiting_payment", "expired"];
 
+/** The payments as a sync needs them (which ones a run takes: `watchPage`, `renewalPage`). */
+export function loadRows(ids: string[]): Promise<WatchRow[]> {
+  return db.payment.findMany({ where: { id: { in: ids } }, select: WATCH_SELECT });
+}
+
 /**
- * The payments the periodic jobs (tick, renew) sync: `awaiting_payment`, `paid`, `disputed`;
- * `expired` payments with a contract until their `arbitrateBy` (a late payment still moves
- * `expired → paid`) or with a coin (one that did not make it paid, until it settles); and any
- * payment with extra coins, whatever its status.
+ * What the renewal job can still do for payments with a coin in its renewal window that it could
+ * not read: `renew` for every coin the database knows of. That needs no sync: `renewPending` reads
+ * each coin again on its own, and skips one that is spent or whose window is not open. The spends
+ * due by date are listed too, because they tell it to leave the coin to the tick while there is time.
  */
-export function watchedRows(now: Date): Promise<WatchRow[]> {
-  return db.payment.findMany({
-    where: {
-      OR: [
-        { status: { in: ["awaiting_payment", "paid", "disputed"] } },
-        { status: "expired", contractAddress: { not: null }, arbitrateBy: { gt: now } },
-        { extraCoins: { not: null } },
-        { status: "expired", coinOutpoint: { not: null } },
-      ],
+export async function storedRenewals(ids: string[], now: Date): Promise<PendingSpend[]> {
+  if (ids.length === 0) return [];
+  const rows = await db.payment.findMany({
+    where: { id: { in: ids } },
+    select: {
+      id: true,
+      status: true,
+      coinOutpoint: true,
+      extraCoins: true,
+      claimAt: true,
+      arbitrateBy: true,
     },
-    select: WATCH_SELECT,
-    orderBy: { createdAt: "asc" },
+  });
+  return rows.flatMap((row) => {
+    const extras = row.extraCoins ? (JSON.parse(row.extraCoins) as ExtraCoin[]) : [];
+    const own = row.coinOutpoint && OPEN.includes(row.status) ? [row.coinOutpoint] : [];
+    const settle = row.status === "disputed" ? "fallback" : "claim";
+    const settleAt = row.status === "disputed" ? row.arbitrateBy : row.claimAt;
+    return [...own, ...extras.map((extra) => extra.outpoint)].flatMap((coin): PendingSpend[] => [
+      { paymentId: row.id, action: "renew", coin },
+      ...(settleAt && settleAt <= now
+        ? [{ paymentId: row.id, action: settle, coin } as PendingSpend]
+        : []),
+    ]);
   });
 }
 
-/** Same logic as the tick, for one payment (`/api/pay/<id>/sync`). */
-export async function syncPayment(paymentId: string, now = new Date()): Promise<SyncResult> {
-  const row = await db.payment.findUnique({ where: { id: paymentId }, select: WATCH_SELECT });
-  if (!row) return { transitions: [], pending: [], skipped: [] };
-  return syncRows([row], now);
+/** Same logic as the tick, for one payment, whenever it was last read. */
+export async function syncPayment(
+  paymentId: string,
+  now = new Date(),
+  signal?: AbortSignal
+): Promise<SyncResult> {
+  return syncRows(await loadRows([paymentId]), now, signal);
 }
 
 /**
- * `syncPayment` for the public `/api/pay/<id>/sync`: the payment's status afterwards (the only
- * thing that route reveals), or null for an unknown payment.
+ * The sync behind the public `/api/pay/<id>/sync`: the payment's status afterwards (the only thing
+ * that route reveals), or null for an unknown payment. The indexer is read only for a payment that
+ * can still move, at most once per `PUBLIC_SYNC_INTERVAL_MS` whoever asks (`claimPublicSync`);
+ * otherwise the answer is the stored status.
  */
 export async function syncPublicPayment(
-  paymentId: string
-): Promise<{ result: SyncResult; status: PaymentStatus } | null> {
-  const exists = await db.payment.findUnique({ where: { id: paymentId }, select: { id: true } });
-  if (!exists) return null;
-  const result = await syncPayment(paymentId);
-  const { status } = await db.payment.findUniqueOrThrow({
-    where: { id: paymentId },
-    select: { status: true },
-  });
-  return { result, status };
+  paymentId: string,
+  now = new Date()
+): Promise<{ status: PaymentStatus } | null> {
+  const read = () =>
+    db.payment.findUnique({
+      where: { id: paymentId },
+      select: { status: true, contractAddress: true, extraCoins: true },
+    });
+  const payment = await read();
+  if (!payment) return null;
+  const canMove =
+    payment.contractAddress && (OPEN.includes(payment.status) || payment.extraCoins !== null);
+  if (!canMove || !(await claimPublicSync(paymentId, now))) return { status: payment.status };
+  await syncPayment(paymentId, now, AbortSignal.timeout(PUBLIC_SYNC_TIMEOUT_MS));
+  const { status } = (await read()) ?? payment;
+  return { status };
 }
 
 /**
  * Sync payments against the indexer: the coins at all their scripts in batches of
  * {@link SCRIPTS_PER_CALL}, then each payment on its own. Watched: the open statuses, and any
- * payment with extra coins (whatever its status). A payment whose batch failed, or that throws,
- * is logged, reported in `skipped` and left for the next run; the others go on.
+ * payment with extra coins (whatever its status). A payment whose coins could not be read, whose
+ * walk took more than {@link PAYMENT_TIMEOUT_MS}, or that throws, is logged, reported in `skipped`
+ * and left for the next run; the others go on. Once `signal` aborts the rest is skipped.
+ *
+ * The payments whose coins were read are stamped (`last_synced_at` = `now`, which must not be later
+ * than the call).
  */
-export async function syncRows(rows: WatchRow[], now: Date): Promise<SyncResult> {
+export async function syncRows(
+  rows: WatchRow[],
+  now: Date,
+  signal: AbortSignal = new AbortController().signal
+): Promise<SyncResult> {
   const result: SyncResult = { transitions: [], pending: [], skipped: [] };
-  const watched: { row: WatchRow; contract: WatchedContract }[] = [];
+  const synced: string[] = [];
+  const watched: Watched[] = [];
   for (const row of rows) {
     if (!OPEN.includes(row.status) && !row.extraCoins) continue;
     try {
       const contract = await watchedContract(row);
       if (contract) watched.push({ row, contract });
+      else synced.push(row.id); // nothing to read
     } catch (error) {
       console.error("[sync] cannot watch", row.id, error);
       result.skipped.push(row.id);
     }
   }
-  if (watched.length === 0) return result;
 
-  const scripts = [
-    ...new Set(watched.flatMap(({ contract }) => [contract.openScript, contract.disputeScript])),
-  ];
-  const coins = new Map<string, IndexedCoin[]>();
-  const failed = new Set<string>();
-  const indexer = getIndexer();
-  for (let i = 0; i < scripts.length; i += SCRIPTS_PER_CALL) {
-    const batch = scripts.slice(i, i + SCRIPTS_PER_CALL);
-    try {
-      const { vtxos } = await indexer.getVtxos({ scripts: batch });
-      for (const coin of vtxos) {
-        if (!isValidCoin(coin)) continue;
-        coins.set(coin.script, [...(coins.get(coin.script) ?? []), coin]);
-      }
-    } catch (error) {
-      console.error("[sync] indexer getVtxos failed", error);
-      for (const script of batch) failed.add(script);
-    }
-  }
-
+  const coins = await readCoins(watched, signal);
   for (const { row, contract } of watched) {
-    if (failed.has(contract.openScript) || failed.has(contract.disputeScript)) {
+    if (signal.aborted || !coins.has(contract.openScript) || !coins.has(contract.disputeScript)) {
       result.skipped.push(row.id);
       continue;
     }
     try {
-      const one = await advance(row, contract, coins, now);
+      const walk = AbortSignal.any([signal, AbortSignal.timeout(PAYMENT_TIMEOUT_MS)]);
+      const one = await advance(row, contract, coins, now, walk);
       result.transitions.push(...one.transitions);
       result.pending.push(...one.pending);
+      synced.push(row.id);
     } catch (error) {
       console.error("[sync] payment", row.id, error);
       result.skipped.push(row.id);
     }
   }
+  await stampSynced(synced, now).catch((error) =>
+    console.error("[sync] cannot record the sync", error)
+  );
   return result;
+}
+
+type Watched = { row: WatchRow; contract: WatchedContract };
+
+/**
+ * The coins at the payments' scripts, by script; a script that could not be read has no entry. When
+ * a call shared by several payments fails, one of them may be the cause (anybody can crowd an
+ * address with coins until its answer never ends), so each is read again on its own. If none of
+ * the first few answers, the indexer is what failed and the rest is left.
+ */
+async function readCoins(
+  watched: Watched[],
+  signal: AbortSignal
+): Promise<Map<string, IndexedCoin[]>> {
+  const coins = new Map<string, IndexedCoin[]>();
+  const read = async (scripts: string[]): Promise<boolean> => {
+    try {
+      const { vtxos } = await abortable(
+        getIndexer().getVtxos({ scripts }),
+        AbortSignal.any([signal, AbortSignal.timeout(INDEXER_TIMEOUT_MS)])
+      );
+      const found = new Map<string, IndexedCoin[]>(scripts.map((script) => [script, []]));
+      for (const coin of vtxos) if (isValidCoin(coin)) found.get(coin.script)?.push(coin);
+      for (const [script, list] of found) coins.set(script, list);
+      return true;
+    } catch (error) {
+      console.error("[sync] indexer getVtxos failed", scripts.length, error);
+      return false;
+    }
+  };
+  const scriptsOf = ({ contract }: Watched) => [contract.openScript, contract.disputeScript];
+  const scripts = [...new Set(watched.flatMap(scriptsOf))];
+  for (let i = 0; i < scripts.length && !signal.aborted; i += SCRIPTS_PER_CALL) {
+    const batch = scripts.slice(i, i + SCRIPTS_PER_CALL);
+    if (await read(batch)) continue;
+    const sharing = watched.filter((w) => scriptsOf(w).some((script) => batch.includes(script)));
+    if (sharing.length < 2) continue;
+    for (let j = 0; j < sharing.length && !signal.aborted; j += ISOLATED_CONCURRENCY) {
+      const answered = await Promise.all(
+        sharing.slice(j, j + ISOLATED_CONCURRENCY).map((w) => read([...new Set(scriptsOf(w))]))
+      );
+      if (j === 0 && !answered.some(Boolean)) break;
+    }
+  }
+  return coins;
 }
 
 /** Integer sats and a well-formed outpoint: anything else from the indexer is ignored. */
@@ -419,7 +495,8 @@ async function advance(
   row: WatchRow,
   contract: WatchedContract,
   coinsByScript: Map<string, IndexedCoin[]>,
-  now: Date
+  now: Date,
+  signal: AbortSignal
 ): Promise<Omit<SyncResult, "skipped">> {
   const transitions: Transition[] = [];
   const pending: PendingSpend[] = [];
@@ -429,9 +506,14 @@ async function advance(
   const { params } = contract;
   // Due for renewal: inside its window. A due coin with less than RENEW_OVERDUE_MS left was not
   // renewed in time (a successful renewal replaces it with a fresh coin): flag `renew_overdue`.
+  // When the first window of the coins judged opens is recorded (`coinDueAt`): the renewal job
+  // finds the payment by it. A coin swept or past its expiry cannot be renewed any more.
+  let coinDueAt: Date | null = null;
   const renewDue = (coin: IndexedCoin) => {
     if (!coin.expiresAt) return false;
     const left = coin.expiresAt.getTime() - now.getTime();
+    const opens = new Date(coin.expiresAt.getTime() - params.renewalWindow * 1000);
+    if (left > 0 && !coin.isSwept && (!coinDueAt || opens < coinDueAt)) coinDueAt = opens;
     if (left > params.renewalWindow * 1000) return false;
     if (left < RENEW_OVERDUE_MS) flags.add("renew_overdue");
     return true;
@@ -599,7 +681,7 @@ async function advance(
     }
 
     if (coin.arkTxId) {
-      const classified = await classifyArkadeTx(contract, coin);
+      const classified = await classifyArkadeTx(contract, coin, signal);
       if (classified === null) break; // the indexer does not return the transaction (yet)
       const fn = classified.fn;
       const to: PaymentStatus | undefined = fn === "unknown" ? undefined : NEXT[status]?.[fn];
@@ -708,6 +790,7 @@ async function advance(
   // Funded ones ("extra coins": a second payment, or a full coin after an underpaid one) are
   // watched like the payment's coin (renew, claim) and shown to the merchant, who may refund them
   // before T; their spends never move the status. Unfunded ones are refunded by `bounce`.
+  let extraCoins = row.extraCoins;
   if (stop === "settled") {
     const extras: ExtraCoin[] = [];
     const others: PendingSpend[] = [];
@@ -727,7 +810,7 @@ async function advance(
       if (claimDue && submittable) others.push({ paymentId: row.id, action: "claim", coin: ref });
       if (renewDue(coin)) others.push({ paymentId: row.id, action: "renew", coin: ref });
     }
-    const extraCoins = extras.length > 0 ? JSON.stringify(extras) : null;
+    extraCoins = extras.length > 0 ? JSON.stringify(extras) : null;
     if (extraCoins !== row.extraCoins) {
       const { count } = await db.payment.updateMany({
         where: { id: row.id, status, coinOutpoint: coinRef, extraCoins: row.extraCoins },
@@ -768,6 +851,17 @@ async function advance(
     }
   }
 
+  // No coin of its own, only some to bounce: the tick must come back until they are gone, however
+  // long the payment has been expired.
+  if (!coinRef && !extraCoins && pending.some((p) => p.action === "bounce")) {
+    coinDueAt = row.coinDueAt ?? now;
+  }
+  const due = coinDueAt as Date | null; // assigned in a closure, which the compiler cannot see
+  if (due?.getTime() !== row.coinDueAt?.getTime()) {
+    const seen = { status, coinOutpoint: coinRef, extraCoins };
+    if (!(await setCoinDue(row.id, seen, due))) return await lost();
+  }
+
   for (const flag of wonFlags) flags.add(flag);
   await addFlags(row.id, flags);
   return { transitions, pending };
@@ -779,9 +873,10 @@ async function advance(
  */
 async function classifyArkadeTx(
   contract: WatchedContract,
-  coin: IndexedCoin
+  coin: IndexedCoin,
+  signal: AbortSignal
 ): Promise<{ fn: SpendFunction | "unknown"; psbt: string } | null> {
-  const { txs } = await getIndexer().getVirtualTxs([coin.arkTxId!]);
+  const { txs } = await abortable(getIndexer().getVirtualTxs([coin.arkTxId!]), signal);
   if (txs.length === 0) return null;
   for (const psbt of txs) {
     const fn = classifySpend(contract, coin, { kind: "arkade-tx", psbt });
