@@ -1,6 +1,7 @@
 # Database compromise: pinned payments and encrypted columns
 
-Status: accepted, implemented on `security/wave-3-data`.
+Status: accepted, implemented on `security/wave-3-data`, **revised after an independent review**: where the
+[revision](#revision-after-review) differs from the text above it, the revision holds.
 
 Two findings of the security audit, one theme: what somebody gets who reaches the **database** but not
 the running application.
@@ -158,3 +159,91 @@ will be wiped, so the flag is expected never to be used there.
 - Whoever has the key, and what the application itself shows or logs.
 - Losing `AT_REST_KEY` now loses these columns, not only the webhook secrets: it needs its own backup, kept
   apart from the database's.
+
+## Revision after review
+
+The review found two ways around the first design and several weaker points. The decisions:
+
+### B1: a credential belongs to its owner cryptographically
+
+`api_key.merchant_pubkey` alone said whose key a secret is, so repointing it made the victim's own server create
+validly sealed payments for the attacker. Now `api_key.hash` is `sha256(tag, merchant key, secret)`, and is a
+sealed column bound to the prefix and the merchant key. The hash alone would not be enough: a writer can insert
+a row for a secret **it** knows, naming any merchant, and read that merchant's payments through the API. The
+seal needs the server's key. Existing keys stop working: reissue them. Revoking a key also overwrites its
+hash, so clearing `revoked_at` does not bring it back (restoring the old hash from a dump would: a known limit).
+`PaymentDto` returns `merchantPubkey`, for integrators to compare with their own.
+
+Looked at for the same class: `webhook_secret_enc` (bound to its row already), sessions (signed tokens, no
+row), login challenges (the signature is checked against the key that logs in), `payment.buyer_pubkey` (**was**
+exposed, below), `message.signed_action_id` (**was** exposed, S3).
+
+### B2: reading an order needs a capability the database does not hold
+
+Every payment id is in a dump, and `GET /api/pay/<id>` answered anybody with the decrypted order. The link now
+carries a read token:
+
+```
+<APP_URL>/pay/<id>#c=<pin, 32 hex>.<token, 32 hex>
+token = first 128 bits of HMAC-SHA256(key derived from AT_REST_KEY for "payment-access", payment id)
+```
+
+| Who asks                                                     | Gets                                                                     |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------ |
+| `GET /api/pay/<id>` with `x-payment-access: <token>`         | the full view                                                            |
+| `POST /api/pay/<id>/read`, signed by the payment's buyer key | the full view (a returning buyer, a second device with the receipt code) |
+| `GET /api/pay/<id>` with neither                             | id, status, amount, expiry and the merchant's name                       |
+| `POST /api/pay/<id>/contract` without the token              | 403                                                                      |
+
+- Registering needs the token too. Otherwise a dump reader registers itself as the buyer of an open link and
+  reads the order with its own buyer key.
+- The buyer key that may read is sealed (`payment.buyer_mac`). Otherwise a writer puts its own key in
+  `buyer_pubkey` and asks.
+- The same for the refund offer: `GET` with the token, or `POST …/refund-offer/read` signed by the buyer.
+- The token travels in a header, never in a URL. The browser keeps the link's pin and token in its `pay:<id>`
+  record, so a reload without the fragment works.
+- **A link without the pin no longer pays.** The page cannot check the order, so it says that the link is
+  incomplete. This replaces the warning of the first design. A registered payment still opens with the
+  receipt code.
+- `payment.nonce` is encrypted. `paymentRef` is in the plain `contract_params`, and with a plain nonce a short
+  reference is found by trying. Nothing in the tick reads the nonce.
+- Rotating `AT_REST_KEY` changes the tokens: the previous key must stay readable for the longest link
+  lifetime (30 days). Later, buyers still open their receipts with their key.
+
+### S2: nothing encrypted stands between a coin and its record
+
+A transition commits the status and the coin whatever the encrypted columns say. The webhook event is built in
+the same transaction when the order opens, as before; when it does not, the event is stored **held**: no
+payload, and `facts`, the part of it that is not encrypted anywhere (status, amounts received, contract,
+txids), as of the change. The delivery run builds and seals the payload once the order opens, and sends it. The
+tick reports how many events are held. A production server opens a stored value at start and refuses to run
+with a key that opens none.
+
+### S3: the owner is part of the binding
+
+A ciphertext bound to its row only still opens for whoever the row is made to belong to. The additional data now
+names the owner too: the merchant key for `payment` and `api_key`, the payment for `webhook_event`, the signer and the
+path for `signed_action`. The seal of the terms covers `fee_action_id`. (`artifact` needs no seal: another one
+gives another address, which every client refuses. `metadata` is never returned.) A signed action is returned
+only where it is what the place says: fee and payout actions must verify, settings, dispute, verdict and chat
+actions must have the expected signer and path. The payments list and the wallet lookup check the seal and
+mark the row.
+
+### The rest
+
+- S4: text with a lone surrogate is refused by the validators and made well-formed before sealing.
+- S5: reads for display use a client that puts a placeholder where a value does not open, and logs the place.
+  One bad row does not take down a list, the disputes page or a sign-in.
+- S6: an event is built only from terms that match their seal. Otherwise the status is recorded, the event held,
+  and the payment flagged `altered`.
+- S7: a sealed column that does not open counts as altered terms (409).
+
+### Also not protected
+
+- `status`, `paid_at`, `paid_amount`, `expires_at` and the watcher's other columns are not sealed. A writer can make
+  the API answer `paid`. Integrators must rely on `verifyPaymentEvent` **and** `verifyPaymentCoin`, not on the
+  `GET` alone.
+- After a row is altered or deleted, a buyer who has only the receipt code on another device cannot act: the
+  contract is not there. The browser that paid keeps its own copy, and so does the receipt PDF.
+- A writer can restore an older version of a whole row (a revoked API key, an older dispute reason): the
+  bindings say where a value belongs, not when.
