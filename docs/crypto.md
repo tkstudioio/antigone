@@ -63,13 +63,14 @@ use the x-only form (BIP340).
 
 ## Hashes and derivations
 
-| Value             | Definition                                                                                            | Where                               |
-| ----------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| `paymentRef`      | `sha256(merchantPk ‖ paymentId ‖ u16be len ‖ reference ‖ nonce)`; binds the contract to one payment   | `src/lib/contract/payment-ref.ts`   |
-| Contract address  | Taproot of the compiled `PaymentOpen` leaves with the 13 constructor arguments, on the operator's key | `deriveContract` (`derive.ts`)      |
-| `contractVersion` | `sha256(sha256(artifact) ‖ sha256(disputedArtifact))`                                                 | `contractVersionOf` (`versions.ts`) |
-| API key hash      | `sha256(secret)` hex, compared in constant time                                                       | `src/lib/api-keys.ts`               |
-| Body hash         | `sha256(raw body bytes)` hex, inside every signed envelope                                            | `bodySha256Hex`                     |
+| Value                  | Definition                                                                                            | Where                                |
+| ---------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `paymentRef`           | `sha256(merchantPk ‖ paymentId ‖ u16be len ‖ reference ‖ nonce)`; binds the contract to one payment   | `src/lib/contract/payment-ref.ts`    |
+| Contract address       | Taproot of the compiled `PaymentOpen` leaves with the 13 constructor arguments, on the operator's key | `deriveContract` (`derive.ts`)       |
+| `contractVersion`      | `sha256(sha256(artifact) ‖ sha256(disputedArtifact))`                                                 | `contractVersionOf` (`versions.ts`)  |
+| API key hash           | `sha256(secret)` hex, compared in constant time                                                       | `src/lib/api-keys.ts`                |
+| Chat `ctx`, commitment | [crypto/chat.md](crypto/chat.md#envelope)                                                             | `src/lib/crypto/message-envelope.ts` |
+| Body hash              | `sha256(raw body bytes)` hex, inside every signed envelope                                            | `bodySha256Hex`                      |
 
 ## What each party verifies
 
@@ -81,8 +82,11 @@ use the x-only form (BIP340).
 | Merchant | each webhook (HMAC, then the contract against its own key, payout scripts, arbiter pin, max fee and timing)                                                                                   | `verifyPaymentEvent`                        |
 | Operator | the Arkade Script of every spend and the signatures of its leaf                                                                                                                               | the operator                                |
 
-The dispute chat (ECIES envelope for merchant, buyer and arbiter, signer `chat-party`, hash chain) is
-in [crypto/chat.md](crypto/chat.md).
+The dispute chat is in [crypto/chat.md](crypto/chat.md): envelope v2 (a fresh ephemeral key per message,
+ECDH + HKDF-SHA256 + AES-256-GCM bound to the payment, position, sender and recipients), a signed
+commitment to the one content key all three parties must find, signer `chat-party`, hash chain. Each
+reader checks the signature, that the message is sealed for exactly the three keys it trusts, the
+commitment and the chain.
 
 Known limits (rollback of older signed actions, server-sourced merchant identity and amount, TOFU
 arbiter pin): [contract.md](contract.md#how-the-buyers-browser-verifies-a-contract),

@@ -4,6 +4,7 @@ import { db } from "@/db";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { getAdminPubkey } from "@/lib/backend/admin-key";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
+import { CHAT_PAGE_SIZE } from "@/validators/chat";
 
 /**
  * Reads of a payment's dispute chat (docs/crypto/chat.md). The server stores and returns
@@ -13,7 +14,7 @@ import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed
 /** Payment statuses in which the chat can be written (reading stays possible afterwards). */
 export const CHAT_WRITABLE_STATUSES = ["paid", "disputed"];
 
-export type ChatPartiesDto = {
+type ChatPartyKeys = {
   merchant: string;
   /** Null until a buyer registered (then there is no dispute to talk about). */
   buyer: string | null;
@@ -24,20 +25,22 @@ export type ChatPartiesDto = {
 export type ChatMessageDto = {
   id: number;
   senderPubkey: string;
-  ciphertext: string;
   sentAt: string;
-  /** The signed request that created the message: clients verify it and read the signed body. */
+  /** The signed request that created the message: clients verify it and read its signed body. */
   action: SignedActionRecord | null;
-  /** The caller's own wrapped content key (and who wrapped it); null when none was stored. */
-  wrappedCek: string | null;
-  wrapperPubkey: string | null;
 };
 
+/**
+ * One page of a chat. It names no party keys on purpose: a browser takes them from the verified
+ * contract and its arbiter pin, never from here.
+ */
 export type ChatReadDto = {
-  parties: ChatPartiesDto;
   /** Whether a message can be sent now (dispute opened, payment `paid` or `disputed`). */
   writable: boolean;
+  /** Messages after the requested one, oldest first, at most `CHAT_PAGE_SIZE`. */
   messages: ChatMessageDto[];
+  /** More messages follow: ask again with `after` = the last id of this page. */
+  hasMore: boolean;
 };
 
 type PartyRow = {
@@ -54,16 +57,27 @@ const PARTY_SELECT = {
   disputeActionId: true,
 } as const;
 
-export function partiesOf(p: PartyRow): ChatPartiesDto {
+export function partiesOf(p: PartyRow): ChatPartyKeys {
   return { merchant: p.merchantPubkey, buyer: p.buyerPubkey, arbiter: getAdminPubkey() };
 }
 
-/** A chat can be written only for a payment with a dispute, while `paid` or `disputed`. */
+/**
+ * A chat can be written while the payment is `disputed` (the watcher saw the dispute on the
+ * indexer), or still `paid` with a reason the buyer signed. The second is only the buyer's word:
+ * the server cannot tell whether the txid in it is real, and must not lock out a buyer whose
+ * dispute the watcher has not read yet. It is therefore writable, within the smaller budget of
+ * {@link isDisputeConfirmed}.
+ */
 export function isChatWritable(p: PartyRow): boolean {
   return (
     CHAT_WRITABLE_STATUSES.includes(p.status) &&
-    (p.status === "disputed" || p.disputeActionId !== null)
+    (isDisputeConfirmed(p) || p.disputeActionId !== null)
   );
+}
+
+/** Whether the server itself saw the dispute (the status only the watcher sets). */
+export function isDisputeConfirmed(p: Pick<PartyRow, "status">): boolean {
+  return p.status === "disputed";
 }
 
 /** The keys allowed to use the payment's chat, or null for an unknown payment. */
@@ -74,8 +88,8 @@ export async function chatPartyKeys(paymentId: string): Promise<string[] | null>
   return [merchant, buyer, arbiter].filter((k): k is string => k !== null);
 }
 
-/** The whole chat in order, with the viewer's own key per message. Null for an unknown payment. */
-export async function readChat(paymentId: string, viewer: string): Promise<ChatReadDto | null> {
+/** One page of the chat, the messages after id `after`, in order. Null for an unknown payment. */
+export async function readChat(paymentId: string, after = 0): Promise<ChatReadDto | null> {
   const payment = await db.payment.findUnique({
     where: { id: paymentId },
     select: { ...PARTY_SELECT, chat: { select: { id: true } } },
@@ -83,26 +97,21 @@ export async function readChat(paymentId: string, viewer: string): Promise<ChatR
   if (!payment) return null;
   const rows = payment.chat
     ? await db.message.findMany({
-        where: { chatId: payment.chat.id },
-        // Ids are monotonic: the hash chain is verified in this order.
+        where: { chatId: payment.chat.id, id: { gt: after } },
+        // Within a chat ids follow the chain: a message can only be stored once its predecessor is.
         orderBy: { id: "asc" },
-        include: {
-          keys: { where: { recipientPubkey: viewer } },
-          signedAction: { select: SIGNED_ACTION_SELECT },
-        },
+        take: CHAT_PAGE_SIZE + 1,
+        include: { signedAction: { select: SIGNED_ACTION_SELECT } },
       })
     : [];
   return {
-    parties: partiesOf(payment),
     writable: isChatWritable(payment),
-    messages: rows.map((m) => ({
+    hasMore: rows.length > CHAT_PAGE_SIZE,
+    messages: rows.slice(0, CHAT_PAGE_SIZE).map((m) => ({
       id: m.id,
       senderPubkey: m.senderPubkey,
-      ciphertext: m.ciphertext,
       sentAt: m.sentAt.toISOString(),
       action: toSignedActionRecord(m.signedAction),
-      wrappedCek: m.keys[0]?.wrappedCek ?? null,
-      wrapperPubkey: m.keys[0]?.wrapperPubkey ?? null,
     })),
   };
 }

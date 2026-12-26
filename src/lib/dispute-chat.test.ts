@@ -7,12 +7,19 @@ import {
   chatMessagesPath,
   nextPrevHash,
   verifyChatMessages,
+  type ChainMessageInput,
   type ChatParties,
 } from "@/lib/chat-chain";
 import { signedActionHash } from "@/lib/auth/verify-signed-action";
-import { openEnvelope, buildEnvelope } from "@/lib/crypto/message-envelope";
-import { assertChatParties, composeChatMessage, openChatMessage } from "@/lib/dispute-chat";
+import { EMPTY_CHAT, extendChat } from "@/lib/chat-view";
+import { composeChatMessage, ENVELOPE_PROBLEMS, openChatMessage } from "@/lib/dispute-chat";
 import { newBuyerKey } from "@/lib/checkout-key";
+import type { ChatReadDto } from "@/lib/backend/query-chat";
+import {
+  CHAT_MESSAGE_MAX_CHARS,
+  chatMessageSchema,
+  type ChatMessageInput,
+} from "@/validators/chat";
 
 const PAYMENT = "pay_" + "a".repeat(32);
 const merchant = newBuyerKey();
@@ -25,6 +32,15 @@ const parties: ChatParties = {
   arbiter: arbiter.pubkey,
 };
 
+const compose = (sender: { privateKey: string }, plaintext: string, prevHash: string) =>
+  composeChatMessage({
+    paymentId: PAYMENT,
+    privateKey: sender.privateKey,
+    parties,
+    plaintext,
+    prevHash,
+  });
+
 /** What `signedRoute` would store for a message: the real client envelope, signed. */
 async function signMessageAs(
   sender: { privateKey: string },
@@ -32,12 +48,15 @@ async function signMessageAs(
   prevHash: string,
   id: number
 ) {
-  const body = await composeChatMessage({
-    privateKey: sender.privateKey,
-    parties,
-    plaintext: text,
-    prevHash,
-  });
+  return signBody(sender, await compose(sender, text, prevHash), id);
+}
+
+/** The stored message for any body, well formed or not, that `sender` signs. */
+function signBody<T extends { pubkey: string }>(
+  sender: { privateKey: string },
+  body: T,
+  id: number
+) {
   const bodyText = JSON.stringify(body);
   const bodySha256 = bodySha256Hex(new TextEncoder().encode(bodyText));
   const env = {
@@ -54,7 +73,7 @@ async function signMessageAs(
     body: bodyText,
     signature: signMessage(canonicalSignedMessage({ ...env, bodySha256 }), sender.privateKey),
   };
-  return { id, senderPubkey: body.pubkey, action, body };
+  return { id, senderPubkey: body.pubkey, sentAt: new Date(id).toISOString(), action, body };
 }
 
 async function thread() {
@@ -64,54 +83,44 @@ async function thread() {
   return [m1, m2, m3];
 }
 
-describe("envelope", () => {
+describe("compose and open", () => {
   it("each of the three keys decrypts a message, a fourth cannot", async () => {
     const [m1] = await thread();
     for (const k of [merchant, buyer, arbiter]) {
-      expect(await openChatMessage(k.privateKey, m1!.body)).toBe("hello");
+      expect(await openChatMessage(PAYMENT, k.privateKey, m1!.body)).toEqual({
+        text: "hello",
+        problem: null,
+      });
     }
-    expect(await openChatMessage(stranger.privateKey, m1!.body)).toBeNull();
-    // Forcing a stranger's key through someone else's wrapped CEK fails authentication.
-    await expect(
-      openEnvelope({
-        recipientPrivHex: stranger.privateKey,
-        wrapperPubHex: buyer.pubkey,
-        ciphertext: m1!.body.ciphertext,
-        wrappedCek: m1!.body.keys[0]!.wrappedCek,
-      })
-    ).rejects.toThrow();
+    expect(await openChatMessage(PAYMENT, stranger.privateKey, m1!.body)).toEqual({
+      text: null,
+      problem: ENVELOPE_PROBLEMS["not-addressed"],
+    });
   });
 
-  it("buildEnvelope never puts the plaintext in the ciphertext", async () => {
-    const env = await buildEnvelope({
-      senderPrivHex: buyer.privateKey,
-      senderPubHex: buyer.pubkey,
-      recipientPubkeys: [merchant.pubkey],
-      plaintext: "secret words",
-    });
-    expect(env.ciphertext.startsWith("v1:")).toBe(true);
-    expect(env.ciphertext).not.toContain("secret");
+  it("a message copied into another chat does not open", async () => {
+    const [m1] = await thread();
+    const elsewhere = await openChatMessage("pay_" + "b".repeat(32), arbiter.privateKey, m1!.body);
+    expect(elsewhere.problem).toBe(ENVELOPE_PROBLEMS["unwrap-failed"]);
   });
 
   it("refuses to compose for a key that is not a party", async () => {
-    await expect(
-      composeChatMessage({ privateKey: stranger.privateKey, parties, plaintext: "x", prevHash: "" })
-    ).rejects.toThrow(/not a party/);
+    await expect(compose(stranger, "x", chatGenesisHash(PAYMENT))).rejects.toThrow(/not a party/);
   });
-});
 
-describe("assertChatParties", () => {
-  it("accepts the expected parties and refuses a swapped arbiter", () => {
-    expect(() => assertChatParties(parties, parties)).not.toThrow();
-    expect(() => assertChatParties({ ...parties, arbiter: stranger.pubkey }, parties)).toThrow(
-      /arbiter/
-    );
+  it("the longest text, in the widest characters, fits the schema and the route's body cap", async () => {
+    for (const text of ["€".repeat(CHAT_MESSAGE_MAX_CHARS), "a", "😀".repeat(1000)]) {
+      const body = await compose(buyer, text, chatGenesisHash(PAYMENT));
+      expect(chatMessageSchema.safeParse(body).success).toBe(true);
+      expect(JSON.stringify(body).length).toBeLessThan(10 * 1024);
+      expect((await openChatMessage(PAYMENT, arbiter.privateKey, body)).text).toBe(text);
+    }
   });
 });
 
 describe("verifyChatMessages", () => {
-  const verify = (messages: Awaited<ReturnType<typeof thread>>) =>
-    verifyChatMessages({ paymentId: PAYMENT, parties, messages });
+  const verify = (messages: readonly ChainMessageInput[], after?: string) =>
+    verifyChatMessages({ paymentId: PAYMENT, parties, messages, after });
 
   it("verifies an intact chain and reports the tail", async () => {
     const t = await thread();
@@ -142,5 +151,130 @@ describe("verifyChatMessages", () => {
     expect(verify([{ ...m1!, senderPubkey: stranger.pubkey }]).results.get(1)).toMatchObject({
       status: "tampered",
     });
+  });
+
+  it("refuses a message its author did not seal for exactly the three parties", async () => {
+    // Signed by the merchant, but the arbiter's place is taken by another key.
+    const body = await composeChatMessage({
+      paymentId: PAYMENT,
+      privateKey: merchant.privateKey,
+      parties: { ...parties, arbiter: stranger.pubkey },
+      plaintext: "between us",
+      prevHash: chatGenesisHash(PAYMENT),
+    });
+    const m = signBody(merchant, body, 1);
+    expect(verify([m]).results.get(1)).toMatchObject({ status: "refused" });
+    expect(verify([m]).hasGap).toBe(false);
+  });
+
+  it("refuses the format before v2 and a malformed body, blaming no server", async () => {
+    const [m1] = await thread();
+    const { pubkey, prevHash, ciphertext, keys } = m1!.body;
+    const old = signBody(buyer, { pubkey, prevHash, ciphertext, keys }, 1);
+    expect(verify([old]).results.get(1)).toMatchObject({
+      status: "refused",
+      reason: expect.stringContaining("older format"),
+    });
+    const malformed = signBody(buyer, { ...m1!.body, commitment: "x" }, 1);
+    expect(verify([malformed]).results.get(1)).toMatchObject({
+      status: "refused",
+      reason: expect.stringContaining("malformed"),
+    });
+  });
+
+  it("the chain covers the commitment and every wrapped key", async () => {
+    const [m1, m2] = await thread();
+    // The author itself signs another version of its message: the next link no longer matches.
+    const rewrapped: ChatMessageInput = {
+      ...m1!.body,
+      keys: [
+        ...m1!.body.keys.slice(0, 2),
+        { ...m1!.body.keys[2]!, wrappedCek: m1!.body.keys[1]!.wrappedCek },
+      ],
+    };
+    for (const body of [rewrapped, { ...m1!.body, commitment: "ab".repeat(32) }]) {
+      expect(verify([signBody(buyer, body, 1), m2!]).results.get(2)).toMatchObject({
+        gapBefore: true,
+      });
+    }
+    // Changing it without a new signature is caught on the message itself.
+    const body = JSON.stringify(rewrapped);
+    const edited = { ...m1!, action: { ...m1!.action, body } };
+    expect(verify([edited]).results.get(1)).toMatchObject({ status: "tampered" });
+  });
+
+  it("verifies a later page as the continuation of the earlier one", async () => {
+    const [m1, m2, m3] = await thread();
+    const first = verify([m1!]);
+    expect(verify([m2!, m3!], first.tailPrevHash).hasGap).toBe(false);
+    expect(verify([m3!], first.tailPrevHash).hasGap).toBe(true);
+  });
+});
+
+describe("extendChat", () => {
+  type Stored = Awaited<ReturnType<typeof thread>>;
+  /** A server that pages through `stored`, `size` at a time; counts its calls. */
+  const server = (stored: Stored, size = 2) => {
+    const asked: number[] = [];
+    const readPage = async (after: number): Promise<ChatReadDto> => {
+      asked.push(after);
+      const rest = stored.filter((m) => m.id > after);
+      return { writable: true, messages: rest.slice(0, size), hasMore: rest.length > size };
+    };
+    return { asked, readPage };
+  };
+  const extend = (readPage: (after: number) => Promise<ChatReadDto>, view = EMPTY_CHAT) =>
+    extendChat({ paymentId: PAYMENT, privateKey: arbiter.privateKey, parties, view, readPage });
+
+  it("reads every page, verifies across them and then asks only for what is new", async () => {
+    const all = await thread();
+    const s = server(all);
+    const view = await extend(s.readPage);
+    expect(view.lines.map((l) => l.text)).toEqual(["hello", "hi", "ruling soon"]);
+    expect(view.hasGap).toBe(false);
+    expect(s.asked).toEqual([0, 2]);
+
+    const m4 = await signMessageAs(buyer, "thanks", view.tailPrevHash, 4);
+    const later = server([...all, m4]);
+    const next = await extend(later.readPage, view);
+    expect(later.asked).toEqual([3]);
+    expect(next.lines.map((l) => l.text)).toEqual(["hello", "hi", "ruling soon", "thanks"]);
+    expect(next.hasGap).toBe(false);
+    expect((await extend(server([...all, m4]).readPage, next)).tailPrevHash).toBe(
+      next.tailPrevHash
+    );
+  });
+
+  it("shows a gap the server left between two reads", async () => {
+    const [m1, m2, m3] = await thread();
+    const view = await extend(server([m1!]).readPage);
+    expect((await extend(server([m1!, m3!]).readPage, view)).hasGap).toBe(true);
+    expect((await extend(server([m1!, m2!, m3!]).readPage, view)).hasGap).toBe(false);
+  });
+
+  it("says who is to blame for a message it cannot show", async () => {
+    const [m1] = await thread();
+    // The buyer gives the arbiter's slot a wrap that does not open for it, and signs that.
+    const body = {
+      ...m1!.body,
+      keys: m1!.body.keys.map((k) => ({ ...k, wrappedCek: m1!.body.keys[0]!.wrappedCek })),
+    };
+    const bySender = await extend(server([signBody(buyer, body, 1)]).readPage);
+    expect(bySender.lines[0]).toMatchObject({ text: null, blame: "sender" });
+    const forged = { ...m1!, action: { ...m1!.action, signature: "00".repeat(64) } };
+    const byServer = await extend(server([forged]).readPage);
+    expect(byServer.lines[0]).toMatchObject({ text: null, blame: "server" });
+  });
+
+  it("refuses a server that replays ids or never stops", async () => {
+    const [m1] = await thread();
+    const same = async () => ({ writable: true, messages: [m1!], hasMore: true });
+    await expect(extend(same)).rejects.toThrow(/out of order/);
+    const endless = async (after: number) => ({
+      writable: true,
+      messages: [{ ...m1!, id: after + 1 }],
+      hasMore: true,
+    });
+    await expect(extend(endless)).rejects.toThrow(/more messages than a chat holds/);
   });
 });

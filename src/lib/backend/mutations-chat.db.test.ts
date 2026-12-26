@@ -10,6 +10,7 @@ import { OPERATOR } from "@/lib/contract/fixtures";
 import { FEE_SETTINGS_PATH } from "@/lib/fee-address";
 import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
 import { signedRequest, testKey } from "@/test/sign-request";
+import { CHAT_PAGE_SIZE, CHAT_WINDOW_MS } from "@/validators/chat";
 
 vi.mock("@/lib/ark/operator", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/ark/operator")>()),
@@ -116,12 +117,67 @@ function messageBody(
   recipients = [p.merchant, p.buyer, arbiter].map(asParty)
 ) {
   return {
+    v: 2,
     pubkey: signer.pubkey,
     prevHash,
-    ciphertext: "v1:AAAAAAAAAAAAAAAA:BBBBBBBBBBBB",
-    keys: recipients.map((recipientPubkey) => ({ recipientPubkey, wrappedCek: "v1:cek:cek" })),
+    ephemeralPubkey: signer.pubkey,
+    commitment: "cd".repeat(32),
+    ciphertext: "v2:AAAAAAAAAAAAAAAA:BBBBBBBBBBBB",
+    keys: recipients.map((recipientPubkey) => ({
+      recipientPubkey,
+      wrappedCek: `v2:AAAAAAAAAAAAAAAA:${"C".repeat(64)}`,
+    })),
   };
 }
+
+/** The `prevHash` the next message of the payment must carry. */
+async function tailOf(id: string) {
+  const last = await db.message.findFirst({
+    where: { chat: { paymentId: id } },
+    orderBy: { id: "desc" },
+    include: { signedAction: true },
+  });
+  if (!last) return chatGenesisHash(id);
+  return signedActionHash({ ...last.signedAction, ts: Number(last.signedAction.ts) });
+}
+
+/** Send at the current tail. */
+const say = async (p: Awaited<ReturnType<typeof paymentWithBuyer>>, sender: Key) =>
+  send(p.id, sender, messageBody(sender, p, await tailOf(p.id)));
+
+/** Put `count` earlier messages of `sender` in the chat, sent at `sentAt` (no real chain). */
+async function backfill(id: string, sender: Key, count: number, sentAt: Date) {
+  const chat = await db.chat.upsert({
+    where: { paymentId: id },
+    create: { paymentId: id },
+    update: {},
+  });
+  for (let i = 0; i < count; i++) {
+    const nonce = crypto.randomUUID();
+    const action = await db.signedAction.create({
+      data: {
+        pubkey: sender.pubkey,
+        method: "POST",
+        path: `/api/chat/${id}/messages`,
+        ts: BigInt(sentAt.getTime()),
+        nonce,
+        bodySha256: "00".repeat(32),
+        body: "{}",
+        signature: "00".repeat(64),
+      },
+    });
+    await db.message.create({
+      data: {
+        chatId: chat.id,
+        senderPubkey: sender.pubkey,
+        prevHash: nonce,
+        signedActionId: action.id,
+        sentAt,
+      },
+    });
+  }
+}
+const LONG_AGO = new Date(Date.now() - 10 * CHAT_WINDOW_MS);
 
 function send(id: string, signedBy: Key, body: unknown) {
   const path = `/api/chat/${id}/messages`;
@@ -130,9 +186,9 @@ function send(id: string, signedBy: Key, body: unknown) {
   return SEND(req, { params: Promise.resolve({ id }) });
 }
 
-function read(id: string, signedBy: Key, pubkey = signedBy.pubkey) {
+function read(id: string, signedBy: Key, pubkey = signedBy.pubkey, after?: number) {
   const path = `/api/chat/${id}/read`;
-  const req = signedRequest({ privateKey: signedBy.privateKey, path, body: { pubkey } });
+  const req = signedRequest({ privateKey: signedBy.privateKey, path, body: { pubkey, after } });
   req.headers.set("x-forwarded-for", `203.0.113.${++ip}`);
   return READ(req, { params: Promise.resolve({ id }) });
 }
@@ -140,19 +196,22 @@ function read(id: string, signedBy: Key, pubkey = signedBy.pubkey) {
 const GENESIS = (id: string) => chatGenesisHash(id);
 
 describe("POST /api/chat/[id]/messages", () => {
-  it("stores ciphertext with a key for each of the three parties, created by the first message", async () => {
+  it("stores the envelope only as the signed body, in a chat created by the first message", async () => {
     const p = await paymentWithBuyer({ dispute: true });
     expect(await db.chat.count()).toBe(0);
     const res = await send(p.id, p.buyer, messageBody(p.buyer, p, GENESIS(p.id)));
     expect(res.status).toBe(201);
-    const row = await db.message.findFirstOrThrow({ include: { keys: true } });
+    const row = await db.message.findFirstOrThrow({ include: { signedAction: true } });
     expect(row.senderPubkey).toBe(p.buyer.pubkey);
-    expect(row.ciphertext.startsWith("v1:")).toBe(true);
-    expect(row.keys.map((k) => k.recipientPubkey).sort()).toEqual(
-      [p.merchant.pubkey, p.buyer.pubkey, arbiter.pubkey].sort()
-    );
-    // The server, not the client, records who wrapped.
-    expect(row.keys.every((k) => k.wrapperPubkey === p.buyer.pubkey)).toBe(true);
+    expect(JSON.parse(row.signedAction.body!)).toEqual(messageBody(p.buyer, p, GENESIS(p.id)));
+  });
+
+  it("refuses the envelope format before v2 (422)", async () => {
+    const p = await paymentWithBuyer({ dispute: true });
+    const { pubkey, prevHash, keys } = messageBody(p.buyer, p, GENESIS(p.id));
+    const old = { pubkey, prevHash, keys, ciphertext: "v1:AAAAAAAAAAAAAAAA:BBBBBBBBBBBB" };
+    expect((await send(p.id, p.buyer, old)).status).toBe(422);
+    expect(await db.message.count()).toBe(0);
   });
 
   it("refuses a key that is not a party (403) and stores nothing", async () => {
@@ -232,8 +291,44 @@ describe("POST /api/chat/[id]/messages", () => {
   });
 });
 
+describe("refused messages", () => {
+  it("keeps the nonce but not the body of a refused message", async () => {
+    const p = await paymentWithBuyer({ dispute: false });
+    expect((await say(p, p.buyer)).status).toBe(409);
+    const row = await db.signedAction.findFirstOrThrow({
+      where: { path: `/api/chat/${p.id}/messages` },
+    });
+    expect(row.body).toBeNull();
+    expect(row.nonce).not.toBe("");
+  });
+
+  it("refuses a body over the cap (413)", async () => {
+    const p = await paymentWithBuyer({ dispute: true });
+    const body = messageBody(p.buyer, p, GENESIS(p.id));
+    expect((await send(p.id, p.buyer, { ...body, pad: "x".repeat(10 * 1024) })).status).toBe(413);
+  });
+});
+
 describe("POST /api/chat/[id]/read", () => {
-  it("returns ordered ciphertext with the caller's own key only", async () => {
+  it("pages through the chat with `after`", async () => {
+    const p = await paymentWithBuyer({ dispute: true, status: "disputed" });
+    await backfill(p.id, p.buyer, CHAT_PAGE_SIZE + 1, LONG_AGO);
+    const first = await (await read(p.id, p.merchant)).json();
+    expect(first.messages).toHaveLength(CHAT_PAGE_SIZE);
+    expect(first.hasMore).toBe(true);
+    const last = first.messages.at(-1).id;
+    const second = await (await read(p.id, p.merchant, p.merchant.pubkey, last)).json();
+    expect(second.messages).toHaveLength(1);
+    expect(second.messages[0].id).toBeGreaterThan(last);
+    expect(second.hasMore).toBe(false);
+    const none = await (
+      await read(p.id, p.merchant, p.merchant.pubkey, second.messages[0].id)
+    ).json();
+    expect(none).toMatchObject({ messages: [], hasMore: false, writable: true });
+    expect((await read(p.id, p.merchant, p.merchant.pubkey, -1)).status).toBe(422);
+  });
+
+  it("returns the signed messages in order and names no party keys", async () => {
     const p = await paymentWithBuyer({ dispute: true });
     let prev = GENESIS(p.id);
     for (const sender of [p.buyer, p.merchant]) {
@@ -248,21 +343,16 @@ describe("POST /api/chat/[id]/read", () => {
     const res = await read(p.id, p.merchant);
     expect(res.status).toBe(200);
     const json = await res.json();
-    expect(json.parties).toEqual({
-      merchant: p.merchant.pubkey,
-      buyer: p.buyer.pubkey,
-      arbiter: arbiter.pubkey,
-    });
+    // A browser takes the keys from the contract and its pin, never from here.
+    expect(Object.keys(json).sort()).toEqual(["hasMore", "messages", "writable"]);
     expect(json.writable).toBe(true);
     expect(json.messages.map((m: { senderPubkey: string }) => m.senderPubkey)).toEqual([
       p.buyer.pubkey,
       p.merchant.pubkey,
     ]);
     for (const m of json.messages) {
-      expect(m.ciphertext.startsWith("v1:")).toBe(true);
-      expect(m.wrappedCek).toBe("v1:cek:cek");
       expect(m.action.pubkey).toBe(m.senderPubkey);
-      expect(JSON.parse(m.action.body).ciphertext).toBe(m.ciphertext);
+      expect(JSON.parse(m.action.body).v).toBe(2);
     }
     // The read request itself keeps only its hash.
     expect(

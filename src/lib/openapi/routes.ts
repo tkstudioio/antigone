@@ -329,14 +329,14 @@ export const ROUTES: readonly RouteEntry[] = [
     method: "POST",
     audience: "chat",
     auth: "signed: chat-party (20/min per IP)",
-    summary: "Post one E2E encrypted dispute-chat message",
+    summary: "Post one E2E encrypted dispute-chat message (envelope v2)",
   },
   {
     path: "/api/chat/{id}/read",
     method: "POST",
     audience: "chat",
     auth: "signed: chat-party (60/min per IP)",
-    summary: "Read the dispute chat's ciphertext",
+    summary: "Read one page of the dispute chat's ciphertext after a message id",
   },
   // Cron
   {

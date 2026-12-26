@@ -31,27 +31,29 @@ import { CHAT_MESSAGE_MAX_CHARS } from "@/validators/chat";
 /**
  * The end-to-end encrypted dispute chat of one payment, for the merchant, the buyer or the arbiter
  * (docs/crypto/chat.md). `privateKey` is the key held in THIS browser (the receipt key, or the
- * unlocked account key); `merchant` and `buyer` are the keys the host page already trusts (the
- * verified contract), the arbiter is this browser's pinned one. A gateway that reports other
- * parties is refused, and a message is shown only after its signature and place in the chain
- * verified here.
+ * unlocked account key). The three party keys come from the host page, which already trusts them (the
+ * verified contract), never from the chat API; `arbiter` must also be the key pinned in this
+ * browser, or nothing is sent or shown. A message is shown only after its signature, its recipients
+ * and its place in the chain verified here.
  */
 export function DisputeChatThread({
   paymentId,
   privateKey,
   merchant,
   buyer,
+  arbiter,
 }: {
   paymentId: string;
   privateKey: string | null;
   merchant: string;
   buyer: string;
+  arbiter: string;
 }) {
   const gateway = useGatewayConfig();
-  const arbiter = gateway.data?.trusted ?? null;
+  const pinned = samePubkey(gateway.data?.trusted, arbiter);
   const expected = useMemo<ChatParties | null>(
-    () => (arbiter ? { merchant, buyer, arbiter } : null),
-    [merchant, buyer, arbiter]
+    () => (pinned ? { merchant, buyer, arbiter } : null),
+    [pinned, merchant, buyer, arbiter]
   );
   const chat = useDisputeChat({ paymentId, privateKey, expected });
   const send = useSendChatMessage(paymentId);
@@ -90,13 +92,13 @@ export function DisputeChatThread({
           <Alert action="warning" icon={<KeyRound />}>
             <AlertTitle>Unlock your key to read the chat</AlertTitle>
           </Alert>
-        ) : gateway.isError || (gateway.data && !arbiter) ? (
+        ) : gateway.isError || (gateway.data && !pinned) ? (
           <Alert action="negative" icon={<ShieldAlert />}>
             <AlertTitle>The chat is unavailable</AlertTitle>
             <AlertDescription>
               {gateway.isError
                 ? "The gateway configuration could not be loaded."
-                : "This browser trusts another arbiter key than the gateway reports: nothing is sent or shown."}
+                : "The arbiter of this payment is not the one this browser trusts: nothing is sent or shown."}
             </AlertDescription>
           </Alert>
         ) : chat.isError ? (
@@ -189,7 +191,9 @@ function Message({ line, role, mine }: { line: ChatLine; role: string; mine: boo
         </p>
       ) : (
         <p className="max-w-[85%] rounded-lg border border-negative bg-negative/10 px-3 py-2 text-sm text-negative-text">
-          Unverified message, possibly tampered with by the server
+          {line.blame === "sender"
+            ? "This message was not sent properly and cannot be shown"
+            : "Unverified message, possibly tampered with by the server"}
           {line.problem ? ` (${line.problem})` : ""}.
         </p>
       )}
