@@ -8,6 +8,8 @@ describe("passphraseProblem", () => {
     "Tr0ub4dor&3xyz",
     "blue-otter-likes-rain",
     "però il gatto dorme",
+    "k7q9z2m4x8w3",
+    "ocean velvet tiger music",
   ])("accepts %j", (value) => expect(passphraseProblem(value)).toBeNull());
 
   it("asks for at least 12 characters, spaces around not counted", () => {
@@ -24,8 +26,17 @@ describe("passphraseProblem", () => {
     (value) => expect(passphraseProblem(value)).toMatch(/repeats/)
   );
 
-  it.each(["password12345", "Qwertyuiop123", "MyPassphrase1!", "antigone-bitcoin", "abcdefghijkl"])(
-    "refuses the common %j",
-    (value) => expect(passphraseProblem(value)).toMatch(/easy to guess/)
-  );
+  it.each([
+    "password12345",
+    "Qwertyuiop123",
+    "MyPassphrase1!",
+    "antigone-bitcoin",
+    "abcdefghijkl",
+    "Passw0rd2024!",
+    "liverpool2024",
+    "dragonmonkey",
+    "sunshine sunshine1",
+    "summer holiday 24",
+    "ocean ocean velvet velvet",
+  ])("refuses the common %j", (value) => expect(passphraseProblem(value)).toMatch(/easy to guess/));
 });
