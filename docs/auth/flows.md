@@ -79,7 +79,7 @@ to clients through `toSignedActionRecord` and re-verified with `verifySignedActi
 2. Envelope verified against the body `pubkey` (see above); a replayed old registration → 409, so it
    cannot revert a username.
 3. Body `{ pubkey, username }` validated with `registerSchema` (`pubkeySchema`; `usernameSchema`:
-   trimmed, 2..32 chars, the same rule the create and restore forms use) → 422.
+   [the username rule](../auth.md#usernames), the same the create and restore forms use) → 422.
 4. `upsert` of the `Account` by `pubkey`; DB error → 500.
 
 Used by account creation (generated mnemonic) and by restore only for a key the server does not know yet

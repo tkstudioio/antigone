@@ -56,13 +56,22 @@ Local accounts (`useAccountsList`, `useRemoveAccount`) only touch `localStorage`
 | Login (NextAuth) | `src/app/api/auth/[...nextauth]/route.ts` + `src/lib/auth-options.ts`                                      |
 | Session guards   | `src/lib/auth/session.ts` (`requireSessionRoute`, `requireAdminRoute`)                                     |
 | Signed mutations | `src/lib/auth/signed-route.ts` (`signedRoute`), evidence in `src/lib/backend/signed-action-record.ts`      |
-| Input formats    | `src/validators/index.ts`: `pubkeySchema`, `usernameSchema` (2..32, trimmed)                               |
+| Input formats    | `src/validators/index.ts`: `pubkeySchema`, `usernameSchema` ([rule](#usernames))                           |
 | Rate limit       | `src/lib/auth/rate-limit.ts` (`rateLimit`, `clientIp`; in-memory, best effort, per client IP)              |
 | Page/API gate    | `src/proxy.ts`                                                                                             |
 | Admin key        | `src/lib/backend/admin-key.ts` (`getAdminPubkey()`), `pnpm derive:pubkey` (`src/scripts/derive-pubkey.ts`) |
 | Entities         | `Account`, `Challenge`, `SignedAction` (`prisma/schema.prisma`)                                            |
 
 Session shape: `{ pubkey, username, isAdmin }` (`session.user`).
+
+### Usernames
+
+`usernameSchema` NFKC-normalizes, trims and collapses inner whitespace, then requires 2..32 characters out of
+ASCII and accented Latin letters (up to U+017F), digits, space, `.`, `_` and `-`: other alphabets and invisible
+characters are refused, so a name cannot imitate another one with look-alikes. The role and brand names in
+`RESERVED_USERNAMES` are refused too, ignoring case, spaces and punctuation. The rule applies at registration
+only: accounts created before it keep their name. The merchant's display name (`merchantSettingsSchema`) only
+loses control and invisible format characters.
 
 ## Page gate (`src/proxy.ts`)
 
