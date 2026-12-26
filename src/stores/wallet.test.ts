@@ -9,12 +9,14 @@ vi.mock("@arkade-os/sdk", () => ({
   networks: {},
 }));
 
-import { useWalletStore } from "./wallet";
+import { DRAIN_TIMEOUT_MS, onWalletTeardown, trackWalletWork, useWalletStore } from "./wallet";
 
 function fakeWallet(name: string) {
   return {
     name,
     dispose: vi.fn(async () => {}),
+    getVtxoManager: vi.fn(async () => ({})),
+    getContractManager: vi.fn(async () => ({})),
     getAddress: async () => `${name}-ark`,
     getBoardingAddress: async () => `${name}-onchain`,
   };
@@ -59,7 +61,7 @@ describe("wallet store", () => {
     expect(store().pubkey).toBe("b");
     expect(store().wallet).toBe(b);
     expect(store().addresses?.offchainAddress).toBe("b-ark");
-    expect(a.dispose).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(a.dispose).toHaveBeenCalledOnce());
     expect(b.dispose).not.toHaveBeenCalled();
   });
 
@@ -71,7 +73,7 @@ describe("wallet store", () => {
     slow.resolve(a);
     await init;
     expect(store().wallet).toBeUndefined();
-    expect(a.dispose).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(a.dispose).toHaveBeenCalledOnce());
   });
 
   it("disposes the wallet when the key goes away", async () => {
@@ -80,7 +82,58 @@ describe("wallet store", () => {
     await store().init("key-a", "a");
     store().clear();
     expect(store().wallet).toBeUndefined();
-    expect(a.dispose).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(a.dispose).toHaveBeenCalledOnce());
+  });
+
+  it("stops the Lightning session, waits for work in flight, then disposes", async () => {
+    const order: string[] = [];
+    const a = fakeWallet("a");
+    a.dispose.mockImplementation(async () => void order.push("dispose"));
+    create.mockResolvedValueOnce(a);
+    await store().init("key-a", "a");
+
+    let endSession!: () => void;
+    const off = onWalletTeardown(() => {
+      order.push("session stopping");
+      return new Promise<void>((resolve) => (endSession = resolve)).then(
+        () => void order.push("session stopped")
+      );
+    });
+    let endSend!: () => void;
+    const send = trackWalletWork(
+      new Promise<void>((resolve) => (endSend = resolve)).then(() => void order.push("sent"))
+    );
+
+    store().clear();
+    off(); // the runtime's own cleanup runs right after
+    expect(store().wallet).toBeUndefined();
+    endSession();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(order).toEqual(["session stopping", "session stopped"]);
+    endSend();
+    await send;
+    await vi.waitFor(() => expect(a.dispose).toHaveBeenCalledOnce());
+    expect(order).toEqual(["session stopping", "session stopped", "sent", "dispose"]);
+  });
+
+  it("disposes anyway when the work never ends, and cannot be revived by it", async () => {
+    vi.useFakeTimers();
+    try {
+      const a = fakeWallet("a");
+      create.mockResolvedValueOnce(a);
+      await store().init("key-a", "a");
+      const off = onWalletTeardown(() => new Promise(() => {}));
+      store().clear();
+      off();
+      await vi.advanceTimersByTimeAsync(DRAIN_TIMEOUT_MS - 1);
+      expect(a.dispose).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(a.dispose).toHaveBeenCalledOnce();
+      await expect(a.getVtxoManager()).rejects.toThrow("locked");
+      await expect(a.getContractManager()).rejects.toThrow("locked");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("drops the old wallet as soon as another account's one is asked for", async () => {
@@ -90,7 +143,7 @@ describe("wallet store", () => {
     pendingCreate();
     void store().init("key-b", "b");
     expect(store().wallet).toBeUndefined();
-    expect(a.dispose).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(a.dispose).toHaveBeenCalledOnce());
   });
 
   it("builds one wallet for two calls with the same key", async () => {

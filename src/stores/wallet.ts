@@ -18,13 +18,56 @@ type WalletStore = {
    * operator is unreachable, or the key was locked or switched meanwhile.
    */
   init: (privateKey: string, pubkey: string) => Promise<boolean>;
-  /** Drops the wallet and stops its background work, which holds the key. */
+  /** Drops the wallet at once, then stops its background work, which holds the key. */
   clear: () => void;
 };
 
-/** Stops the wallet's background renewals and subscriptions. */
-function dispose(wallet: Wallet | undefined) {
-  void wallet?.dispose().catch(() => {});
+/** How long a dropped wallet may finish what it started: an exit waits for a batch, up to ~1 min. */
+export const DRAIN_TIMEOUT_MS = 90_000;
+
+const teardowns = new Set<() => Promise<unknown>>();
+const inFlight = new Set<Promise<unknown>>();
+
+/** Runs `stop` before the wallet is disposed (what works on top of it). Returns the undo. */
+export function onWalletTeardown(stop: () => Promise<unknown>): () => void {
+  teardowns.add(stop);
+  return () => void teardowns.delete(stop);
+}
+
+/** Marks `work` as moving money: a wallet dropped meanwhile lets it finish before it is disposed. */
+export function trackWalletWork<T>(work: Promise<T>): Promise<T> {
+  const settled = work.then(
+    () => {},
+    () => {}
+  );
+  inFlight.add(settled);
+  void settled.then(() => inFlight.delete(settled));
+  return work;
+}
+
+/**
+ * Stops the wallet's background renewals and subscriptions, for good: the SDK builds its managers
+ * again on demand, even after `dispose`, and those hold the key.
+ */
+async function dispose(wallet: Wallet | undefined) {
+  if (!wallet) return;
+  const locked = () => Promise.reject(new Error("The wallet is locked"));
+  wallet.getVtxoManager = locked;
+  wallet.getContractManager = locked;
+  await wallet.dispose().catch(() => {});
+}
+
+/** Lightning first, then the work in flight (both within the timeout), then the wallet. */
+async function tearDown(wallet: Wallet | undefined) {
+  if (!wallet) return;
+  const stopping = [...teardowns].map((stop) => stop());
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    Promise.allSettled(stopping).then(() => Promise.allSettled([...inFlight])),
+    new Promise((resolve) => (timer = setTimeout(resolve, DRAIN_TIMEOUT_MS))),
+  ]);
+  clearTimeout(timer);
+  await dispose(wallet);
 }
 
 export const useWalletStore = create<WalletStore>((set, get) => {
@@ -35,7 +78,7 @@ export const useWalletStore = create<WalletStore>((set, get) => {
     current = null;
     const { wallet } = get();
     set({ wallet: undefined, pubkey: undefined, addresses: undefined });
-    dispose(wallet);
+    void tearDown(wallet);
   };
 
   async function build(
@@ -60,13 +103,13 @@ export const useWalletStore = create<WalletStore>((set, get) => {
         boardingAddress: await wallet.getBoardingAddress(),
       };
       if (!isCurrent()) {
-        dispose(wallet);
+        void dispose(wallet);
         return false;
       }
       set({ wallet, pubkey, addresses });
       return true;
     } catch (error) {
-      dispose(wallet);
+      void dispose(wallet);
       console.error("Wallet init failed (operator unreachable?)", error);
       return false;
     }
