@@ -10,7 +10,9 @@ describe("withTimeouts", () => {
       source(() => new Promise<never>(() => {})),
       10
     );
-    await expect(slow.getVtxos({ scripts: [] })).rejects.toThrow(/timed out/);
+    await expect(slow.getVtxos({ scripts: [], pageIndex: 0, pageSize: 500 })).rejects.toThrow(
+      /timed out/
+    );
     await expect(slow.getVirtualTxs([])).rejects.toThrow(/timed out/);
   });
 
@@ -19,6 +21,9 @@ describe("withTimeouts", () => {
       source(async () => ({ vtxos: [], txs: [] })),
       1000
     );
-    await expect(fast.getVtxos({ scripts: [] })).resolves.toEqual({ vtxos: [], txs: [] });
+    await expect(fast.getVtxos({ scripts: [], pageIndex: 0, pageSize: 500 })).resolves.toEqual({
+      vtxos: [],
+      txs: [],
+    });
   });
 });
