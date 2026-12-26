@@ -6,7 +6,7 @@ import type { Session } from "next-auth";
 import type { NextRequest } from "next/server";
 import type { z } from "zod";
 import { db } from "@/db";
-import { clientIp, rateLimit } from "@/lib/auth/rate-limit";
+import { clientIp, consumeRateLimit } from "@/lib/auth/rate-limit";
 import { requireAdminRoute, requireSessionRoute } from "@/lib/auth/session";
 import {
   bodySha256Hex,
@@ -249,14 +249,14 @@ async function verifySignedRequest(
   // (and, for `payment-buyer`, before the payment lookup). Without a proxy IP header (local
   // development) the bucket falls back to the signer pubkey (body-pubkey) or the payment id.
   const limit = opts.rateLimit ?? (isPublicSigner(signer) ? DEFAULT_PUBLIC_RATE_LIMIT : null);
-  const overLimit = (fallback: string) => {
+  const overLimit = async (fallback: string) => {
     if (!limit) return false;
     const ip = clientIp(req);
-    return !rateLimit(
+    return !(await consumeRateLimit(
       `signed:${limit.name}:${ip ? `ip:${ip}` : fallback}`,
       limit.limit,
       limit.windowMs
-    );
+    ));
   };
   const tooMany = () => ({
     ok: false as const,
@@ -271,10 +271,10 @@ async function verifySignedRequest(
       return { ok: false, response: fail(400, "Invalid request body") };
     }
     pubkey = candidate.data;
-    if (overLimit(`pk:${pubkey}`)) return tooMany();
+    if (await overLimit(`pk:${pubkey}`)) return tooMany();
   } else if (signer === "payment-buyer") {
     const id = opts.params.id ?? "";
-    if (overLimit(`payment:${id}`)) return tooMany();
+    if (await overLimit(`payment:${id}`)) return tooMany();
     const payment = id
       ? await db.payment.findUnique({ where: { id }, select: { buyerPubkey: true } })
       : null;
@@ -289,7 +289,7 @@ async function verifySignedRequest(
       return { ok: false, response: fail(400, "Invalid request body") };
     }
     const id = opts.params.id ?? "";
-    if (overLimit(`payment:${id}`)) return tooMany();
+    if (await overLimit(`payment:${id}`)) return tooMany();
     const parties = id ? await chatPartyKeys(id) : null;
     if (!parties) return { ok: false, response: fail(404, "Payment not found") };
     if (!parties.includes(candidate.data)) {
@@ -304,11 +304,11 @@ async function verifySignedRequest(
     const keyLimit = opts.rateLimit ?? MERCHANT_KEY_RATE_LIMIT;
     const ip = clientIp(req);
     if (
-      !rateLimit(
+      !(await consumeRateLimit(
         `signed:${keyLimit.name}:${ip ? `ip:${ip}` : `pk:${candidate.data}`}`,
         keyLimit.limit,
         keyLimit.windowMs
-      )
+      ))
     ) {
       return tooMany();
     }
@@ -337,7 +337,7 @@ async function verifySignedRequest(
     pubkey = candidate.data;
   } else {
     pubkey = session!.user.pubkey;
-    if (overLimit(`pk:${pubkey}`)) return tooMany();
+    if (await overLimit(`pk:${pubkey}`)) return tooMany();
   }
 
   // 6. Freshness: stale requests and requests future-dated beyond a small clock skew are rejected,

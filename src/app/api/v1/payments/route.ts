@@ -1,5 +1,5 @@
 import { apiError, requireApiKey } from "@/lib/api-route";
-import { rateLimit } from "@/lib/auth/rate-limit";
+import { consumeRateLimit } from "@/lib/auth/rate-limit";
 import {
   IdempotencyConflictError,
   MerchantNotReadyError,
@@ -17,9 +17,8 @@ import { createPaymentSchema, idempotencyKeySchema } from "@/validators/payments
 export async function POST(request: Request) {
   const auth = await requireApiKey(request);
   if (!auth.ok) return auth.response;
-  if (
-    !rateLimit(`api-create-payment:${auth.merchantPubkey}`, config.apiPaymentsPerMinute, 60_000)
-  ) {
+  const bucket = `api-create-payment:${auth.merchantPubkey}`;
+  if (!(await consumeRateLimit(bucket, config.apiPaymentsPerMinute, 60_000))) {
     return apiError(429, "Too many payments created. Try again in a minute.");
   }
 
