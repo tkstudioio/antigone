@@ -353,6 +353,13 @@ export const ROUTES: readonly RouteEntry[] = [
     auth: "Bearer CRON_SECRET",
     summary: "Sync payments and renew contract coins near batch expiry",
   },
+  {
+    path: "/api/internal/prune",
+    method: "GET",
+    audience: "cron",
+    auth: "Bearer CRON_SECRET",
+    summary: "Delete ended rate limits, expired challenges and old signed requests (not evidence)",
+  },
   // Docs
   {
     path: "/api/docs/search",
