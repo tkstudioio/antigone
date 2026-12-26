@@ -1,7 +1,7 @@
 import { ArkAddress } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { hex } from "@scure/base";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { addressToScript } from "@/lib/ark/address";
 import type { OperatorInfo } from "@/lib/ark/operator";
 import { signMessage } from "@/lib/auth/signature";
@@ -209,7 +209,9 @@ describe("verifyPaymentContract", () => {
   });
 
   it("names the timing and renewal fields the gateway did not publish", async () => {
-    expect(await mismatches(await tampered({ renewalWindow: 3_600 }))).toEqual(["renewalWindow"]);
+    expect(await mismatches(await tampered({ renewalWindow: 2 * 86_400 }))).toEqual([
+      "renewalWindow",
+    ]);
     expect(await mismatches(await tampered({ maxRenewFee: honestParams.maxRenewFee - 1 }))).toEqual(
       ["maxRenewFee"]
     );
@@ -408,6 +410,47 @@ describe("verifyMerchantPayment", () => {
 
   it("blocks without any signed payout", async () => {
     expect(await merchantMismatches({ payoutActions: [] })).toEqual(["merchantScript"]);
+  });
+});
+
+// The gateway publishes its own timing: one that lies in the config AND in the contract is consistent,
+// so only the bounds bundled in this app can refuse it.
+describe("timing bounds", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  async function consistentLie(patch: Partial<typeof GATEWAY>) {
+    const gateway = { ...GATEWAY, ...patch };
+    const claimAt = REGISTERED_AT + gateway.disputeWindowSec;
+    const server = await tampered({
+      claimAt,
+      arbitrateBy: claimAt + gateway.arbitrationSec,
+      renewalWindow: gateway.renewalWindowSec,
+    });
+    return { ...server, gateway };
+  }
+
+  it.each([
+    { disputeWindowSec: 1 },
+    { disputeWindowSec: 86_399 },
+    { disputeWindowSec: 365 * 86_400 },
+    { arbitrationSec: 60 },
+    { arbitrationSec: 365 * 86_400 },
+    { renewalWindowSec: 60 },
+    { payWindowSec: 30 * 86_400 },
+  ])("blocks a consistent gateway that publishes %o", async (patch) => {
+    expect(await mismatches(await consistentLie(patch))).toEqual(["timing"]);
+  });
+
+  it("accepts the bounds themselves", async () => {
+    expect(await mismatches(await consistentLie({ disputeWindowSec: 86_400 }))).toEqual([]);
+  });
+
+  it("honours the test switch in development only", async () => {
+    vi.stubEnv("NEXT_PUBLIC_ALLOW_TEST_TIMING", "true");
+    vi.stubEnv("NODE_ENV", "development");
+    expect(await mismatches(await consistentLie({ disputeWindowSec: 240 }))).toEqual([]);
+    vi.stubEnv("NODE_ENV", "production");
+    expect(await mismatches(await consistentLie({ disputeWindowSec: 240 }))).toEqual(["timing"]);
   });
 });
 

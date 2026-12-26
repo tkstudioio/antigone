@@ -1,4 +1,5 @@
 import { OPERATOR_URL } from "@/lib/ark/operator";
+import { clampTiming, type GatewayTiming } from "@/lib/contract/timing";
 import { clampLinkTtlMinutes } from "@/lib/payment-link";
 
 const MINUTE = 60_000;
@@ -8,6 +9,19 @@ const DAY = 24 * HOUR;
 function num(name: string, fallback: number): number {
   const value = Number(process.env[name]);
   return process.env[name] && Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+/**
+ * A contract timing setting in milliseconds, kept inside the bounds every browser enforces
+ * (`TIMING_BOUNDS`): outside them no buyer could pay, so the nearest bound is used, loudly.
+ */
+function timingMs(name: string, fallback: number, unitMs: number, key: keyof GatewayTiming) {
+  const wanted = (num(name, fallback) * unitMs) / 1000;
+  const seconds = clampTiming(key, wanted);
+  if (seconds !== wanted) {
+    console.error(`[config] ${name} is outside the accepted bounds: using ${seconds} seconds`);
+  }
+  return seconds * 1000;
 }
 
 /** `POST /api/v1/payments` calls per minute and merchant (`API_PAYMENTS_PER_MINUTE`). */
@@ -27,10 +41,10 @@ export const config = {
   // Clamped to the bounds a request may ask for, so the dashboard can always send it back.
   defaultLinkTtlMs: clampLinkTtlMinutes(num("CHECKOUT_TTL_MINUTES", 30)) * MINUTE,
   // Time to pay once the customer clicked "Pay now" (the buyer registered).
-  payWindowMs: num("PAY_WINDOW_MINUTES", 10) * MINUTE,
-  disputeWindowMs: num("DISPUTE_WINDOW_DAYS", 7) * DAY,
-  arbitrationMs: num("ARBITRATION_DAYS", 3) * DAY,
-  renewWindowMs: num("RENEW_WINDOW_HOURS", 24) * HOUR,
+  payWindowMs: timingMs("PAY_WINDOW_MINUTES", 10, MINUTE, "payWindowSec"),
+  disputeWindowMs: timingMs("DISPUTE_WINDOW_DAYS", 7, DAY, "disputeWindowSec"),
+  arbitrationMs: timingMs("ARBITRATION_DAYS", 3, DAY, "arbitrationSec"),
+  renewWindowMs: timingMs("RENEW_WINDOW_HOURS", 24, HOUR, "renewalWindowSec"),
   // Limits on payment creation, per merchant (429 beyond them).
   apiPaymentsPerMinute: num("API_PAYMENTS_PER_MINUTE", DEFAULT_API_PAYMENTS_PER_MINUTE),
   dashboardPaymentsPerMinute: num(
@@ -96,7 +110,7 @@ export function nextAuthSecret(): string | null {
  * `GET /api/public/config` publishes it for the buyer's browser to check `claimAt`, `arbitrateBy`
  * and `renewalWindow` against.
  */
-export function gatewayTiming() {
+export function gatewayTiming(): GatewayTiming {
   return {
     disputeWindowSec: Math.round(config.disputeWindowMs / 1000),
     arbitrationSec: Math.round(config.arbitrationMs / 1000),

@@ -50,6 +50,37 @@ describe("gatewayTiming", () => {
     const { gatewayTiming } = await import("./config");
     expect(gatewayTiming().payWindowSec).toBe(600);
   });
+
+  it("keeps every window inside the bounds browsers enforce", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubEnv("DISPUTE_WINDOW_DAYS", "0.001");
+    vi.stubEnv("ARBITRATION_DAYS", "1000");
+    vi.stubEnv("RENEW_WINDOW_HOURS", "0.1");
+    vi.stubEnv("PAY_WINDOW_MINUTES", "100000");
+    vi.resetModules();
+    const { gatewayTiming } = await import("./config");
+    expect(gatewayTiming()).toEqual({
+      disputeWindowSec: 86_400,
+      arbitrationSec: 14 * 86_400,
+      renewalWindowSec: 12 * 3_600,
+      payWindowSec: 3_600,
+    });
+    expect(error).toHaveBeenCalledTimes(4);
+    error.mockRestore();
+  });
+
+  it("lets the e2e scripts shorten them, never in production", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubEnv("DISPUTE_WINDOW_DAYS", String(240 / 86_400));
+    vi.stubEnv("NEXT_PUBLIC_ALLOW_TEST_TIMING", "true");
+    vi.stubEnv("NODE_ENV", "development");
+    vi.resetModules();
+    expect((await import("./config")).gatewayTiming().disputeWindowSec).toBe(240);
+    vi.stubEnv("NODE_ENV", "production");
+    vi.resetModules();
+    expect((await import("./config")).gatewayTiming().disputeWindowSec).toBe(86_400);
+    error.mockRestore();
+  });
 });
 
 describe("payment creation limits", () => {

@@ -18,6 +18,7 @@ import {
   type PaymentParams,
 } from "@/lib/contract/params";
 import { computePaymentRef } from "@/lib/contract/payment-ref";
+import { timingViolations } from "@/lib/contract/timing";
 import { CURRENT_VERSION, contractVersionOf, findContractVersion } from "@/lib/contract/versions";
 
 /** The header that carries the signature. */
@@ -298,6 +299,12 @@ export async function verifyPaymentEvent(
   if (params.arbitrateBy - params.claimAt !== options.timing.arbitrationSec) {
     throw new Error("arbitrateBy - claimAt is not the gateway's published arbitration window");
   }
+  // The published values are the gateway's word too: this app's own bounds.
+  const outside = timingViolations({
+    arbitrationSec: params.arbitrateBy - params.claimAt,
+    renewalWindowSec: params.renewalWindow,
+  });
+  if (outside.length > 0) throw new Error(`timing outside the accepted bounds: ${outside}`);
 
   let paymentRef: string;
   try {
