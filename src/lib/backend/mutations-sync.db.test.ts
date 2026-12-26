@@ -872,6 +872,47 @@ describe("syncPayment: the coin's chain and overlapping runs (R-P2-28)", () => {
     });
   });
 
+  it("follows a renewal past a stranger's dust coin in its commitment, and bounces the dust", async () => {
+    const { id, openScript } = await registered("paid");
+    const C = "c7".repeat(32);
+    const mine = coin(openScript, 100_000, { isSpent: true, settledBy: C });
+    const renewed = coin(openScript, 100_000, { commitmentTxIds: [C] });
+    const dust = coin(openScript, 330, { commitmentTxIds: [C] });
+    await db.payment.update({ where: { id }, data: { coinOutpoint: `${mine.txid}:0` } });
+    const result = await sync.syncPayment(id);
+    expect(result.pending).toEqual([{ paymentId: id, action: "bounce", coin: `${dust.txid}:0` }]);
+    expect(await row(id)).toMatchObject({ coinOutpoint: `${renewed.txid}:0`, flags: null });
+  });
+
+  it("lists fallback for disputed coins past arbitrateBy after an ambiguous renewal", async () => {
+    const now = new Date();
+    const C = "c8".repeat(32);
+    const { id, disputeScript, openScript } = await registered("disputed", {
+      claimAt: new Date(now.getTime() - 2 * MINUTE),
+      arbitrateBy: new Date(now.getTime() - MINUTE),
+    });
+    const mine = coin(disputeScript, 100_000, { isSpent: true, settledBy: C });
+    coin(disputeScript, 100_000, { isSpent: true, settledBy: C });
+    const a = coin(disputeScript, 99_900, { commitmentTxIds: [C] });
+    const b = coin(disputeScript, 99_850, { commitmentTxIds: [C] });
+    coin(openScript, 100_000); // not at the disputed script: no fallback
+    await db.payment.update({ where: { id }, data: { coinOutpoint: `${mine.txid}:0` } });
+    const result = await sync.syncPayment(id, now);
+    expect(result.pending).toEqual(
+      expect.arrayContaining(
+        [a, b].map((c) => ({ paymentId: id, action: "fallback", coin: `${c.txid}:0` }))
+      )
+    );
+    expect(result.pending).toHaveLength(2);
+
+    // Before the arbiter's deadline nothing is listed.
+    await db.payment.update({
+      where: { id },
+      data: { arbitrateBy: new Date(now.getTime() + MINUTE) },
+    });
+    expect((await sync.syncPayment(id, now)).pending).toEqual([]);
+  });
+
   it("still renews and claims an extra coin after an unclassified spend, never bounces", async () => {
     const f = fixture("open.claim");
     const id = await fromFixture(f, "paid");

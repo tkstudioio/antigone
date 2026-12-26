@@ -144,9 +144,12 @@ reports `isSpent`, `spentBy`, `arkTxId`, `settledBy` or `isUnrolled` (`isCoinSpe
   commitment, each old coin is paired with its own renewal (`renewalOf`: a candidate is kept only
   if the other renewed coins can still be paired; equal values are interchangeable). Only batch
   outputs of the commitment count (not preconfirmed coins, which list their ancestors'
-  commitments), and there must be exactly one per coin the commitment settled at the script. If
-  the count differs or the coins could still swap roles, the walk stops with flag
-  `ambiguous_renewal` (an unfinished walk, above);
+  commitments), and only those that could be the renewal of a coin the commitment settled at the
+  script: anybody can land a coin there in the same commitment, and one that fits no settled coin
+  (e.g. dust) is a stranger's and is ignored here (it is judged below like any other coin). If a
+  renewal is missing or the coins could still swap roles (candidates of different values, or one
+  with an asset and one without), the walk stops with flag `ambiguous_renewal` (an unfinished walk,
+  above);
 - anything else (e.g. unrolled): left as it is.
 
 ## Flags

@@ -51,7 +51,14 @@ export type WatchedCoin = {
   commitmentTxIds?: string[];
   /** Created by an Arkade transaction, not a batch output (lists its ancestors' commitments). */
   isPreconfirmed?: boolean;
+  /** Arkade assets the coin carries besides its sats (absent or empty: none). */
+  assets?: readonly { assetId: string; amount: bigint }[];
 };
+
+/** Whether the coin carries an Arkade asset, which none of the app's spends routes. */
+export function carriesAsset(coin: Pick<WatchedCoin, "assets">): boolean {
+  return (coin.assets?.length ?? 0) > 0;
+}
 
 export type ObservedSpend =
   /** The Arkade transaction the coin's `arkTxId` names, base64 PSBT as `getVirtualTxs` returns it. */
@@ -227,23 +234,46 @@ function fits(maxRenewFee: number, old: WatchedCoin, next: WatchedCoin): boolean
   );
 }
 
-/** True when every coin of `olds` can be paired with its own coin of `news`. */
+const byValue = (a: WatchedCoin, b: WatchedCoin) => a.value - b.value;
+
+/**
+ * True when every coin of `olds` can be paired with its own coin of `news`. Each old coin accepts
+ * the values `[value − maxRenewFee, value]`, ranges of one length, so giving the smallest old coin
+ * the smallest value it accepts, and so on upwards, finds a pairing whenever there is one.
+ */
 function canPair(maxRenewFee: number, olds: WatchedCoin[], news: WatchedCoin[]): boolean {
-  if (olds.length === 0) return true;
-  const [first, ...rest] = olds;
-  return news.some(
-    (n, i) =>
-      fits(maxRenewFee, first, n) &&
-      canPair(
-        maxRenewFee,
-        rest,
-        news.filter((_, j) => j !== i)
-      )
-  );
+  const free = [...news].sort(byValue);
+  let next = 0;
+  for (const old of [...olds].sort(byValue)) {
+    while (next < free.length && free[next].value + maxRenewFee < old.value) next++;
+    if (next === free.length || !fits(maxRenewFee, old, free[next])) return false;
+    next++;
+  }
+  return true;
 }
 
-/** Coins renewed together beyond which the pairing is not searched (it is then ambiguous). */
-const MAX_PAIRED = 8;
+/**
+ * The coins that matter to the pairing of `coin`: the new coins that fit it, the settled coins those
+ * could also renew, the new coins that fit these, and so on. A coin outside this group (a stranger's
+ * dust sent to the script) cannot change which new coin is whose.
+ */
+function pairingGroup<C extends WatchedCoin>(
+  maxRenewFee: number,
+  coin: WatchedCoin,
+  others: WatchedCoin[],
+  created: C[]
+): { olds: WatchedCoin[]; news: C[] } {
+  const olds = [coin]; // grows while it is walked
+  const news: C[] = [];
+  for (const old of olds) {
+    for (const n of created) {
+      if (news.includes(n) || !fits(maxRenewFee, old, n)) continue;
+      news.push(n);
+      olds.push(...others.filter((o) => !olds.includes(o) && fits(maxRenewFee, o, n)));
+    }
+  }
+  return { olds: olds.slice(1), news };
+}
 
 /**
  * The coin a renewal of `coin` created: `coin` is settled by a commitment, and its renewal is a
@@ -251,14 +281,16 @@ const MAX_PAIRED = 8;
  *
  * Other coins at the same script (an extra coin of the payment) may be renewed in the same
  * commitment, so a candidate is kept only if the other renewed coins can still be paired with
- * their own renewals. When the kept candidates do not all carry the same value, the coins could
- * swap roles: "ambiguous" (equal values are interchangeable; the first by outpoint is taken).
+ * their own renewals. When the kept candidates are not all alike (value, and whether they carry an
+ * asset), the coins could swap roles: "ambiguous" (coins that are alike are interchangeable; the
+ * first by outpoint is taken).
  *
  * Only batch outputs of the commitment count (not preconfirmed coins: an Arkade transaction's
  * outputs list their ancestors' commitments, so a later payment would look like a renewal), and
- * there must be exactly one per coin the commitment settled at this script; any other count is
- * "ambiguous" (a renewal not indexed, or a coin that boarded into the same batch).
- * `coins` is everything the indexer reports at the coin's script.
+ * only the coins that could be the renewal of a settled one (`pairingGroup`): anybody can land a
+ * coin at the script in the same commitment, and one that fits no settled coin is a stranger's,
+ * not a candidate. Fewer new coins than settled ones in the group (a renewal not indexed) is
+ * "ambiguous". `coins` is everything the indexer reports at the coin's script.
  */
 export function renewalOf<C extends WatchedCoin>(
   contract: WatchedContract,
@@ -272,28 +304,25 @@ export function renewalOf<C extends WatchedCoin>(
   const others = sameScript.filter(
     (c) => c.settledBy === commitment && !c.arkTxId && !sameOutpoint(c, coin)
   );
-  const news = sameScript.filter(
+  const created = sameScript.filter(
     (c) =>
       (c.commitmentTxIds ?? []).includes(commitment) &&
       c.isPreconfirmed !== true &&
       !sameOutpoint(c, coin)
   );
-  const candidates = news.filter((n) => fits(maxRenewFee, coin, n)).sort(outpointOrder);
+  const candidates = created.filter((n) => fits(maxRenewFee, coin, n)).sort(outpointOrder);
   if (candidates.length === 0) return { kind: "none" };
-  if (news.length !== others.length + 1) return { kind: "ambiguous", candidates };
-  if (others.length >= MAX_PAIRED) {
-    return new Set(candidates.map((c) => c.value)).size === 1
-      ? { kind: "renewed", coin: candidates[0] }
-      : { kind: "ambiguous", candidates };
-  }
+  // Fewer new coins than settled ones leaves no feasible candidate: ambiguous, below.
+  const { olds, news } = pairingGroup(maxRenewFee, coin, others, created);
   const feasible = candidates.filter((c) =>
     canPair(
       maxRenewFee,
-      others,
+      olds,
       news.filter((n) => !sameOutpoint(n, c))
     )
   );
-  if (feasible.length > 0 && new Set(feasible.map((c) => c.value)).size === 1) {
+  const alike = new Set(feasible.map((c) => `${c.value}|${carriesAsset(c)}`)).size === 1;
+  if (alike) {
     return { kind: "renewed", coin: feasible[0] };
   }
   return { kind: "ambiguous", candidates };

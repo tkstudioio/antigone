@@ -324,11 +324,63 @@ describe("renewalOf: coins renewed in the same commitment", () => {
     });
   });
 
-  it("is ambiguous unless the commitment has one output at the script per coin it settled", () => {
+  it("ignores a stranger's coin that landed at the script in the same commitment", () => {
     const mine = old(100_000);
     const next = fresh(99_950);
-    const boarded = fresh(50_000); // another coin that boarded into the same batch
-    expect(renewalOf(contract(), mine, [mine, next, boarded]).kind).toBe("ambiguous");
+    // Dust, a boarded coin, and values just outside what a renewal of `mine` can carry.
+    for (const value of [330, 50_000, 99_799, 100_001]) {
+      const stranger = fresh(value);
+      expect(renewalOf(contract(), mine, [mine, stranger, next])).toEqual({
+        kind: "renewed",
+        coin: next,
+      });
+    }
+  });
+
+  it("pairs two real renewals next to a stranger's dust coin", () => {
+    const mine = old(100_000);
+    const extra = old(120_000);
+    const a = fresh(99_950);
+    const b = fresh(119_900);
+    const coins = [mine, extra, fresh(330), b, a];
+    expect(renewalOf(contract(), mine, coins)).toEqual({ kind: "renewed", coin: a });
+    expect(renewalOf(contract(), extra, coins)).toEqual({ kind: "renewed", coin: b });
+  });
+
+  it("is not held up by an unrelated coin of the commitment whose renewal is missing", () => {
+    const mine = old(100_000);
+    const dust = old(400);
+    const next = fresh(100_000);
+    expect(renewalOf(contract(), mine, [mine, dust, next])).toEqual({
+      kind: "renewed",
+      coin: next,
+    });
+  });
+
+  it("is ambiguous when a stranger's coin could itself be the renewal", () => {
+    const mine = old(100_000);
+    expect(renewalOf(contract(), mine, [mine, fresh(99_950), fresh(99_900)]).kind).toBe(
+      "ambiguous"
+    );
+  });
+
+  it("is ambiguous while the renewal of an interchangeable coin is not indexed", () => {
+    const mine = old(100_000);
+    const extra = old(100_000);
+    expect(renewalOf(contract(), mine, [mine, extra, fresh(99_950)]).kind).toBe("ambiguous");
+  });
+
+  it("does not treat a coin with an asset and one without as interchangeable", () => {
+    const mine = old(100_000);
+    const tagged = { ...fresh(100_000), assets: [{ assetId: "aa", amount: BigInt(1) }] };
+    expect(renewalOf(contract(), mine, [mine, fresh(100_000), tagged]).kind).toBe("ambiguous");
+  });
+
+  it("pairs many coins renewed together", () => {
+    const olds = Array.from({ length: 40 }, (_, i) => old(100_000 + i * 150));
+    const news = olds.map((o) => fresh(o.value));
+    const coins = [...olds, ...news];
+    expect(renewalOf(contract(), olds[0], coins)).toEqual({ kind: "renewed", coin: news[0] });
   });
 
   it("ignores coins of other commitments and scripts", () => {
