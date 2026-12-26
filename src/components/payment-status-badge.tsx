@@ -138,6 +138,11 @@ export const FLAG_TEXT: Record<PaymentFlag, FlagText> = {
     text: "The funds arrived expired or about to expire on the network. The payment counts as paid only once they are renewed: ship only if its status is Paid.",
     actionable: true,
   },
+  late: {
+    label: "Paid late",
+    text: "The customer paid after the time to pay had ended. Check that the price still holds before you ship, or refund them.",
+    actionable: true,
+  },
   bounced: {
     label: "Returned to customer",
     text: "The payment went back to the customer automatically.",

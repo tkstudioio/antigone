@@ -71,6 +71,8 @@ the buyer disputes sends `payment.disputed` the same way.
 }
 ```
 
+- `flags` of `payment.paid` contains `late` when the coin was created after the pay deadline: check
+  that the price still holds before shipping.
 - `id` is the same on every retry of the event: deduplicate on it (delivery is at least once).
 - `data.status` is the status after the change (always the type without `payment.`); `amount`,
   `fee`, `paidAmount` are integer sats

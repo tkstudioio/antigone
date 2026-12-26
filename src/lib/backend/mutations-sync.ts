@@ -182,6 +182,7 @@ const WATCH_SELECT = {
   txids: true,
   claimAt: true,
   arbitrateBy: true,
+  expiresAt: true,
   vtxoExpiresAt: true,
   flags: true,
 } satisfies Prisma.PaymentSelect;
@@ -450,6 +451,31 @@ async function advance(
   // What the buyer paid: the value of the coin first recorded, whatever renewals took since.
   let paidAmount = row.paidAmount === null ? null : Number(row.paidAmount);
 
+  /**
+   * The unpaid payment becomes `paid` by the coin the buyer sent (`arrived`); false when another
+   * run moved it first. `late` is written with the transition, so the payment.paid event carries
+   * it: the contract takes the money after the pay deadline, but the price may no longer hold.
+   */
+  const markPaid = async (
+    arrived: IndexedCoin,
+    seenCoin: string | null,
+    patch: Prisma.PaymentUpdateManyMutationInput = {}
+  ): Promise<boolean> => {
+    const from = status;
+    const won = await transition(
+      row.id,
+      from,
+      "paid",
+      { ...patch, paidAt: arrived.createdAt },
+      { coinOutpoint: seenCoin },
+      { at: now, flags: arrived.createdAt > row.expiresAt ? ["late"] : [] }
+    );
+    if (!won) return false;
+    transitions.push({ paymentId: row.id, from, to: "paid", at: now, txid: arrived.txid });
+    status = "paid";
+    return true;
+  };
+
   // 1. Funding: the first coin the contract counts as funded becomes the payment's coin. `paid`
   // only when it carries the whole `amount` (R-P2-27) and is money the merchant can count on
   // (`unsoundness`). A coin within the renewal budget short of the amount is `underpaid`; either
@@ -474,23 +500,7 @@ async function advance(
         txids: JSON.stringify(txids),
       };
       if (first.value >= params.amount && reasons.length === 0) {
-        const won = await transition(
-          row.id,
-          status,
-          "paid",
-          { ...patch, paidAt: first.createdAt },
-          { coinOutpoint: null },
-          { at: now }
-        );
-        if (!won) return await lost();
-        transitions.push({
-          paymentId: row.id,
-          from: status,
-          to: "paid",
-          at: now,
-          txid: first.txid,
-        });
-        status = "paid";
+        if (!(await markPaid(first, null, patch))) return await lost();
       } else {
         const { count } = await db.payment.updateMany({
           where: { id: row.id, status, coinOutpoint: null },
@@ -529,23 +539,7 @@ async function advance(
         unsoundness(coin, now).length === 0
       ) {
         const arrived = openCoins.find((c) => c.txid === txids[0]) ?? coin;
-        const won = await transition(
-          row.id,
-          status,
-          "paid",
-          { paidAt: arrived.createdAt },
-          { coinOutpoint: coinRef },
-          { at: now }
-        );
-        if (!won) return await lost();
-        transitions.push({
-          paymentId: row.id,
-          from: status,
-          to: "paid",
-          at: now,
-          txid: arrived.txid,
-        });
-        status = "paid";
+        if (!(await markPaid(arrived, coinRef))) return await lost();
       }
       if (coin.isSwept) flags.add("swept");
       if (carriesAsset(coin)) flags.add("carries_asset");

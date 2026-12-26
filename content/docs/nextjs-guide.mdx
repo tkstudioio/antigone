@@ -282,6 +282,11 @@ export async function syncOrderFromPayment(paymentId: string) {
   let status = ORDER_STATUS[payment.status];
   // Funded but short of the amount: never "paid". Refund it or let it be claimed (you get less).
   if (payment.flags.includes("underpaid") && status === "pending_payment") status = "needs_review";
+  // Paid after the pay deadline: check that the price still holds, then set the order to "paid" by
+  // hand and start its fulfilment (an order already "paid" is not sent back to review).
+  if (payment.flags.includes("late") && status === "paid" && order.status !== "paid") {
+    status = "needs_review";
+  }
   if (status === order.status) return order;
 
   const updated = await prisma.order.update({ where: { id: order.id }, data: { status } });

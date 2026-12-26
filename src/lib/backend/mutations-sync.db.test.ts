@@ -409,6 +409,58 @@ describe("syncPayment: funding (Review Focus 2)", () => {
     expect((await row(id)).status).toBe("paid");
   });
 
+  it.each(["awaiting_payment", "expired"] as const)(
+    "flags a payment paid after its deadline as late, in the payment.paid event too (from %s)",
+    async (status) => {
+      const { id, openScript } = await registered(status, {
+        expiresAt: new Date(Date.now() - 60 * MINUTE),
+      });
+      coin(openScript, 100_000, { createdAt: new Date(Date.now() - 59 * MINUTE) });
+      await sync.syncPayment(id);
+      expect(await row(id)).toMatchObject({ status: "paid", flags: "late" });
+      expect((await queries.getPaymentForMerchant(merchantPubkey, id))?.flags).toEqual(["late"]);
+      const [event] = await db.webhookEvent.findMany({ where: { paymentId: id } });
+      expect(event.type).toBe("payment.paid");
+      expect(JSON.parse(event.payload).data.flags).toEqual(["late"]);
+    }
+  );
+
+  it("is not late when the coin arrived in time and was only seen after the deadline", async () => {
+    const { id, openScript } = await registered("expired", {
+      expiresAt: new Date(Date.now() - 60 * MINUTE),
+    });
+    coin(openScript, 100_000, { createdAt: new Date(Date.now() - 61 * MINUTE) });
+    await sync.syncPayment(id);
+    expect(await row(id)).toMatchObject({ status: "paid", flags: null });
+  });
+
+  it("judges lateness on the coin the buyer sent, not on its renewal", async () => {
+    for (const [arrivedAgo, flags] of [
+      [61, "coin_at_risk"],
+      [59, "coin_at_risk,late"],
+    ] as const) {
+      chain.coins = [];
+      const C = `${arrivedAgo}`.padStart(64, "f");
+      const { id, openScript } = await registered("expired", {
+        expiresAt: new Date(Date.now() - 60 * MINUTE),
+      });
+      const c = coin(openScript, 100_000, {
+        createdAt: new Date(Date.now() - arrivedAgo * MINUTE),
+        expiresAt: new Date(Date.now() + 2 * 60 * MINUTE),
+      });
+      await sync.syncPayment(id);
+      c.isSpent = true;
+      c.settledBy = C;
+      coin(openScript, 100_000, { commitmentTxIds: [C], createdAt: new Date() });
+      await sync.syncPayment(id);
+      const stored = await row(id);
+      expect(stored.status).toBe("paid");
+      expect(stored.flags!.split(",").filter((f) => f !== "renew_overdue")).toEqual(
+        flags.split(",")
+      );
+    }
+  });
+
   describe("a full coin the payment cannot count on is recorded, not paid", () => {
     const HOUR = 60 * MINUTE;
     const ASSETS = [{ assetId: "ab".repeat(34), amount: BigInt(7) }];

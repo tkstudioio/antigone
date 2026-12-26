@@ -160,6 +160,11 @@ the watcher keeps reading an expired payment's address until its `arbitrateBy`, 
 moves it to `paid` (a second `payment.*` event follows). Treat `payment.expired` as "probably
 abandoned", not as "will never be paid".
 
+A payment whose coin was created after the pay deadline carries the flag **`late`**, in the API and in
+the `payment.paid` event (`data.flags`); one that arrived in time and was only seen later does not.
+The amount is in sats and was fixed when you created the payment, so if your prices are in another
+currency **review late orders before you ship**: accept the price, or refund the buyer.
+
 ## Underpaid, overpaid, extra coins, bounces
 
 The contract accepts a coin as **funded** when it is short of `amount` by at most 4 ×
@@ -193,6 +198,7 @@ judges each coin at the contract address:
 | `underpaid`         | The payment's coin is funded for the contract but short of `amount`.                     |
 | `carries_asset`     | A coin of the payment carries an Arkade asset: it cannot be paid out or refunded from the gateway, and never makes the payment `paid`. |
 | `coin_at_risk`      | The coin arrived swept, unrolled or less than 12 h from its batch expiry: `paid` only once renewed. |
+| `late`              | Paid by a coin created after the pay deadline: check the price before you ship. |
 | `extra_coin`        | Other funded coins sit at the payment's address (`extraCoins`).                          |
 | `bounced`           | The payment's own coin was bounced back to the buyer.                                    |
 | `swept`             | The operator swept a coin's batch: recovering it needs a person (batch swap).            |

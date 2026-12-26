@@ -17,6 +17,8 @@ export const PAYMENT_FLAGS = [
    * expiry (or none known): the payment stays unpaid until the coin is renewed.
    */
   "coin_at_risk",
+  /** Paid by a coin created after the pay deadline (`expiresAt`): the price may be stale. */
+  "late",
   /** The payment's own coin was bounced back to the buyer (renewal fees pushed it out of the band). */
   "bounced",
   /** Other funded coins sit at the payment's address (see `extraCoins`). */
