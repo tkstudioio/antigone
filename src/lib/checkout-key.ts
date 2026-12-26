@@ -1,5 +1,6 @@
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
+import { contractBackupSchema, type ContractBackup } from "@/lib/contract-backup";
 import { codeFromHex, receiptKeyFromCode } from "@/lib/receipt-code";
 import { derivePubkey } from "@/lib/utils";
 
@@ -36,6 +37,11 @@ export type CheckoutKeyRecord = {
    * buyer saved the code. Absent on legacy records (random key, typed refund address).
    */
   kind?: "code";
+  /**
+   * The contract as this browser VERIFIED it: with the key above, all that is needed to dispute or
+   * recover the payment when the gateway is gone. Absent until the verification succeeded.
+   */
+  contract?: ContractBackup;
 };
 
 /** Attempts kept per payment (the oldest are dropped). */
@@ -103,6 +109,9 @@ function parseRecord(value: unknown, paymentId: string): CheckoutKeyRecord | nul
   }
   // A code record written before `kind` existed is still code-born.
   if (v.kind === "code" || record.code) record.kind = "code";
+  // A damaged backup drops only itself: the key still works.
+  const backup = contractBackupSchema.safeParse(v.contract);
+  if (backup.success && backup.data.paymentId === paymentId) record.contract = backup.data;
   return record;
 }
 
@@ -177,6 +186,29 @@ export function touchAttempt(
   return writeKeys(
     paymentId,
     keys.map((record) => (record.pubkey === pubkey ? { ...record, registeredAt } : record)),
+    storage
+  );
+}
+
+/**
+ * Store the verified contract next to the attempt whose key it names. Returns true only when
+ * something was written (nothing for an unknown key, or when the same backup is already there).
+ */
+export function saveContractBackup(
+  paymentId: string,
+  pubkey: string,
+  contract: ContractBackup,
+  storage: CheckoutStorage | null = defaultCheckoutStorage()
+): boolean {
+  const keys = readCheckoutKeys(paymentId, storage);
+  const record = findCheckoutKey(keys, pubkey);
+  // Normalised like a stored one, so an unchanged backup is never written again.
+  const backup = contractBackupSchema.safeParse(contract);
+  if (!record || !backup.success) return false;
+  if (JSON.stringify(record.contract) === JSON.stringify(backup.data)) return false;
+  return writeKeys(
+    paymentId,
+    keys.map((k) => (k === record ? { ...k, contract: backup.data } : k)),
     storage
   );
 }
