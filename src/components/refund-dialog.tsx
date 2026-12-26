@@ -42,11 +42,12 @@ export function RefundDialog({
   disputed = false,
   items = [],
   label = "Refund…",
+  extra,
 }: {
   paymentId: string;
   verified: VerifiedPayment | null;
   outpoint: string;
-  /** The funds' value as the gateway last saw it (the refund is their value now). */
+  /** The funds' value as last seen: a refund of funds worth something else is refused. */
   lastSeenValue: number | null;
   refundAddress: string | null;
   /** Offer "Part of it" too (the payment's own funds, paid or under review). */
@@ -56,6 +57,8 @@ export function RefundDialog({
   /** The payment's line items: "Part of it" then picks what to refund item by item. */
   items?: readonly PaymentItem[];
   label?: string;
+  /** These funds are an extra payment; `mainLive`: the payment should still have its own too. */
+  extra?: { mainLive: boolean };
 }) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<Mode>("full");
@@ -175,7 +178,10 @@ export function RefundDialog({
                 disabled={!verified}
                 onClick={() =>
                   verified &&
-                  refund.mutate({ verified, outpoint }, { onSuccess: () => setStep("sent-full") })
+                  refund.mutate(
+                    { verified, outpoint, extra, reviewed: lastSeenValue },
+                    { onSuccess: () => setStep("sent-full") }
+                  )
                 }
               >
                 Refund {lastSeenValue === null ? "everything" : formatPrice(lastSeenValue)}

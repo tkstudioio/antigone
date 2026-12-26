@@ -19,6 +19,16 @@ import type {
   PaymentDto,
   StoredBuyerRelease,
 } from "@/lib/backend/query-payments";
+import {
+  isReviewedValue,
+  outpointOf,
+  pickExtraCoin,
+  pickPaymentCoin,
+  readPaymentCoins,
+  readPaymentHistory,
+  receivedState,
+  type PaymentCoin,
+} from "@/lib/contract/coins";
 import { CONTRACT_DUST } from "@/lib/contract/fee";
 import {
   RenewFeeError,
@@ -26,7 +36,6 @@ import {
   connectSpendClient,
   cosignRelease,
   presignPartialRefund,
-  readContractCoin,
   sameOutputs,
   submitRefund,
   submitUnsigned,
@@ -197,12 +206,58 @@ export function useMerchantVerification(
   return { status: "verified", verified: query.data };
 }
 
-/** The coin at `outpoint`, read from the operator's indexer, at the VERIFIED contract. */
-const freshCoin = (
+/**
+ * The payment's own coin NOW, found at the VERIFIED contract's scripts on the operator's indexer.
+ * `hint` (the gateway's outpoint) only chooses among several funded coins.
+ */
+const freshCoin = async (
   client: Awaited<ReturnType<typeof connectSpendClient>>,
   verified: VerifiedPayment,
-  outpoint: string
-) => readContractCoin(client, verified.derived, outpoint);
+  hint: string | null
+) =>
+  pickPaymentCoin({
+    coins: await readPaymentCoins(client, verified.derived),
+    params: verified.params,
+    hint,
+  });
+
+/**
+ * The payment's own coin as the network shows it, for the page: `coin` null when there is none (or
+ * the gateway's hint leaves it undecided). `isSuccess` with no coin means the funds are not there.
+ */
+export function usePaymentCoin(verified: VerifiedPayment | null, hint: string | null) {
+  return useQuery({
+    queryKey: ["contract-coins", verified?.derived.script, hint],
+    enabled: verified !== null,
+    queryFn: async (): Promise<{ coin: PaymentCoin | null; outpoint: string | null }> => {
+      const coins = await readPaymentCoins(await connectSpendClient(), verified!.derived);
+      try {
+        const coin = pickPaymentCoin({ coins, params: verified!.params, hint });
+        return { coin, outpoint: outpointOf(coin.coin) };
+      } catch {
+        return { coin: null, outpoint: null };
+      }
+    },
+    refetchInterval: 60_000,
+  });
+}
+
+/**
+ * Whether the network confirms that the customer paid the whole amount (`receivedState`), for a
+ * contract verified with this browser's key. Polled until it does.
+ */
+export function useReceivedCheck(verified: VerifiedPayment | null, enabled: boolean) {
+  return useQuery({
+    queryKey: ["contract-received", verified?.derived.script],
+    enabled: enabled && verified !== null,
+    queryFn: async () => {
+      const history = await readPaymentHistory(await connectSpendClient(), verified!.derived);
+      return receivedState(history, verified!.derived, verified!.params);
+    },
+    refetchInterval: (query) =>
+      query.state.data === undefined || query.state.data === "none" ? 5_000 : false,
+  });
+}
 
 /** Ask the watcher to look at the payment now (best effort), then reload it. */
 function useAfterSpend(id: string) {
@@ -213,6 +268,8 @@ function useAfterSpend(id: string) {
     await queryClient.invalidateQueries({ queryKey: LIST_KEY });
     // The pay page (public view) renews through the same hook.
     await queryClient.invalidateQueries({ queryKey: ["checkout", id] });
+    await queryClient.invalidateQueries({ queryKey: ["contract-coins"] });
+    await queryClient.invalidateQueries({ queryKey: ["receipt-coin"] });
   };
 }
 
@@ -229,17 +286,39 @@ export const errorText = (err: unknown, fallback: string) => {
 /**
  * Refund one coin of the payment (the payment's coin or an extra coin) to the buyer: built in this
  * browser from the VERIFIED parameters and the coin as the indexer reports it, signed with the
- * merchant's key, sent straight to the operator.
+ * merchant's key, sent straight to the operator. `extra` says the outpoint is one of the gateway's
+ * extra coins (`mainLive`: the payment should still have its own coin too); `reviewed` is the value
+ * the dialog showed: a coin worth something else is refused.
  */
 export function useRefundCoin(id: string) {
   const key = useMerchantKey();
   const after = useAfterSpend(id);
   return useMutation({
     mutationKey: ["merchant", "payment", id, "refund"],
-    mutationFn: async ({ verified, outpoint }: { verified: VerifiedPayment; outpoint: string }) => {
+    mutationFn: async ({
+      verified,
+      outpoint,
+      extra,
+      reviewed,
+    }: {
+      verified: VerifiedPayment;
+      outpoint: string;
+      extra?: { mainLive: boolean };
+      reviewed: number | null;
+    }) => {
       if (!key) throw new Error("Unlock your account to refund");
       const client = await connectSpendClient({ identity: SingleKey.fromHex(key.privateKey) });
-      const { coin, at } = await freshCoin(client, verified, outpoint);
+      const { coin, at } = extra
+        ? pickExtraCoin({
+            coins: await readPaymentCoins(client, verified.derived),
+            params: verified.params,
+            outpoint,
+            mainLive: extra.mainLive,
+          })
+        : await freshCoin(client, verified, outpoint);
+      if (reviewed !== null && !isReviewedValue(verified.params, coin.value, reviewed)) {
+        throw new Error("The funds changed since you reviewed this refund: reload the page");
+      }
       const spend = buildSpend("refund", { params: verified.params, vtxo: coin, at });
       return submitRefund(client, spend, verified.version);
     },
@@ -441,6 +520,36 @@ export function useClaimCoin(id: string) {
       await after();
     },
     onError: (err) => toast.error(errorText(err, "Could not pay out")),
+  });
+}
+
+/**
+ * After the reviewer's deadline, send a disputed coin back to the buyer (`fallback`: all but the
+ * fee, to the refund script the contract fixes), with no key: the same spend the tick submits, so a
+ * silent gateway cannot keep the refund from the buyer. The coin is re-read from the operator and
+ * must be at the VERIFIED disputed script; the operator's clock enforces `arbitrateBy`.
+ */
+export function useFallbackCoin(id: string) {
+  const after = useAfterSpend(id);
+  return useMutation({
+    mutationKey: ["payment", id, "fallback"],
+    mutationFn: async ({ verified, outpoint }: { verified: VerifiedPayment; outpoint: string }) => {
+      if (Date.now() < verified.params.arbitrateBy * 1000) {
+        throw new Error("Too early: the reviewer can still decide");
+      }
+      const client = await connectSpendClient();
+      const { coin, at } = await freshCoin(client, verified, outpoint);
+      if (at !== "disputed") throw new Error("This payment is not under review");
+      const spend = buildSpend("fallback", { params: verified.params, vtxo: coin, at });
+      return submitUnsigned(spend, { client, artifacts: verified.version });
+    },
+    onSuccess: async (outcome) => {
+      toast.success(
+        outcome.kind === "submitted" ? "Your refund is on its way" : "Already sent back to you"
+      );
+      await after();
+    },
+    onError: (err) => toast.error(errorText(err, "Could not send the refund")),
   });
 }
 

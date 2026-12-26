@@ -32,7 +32,7 @@ import {
   Skeleton,
   Spinner,
 } from "@tkstudio/design-system";
-import { ChevronDown, CircleCheck, Link2Off, Plus, X } from "lucide-react";
+import { ChevronDown, CircleCheck, Link2Off, Plus, TriangleAlert, X } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { Controller, useFieldArray, useWatch } from "react-hook-form";
 
@@ -48,12 +48,15 @@ import {
   useCreatePayment,
   useCreatePaymentForm,
   useMerchantPayment,
+  useMerchantVerification,
+  useReceivedCheck,
   wasCancelled,
   type CreatePaymentFormValues,
   type PaymentDefaults,
   type PaymentDto,
 } from "@/hooks/payments";
 import { holdIdleLock } from "@/lib/auth/idle-lock";
+import { isConfirmedPaid, reportedPaidProblem } from "@/lib/paid-check";
 import { LINK_TTL_PRESETS, linkTtlLabel } from "@/lib/payment-link";
 import { MAX_PAYMENT_ITEMS } from "@/lib/payment-items";
 import { formatPrice } from "@/lib/utils";
@@ -93,7 +96,8 @@ function TextField({
 /**
  * The created payment, live. While the customer has not paid it shows the QR to scan and what the
  * customer is doing; the moment the payment lands it flips to an unmistakable "Paid" with the
- * way to the payment. The dialog polls the payment for as long as it is open.
+ * way to the payment. "Paid" is this browser's own finding (the contract verified with the merchant's
+ * key, the money read from the network), never the gateway's word: until then it says it is checking. The dialog polls the payment for as long as it is open.
  */
 function LivePayment({
   payment,
@@ -113,7 +117,41 @@ function LivePayment({
   const expiresAt = live.data?.expiresAt ?? payment.expiresAt;
   useEffect(() => holdIdleLock(Date.parse(expiresAt)), [expiresAt]);
 
-  if (status === "paid" || status === "released") {
+  // The gateway says paid: this browser checks the contract with the merchant's key and looks for the
+  // money itself before saying so to a merchant who is about to hand over the goods.
+  const reported = status === "paid" || status === "released";
+  const verification = useMerchantVerification(live.data);
+  const verified = verification.status === "verified" ? verification.verified : null;
+  const received = useReceivedCheck(verified, reported);
+  const confirmed = isConfirmedPaid(status, received.data);
+
+  if (reported && !confirmed) {
+    const problem = reportedPaidProblem(verification.status, received.isError);
+    return (
+      <div className="flex flex-col gap-4">
+        <DialogHeader>
+          <DialogTitle className="sr-only">Checking the payment</DialogTitle>
+        </DialogHeader>
+        <StatusHero
+          tone={problem ? "warning" : "muted"}
+          icon={problem ? <TriangleAlert /> : <Spinner />}
+          title={problem ? "Reported paid, not confirmed" : "Reported paid, checking…"}
+          description={
+            problem ??
+            "Looking for the money on the network. Wait for Paid before you hand over the goods."
+          }
+          amount={amount}
+          actions={
+            <Button variant="outline" action="muted" asChild>
+              <Link href={`/payments/${payment.id}`}>View payment</Link>
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+
+  if (reported) {
     return (
       <div className="flex flex-col gap-4">
         <DialogHeader>

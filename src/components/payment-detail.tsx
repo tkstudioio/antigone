@@ -14,7 +14,7 @@ import {
   Skeleton,
 } from "@tkstudio/design-system";
 import { isAxiosError } from "axios";
-import { Scale } from "lucide-react";
+import { Scale, SearchX } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { match } from "ts-pattern";
 
@@ -38,6 +38,7 @@ import { useMerchantKey } from "@/hooks/accounts";
 import {
   useMerchantPayment,
   useMerchantVerification,
+  usePaymentCoin,
   type MerchantPaymentDetail,
   type MerchantVerification,
 } from "@/hooks/payments";
@@ -114,8 +115,16 @@ function PaymentView({
 }) {
   const verified = verification.status === "verified" ? verification.verified : null;
   const key = useMerchantKey();
-  const coin =
-    payment.coinOutpoint && COIN_LIVE.includes(payment.status) ? payment.coinOutpoint : null;
+  const live = COIN_LIVE.includes(payment.status);
+  // The payment's funds as the network shows them at the verified contract. The gateway's own
+  // outpoint and value are used only until that read answers.
+  const network = usePaymentCoin(live ? verified : null, payment.coinOutpoint);
+  const found = network.data?.coin ?? null;
+  const coin = live ? (network.data ? network.data.outpoint : payment.coinOutpoint) : null;
+  const coinValue = found?.coin.value ?? payment.paidAmount;
+  const disputedNow = found ? found.at === "disputed" : payment.status === "disputed";
+  const fundsMissing =
+    network.isSuccess && !found && (payment.status === "paid" || payment.status === "disputed");
   const unix = (seconds: number) => new Date(seconds * 1000).toISOString();
   // The contract's terms come from the verified parameters once verified, never from the row.
   const terms = verified
@@ -193,10 +202,10 @@ function PaymentView({
               paymentId={payment.id}
               verified={verified}
               outpoint={coin}
-              lastSeenValue={payment.paidAmount}
+              lastSeenValue={coinValue}
               refundAddress={payment.buyerRefundAddress}
               allowPartial={partialRefund}
-              disputed={payment.status === "disputed"}
+              disputed={disputedNow}
               items={payment.items}
             />
           )
@@ -214,6 +223,16 @@ function PaymentView({
           />
 
           <PaymentVerificationBadge verification={verification} />
+          {fundsMissing && (
+            <Alert action="warning" icon={<SearchX />}>
+              <AlertTitle>We can&apos;t find this payment&apos;s funds on the network</AlertTitle>
+              <AlertDescription>
+                The gateway reports it as paid, but the network shows no such funds at its contract
+                right now. If it was just paid out or refunded this page catches up by itself;
+                otherwise don&apos;t ship yet.
+              </AlertDescription>
+            </Alert>
+          )}
           <PaymentFlags payment={payment} only="actionable" />
 
           {payment.extraCoins.map((extra) => (
@@ -236,6 +255,7 @@ function PaymentView({
                 lastSeenValue={extra.value}
                 refundAddress={payment.buyerRefundAddress}
                 label="Refund extra"
+                extra={{ mainLive: live }}
               />
             </div>
           ))}
