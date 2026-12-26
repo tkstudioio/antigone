@@ -10,7 +10,8 @@ import type { DisputeInput } from "@/validators/payments";
  * the status moves only when the watcher sees it (`paid` → `disputed`), so this never touches it.
  *
  * Compare-and-set: only the first reason is kept (`disputeActionId` null), only for a payment the
- * sync still shows as `paid` or already `disputed`, and only before `claimAt`. `action` is the
+ * sync still shows as `paid` or already `disputed`, or unpaid with a coin (the contract lets the
+ * buyer dispute an underpaid one), and only before `claimAt`. `action` is the
  * request's `SignedAction` (its stored body holds the reason and txid: the evidence).
  */
 export async function storeDispute(
@@ -23,7 +24,10 @@ export async function storeDispute(
     where: {
       id: paymentId,
       disputeActionId: null,
-      status: { in: ["paid", "disputed"] },
+      OR: [
+        { status: { in: ["paid", "disputed"] } },
+        { status: { in: ["awaiting_payment", "expired"] }, coinOutpoint: { not: null } },
+      ],
       claimAt: { gt: now },
     },
     data: { disputeReason: body.reason, disputeActionId: action.id },
