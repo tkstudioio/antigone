@@ -8,6 +8,26 @@ const eslintConfig = defineConfig([
   ...nextTs,
   prettier,
 
+  // The client without the column encryption (src/db/sealed-columns.ts): one import would store plaintext.
+  {
+    files: ["src/**", "scripts/**"],
+    ignores: ["**/*.test.ts", "scripts/reencrypt-secrets.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "@/db",
+              importNames: ["rawDb"],
+              message: "Use `db`: it encrypts and decrypts.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

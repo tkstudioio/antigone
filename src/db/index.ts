@@ -4,6 +4,7 @@ import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import type { PoolConfig } from "pg";
 import { poolSettings } from "./pool-config";
+import { withSealedColumns } from "./sealed-columns";
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -35,12 +36,21 @@ const globalForDb = globalThis as unknown as {
   prismaClient?: PrismaClient;
 };
 
-const db =
+/**
+ * The client WITHOUT the column encryption: it reads ciphertext and would store plaintext. Only for
+ * `pnpm secrets:reencrypt` and tests that look at the stored bytes (ESLint refuses it elsewhere).
+ */
+const rawDb =
   globalForDb.prismaClient ??
   new PrismaClient({
     adapter,
+    // An error never prints the arguments of the query that failed.
+    errorFormat: "minimal",
   });
 
-if (process.env.NODE_ENV !== "production") globalForDb.prismaClient = db;
+if (process.env.NODE_ENV !== "production") globalForDb.prismaClient = rawDb;
 
-export { db };
+/** The app's database client: it encrypts and decrypts the columns of `sealed-columns.ts`. */
+const db = withSealedColumns(rawDb);
+
+export { db, rawDb };

@@ -31,6 +31,8 @@ export async function setup() {
   const url = `postgresql://postgres:postgres@localhost:${PORT}/${DATABASE}`;
   process.env.DATABASE_URL = url;
   process.env.DATABASE_URL_UNPOOLED = url;
+  // Every write encrypts the sealed columns.
+  process.env.AT_REST_KEY ??= Buffer.alloc(32, 7).toString("base64");
   execSync("pnpm exec prisma migrate deploy", { stdio: "inherit", env: process.env });
 }
 

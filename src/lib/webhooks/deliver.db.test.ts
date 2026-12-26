@@ -523,8 +523,29 @@ describe("deliverDue", () => {
     expect(error).toBe("url_not_signed");
   });
 
+  it("holds an event whose payload it cannot decrypt, without using an attempt", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const t0 = new Date();
+    const { event } = await pendingEvent(t0);
+    const { rawDb } = await import("@/db");
+    const where = { id: event.id };
+    const { payload } = await rawDb.webhookEvent.findUniqueOrThrow({ where });
+    await rawDb.webhookEvent.update({ where, data: { payload: payload.slice(0, -8) } });
+    const { send, calls } = endpoint(200);
+    expect(await deliver.deliverDue(t0, { send })).toMatchObject({ attempted: 0, held: 1 });
+    expect(calls).toEqual([]);
+    await rawDb.webhookEvent.update({ where, data: { payload } });
+    expect(await deliver.deliverDue(t0, { send })).toMatchObject({ delivered: 1 });
+  });
+
   it("holds the events of a secret it cannot decrypt: no attempt used, no pause, one log", async () => {
-    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = vi
+      .spyOn(console, "error")
+      .mockImplementation((...a) =>
+        process.stdout.write(
+          "LOG " + a.map((x) => (x instanceof Error ? x.stack : String(x))).join(" ") + "\n"
+        )
+      );
     const t0 = new Date();
     const { pubkey, event } = await pendingEvent(t0);
     const second = await pendingEvent(t0);

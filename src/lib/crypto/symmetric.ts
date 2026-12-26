@@ -1,13 +1,21 @@
 // NOTE: intentionally NOT `import "server-only"`: this module uses node:crypto + process.env, so it
 // cannot run in a browser bundle anyway, and tsx-run scripts would throw on the marker.
 //
-// Server-side AES-256-GCM for secrets at rest (webhook secrets). It protects stored secrets only: it
-// can never move funds. Two properties beyond plain encryption (docs/data.md#secrets):
+// Server-side AES-256-GCM for what is encrypted at rest: webhook secrets, and the columns listed in
+// `src/db/sealed-columns.ts`. It protects stored data only: it can never move funds. Two properties
+// beyond plain encryption (docs/data.md#encryption-at-rest):
 //  - every ciphertext is BOUND TO ITS PLACE (row and field) through the GCM additional data, so one
 //    copied into another merchant's row does not decrypt there;
 //  - it names the key it was made with, so `AT_REST_KEY` can be rotated: new values use the current
 //    key, old ones are read with the keys listed in `AT_REST_KEY_PREVIOUS`.
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  createHmac,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto";
 
 type AtRestKey = { id: Buffer; key: Buffer };
 
@@ -32,6 +40,11 @@ function keyring(): [AtRestKey, ...AtRestKey[]] {
     parseKey(current, "AT_REST_KEY"),
     ...previous.map((k) => parseKey(k, "Each key of AT_REST_KEY_PREVIOUS")),
   ];
+}
+
+/** Throws when the keyring cannot be used: called at server start, not at the first request. */
+export function assertAtRestKeyring(): void {
+  keyring();
 }
 
 /** Where a secret is stored: part of its authentication, so it opens nowhere else. */
@@ -112,4 +125,79 @@ export function storedFormat(encoded: string): "current" | "old-key" | "v1" {
   if (blob[0] === V1) return "v1";
   const [{ id }] = keyring();
   return blob[0] === V2 && blob.subarray(1, 1 + KEY_ID_LEN).equals(id) ? "current" : "old-key";
+}
+
+// --- Sealed columns ---------------------------------------------------------------------------------
+
+/** Marks an encrypted column value, so a plaintext one is never mistaken for it. */
+const SEALED_PREFIX = "enc:";
+
+/** A stored value that cannot be read. Names the place, never the value. */
+export class AtRestError extends Error {
+  constructor(problem: string, [table, row, field]: SecretContext) {
+    super(`${table}.${field} of row ${row}: ${problem}`);
+    this.name = "AtRestError";
+  }
+}
+
+export const isSealed = (stored: string) => stored.startsWith(SEALED_PREFIX);
+
+/** Whether rows from before the sealed columns are still accepted (`AT_REST_ALLOW_PLAINTEXT`). */
+export const plaintextAllowed = () => process.env.AT_REST_ALLOW_PLAINTEXT === "true";
+
+/** Encrypt a column value, bound to its place. */
+export const sealValue = (plaintext: string, context: SecretContext) =>
+  SEALED_PREFIX + encryptString(plaintext, context);
+
+/**
+ * Inverse of {@link sealValue}. A plaintext value is refused, or whoever can write to the database could
+ * simply write one, unless `allowPlaintext` (default: `AT_REST_ALLOW_PLAINTEXT=true`, meant only for the
+ * time between a deploy and `pnpm secrets:reencrypt --adopt-plaintext --apply`).
+ */
+export function openValue(
+  stored: string,
+  context: SecretContext,
+  { allowPlaintext = plaintextAllowed() }: { allowPlaintext?: boolean } = {}
+): string {
+  if (!isSealed(stored)) {
+    if (allowPlaintext) return stored;
+    throw new AtRestError("plaintext where only encrypted values are accepted", context);
+  }
+  try {
+    return decryptString(stored.slice(SEALED_PREFIX.length), context, { allowV1: false });
+  } catch {
+    // Without the cause: nothing derived from the value may reach a log.
+    throw new AtRestError("cannot be decrypted (changed, moved, or its key is missing)", context);
+  }
+}
+
+/** Whether a sealed value was made with the current key. */
+export const isCurrentSeal = (stored: string) =>
+  isSealed(stored) && storedFormat(stored.slice(SEALED_PREFIX.length)) === "current";
+
+// --- Keyed digests ----------------------------------------------------------------------------------
+
+/** What a digest is for: each purpose has its own key, derived from the at-rest key. */
+type DigestPurpose = "payment-terms" | "payment-reference";
+
+function digest({ id, key }: AtRestKey, purpose: DigestPurpose, text: string): string {
+  const own = createHmac("sha256", key).update(`antigone-pay:${purpose}:v1`).digest();
+  return `${id.toString("hex")}:${createHmac("sha256", own).update(text, "utf8").digest("hex")}`;
+}
+
+/** `<key id>:<HMAC-SHA256>` of `text` with the current key. */
+export const keyedDigest = (purpose: DigestPurpose, text: string) =>
+  digest(keyring()[0], purpose, text);
+
+/** The digest under every key of the keyring, the current one first: what a lookup must match. */
+export const keyedDigests = (purpose: DigestPurpose, text: string) =>
+  keyring().map((key) => digest(key, purpose, text));
+
+/** Whether `stored` is the digest of `text` under a key of the keyring (constant time). */
+export function matchesDigest(stored: string, purpose: DigestPurpose, text: string): boolean {
+  const given = Buffer.from(stored);
+  return keyedDigests(purpose, text).some((expected) => {
+    const wanted = Buffer.from(expected);
+    return wanted.length === given.length && timingSafeEqual(wanted, given);
+  });
 }

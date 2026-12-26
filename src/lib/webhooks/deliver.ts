@@ -3,7 +3,7 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { db } from "@/db";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
-import { decryptString, webhookSecretContext } from "@/lib/crypto/symmetric";
+import { AtRestError, decryptString, webhookSecretContext } from "@/lib/crypto/symmetric";
 import { verifyMerchantWebhook } from "@/lib/merchant/settings";
 import { webhookErrorCode, type WebhookErrorCode } from "./errors";
 import { sendWebhook, type WebhookRequest, type WebhookSender } from "./send";
@@ -379,6 +379,47 @@ type Outcome =
   | "held"
   | "skipped";
 
+/**
+ * Everything encrypted that an attempt needs, before it is claimed: the payload, the signed URL and the
+ * secret. Throws `AtRestError` when one of them does not open.
+ */
+async function openEvent(id: string) {
+  const { payload, payment } = await db.webhookEvent.findUniqueOrThrow({
+    where: { id },
+    select: {
+      payload: true,
+      payment: {
+        select: {
+          merchant: {
+            select: {
+              pubkey: true,
+              webhookUrl: true,
+              webhookSecretEnc: true,
+              webhookActionId: true,
+              webhookFailures: true,
+              webhookPausedUntil: true,
+              webhookResponsive: true,
+              webhookAction: { select: SIGNED_ACTION_SELECT },
+            },
+          },
+        },
+      },
+    },
+  });
+  const { merchant } = payment;
+  const target = signedTarget(merchant);
+  let secret: string | null = null;
+  if (target && merchant.webhookSecretEnc) {
+    const context = webhookSecretContext(merchant.pubkey);
+    try {
+      secret = decryptString(merchant.webhookSecretEnc, context);
+    } catch (error) {
+      throw new AtRestError((error as Error).message, context);
+    }
+  }
+  return { payload, target, secret, merchant };
+}
+
 async function deliverOne(
   event: DueRow,
   now: Date,
@@ -403,51 +444,28 @@ async function deliverOne(
     return (await close("failed")) ? "abandoned" : "skipped";
   }
 
-  const { payload, payment } = await db.webhookEvent.findUniqueOrThrow({
-    where: { id: event.id },
-    select: {
-      payload: true,
-      payment: {
-        select: {
-          merchant: {
-            select: {
-              pubkey: true,
-              webhookUrl: true,
-              webhookSecretEnc: true,
-              webhookActionId: true,
-              webhookFailures: true,
-              webhookPausedUntil: true,
-              webhookResponsive: true,
-              webhookAction: { select: SIGNED_ACTION_SELECT },
-            },
-          },
-        },
-      },
-    },
-  });
-  const { merchant } = payment;
-  const { webhookActionId, webhookSecretEnc } = merchant;
-  const target = signedTarget(merchant);
-  if (!target || !webhookSecretEnc) return (await close("no_endpoint")) ? "no_endpoint" : "skipped";
-
-  let secret: string;
+  let opened: Awaited<ReturnType<typeof openEvent>>;
   try {
-    secret = decryptString(webhookSecretEnc, webhookSecretContext(merchant.pubkey));
+    opened = await openEvent(event.id);
   } catch (error) {
+    if (!(error instanceof AtRestError)) throw error;
     // The gateway's fault (keyring, or a value moved between rows), not the endpoint's: before any
     // claim, so no attempt is used and the event goes out once the operator has fixed it.
     state.blocked = true;
     if (!run.faultLogged) {
       run.faultLogged = true;
       console.error(
-        "[webhooks] cannot decrypt a webhook secret: its events wait until it is fixed" +
+        "[webhooks] cannot decrypt a webhook secret, URL or event: it waits until it is fixed" +
           " (AT_REST_KEY, AT_REST_KEY_PREVIOUS, `pnpm secrets:reencrypt`). First merchant:",
-        merchant.pubkey,
-        error instanceof Error ? error.message : error
+        event.merchantPubkey,
+        error.message
       );
     }
     return "held";
   }
+  const { payload, target, secret, merchant } = opened;
+  const { webhookActionId, webhookSecretEnc } = merchant;
+  if (!target || !secret) return (await close("no_endpoint")) ? "no_endpoint" : "skipped";
   if (
     state.endpoint?.webhookActionId !== webhookActionId ||
     state.endpoint.webhookSecretEnc !== webhookSecretEnc

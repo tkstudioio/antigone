@@ -9,6 +9,7 @@ import { CONTRACT_VERSIONS } from "@/lib/contract/versions";
 import { deriveContract, offlineClient, type DeriveOperator } from "@/lib/contract/derive";
 import { OPERATOR, PAYMENT_PARAMS } from "@/lib/contract/fixtures";
 import type { PaymentParams } from "@/lib/contract/params";
+import { sealValue } from "@/lib/crypto/symmetric";
 import { buildSpend, buildUnsignedTx } from "@/lib/contract/spend";
 import { DELIVERY_BATCH } from "@/lib/webhooks/deliver";
 import { testKey } from "@/test/sign-request";
@@ -2435,6 +2436,13 @@ describe("syncPayment: partial refund and refunded amounts", () => {
     });
   }
 
+  /** Items on an existing row: the app never changes them, so past the app's client. */
+  async function giveItems(id: string, items: object[]) {
+    const { rawDb } = await import("@/db");
+    const stored = sealValue(JSON.stringify(items), ["payment", id, "items"]);
+    await rawDb.payment.update({ where: { id }, data: { items: stored } });
+  }
+
   it("records which items a partial refund gave back when the offer's breakdown adds up", async () => {
     const buyerLeg = 30_000;
     const merchantShare = PAYMENT_PARAMS.amount - PAYMENT_PARAMS.fee - buyerLeg;
@@ -2446,12 +2454,10 @@ describe("syncPayment: partial refund and refunded amounts", () => {
       JSON.stringify({ ...JSON.parse(OFFER), merchantShare, items: breakdown });
 
     const good = await partiallyRefunded("open", merchantShare);
+    await giveItems(good.id, items);
     await db.payment.update({
       where: { id: good.id },
-      data: {
-        items: JSON.stringify(items),
-        merchantRefundOffer: offer([{ index: 0, amount: buyerLeg }]),
-      },
+      data: { merchantRefundOffer: offer([{ index: 0, amount: buyerLeg }]) },
     });
     await sync.syncPayment(good.id);
     expect(await row(good.id)).toMatchObject({
@@ -2467,12 +2473,10 @@ describe("syncPayment: partial refund and refunded amounts", () => {
 
     // A breakdown that does not sum to the buyer's leg is not recorded.
     const bad = await partiallyRefunded("open", merchantShare);
+    await giveItems(bad.id, items);
     await db.payment.update({
       where: { id: bad.id },
-      data: {
-        items: JSON.stringify(items),
-        merchantRefundOffer: offer([{ index: 0, amount: buyerLeg - 1 }]),
-      },
+      data: { merchantRefundOffer: offer([{ index: 0, amount: buyerLeg - 1 }]) },
     });
     await sync.syncPayment(bad.id);
     expect(await row(bad.id)).toMatchObject({ status: "refunded", refundedItems: null });
@@ -2482,7 +2486,7 @@ describe("syncPayment: partial refund and refunded amounts", () => {
     const f = fixture("open.refund");
     const id = await fromFixture(f, "paid");
     const items = [{ name: "Coffee", unitPrice: f.coin.value, quantity: 1 }];
-    await db.payment.update({ where: { id }, data: { items: JSON.stringify(items) } });
+    await giveItems(id, items);
     onChain(f);
     await sync.syncPayment(id);
     expect(await row(id)).toMatchObject({
