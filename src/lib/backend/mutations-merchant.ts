@@ -2,6 +2,7 @@ import "server-only";
 
 import { randomBytes } from "node:crypto";
 import { db } from "@/db";
+import { ARBITER_NOT_MERCHANT, isArbiterKey } from "@/lib/backend/admin-key";
 import { encryptString } from "@/lib/crypto/symmetric";
 import type { MerchantCheckoutSettings, MerchantSettings, MerchantWebhook } from "@/validators";
 
@@ -12,12 +13,15 @@ function newWebhookSecret(): string {
 /**
  * Store the settings of a verified signed PUT (`actionId` is that request's evidence row). Creates
  * the merchant on the first save; the webhook columns are untouched (they have their own action).
+ * Throws for the arbiter's key: `signedRoute` already refuses it (403), this is the backstop at the
+ * only place a merchant row is created.
  */
 export async function saveMerchantSettings(
   pubkey: string,
   settings: MerchantSettings,
   actionId: number
 ) {
+  if (isArbiterKey(pubkey)) throw new Error(ARBITER_NOT_MERCHANT);
   const data = {
     displayName: settings.displayName,
     payoutAddress: settings.payoutAddress,

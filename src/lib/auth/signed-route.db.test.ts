@@ -1,7 +1,20 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { SIGNED_REQUEST_TTL_MS } from "@/lib/auth/signed-envelope";
 import { signedRequest, testKey } from "@/test/sign-request";
+
+// The session boundary: the dashboard's cookie, set per test (null: signed out).
+const session = vi.hoisted(() => ({ pubkey: null as string | null }));
+vi.mock("@/lib/auth/session", () => ({
+  requireSessionRoute: async () =>
+    session.pubkey
+      ? { ok: true, session: { user: { pubkey: session.pubkey, username: "u", isAdmin: false } } }
+      : { ok: false, response: Response.json({ error: "Unauthorized" }, { status: 401 }) },
+  requireAdminRoute: async () => ({
+    ok: true,
+    session: { user: { pubkey: session.pubkey, username: "a", isAdmin: true } },
+  }),
+}));
 
 const PATH = "/api/test/echo";
 const ctx = { params: Promise.resolve({}) };
@@ -68,6 +81,81 @@ describe("signedRoute (body-pubkey)", () => {
       ctx
     );
     expect(res.status).toBe(401);
+  });
+});
+
+// The arbiter decides disputes, so its key is never a merchant's: not from the dashboard's session,
+// and not as the other-parity twin of ADMIN_PUBKEY (same x-only key, so the same signatures).
+describe("signedRoute (the arbiter is never a merchant)", () => {
+  const admin = testKey();
+  const twin = { privateKey: admin.privateKey, pubkey: `03${admin.pubkey.slice(2)}` };
+  const SPATH = "/api/test/arbiter";
+  const handler = () => Response.json({ ok: true });
+  const schema = z.object({});
+  let savedAdmin: string | undefined;
+
+  beforeAll(async () => {
+    // `getAdminPubkey` is memoized: load fresh modules that see this admin key.
+    vi.resetModules();
+    savedAdmin = process.env.ADMIN_PUBKEY;
+    process.env.ADMIN_PUBKEY = admin.pubkey;
+    await db.account.create({ data: { pubkey: twin.pubkey, username: "twin" } });
+  });
+
+  async function call(
+    key: { privateKey: string; pubkey: string },
+    signer: "session" | "merchant" | "admin",
+    header: boolean
+  ) {
+    const fresh = (await import("@/lib/auth/signed-route")).signedRoute;
+    const nonce = crypto.randomUUID();
+    const req = signedRequest({ privateKey: key.privateKey, path: SPATH, body: {}, nonce });
+    if (header) req.headers.set("x-request-pubkey", key.pubkey);
+    else session.pubkey = key.pubkey;
+    try {
+      const res =
+        signer === "merchant"
+          ? await fresh({ schema, signer, createsMerchant: true, handler })(req, ctx)
+          : await fresh({ schema, signer, handler })(req, ctx);
+      return { status: res.status, stored: await db.signedAction.count({ where: { nonce } }) };
+    } finally {
+      session.pubkey = null;
+    }
+  }
+
+  it("refuses the arbiter key and its twin on every merchant path, storing nothing", async () => {
+    for (const key of [admin, twin]) {
+      expect(await call(key, "session", false)).toEqual({ status: 403, stored: 0 });
+      expect(await call(key, "merchant", false)).toEqual({ status: 403, stored: 0 });
+      expect(await call(key, "merchant", true)).toEqual({ status: 403, stored: 0 });
+    }
+  });
+
+  it("still lets the arbiter sign admin actions and other accounts act by session", async () => {
+    expect(await call(admin, "admin", false)).toEqual({ status: 200, stored: 1 });
+    expect(await call(testKey(), "session", false)).toEqual({ status: 200, stored: 1 });
+  });
+
+  it("never creates a merchant row for either key, and refuses their API keys", async () => {
+    const { saveMerchantSettings } = await import("@/lib/backend/mutations-merchant");
+    for (const key of [admin, twin]) {
+      await expect(
+        saveMerchantSettings(key.pubkey, { displayName: "x", payoutAddress: "tark1x" }, 1)
+      ).rejects.toThrow("arbiter");
+    }
+    const { generateApiKey } = await import("@/lib/api-keys");
+    const { requireApiKey } = await import("@/lib/api-route");
+    const { secret, prefix, hash } = generateApiKey();
+    await db.apiKey.create({ data: { merchantPubkey: twin.pubkey, prefix, hash, name: "k" } });
+    const auth = await requireApiKey(
+      new Request("http://localhost/api/v1/payments", {
+        headers: { authorization: `Bearer ${secret}` },
+      })
+    );
+    expect(auth.ok ? 200 : auth.response.status).toBe(403);
+    vi.resetModules();
+    if (savedAdmin === undefined) delete process.env.ADMIN_PUBKEY;
+    else process.env.ADMIN_PUBKEY = savedAdmin;
   });
 });
 

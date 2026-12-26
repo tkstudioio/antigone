@@ -1,6 +1,7 @@
 import "server-only";
 
 import { authenticateApiKey } from "@/lib/api-keys";
+import { ARBITER_NOT_MERCHANT, isArbiterKey } from "@/lib/backend/admin-key";
 
 export function apiError(status: number, error: string, extra: Record<string, unknown> = {}) {
   return Response.json({ error, ...extra }, { status });
@@ -8,7 +9,7 @@ export function apiError(status: number, error: string, extra: Record<string, un
 
 /**
  * Bearer-API-key gate of the public `/api/v1` routes. 401 for a missing, malformed, unknown or
- * revoked key; 403 for the key of a suspended merchant.
+ * revoked key; 403 for the key of a suspended merchant or of the arbiter (who cannot be a merchant).
  */
 export async function requireApiKey(
   request: Request
@@ -25,6 +26,9 @@ export async function requireApiKey(
   }
   if (auth.suspended) {
     return { ok: false, response: apiError(403, "This merchant account is suspended") };
+  }
+  if (isArbiterKey(auth.merchantPubkey)) {
+    return { ok: false, response: apiError(403, ARBITER_NOT_MERCHANT) };
   }
   return { ok: true, merchantPubkey: auth.merchantPubkey };
 }

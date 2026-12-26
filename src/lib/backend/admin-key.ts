@@ -42,3 +42,17 @@ export function getAdminPubkey(): string | null {
   }
   return cached.value;
 }
+
+/** What a request signed by the arbiter's key answers (403) wherever a merchant acts. */
+export const ARBITER_NOT_MERCHANT = "The arbiter account cannot be a merchant";
+
+/**
+ * True when `pubkey` is the arbiter's key in either parity (`02…` / `03…`). Signatures and contract
+ * keys are x-only (BIP340), so whoever holds the arbiter key also signs for its twin: comparing the
+ * compressed form would let the judge of every dispute be a party of one. Always false when
+ * `ADMIN_PUBKEY` is not set.
+ */
+export function isArbiterKey(pubkey: string): boolean {
+  const admin = getAdminPubkey();
+  return admin !== null && pubkey.toLowerCase().slice(-64) === admin.slice(-64);
+}
