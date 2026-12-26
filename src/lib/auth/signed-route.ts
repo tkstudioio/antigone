@@ -7,7 +7,7 @@ import type { NextRequest } from "next/server";
 import type { z } from "zod";
 import { db } from "@/db";
 import { currentAudience } from "@/lib/auth/audience";
-import { clientIp, rateLimit } from "@/lib/auth/rate-limit";
+import { clientIp, consumeRateLimit } from "@/lib/auth/rate-limit";
 import { requireAdminRoute, requireSessionRoute } from "@/lib/auth/session";
 import {
   AUDIENCE_HEADER,
@@ -217,7 +217,7 @@ export const BODY_READ_TIMEOUT_MS = 10_000;
  * gone. The only place in this file that touches the rate limiter.
  */
 async function withinLimit(limit: SignedRateLimit, client: string): Promise<boolean> {
-  return rateLimit(`signed:${limit.name}:${client}`, limit.limit, limit.windowMs);
+  return consumeRateLimit(`signed:${limit.name}:${client}`, limit.limit, limit.windowMs);
 }
 
 /**

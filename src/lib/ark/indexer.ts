@@ -2,6 +2,7 @@ import "server-only";
 
 import { RestIndexerProvider } from "@arkade-os/sdk";
 import { OPERATOR_URL } from "@/lib/ark/operator";
+import { within } from "@/lib/within";
 
 /** A coin as the indexer's `getVtxos` reports it (the fields the watcher reads). */
 export type IndexedCoin = {
@@ -36,10 +37,28 @@ export interface WatchIndexer {
   getVirtualTxs(txids: string[]): Promise<{ txs: string[] }>;
 }
 
+/** How long one indexer read may take: the SDK's requests have no timeout of their own. */
+export const INDEXER_TIMEOUT_MS = 20_000;
+
+/** `read`, rejected when it has not settled after `ms` (the request itself is not cancelled). */
+function deadline<T>(read: Promise<T>, ms: number): Promise<T> {
+  return within(read, ms, () => {
+    throw new Error("indexer: timed out");
+  });
+}
+
+/** `source` with every read bounded, so a slow operator cannot hang a request. */
+export function withTimeouts(source: WatchIndexer, ms = INDEXER_TIMEOUT_MS): WatchIndexer {
+  return {
+    getVtxos: (opts) => deadline(source.getVtxos(opts), ms),
+    getVirtualTxs: (txids) => deadline(source.getVirtualTxs(txids), ms),
+  };
+}
+
 let indexer: WatchIndexer | undefined;
 
 /** The operator's indexer (the same operator the contracts are derived against). */
 export function getIndexer(): WatchIndexer {
-  indexer ??= new RestIndexerProvider(OPERATOR_URL);
+  indexer ??= withTimeouts(new RestIndexerProvider(OPERATOR_URL));
   return indexer;
 }

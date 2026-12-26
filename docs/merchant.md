@@ -365,7 +365,8 @@ an unknown id or another merchant's key. The list never returns `hash`.
 `null` for a missing/malformed header, unknown prefix, wrong secret or revoked key (route answers
 401); `{ merchantPubkey, suspended: true }` for a key of a suspended merchant (route answers 403, and
 `lastUsedAt` is not touched); otherwise `{ merchantPubkey, suspended: false }` and `lastUsedAt` is
-updated.
+updated. Before the lookup, `requireApiKey` counts the call against 600 a minute per client IP
+(429, [ddos.md](ddos.md)). The key list answers at most 100 keys, the active ones first.
 
 ## Arkade addresses
 

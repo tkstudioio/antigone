@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { db } from "@/db";
 import { challengeSchema } from "@/validators";
-import { clientIp, rateLimit } from "@/lib/auth/rate-limit";
+import { clientIp, consumeRateLimit } from "@/lib/auth/rate-limit";
+import { pruneExpiredChallenges } from "@/lib/backend/mutations-prune";
 
 // Login challenges are keyed by their nonce: asking for a challenge never replaces another one, so
 // a third party who knows a merchant's pubkey cannot invalidate the merchant's pending login. The
@@ -12,17 +13,16 @@ export async function POST(request: Request) {
     const body = await request.json();
     const { pubkey } = challengeSchema.parse(body);
     const ip = clientIp(request);
-    if (!rateLimit(ip ? `challenge:ip:${ip}` : `challenge:pk:${pubkey}`, 10, 60_000)) {
+    const bucket = ip ? `challenge:ip:${ip}` : `challenge:pk:${pubkey}`;
+    if (!(await consumeRateLimit(bucket, 10, 60_000))) {
       return Response.json({ error: "Rate limit exceeded" }, { status: 429 });
     }
 
     const nonce = randomBytes(32).toString("hex");
     const expiry = new Date(Date.now() + 30_000);
 
-    // Delete stale challenges
-    await db.challenge.deleteMany({
-      where: { expiry: { lt: new Date() } },
-    });
+    // A few stale challenges go with each new one (the prune job takes the rest).
+    await pruneExpiredChallenges(new Date(), 100);
 
     const saved = await db.challenge.create({ data: { pubkey, nonce, expiry } });
 

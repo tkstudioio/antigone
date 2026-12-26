@@ -37,6 +37,7 @@ contract parameters), the watcher's view of the Arkade indexer, or secrets encry
 | `Chat` / `Message` / `MessageKey` (`chat`, `message`, `message_key`) | the dispute chat of a payment: one `Chat` per payment (created by its first message), `Message` = sender pubkey (plain text, not an `Account` FK: the buyer has none), `ciphertext` TEXT, `prev_hash` (unique per chat: the linear hash chain), `signed_action_id` (unique), `MessageKey` = the content key wrapped for each of the 3 parties. Text only, no attachments                            | [crypto/chat.md](crypto/chat.md)                                                     |
 | `SpendAttempt` (`spend_attempt`)                                     | the jobs' bookkeeping, one row per keyless spend they attempted (`action` + `coin`): `payment_id`, `last_attempt_at` (the least recent is retried first), `failures` in a row (flag `spend_failing`); pruned after 30 days                                                                                                                                                                          | [lifecycle.md](lifecycle.md)                                                         |
 | `WebhookDelivery` (`webhook_delivery`)                               | one row per attempt (unique per event and attempt): HTTP status or error, never the response body                                                                                                                                                                                                                                                                                                   | [merchant/webhooks.md](merchant/webhooks.md)                                         |
+| `RateLimit` (`rate_limit`)                                           | one request budget: `key` (sha256 of bucket and client), `count`, `reset_at`; pruned once ended                                                                                                                                                                                                                                                                                                     | [ddos.md](ddos.md)                                                                   |
 
 ## `Payment`
 
@@ -56,6 +57,39 @@ written only by the watcher. Grouped by who writes it:
 Statuses and transitions: [lifecycle.md](lifecycle.md#statuses-and-transitions). Indexes:
 `(merchant_pubkey, created_at)` (dashboard list), `(merchant_pubkey, status)` (the cap of open links), `status` (the tick's watch list), `(status, expires_at)`
 (the tick's expiry pass, oldest deadline first).
+
+## Retention
+
+Deleted by `GET /api/internal/prune` ([lifecycle.md](lifecycle.md#the-prune-job)): ended
+`rate_limit` rows, expired challenges, and `signed_action` rows that are **not evidence**. A signed
+row goes only when all of these hold (`pruneSignedActions`, `mutations-prune.ts`):
+
+- it is a `POST` on a path of `PRUNABLE_SIGNED_PATHS`: register, chat read, payment reads and cancel,
+  API key create and revoke, webhook secret rotation, merchant suspension, and `/api/pay/<id>/contract`
+  and `/dispute` (only refused attempts: the accepted ones are referenced);
+- no column refers to it (all ten foreign keys are checked, and a test fails when one is added);
+- it is older than `SIGNED_ACTION_RETENTION_DAYS` (default 90, at least 1).
+
+Everything else is kept for ever, including what nothing refers to any more: every settings `PUT`
+(the merchant detail lists past payout settings, [merchant.md](merchant.md#payments-dashboard)),
+release, refund offer, payment creation, verdicts and chat messages. A new signed path is kept until
+someone lists it.
+
+## Connections
+
+One pool per server instance (`src/db/pool-config.ts`):
+
+| Variable                        | Default | Meaning                                                                 |
+| ------------------------------- | ------- | ----------------------------------------------------------------------- |
+| `DATABASE_POOL_MAX`             | 10      | connections at most                                                     |
+| `DATABASE_CONNECT_TIMEOUT_MS`   | 10000   | waiting for a connection                                                |
+| `DATABASE_IDLE_TIMEOUT_MS`      | 30000   | idle connections are closed after this                                  |
+| `DATABASE_QUERY_TIMEOUT_MS`     | 15000   | the client gives up on a query                                          |
+| `DATABASE_STATEMENT_TIMEOUT_MS` | unset   | the server cancels it: a startup parameter, **direct connections only** |
+
+A transaction pooler (PgBouncer, Neon's pooled URL) refuses the `statement_timeout` startup
+parameter and then every connection fails: with one, set the timeout on the database role instead
+(`ALTER ROLE <role> SET statement_timeout = '15s'`).
 
 ## Secrets
 

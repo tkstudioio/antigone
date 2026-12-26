@@ -413,6 +413,14 @@ yet); the coin is swept if nobody renews it.
 `/api/internal/renew`, `requestMethod: "GET"`, the same `CRON_SECRET` check as the tick.
 `maxDuration` 300 s (Pro).
 
+## The prune job
+
+`runPrune` (`src/lib/prune.ts`), served by `GET /api/internal/prune` (`CRON_SECRET`, same check as the
+tick; `vercel.json` `schedules.database-prune`, hourly): deletes ended `rate_limit` rows, expired
+challenges and old signed requests that are not evidence ([data.md](data.md#retention)), in batches of
+1,000, one table after the other, until none is left or 40 s have passed (`maxDuration` 60 s). A table
+that fails is logged and left to the next run. Answers `{ rateLimits, challenges, signedActions }`.
+
 ## Sync one payment now
 
 `GET` or `POST /api/pay/[id]/sync` (public, no input but the id; the proxy lets this `POST`
@@ -476,13 +484,14 @@ windows 300 s / 150 s; about 4,000 sats) covers the dispute outcomes. Details:
 
 ## Resource → endpoint → backend
 
-| Resource         | Endpoint                                  | Backend                                                                                                      |
-| ---------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Tick             | `GET /api/internal/tick` (`CRON_SECRET`)  | `runTick` (`src/lib/tick.ts`) → `watchedRows`, `syncRows`, `transition`, `deliverDue`, `submitPendingSpends` |
-| Renewal job      | `GET /api/internal/renew` (`CRON_SECRET`) | `runRenewals` (`src/lib/renew.ts`) → `watchedRows`, `syncRows`, `renewPending`                               |
-| Sync one payment | `GET`/`POST /api/pay/[id]/sync` (public)  | `syncPublicPayment` (`mutations-sync.ts`); lists spends, submits none                                        |
-| Keyless spends   | operator `submitTx`/`finalizeTx`, intents | `submitPendingSpends`, `renewPending` (`mutations-spends.ts`) → `buildSpend`, `submitUnsigned` (`spend.ts`)  |
-| Indexer          | operator `getVtxos`, `getVirtualTxs`      | `getIndexer()` (`src/lib/ark/indexer.ts`); a spend's coin by outpoint through the spend client               |
+| Resource         | Endpoint                                  | Backend                                                                                                               |
+| ---------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Tick             | `GET /api/internal/tick` (`CRON_SECRET`)  | `runTick` (`src/lib/tick.ts`) → `watchedRows`, `syncRows`, `transition`, `deliverDue`, `submitPendingSpends`          |
+| Renewal job      | `GET /api/internal/renew` (`CRON_SECRET`) | `runRenewals` (`src/lib/renew.ts`) → `watchedRows`, `syncRows`, `renewPending`                                        |
+| Prune            | `GET /api/internal/prune` (`CRON_SECRET`) | `runPrune` (`src/lib/prune.ts`) → `mutations-prune.ts`                                                                |
+| Sync one payment | `GET`/`POST /api/pay/[id]/sync` (public)  | `syncPublicPayment` (`mutations-sync.ts`); lists spends, submits none                                                 |
+| Keyless spends   | operator `submitTx`/`finalizeTx`, intents | `submitPendingSpends`, `renewPending` (`mutations-spends.ts`) → `buildSpend`, `submitUnsigned` (`spend.ts`)           |
+| Indexer          | operator `getVtxos`, `getVirtualTxs`      | `getIndexer()` (`src/lib/ark/indexer.ts`, 20 s timeout per read); a spend's coin by outpoint through the spend client |
 
 ## Entities
 
@@ -496,5 +505,5 @@ array: the funding coin's txid, then each Arkade transaction that spent the paym
 
 ## Environment
 
-`CRON_SECRET` (random, ≥ 16 characters). The indexer is the operator's
+`CRON_SECRET` (random, ≥ 16 characters; all three jobs). `SIGNED_ACTION_RETENTION_DAYS` (90). The indexer is the operator's
 (`NEXT_PUBLIC_ARK_OPERATOR_URL`).

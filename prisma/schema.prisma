@@ -25,11 +25,15 @@ model Challenge {
   expiry DateTime @map("expiry") @db.Timestamp(6)
 
   @@index([pubkey], name: "idx_challenge_pubkey")
+  // The bounded prune of expired challenges.
+  @@index([expiry], name: "idx_challenge_expiry")
   @@map("challenge")
 }
 
 // Evidence of every signed mutation. The unique nonce is the anti-replay store. `audience` is the origin
 // the request was signed for; rows from before envelope v3 have none and no longer verify.
+// Evidence of every signed mutation. The unique nonce is the anti-replay store. Rows nothing refers
+// to, on the paths that are no evidence, are pruned after the retention period (docs/data.md).
 model SignedAction {
   id         Int      @id @default(autoincrement()) @map("id")
   pubkey     String   @map("pubkey")
@@ -55,6 +59,7 @@ model SignedAction {
   chatMessage      Message?
 
   @@index([pubkey], name: "idx_signed_action_pubkey")
+  @@index([createdAt], name: "idx_signed_action_created")
   @@map("signed_action")
 }
 
@@ -377,4 +382,16 @@ model MessageKey {
 
   @@unique([messageId, recipientPubkey], name: "uq_message_recipient")
   @@map("message_key")
+}
+
+// A request budget shared by every instance (src/lib/auth/rate-limit.ts): `key` is the sha256 of the
+// bucket's name and client, `count` the requests of the window that ends at `resetAt`. Pruned once
+// ended; losing a row only resets its window.
+model RateLimit {
+  key     String   @id @map("key")
+  count   Int      @map("count")
+  resetAt DateTime @map("reset_at") @db.Timestamp(6)
+
+  @@index([resetAt], name: "idx_rate_limit_reset")
+  @@map("rate_limit")
 }

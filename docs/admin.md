@@ -183,7 +183,9 @@ checkout yet). Treat the arbiter key as long-lived.
 `arbiterPubkey` is `ADMIN_PUBKEY` (null when unset), `feeAddressAction` the full signed record (null
 when not configured), `timing` the gateway-wide contract timing in seconds (`{ disputeWindowSec,
 arbitrationSec, renewalWindowSec, payWindowSec }`, `gatewayTiming()` from `DISPUTE_WINDOW_DAYS`,
-`ARBITRATION_DAYS`, `RENEW_WINDOW_HOURS`, `PAY_WINDOW_MINUTES`). It is a GET, so `src/proxy.ts` (which only gates mutating
+`ARBITRATION_DAYS`, `RENEW_WINDOW_HOURS`, `PAY_WINDOW_MINUTES`). It is cached (60 s on the CDN, 30 s per instance, [ddos.md](ddos.md#3-caching)), so a
+saved fee change shows there within about 2.5 minutes; payments already created carry their own
+settings. It is a GET, so `src/proxy.ts` (which only gates mutating
 methods) needs no allowlist entry.
 
 Hooks: `src/hooks/admin.ts` (`useAdminSettings`, `useSaveAdminSettings`, `useFeeForm`).

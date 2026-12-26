@@ -62,6 +62,18 @@ Local accounts (`useAccountsList`, `useRemoveAccount`) only touch `localStorage`
 | Page/API gate    | `src/proxy.ts`                                                                                                                                                                        |
 | Admin key        | `src/lib/backend/admin-key.ts` (`getAdminPubkey()`), `pnpm derive:pubkey` (`src/scripts/derive-pubkey.ts`)                                                                            |
 | Entities         | `Account`, `Challenge`, `SignedAction`, `SignedNonce` (`prisma/schema.prisma`)                                                                                                        |
+| Piece            | Path                                                                                                                                 |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Challenge        | `src/app/api/auth/challenge/route.ts`                                                                                                |
+| Register         | `src/app/api/auth/register/route.ts` (`signedRoute`, signer `body-pubkey`)                                                           |
+| Login (NextAuth) | `src/app/api/auth/[...nextauth]/route.ts` + `src/lib/auth-options.ts`                                                                |
+| Session guards   | `src/lib/auth/session.ts` (`requireSessionRoute`, `requireAdminRoute`)                                                               |
+| Signed mutations | `src/lib/auth/signed-route.ts` (`signedRoute`), evidence in `src/lib/backend/signed-action-record.ts`                                |
+| Input formats    | `src/validators/index.ts`: `pubkeySchema`, `usernameSchema` ([rule](#usernames))                                                     |
+| Rate limit       | `src/lib/auth/rate-limit.ts` (`consumeRateLimit`: per instance and shared in Postgres, fails open; `clientIp`), [ddos.md](./ddos.md) |
+| Page/API gate    | `src/proxy.ts`                                                                                                                       |
+| Admin key        | `src/lib/backend/admin-key.ts` (`getAdminPubkey()`), `pnpm derive:pubkey` (`src/scripts/derive-pubkey.ts`)                           |
+| Entities         | `Account`, `Challenge`, `SignedAction` (`prisma/schema.prisma`)                                                                      |
 
 Session shape: `{ pubkey, username, isAdmin }` (`session.user`).
 

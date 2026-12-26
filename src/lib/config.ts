@@ -20,6 +20,9 @@ export const DEFAULT_DASHBOARD_PAYMENTS_PER_MINUTE = 30;
 /** Payment links (`created` payments) a merchant may have open at once (`MAX_OPEN_PAYMENTS`). */
 export const DEFAULT_MAX_OPEN_PAYMENTS = 1000;
 
+/** How long a signed request that is no evidence is kept (`SIGNED_ACTION_RETENTION_DAYS`). */
+export const DEFAULT_SIGNED_ACTION_RETENTION_DAYS = 90;
+
 export const config = {
   network: "mutinynet" as const,
   // Read from NEXT_PUBLIC_ARK_OPERATOR_URL so the buyer's browser sees the same operator.
@@ -41,6 +44,10 @@ export const config = {
     DEFAULT_DASHBOARD_PAYMENTS_PER_MINUTE
   ),
   maxOpenPayments: num("MAX_OPEN_PAYMENTS", DEFAULT_MAX_OPEN_PAYMENTS),
+  // Never under a day: the anti-replay store must outlive the two minutes a signature is accepted,
+  // and a row must not go before the request that wrote it has referenced it.
+  signedActionRetentionMs:
+    Math.max(1, num("SIGNED_ACTION_RETENTION_DAYS", DEFAULT_SIGNED_ACTION_RETENTION_DAYS)) * DAY,
 };
 
 /**

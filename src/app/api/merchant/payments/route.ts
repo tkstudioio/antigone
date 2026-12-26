@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { apiError } from "@/lib/api-route";
 import { requireSessionRoute } from "@/lib/auth/session";
-import { rateLimit } from "@/lib/auth/rate-limit";
+import { consumeRateLimit } from "@/lib/auth/rate-limit";
 import { SIGNER_PUBKEY_HEADER, signedRoute } from "@/lib/auth/signed-route";
 import {
   MerchantNotReadyError,
@@ -17,7 +17,7 @@ import { merchantCreatePaymentSchema, merchantPaymentsQuerySchema } from "@/vali
 
 /** Per merchant, not per IP: a script cannot flood the table with open links. */
 const withinBudget = (pubkey: string) =>
-  rateLimit(`create-payment:${pubkey}`, config.dashboardPaymentsPerMinute, 60_000);
+  consumeRateLimit(`create-payment:${pubkey}`, config.dashboardPaymentsPerMinute, 60_000);
 const tooMany = () => apiError(429, "Too many payments created. Try again shortly.");
 
 // GET /api/merchant/payments?page=N&status=S&search=Q — the session merchant's payments, newest
@@ -45,7 +45,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<Record<strin
   if (!req.headers.has(SIGNER_PUBKEY_HEADER)) {
     const auth = await requireSessionRoute();
     if (!auth.ok) return auth.response;
-    if (!withinBudget(auth.session.user.pubkey)) return tooMany();
+    if (!(await withinBudget(auth.session.user.pubkey))) return tooMany();
   }
   return createSigned(req, ctx);
 }
@@ -54,7 +54,7 @@ const createSigned = signedRoute({
   schema: merchantCreatePaymentSchema,
   signer: "merchant",
   handler: async ({ session, pubkey, payload }) => {
-    if (!session && !withinBudget(pubkey)) return tooMany();
+    if (!session && !(await withinBudget(pubkey))) return tooMany();
     try {
       const { payment } = await createMerchantPayment(pubkey, payload);
       return Response.json(payment, { status: 201 });

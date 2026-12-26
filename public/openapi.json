@@ -314,6 +314,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "More than 600 `/api/v1` calls per minute from one IP address.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -351,6 +361,16 @@
           },
           "404": {
             "description": "Unknown or malformed id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 240 calls per minute from one IP address.",
             "content": {
               "application/json": {
                 "schema": {
@@ -483,6 +503,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PublicConfig"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }

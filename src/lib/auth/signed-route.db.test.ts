@@ -530,7 +530,7 @@ describe("signedRoute pre-storage rate limit (public body-pubkey routes)", () =>
   function fromIp(ip: string, nonce = crypto.randomUUID()) {
     const { privateKey, pubkey } = testKey();
     const req = signedRequest({ privateKey, path: PATH, body: { pubkey, note: "x" }, nonce });
-    req.headers.set("x-forwarded-for", `${ip}, 10.0.0.1`);
+    req.headers.set("x-forwarded-for", `10.0.0.1, ${ip}`);
     return req;
   }
 

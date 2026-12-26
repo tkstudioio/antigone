@@ -1,5 +1,5 @@
 import { apiError } from "@/lib/api-route";
-import { clientIp, rateLimit } from "@/lib/auth/rate-limit";
+import { clientIp, consumeRateLimit } from "@/lib/auth/rate-limit";
 import { syncPublicPayment } from "@/lib/backend/mutations-sync";
 import { isPaymentId } from "@/lib/contract/payment-ref";
 
@@ -15,14 +15,15 @@ type Context = { params: Promise<{ id: string }> };
 async function handle(request: Request, { params }: Context) {
   const { id } = await params;
   const ip = clientIp(request);
-  if (!rateLimit(`sync:${ip ? `ip:${ip}` : `id:${id}`}`, LIMIT.limit, LIMIT.windowMs)) {
+  const bucket = `sync:${ip ? `ip:${ip}` : `id:${id}`}`;
+  if (!(await consumeRateLimit(bucket, LIMIT.limit, LIMIT.windowMs))) {
     return apiError(429, "Too many requests. Try again shortly.");
   }
   if (!isPaymentId(id)) return apiError(404, "Payment not found");
   // A transition this call wins writes its webhook event with it; the next tick delivers it.
   const synced = await syncPublicPayment(id);
   if (!synced) return apiError(404, "Payment not found");
-  return Response.json({ id, status: synced.status });
+  return Response.json({ id, status: synced.status }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export const GET = handle;

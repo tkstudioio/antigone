@@ -7,7 +7,8 @@ import { MAX_ACTIVE_API_KEYS, createApiKeySchema } from "@/validators";
 export async function GET() {
   const auth = await requireSessionRoute();
   if (!auth.ok) return auth.response;
-  return Response.json({ keys: await listApiKeys(auth.session.user.pubkey) });
+  const keys = await listApiKeys(auth.session.user.pubkey);
+  return Response.json({ keys }, { headers: { "Cache-Control": "no-store" } });
 }
 
 // The signed body is just `{ name }`, so the stored evidence never contains the secret.
