@@ -49,6 +49,8 @@ async function main() {
         `${report.unreadable.length} unreadable, ${report.plaintext.length} plaintext, ` +
         `${report.altered.length} altered`
     );
+    // All of them: adopting vouches for what these rows say.
+    for (const row of report.adopted) console.log(`  adopted: ${report.table} ${row}`);
     list("unreadable", report.unreadable, `${readWith}; if no key opens it, it was changed`);
     list(
       "plaintext",

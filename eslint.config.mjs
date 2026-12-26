@@ -8,21 +8,23 @@ const eslintConfig = defineConfig([
   ...nextTs,
   prettier,
 
-  // The client without the column encryption (src/db/sealed-columns.ts): one import would store plaintext.
+  // The client without the column encryption (src/db/sealed-columns.ts) would store plaintext. By name, so that
+  // relative and dynamic imports are caught too.
   {
     files: ["src/**", "scripts/**"],
-    ignores: ["**/*.test.ts", "scripts/reencrypt-secrets.ts"],
+    ignores: [
+      "**/*.test.ts",
+      "src/test/**",
+      "src/db/index.ts",
+      "src/db/canary.ts",
+      "scripts/reencrypt-secrets.ts",
+    ],
     rules: {
-      "no-restricted-imports": [
+      "no-restricted-syntax": [
         "error",
         {
-          paths: [
-            {
-              name: "@/db",
-              importNames: ["rawDb"],
-              message: "Use `db`: it encrypts and decrypts.",
-            },
-          ],
+          selector: "Identifier[name='rawDb'], Literal[value='rawDb']",
+          message: "Use `db` (or `lenientDb` to show things): it encrypts and decrypts.",
         },
       ],
     },

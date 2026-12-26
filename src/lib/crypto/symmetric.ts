@@ -48,7 +48,7 @@ export function assertAtRestKeyring(): void {
 }
 
 /** Where a secret is stored: part of its authentication, so it opens nowhere else. */
-export type SecretContext = readonly [table: string, row: string, field: string];
+export type SecretContext = readonly [table: string, ...ownerAndRow: string[], field: string];
 
 /** The context of `merchant.webhook_secret_enc` of this merchant. */
 export const webhookSecretContext = (merchantPubkey: string): SecretContext => [
@@ -132,13 +132,24 @@ export function storedFormat(encoded: string): "current" | "old-key" | "v1" {
 /** Marks an encrypted column value, so a plaintext one is never mistaken for it. */
 const SEALED_PREFIX = "enc:";
 
-/** A stored value that cannot be read. Names the place, never the value. */
+/** A stored value that cannot be read. Names the place, never the value: for the log, not for a client. */
 export class AtRestError extends Error {
-  constructor(problem: string, [table, row, field]: SecretContext) {
-    super(`${table}.${field} of row ${row}: ${problem}`);
+  constructor(
+    problem: string,
+    context: SecretContext,
+    /** Encrypted with a key this server does not have: its own configuration, more likely than a change. */
+    readonly missingKey = false
+  ) {
+    super(`${context[0]}.${context.at(-1)} of row ${context.at(-2)}: ${problem}`);
     this.name = "AtRestError";
   }
 }
+
+/** What a display read shows where a value does not open (`lenientDb`). */
+export const UNREADABLE = "[unreadable]";
+
+/** Lone surrogates have no UTF-8 form: they would come back from the database as something else. */
+export const wellFormed = (text: string) => text.replace(/\p{Surrogate}/gu, "\uFFFD");
 
 export const isSealed = (stored: string) => stored.startsWith(SEALED_PREFIX);
 
@@ -167,18 +178,31 @@ export function openValue(
     return decryptString(stored.slice(SEALED_PREFIX.length), context, { allowV1: false });
   } catch {
     // Without the cause: nothing derived from the value may reach a log.
-    throw new AtRestError("cannot be decrypted (changed, moved, or its key is missing)", context);
+    const missingKey = !hasKnownKey(stored);
+    throw new AtRestError(
+      missingKey
+        ? "encrypted with a key that is not in the keyring"
+        : "changed or moved: does not open",
+      context,
+      missingKey
+    );
   }
 }
 
 /** Whether a sealed value was made with the current key. */
+/** Whether a sealed value names a key of the keyring: false for a server running with the wrong key. */
+export function hasKnownKey(stored: string): boolean {
+  const id = Buffer.from(stored.slice(SEALED_PREFIX.length), "base64").subarray(1, 1 + KEY_ID_LEN);
+  return keyring().some((key) => key.id.equals(id));
+}
+
 export const isCurrentSeal = (stored: string) =>
   isSealed(stored) && storedFormat(stored.slice(SEALED_PREFIX.length)) === "current";
 
 // --- Keyed digests ----------------------------------------------------------------------------------
 
 /** What a digest is for: each purpose has its own key, derived from the at-rest key. */
-type DigestPurpose = "payment-terms" | "payment-reference";
+type DigestPurpose = "payment-terms" | "payment-reference" | "payment-buyer" | "payment-access";
 
 function digest({ id, key }: AtRestKey, purpose: DigestPurpose, text: string): string {
   const own = createHmac("sha256", key).update(`antigone-pay:${purpose}:v1`).digest();

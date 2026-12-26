@@ -53,4 +53,11 @@ if (process.env.NODE_ENV !== "production") globalForDb.prismaClient = rawDb;
 /** The app's database client: it encrypts and decrypts the columns of `sealed-columns.ts`. */
 const db = withSealedColumns(rawDb);
 
-export { db, rawDb };
+/**
+ * The same for reads that show things: a value that does not open reads as `UNREADABLE` instead of failing
+ * the whole read, so one bad row does not take a list down. Whoever uses it checks what it acts on (a
+ * payment's seal, a signature): the placeholder matches neither.
+ */
+const lenientDb = withSealedColumns(rawDb, { lenient: true });
+
+export { db, lenientDb, rawDb };

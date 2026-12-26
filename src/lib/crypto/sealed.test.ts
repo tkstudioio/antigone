@@ -83,6 +83,7 @@ const terms: PaymentTerms = {
   reference: "Order-42",
   successUrl: null,
   cancelUrl: null,
+  feeActionId: 3,
 };
 
 describe("the seal of a payment's terms", () => {
@@ -140,9 +141,9 @@ describe("sealArgs", () => {
       sealArgs(name, operation, args);
     expect(
       write("Payment", "updateMany", { where: { status: "paid" }, data: { disputeReason: "x" } })
-    ).toThrow(/needs `id`/);
+    ).toThrow(/needs `merchantPubkey`/);
     expect(write("SignedAction", "update", { where: { id: 1 }, data: { body: "x" } })).toThrow(
-      /needs `nonce`/
+      /needs `pubkey`/
     );
     expect(
       write("Account", "create", { data: { pubkey: "02", merchant: { create: {} } } })

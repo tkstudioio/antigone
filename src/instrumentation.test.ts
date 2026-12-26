@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { register } from "./instrumentation";
 
+// Needs a database: tested in src/db/canary.db.test.ts.
+const canary = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("@/db/canary", () => ({ assertKeyOpensDatabase: canary }));
+
 afterEach(() => vi.unstubAllEnvs());
 
 describe("register", () => {
@@ -18,5 +22,7 @@ describe("register", () => {
     await expect(register()).rejects.toThrow("AT_REST_KEY");
     vi.stubEnv("AT_REST_KEY", Buffer.alloc(32, 7).toString("base64"));
     await expect(register()).resolves.toBeUndefined();
+    canary.mockRejectedValueOnce(new Error("AT_REST_KEY is not the key"));
+    await expect(register()).rejects.toThrow("is not the key");
   });
 });

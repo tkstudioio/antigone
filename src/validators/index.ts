@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isArkadeAddress } from "@/lib/ark/address";
 import { passphraseProblem } from "@/lib/auth/passphrase";
+import { NOT_WELL_FORMED, isWellFormed } from "@/lib/payment-items";
 import { linkTtlMinutesSchema, returnUrlSchema } from "@/lib/payment-link";
 
 /** A NEW passphrase (account creation). Signing in and restoring accept any existing one. */
@@ -97,7 +98,14 @@ export const merchantSettingsSchema = z.object({
   displayName: z
     .string()
     .transform(stripInvisible)
-    .pipe(z.string().trim().min(1, "Enter a display name").max(64, "At most 64 characters")),
+    .pipe(
+      z
+        .string()
+        .trim()
+        .min(1, "Enter a display name")
+        .max(64, "At most 64 characters")
+        .refine(isWellFormed, NOT_WELL_FORMED)
+    ),
   payoutAddress: arkadeAddressSchema,
 });
 

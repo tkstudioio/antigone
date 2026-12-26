@@ -227,7 +227,7 @@ describe("resealColumns", () => {
     const findMany = rawDb.account.findMany.bind(rawDb.account);
     const racing = {
       ...Object.fromEntries(
-        ["merchant", "signedAction", "payment", "webhookEvent"].map((m) => [
+        ["merchant", "apiKey", "signedAction", "payment", "webhookEvent"].map((m) => [
           m,
           rawDb[m as "merchant"],
         ])

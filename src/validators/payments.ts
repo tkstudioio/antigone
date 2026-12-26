@@ -2,6 +2,8 @@ import { z } from "zod";
 import { PAYMENT_STATUSES } from "@/lib/payment-status";
 import { linkTtlMinutesSchema, returnUrlSchema } from "@/lib/payment-link";
 import {
+  NOT_WELL_FORMED,
+  isWellFormed,
   itemRefundsSchema,
   itemsTotal,
   paymentItemsSchema,
@@ -14,15 +16,17 @@ export const MAX_PAYMENT_AMOUNT = 2_000_000_000;
 export const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
 export const MAX_METADATA_KEYS = 20;
 
+const text = (schema: z.ZodString) => schema.refine(isWellFormed, NOT_WELL_FORMED);
+
 const createPaymentFields = {
   amount: z.number().int().positive().max(MAX_PAYMENT_AMOUNT),
-  reference: z.string().max(128).optional(),
+  reference: text(z.string().max(128)).optional(),
   /** Required unless `items` are given (then it defaults to their summary). */
-  description: z.string().min(1).max(500).optional(),
+  description: text(z.string().min(1).max(500)).optional(),
   /** What is sold, line by line; their total must equal `amount`. */
   items: paymentItemsSchema.optional(),
   metadata: z
-    .record(z.string().max(40), z.string().max(500))
+    .record(text(z.string().max(40)), text(z.string().max(500)))
     .refine((m) => Object.keys(m).length <= MAX_METADATA_KEYS, `At most ${MAX_METADATA_KEYS} keys`)
     .optional(),
   successUrl: returnUrlSchema,
@@ -127,7 +131,7 @@ export type RefundOfferInput = z.infer<typeof refundOfferSchema>;
  * disputes, and the txid of the `dispute` Arkade transaction the buyer's browser already submitted.
  */
 export const disputeSchema = z.object({
-  reason: z.string().trim().min(1, "Describe the problem").max(2000),
+  reason: text(z.string().trim().min(1, "Describe the problem").max(2000)),
   txid: z.string().regex(/^[0-9a-f]{64}$/, "Must be a transaction id"),
 });
 
@@ -139,6 +143,9 @@ export const merchantPaymentsQuerySchema = z.object({
   status: z.enum(["all", ...PAYMENT_STATUSES]).default("all"),
   search: z.string().trim().max(128).default(""),
 });
+
+/** Body of the buyer's signed reads (`POST /api/pay/[id]/read`): nothing, the id is in the path. */
+export const buyerReadSchema = z.object({}).strict();
 
 /** Body of the signed `POST /api/merchant/payments/[id]/read`: nothing, the id is in the path. */
 export const merchantPaymentReadSchema = z.object({}).strict();

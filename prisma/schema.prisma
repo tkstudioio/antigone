@@ -122,6 +122,7 @@ model ApiKey {
   id             Int       @id @default(autoincrement()) @map("id")
   merchantPubkey String    @map("merchant_pubkey")
   prefix         String    @unique @map("prefix")
+  // Encrypted. Commits to the merchant and the secret (src/lib/api-keys.ts).
   hash           String    @map("hash")
   name           String    @map("name")
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
@@ -170,7 +171,7 @@ enum PaymentStatus {
 model Payment {
   id                  String        @id @map("id")
   merchantPubkey      String        @map("merchant_pubkey")
-  // Encrypted, like `description`, `metadata`, `items`, the return URLs, `requestHash` and
+  // Encrypted, like `nonce`, `description`, `metadata`, `items`, the return URLs, `requestHash` and
   // `disputeReason`.
   reference           String?       @map("reference")
   // Blind index of `reference` (a keyed hash per merchant): what the search matches.
@@ -199,6 +200,8 @@ model Payment {
   cancelUrl           String?       @map("cancel_url")
   status              PaymentStatus @default(created) @map("status")
   buyerPubkey         String?       @map("buyer_pubkey")
+  // Keyed hash of the id and `buyerPubkey`, written with it: only the key that registered reads the order.
+  buyerMac            String?       @map("buyer_mac")
   buyerRefundAddress  String?       @map("buyer_refund_address")
   contractAddress     String?       @map("contract_address")
   contractParams      String?       @map("contract_params")
@@ -347,8 +350,11 @@ model WebhookEvent {
   // 1, 2, 3, ... per payment, in the order of the changes (also `data.sequence` of the payload). Null
   // only for an event written by a version of the app from before the column.
   sequence      Int?               @map("sequence")
-  // Encrypted.
-  payload       String             @map("payload")
+  // Encrypted. Null while the event is held: the order could not be read, or was changed, when the status
+  // changed (src/lib/webhooks/events.ts).
+  payload       String?            @map("payload")
+  // Of a held event, what the payload says besides the order, as of the change (JSON, nothing encrypted).
+  facts         String?            @map("facts")
   status        WebhookEventStatus @default(pending) @map("status")
   attempts      Int                @default(0) @map("attempts")
   nextAttemptAt DateTime?          @map("next_attempt_at") @db.Timestamp(6)

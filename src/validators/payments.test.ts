@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   createPaymentSchema,
+  disputeSchema,
   merchantCreatePaymentSchema,
   refundOfferSchema,
 } from "@/validators/payments";
@@ -45,6 +46,29 @@ describe("createPaymentSchema with items", () => {
     );
     expect(merchantCreatePaymentSchema.safeParse({ amount: 1, items: ITEMS }).success).toBe(false);
     expect(merchantCreatePaymentSchema.safeParse({ amount: 3_900 }).success).toBe(false);
+  });
+});
+
+describe("text with a lone surrogate", () => {
+  const body = {
+    amount: 1,
+    description: "ok 🍕",
+    successUrl: "https://shop.example/ok",
+    cancelUrl: "https://shop.example/no",
+  };
+  it("is refused wherever it would be stored", () => {
+    expect(createPaymentSchema.safeParse(body).success).toBe(true);
+    for (const change of [
+      { description: "a\uD83C" },
+      { reference: "\uDF55" },
+      { metadata: { note: "\uD83C" } },
+      { successUrl: "https://shop.example/\uD83C" },
+    ]) {
+      const parsed = createPaymentSchema.safeParse({ ...body, ...change });
+      expect(parsed.success, JSON.stringify(change)).toBe(false);
+    }
+    const txid = "ab".repeat(32);
+    expect(disputeSchema.safeParse({ reason: "\uD83C", txid }).success).toBe(false);
   });
 });
 

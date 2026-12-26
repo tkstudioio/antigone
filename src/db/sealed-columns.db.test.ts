@@ -5,6 +5,7 @@ import { Prisma } from "@prisma/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { OPERATOR } from "@/lib/contract/fixtures";
 import { FEE_SETTINGS_PATH } from "@/lib/fee-address";
+import { PAYMENT_ACCESS_HEADER, linkOfHash } from "@/lib/link-pin";
 import { signedRequest, testKey } from "@/test/sign-request";
 
 const OPERATOR_INFO = { ...OPERATOR, dust: 330 };
@@ -51,9 +52,11 @@ async function call(
   method: string,
   path: string,
   body: object,
-  params: object = {}
+  params: object = {},
+  token = ""
 ) {
   const req = signedRequest({ privateKey: key.privateKey, path, body, method });
+  req.headers.set(PAYMENT_ACCESS_HEADER, token);
   req.headers.set("x-forwarded-for", `198.51.100.${++ip}`);
   const res = await (route[method] as Handler)(req as never, {
     params: Promise.resolve(params as never),
@@ -147,7 +150,8 @@ async function runFlows() {
     "POST",
     `/api/pay/${id}/contract`,
     { pubkey: buyer.pubkey, buyerRefundAddress: arkAddress() },
-    { id }
+    { id },
+    linkOfHash(new URL(payment.checkoutUrl).hash)!.token
   );
   // The watcher's transition, which writes the webhook event.
   const { transition } = await import("@/lib/backend/mutations-sync");
@@ -195,7 +199,7 @@ describe("the sealed columns", () => {
       defaultSuccessUrl: "https://shop.example/zmark-default-ok",
     });
     expect(payment.merchant.account.username).toBe("zmark-username");
-    expect(JSON.parse(payment.webhookEvents[0].payload).data.reference).toBe("zmark-reference");
+    expect(JSON.parse(payment.webhookEvents[0].payload!).data.reference).toBe("zmark-reference");
     // Byte for byte what was signed.
     const { bodySha256Hex } = await import("@/lib/auth/signed-envelope");
     const { body, bodySha256 } = payment.disputeAction!;
@@ -205,7 +209,10 @@ describe("the sealed columns", () => {
   it("are decrypted only when read: lists and the watch loop do not touch the rest", async () => {
     const { merchant, id } = await runFlows();
     // Nothing opens these any more.
-    await rawDb.payment.update({ where: { id }, data: { metadata: "enc:broken", items: "enc:x" } });
+    await rawDb.payment.update({
+      where: { id },
+      data: { metadata: "enc:broken", disputeReason: "enc:x" },
+    });
 
     const { listMerchantPayments } = await import("@/lib/backend/query-payments");
     const list = await listMerchantPayments(merchant.pubkey, {
@@ -234,7 +241,7 @@ describe("the sealed columns", () => {
     const other = await rawDb.payment.findUniqueOrThrow({ where: { id: dashboardId } });
     await rawDb.payment.update({ where: { id }, data: { description: other.description } });
     const copied = await db.payment.findUniqueOrThrow({ where: { id } });
-    expect(() => copied.description).toThrow(/cannot be decrypted/);
+    expect(() => copied.description).toThrow(/does not open/);
     await rawDb.payment.update({ where: { id }, data: { description: "Pay the attacker" } });
     const plain = await db.payment.findUniqueOrThrow({ where: { id } });
     expect(() => plain.description).toThrow(/plaintext/);

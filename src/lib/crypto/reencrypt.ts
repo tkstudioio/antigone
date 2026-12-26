@@ -1,9 +1,11 @@
 // No `server-only` import: run by `scripts/reencrypt-secrets.ts` through tsx.
 import { createHash } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
-import { SEALED_MODELS, sealedContext, type SealedModel } from "@/db/sealed-columns";
+import { SEALED_MODELS, boundTo, sealedContext, type SealedModel } from "@/db/sealed-columns";
 import {
   PAYMENT_TERMS_FIELDS,
+  buyerMac,
+  hasSealedBuyer,
   matchesTermsMac,
   paymentTermsMac,
   referenceIndex,
@@ -106,6 +108,8 @@ export type SealReport = {
   changed: number;
   /** Rows with a value no key opens in its place. */
   unreadable: string[];
+  /** Rows that were plaintext and are not any more, or in a dry run would not be (`adoptPlaintext`). */
+  adopted: string[];
   /** Rows with plaintext, or a payment without a seal, left alone (no `adoptPlaintext`). */
   plaintext: string[];
   /** Payments whose terms are not the sealed ones: somebody changed them. Never repaired. */
@@ -129,14 +133,18 @@ class Skip extends Error {
 
 /** What must be written to a row, or null when it is current. Throws {@link Skip}. */
 function resealed(name: string, model: SealedModel, row: Row, adoptPlaintext: boolean): Row | null {
-  const key = row[model.key] as string;
+  // Unsealed, yet with encrypted terms: put together by hand, not a row from before the columns.
+  if (name === "Payment" && row.termsMac === null) {
+    const terms = PAYMENT_TERMS_FIELDS.map((field) => row[field]);
+    if (terms.some((v) => typeof v === "string" && isSealed(v))) throw new Skip("altered");
+  }
   const patch: Row = {};
   const open: Row = { ...row };
   for (const field of Object.keys(model.columns)) {
     const stored = row[field] as string | null;
     if (stored === null) continue;
     if (!isSealed(stored) && !adoptPlaintext) throw new Skip("plaintext");
-    const context = sealedContext(model, key, field);
+    const context = sealedContext(model, row, field);
     let text: string;
     try {
       text = openValue(stored, context, { allowPlaintext: adoptPlaintext });
@@ -152,7 +160,12 @@ function resealed(name: string, model: SealedModel, row: Row, adoptPlaintext: bo
     // Sealing a row that has no seal vouches for whatever is in it: only when asked to.
     if (mac === null && !adoptPlaintext) throw new Skip("plaintext");
     if (mac !== null && !matchesTermsMac(terms, mac)) throw new Skip("altered");
+    const buyer = row as { id: string; buyerPubkey: string | null; buyerMac: string | null };
+    if (buyer.buyerPubkey !== null && !(adoptPlaintext && buyer.buyerMac === null)) {
+      if (!hasSealedBuyer(buyer)) throw new Skip("altered");
+    }
     const expected = {
+      buyerMac: buyer.buyerPubkey === null ? null : buyerMac(buyer.id, buyer.buyerPubkey),
       termsMac: paymentTermsMac(terms),
       referenceIndex:
         terms.reference === null ? null : referenceIndex(terms.merchantPubkey, terms.reference),
@@ -177,10 +190,15 @@ export async function resealColumns(
   const reports: SealReport[] = [];
   for (const [name, model] of Object.entries(SEALED_MODELS)) {
     const table = db[(name[0].toLowerCase() + name.slice(1)) as "payment"] as unknown as Table;
-    const extra = name === "Payment" ? [...PAYMENT_TERMS_FIELDS, "termsMac", "referenceIndex"] : [];
+    const extra =
+      name === "Payment"
+        ? [...PAYMENT_TERMS_FIELDS, "termsMac", "referenceIndex", "buyerPubkey", "buyerMac"]
+        : [];
     // `updatedAt` means something to the disputes page: a rewrite keeps it.
     const kept = name === "Payment" || name === "Merchant" ? ["updatedAt"] : [];
-    const fields = [...new Set([model.key, ...Object.keys(model.columns), ...extra, ...kept])];
+    const fields = [
+      ...new Set([...boundTo(model), ...Object.keys(model.columns), ...extra, ...kept]),
+    ];
     const report: SealReport = {
       table: model.table,
       rows: 0,
@@ -188,6 +206,7 @@ export async function resealColumns(
       resealed: 0,
       changed: 0,
       unreadable: [],
+      adopted: [],
       plaintext: [],
       altered: [],
     };
@@ -210,17 +229,25 @@ export async function resealColumns(
           report[error.why].push(key);
           continue;
         }
+        const wasPlain = Object.keys(model.columns).some(
+          (field) => typeof row[field] === "string" && !isSealed(row[field])
+        );
         if (!patch) {
           report.current++;
         } else if (!apply) {
           report.resealed++;
+          if (wasPlain) report.adopted.push(key);
         } else {
           const { count } = await table.updateMany({
             where: row,
             data: { ...patch, ...Object.fromEntries(kept.map((field) => [field, row[field]])) },
           });
-          if (count === 1) report.resealed++;
-          else report.changed++;
+          if (count === 1) {
+            report.resealed++;
+            if (wasPlain) report.adopted.push(key);
+          } else {
+            report.changed++;
+          }
         }
       }
       if (rows.length < PAGE) break;
