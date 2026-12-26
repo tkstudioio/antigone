@@ -21,6 +21,7 @@ import type {
 import type { AdminMerchantRow } from "@/lib/backend/query-admin-merchants";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { backend } from "@/lib/backend";
+import { syncPaymentNow } from "@/lib/sync-payment";
 import { PaymentCoinError, pickPaymentCoin, readPaymentCoins } from "@/lib/contract/coins";
 import { liveOf, provesDispute, readContractHistory } from "@/lib/contract/history";
 import { sameId } from "@/lib/same-id";
@@ -503,7 +504,7 @@ export function useSubmitVerdict(id: string) {
             : "unknown error";
         throw new VerdictNotRecordedError(txid, buyerAmount, detail);
       }
-      await backend.post(`/pay/${id}/sync`).catch(() => null);
+      await syncPaymentNow(id);
     },
     onSuccess: () => toast.success("Verdict signed and sent"),
     onSettled: () => {

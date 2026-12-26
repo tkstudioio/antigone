@@ -14,6 +14,7 @@ import { SignedRequestError, postSigned } from "@/lib/auth/signed-request";
 import { registerFailure } from "@/lib/pay-page-stage";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { backend } from "@/lib/backend";
+import { syncPaymentNow } from "@/lib/sync-payment";
 import { sameId } from "@/lib/same-id";
 import type { CheckoutView } from "@/lib/backend/query-checkout";
 import type { StoredRefundOffer } from "@/lib/backend/query-payments";
@@ -529,7 +530,7 @@ export function useBuyerRelease(id: string) {
         if (outcome.kind === "duplicate") {
           throw new Error("This payment changed in the meantime: reload the page");
         }
-        await backend.post(`/pay/${id}/sync`).catch(() => null);
+        await syncPaymentNow(id);
         return "released" as const;
       }
       const client = await connectSpendClient();
@@ -633,7 +634,7 @@ export function useAcceptPartialRefund(id: string) {
         verified.params.merchantPk,
         { artifacts: verified.version }
       );
-      await backend.post(`/pay/${id}/sync`).catch(() => null);
+      await syncPaymentNow(id);
     },
     onSuccess: () => toast.success("Refund accepted: it is on its way to you"),
     onSettled: () => {
@@ -716,7 +717,7 @@ export function useOpenDispute(id: string) {
           throw new DisputeReasonNotSentError(txid, detail);
         }
       }
-      await backend.post(`/pay/${id}/sync`).catch(() => null);
+      await syncPaymentNow(id);
     },
     onSuccess: () => toast.success("Problem reported: an independent reviewer will look into it"),
     onSettled: () => {

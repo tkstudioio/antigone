@@ -5,7 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { Wallet } from "@arkade-os/sdk";
 
 import { fetchView, viewKey } from "@/hooks/checkout";
-import { backend } from "@/lib/backend";
+import { syncPaymentNow } from "@/lib/sync-payment";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import type { SwapClient } from "@/lib/lightning/client";
 import { LIGHTNING_ENABLED, sendStoreId } from "@/lib/lightning/config";
@@ -123,7 +123,7 @@ export function useLightningPayment(input: {
     },
     onSuccess: async (result) => {
       if (result.kind === "sent") {
-        await backend.post(`/pay/${paymentId}/sync`).catch(() => null);
+        await syncPaymentNow(paymentId);
       }
       queryClient.invalidateQueries({ queryKey: viewKey(paymentId) });
       queryClient.invalidateQueries({ queryKey: ["refund-wallet"] });

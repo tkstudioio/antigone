@@ -13,6 +13,7 @@ import { signingKey, useMerchantKey } from "@/hooks/accounts";
 import { useGatewayConfig, useOperatorInfo } from "@/hooks/checkout";
 import { postSigned } from "@/lib/auth/signed-request";
 import { backend } from "@/lib/backend";
+import { syncPaymentNow } from "@/lib/sync-payment";
 import type {
   MerchantPaymentDetail,
   MerchantPaymentRow,
@@ -269,7 +270,7 @@ export function useReceivedCheck(
 function useAfterSpend(id: string) {
   const queryClient = useQueryClient();
   return async () => {
-    await backend.post(`/pay/${id}/sync`).catch(() => null);
+    await syncPaymentNow(id);
     await queryClient.invalidateQueries({ queryKey: detailKey(id) });
     await queryClient.invalidateQueries({ queryKey: LIST_KEY });
     // The pay page (public view) renews through the same hook.

@@ -528,6 +528,11 @@ move, `retryAfterMs` says when to ask again: a page that asks once after an acti
 old status until the next poll. Answers `{ id, status, read, retryAfterMs? }` and nothing else; 404 for an unknown id, 429 over the limit. A
 transition it wins writes its webhook event like the tick's; the next tick delivers it.
 
+After an action of its own (release, dispute, refund, verdict, a Lightning forward) a browser calls
+`syncPaymentNow` (`src/lib/sync-payment.ts`, rule in `src/lib/sync-now.ts`): an answer with `read: false`
+came from the stored status, so the sync is asked again after `retryAfterMs`, twice at most; a wait above
+5 s is left to one background retry, and `read: false` without a wait is not retried.
+
 ## End-to-end check
 
 `pnpm e2e:happy` (`scripts/e2e-happy-path.ts`) runs the whole lifecycle on mutinynet against a
