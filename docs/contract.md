@@ -162,7 +162,7 @@ refused with `RenewFeeError(2)`, nothing spent.
 Which keys Bitcoin asks for, leaf by leaf (pinned by `src/lib/contract/leaves.test.ts` for every version).
 Outputs, times and values are Arkade Script: the operator checks them, Bitcoin does not. The analysis, the
 options and the live tests still to run are in the design note
-[2026-12-27](superpowers/specs/2026-12-27-contract-next-version-design.md).
+[contract/next-version-design.md](contract/next-version-design.md).
 
 | Leaf                                   | Signatures Bitcoin checks                                                  |
 | -------------------------------------- | -------------------------------------------------------------------------- |

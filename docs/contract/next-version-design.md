@@ -31,7 +31,8 @@ reject.
    Checked offline by decoding every leaf (`src/lib/contract/leaves.test.ts`).
 2. **The app cannot spend an unrolled coin at all.** `isCoinSpent` counts it as spent, no builder makes an
    `exit` transaction (`FunctionName` in `spend.ts` excludes it), and the watcher stops at it
-   (`mutations-sync.ts`, the final `break` of the walk) without a flag when the payment was already `paid`.
+   (`mutations-sync.ts`, the final `break` of the walk). It raised no flag on a payment already `paid` when this
+   was written; it now raises `unrolled` ([lifecycle.md](../lifecycle.md#flags)).
 3. **Who can start it: anyone who can pay the on-chain fees.** `Unroll.Session.create` (`src/wallet/unroll.ts`)
    takes an outpoint, a fee bumper, an explorer and an indexer: no key of the coin. It asks the indexer
    for the coin's chain and for each transaction (`getVtxoChain`, `getVirtualTxs`: plain `GET`s, no
@@ -115,8 +116,7 @@ for good. This is a choice between two trusts, and it belongs to the owner.
 
 ### Recommendation
 
-A0 now: state it publicly, flag it in the watcher (a payment whose coin was unrolled is shown as `paid`
-today), and treat A1 as an owner decision, to be shipped only after live tests 1 to 4.
+A0 now: state it publicly, flag it in the watcher (done: `unrolled`), and treat A1 as an owner decision, to be shipped only after live tests 1 to 4.
 
 ## B. Keyless leaves
 
