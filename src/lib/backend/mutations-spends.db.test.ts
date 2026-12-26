@@ -25,6 +25,7 @@ beforeAll(async () => {
 
 let merchantPubkey: string;
 beforeEach(async () => {
+  vi.restoreAllMocks();
   await db.payment.deleteMany();
   coins.clear();
   submitted.length = 0;
@@ -502,14 +503,23 @@ describe("renewPending", () => {
     }
   });
 
-  /** Ports whose renewals take a while, recording the coins in the order they started. */
+  /**
+   * Ports whose renewals take a while. `started`: the coins in the order their attempts began (each
+   * is recorded, one after the other, before it starts; the submissions themselves run together).
+   */
   function slow(ms = 20) {
-    const seen = { started: [] as string[], most: 0 };
+    const record = vi.spyOn(db.spendAttempt, "upsert");
+    const seen = {
+      get started() {
+        return record.mock.calls.map(([args]) => args.create.coin as string);
+      },
+      reset: () => void record.mockClear(),
+      most: 0,
+    };
     let inFlight = 0;
     const slowPorts: typeof ports = {
       ...ports,
       async submit(spend, options) {
-        seen.started.push(`${spend.vtxo.txid}:${spend.vtxo.vout}`);
         seen.most = Math.max(seen.most, ++inFlight);
         await new Promise((r) => setTimeout(r, ms));
         inFlight--;
@@ -549,7 +559,7 @@ describe("renewPending", () => {
   it("a merchant's coins beyond its share wait for everyone else's", async () => {
     const flood: PendingSpend[] = [];
     for (let i = 0; i < spends.RENEWALS_PER_MERCHANT + 2; i++)
-      flood.push(await renewal(1 + i / 10));
+      flood.push(await renewal(13 + i / 10));
     merchantPubkey = await merchant();
     const other = await renewal(20);
     const { seen, ports: slowPorts } = slow();
@@ -557,6 +567,102 @@ describe("renewPending", () => {
     expect(seen.started.indexOf(other.coin)).toBe(spends.RENEWALS_PER_MERCHANT);
     // The share is not a waste: the rest is renewed with the time left.
     expect(report.results.every((r) => r.outcome === "submitted")).toBe(true);
+  });
+
+  it("a coin about to expire goes before everyone's others, even beyond the share", async () => {
+    const urgent: PendingSpend[] = [];
+    for (let i = 0; i < spends.RENEWALS_PER_MERCHANT; i++) urgent.push(await renewal(0.2));
+    const last = await renewal(0.5);
+    merchantPubkey = await merchant();
+    const other = await renewal(23);
+    const { seen, ports: slowPorts } = slow();
+    await renew([other, ...urgent, last], undefined, slowPorts);
+    expect(seen.started.indexOf(last.coin)).toBe(spends.RENEWALS_PER_MERCHANT);
+    expect(seen.started.at(-1)).toBe(other.coin);
+  });
+
+  /** Ports whose renewals of `hung` coins never answer, not even to an abort. */
+  const hanging = (hung: PendingSpend[]): typeof ports => ({
+    ...ports,
+    submit: (spend, options) =>
+      hung.some((p) => p.coin === `${spend.vtxo.txid}:${spend.vtxo.vout}`)
+        ? new Promise(() => {})
+        : ports.submit(spend, options),
+  });
+  const short = { timeoutMs: 100, graceMs: 50 };
+
+  it("one merchant's hung renewals leave slots to the others", async () => {
+    const hung: PendingSpend[] = [];
+    for (let i = 0; i < spends.RENEW_CONCURRENCY; i++) hung.push(await renewal(13));
+    merchantPubkey = await merchant();
+    const good = await renewal(20);
+    let goodAt = 0;
+    const base = hanging(hung);
+    const started = Date.now();
+    await spends.renewPending([...hung, good], {
+      deadline: started + 5_000,
+      ports: {
+        ...base,
+        submit: (spend, options) => {
+          if (`${spend.vtxo.txid}:${spend.vtxo.vout}` === good.coin) goodAt = Date.now();
+          return base.submit(spend, options);
+        },
+      },
+      timeoutMs: 1_000,
+      graceMs: 50,
+    });
+    expect(goodAt - started).toBeLessThan(900);
+  });
+
+  it("gives up on hung renewals and goes on with the rest", async () => {
+    const hung: PendingSpend[] = [];
+    for (let i = 0; i < spends.RENEW_CONCURRENCY; i++) {
+      hung.push(await renewal(1));
+      merchantPubkey = await merchant();
+    }
+    const good = await renewal(20);
+    const report = await spends.renewPending([...hung, good], {
+      deadline: Date.now() + 5_000,
+      ports: hanging(hung),
+      ...short,
+    });
+    expect(report.results.map((r) => r.outcome)).toEqual([
+      ...hung.map(() => "failed"),
+      "submitted",
+    ]);
+  });
+
+  it("never renews another coin of a payment whose renewal hangs", async () => {
+    const first = await renewal(1);
+    const second: PendingSpend = {
+      ...first,
+      coin: coin(derived.script, P.amount, { expiresAt: new Date(Date.now() + 2 * HOUR) }),
+    };
+    const report = await spends.renewPending([first, second], {
+      deadline: Date.now() + 5_000,
+      ports: hanging([first]),
+      ...short,
+    });
+    expect(report.results.map((r) => r.outcome)).toEqual(["failed", "deferred"]);
+  });
+
+  it("a coin whose renewal just failed no longer goes first, but still gets a turn", async () => {
+    const failed = await renewal(1);
+    failWith.set(`renew:${failed.coin}`, new Error("operator says no"));
+    await renew([failed]);
+    const others: PendingSpend[] = [];
+    for (let i = 0; i < 6; i++) {
+      merchantPubkey = await merchant();
+      others.push(await renewal(13 + i));
+    }
+    const { seen, ports: slowPorts } = slow();
+    failWith.clear();
+    await renew([failed, ...others], undefined, slowPorts);
+    expect(seen.started.indexOf(failed.coin)).toBe(3);
+    // It went through: next time it is ordered by its expiry again.
+    seen.reset();
+    await renew([failed, ...others], undefined, slowPorts);
+    expect(seen.started[0]).toBe(failed.coin);
   });
 
   it("coins that cannot be renewed do not use up a merchant's share", async () => {
@@ -569,7 +675,7 @@ describe("renewPending", () => {
     const other = await renewal(10);
     const { seen, ports: slowPorts } = slow();
     await renew([...pending, mine, other], undefined, slowPorts);
-    expect(seen.started).toEqual([mine.coin, other.coin]);
+    expect(seen.started.slice(0, 2)).toEqual([mine.coin, other.coin]);
   });
 
   it("aborts every renewal in flight at the deadline", async () => {

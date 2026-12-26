@@ -19,6 +19,7 @@ import {
   type SubmitOutcome,
   type UnsignedSpend,
 } from "@/lib/contract/spend";
+import { within } from "@/lib/within";
 
 // The keyless spends the watcher listed (`PendingSpend`, docs/lifecycle.md), built from the
 // payment's stored contract and submitted with no key: `claim`, `bounce` and `fallback` by the tick
@@ -37,8 +38,18 @@ export const FAILING_AFTER = 8;
 const OUTAGE_PAYMENTS = 3;
 /** Renewals in flight at the same time, each its own intent (usually in the same batch). */
 export const RENEW_CONCURRENCY = 8;
-/** Renewals of one merchant per run that go by expiry alone; its others wait for everyone else's. */
-export const RENEWALS_PER_MERCHANT = 8;
+/**
+ * Renewals of one merchant per run that go by expiry alone; its others wait for everyone else's.
+ * Below {@link RENEW_CONCURRENCY}, so one merchant's coins cannot hold every slot from the start.
+ */
+export const RENEWALS_PER_MERCHANT = 4;
+/** How long one renewal may take before it is aborted: a batch takes 14–61 s on mutinynet. */
+export const RENEW_TIMEOUT_MS = 90_000;
+/**
+ * How long after its abort a renewal is still waited for (the SDK finishes one already
+ * forfeiting). With RENEW_BUDGET_MS (240 s) it stays within the route's `maxDuration`, 300 s.
+ */
+const RENEW_GRACE_MS = 30_000;
 /** Coins read at the same time to order the renewals. */
 const READ_CONCURRENCY = 8;
 /** `spend_attempt` rows untouched for this long are pruned: the spend is no longer listed. */
@@ -55,7 +66,7 @@ export type SpendOutcome =
   | "refused"
   /** The operator charges for the renewal (flag `renew_fee`): not renewed. */
   | "renew_fee"
-  /** The operator or the network failed, or the renewal was aborted at the deadline. */
+  /** The operator or the network failed, or the renewal was aborted out of time. */
   | "failed"
   /** Not attempted in this run (cap or deadline): a later run lists it again. */
   | "deferred";
@@ -298,10 +309,15 @@ export async function submitPendingSpends(
 type Hold = (p: PendingSpend, coin: SpendCoin) => string | null;
 
 /**
- * The renewals, nearest expiry first, from each coin as the indexer reports it now (or, when it
- * cannot be read, the expiry the watcher stored). A merchant's renewals beyond
- * {@link RENEWALS_PER_MERCHANT} come after everyone else's; those that will not go (spent, swept,
- * expired, held) come last and do not count toward that share.
+ * The renewals in the order they start, from each coin's expiry as the indexer reports it now (or,
+ * when it cannot be read, as the watcher stored it):
+ *
+ * - coins less than {@link RENEW_OVERDUE_MS} from expiry, then the others, each nearest expiry
+ *   first; within each of the two a merchant's coins beyond {@link RENEWALS_PER_MERCHANT} come
+ *   after everyone else's;
+ * - one in four is a coin whose last renewal failed (the overdue ones first, then the least
+ *   recently attempted): it keeps a turn without holding the others back;
+ * - those that will not go (spent, swept, expired, held) come last and count toward nothing.
  */
 async function renewalOrder(
   renewals: PendingSpend[],
@@ -311,6 +327,7 @@ async function renewalOrder(
   deadline: number
 ): Promise<PendingSpend[]> {
   const now = Date.now();
+  const attempts = await readAttempts(renewals);
   // Never more than a quarter of the time left on reading.
   const readBy = now + (deadline - now) / 4;
   const expiry = new Map<PendingSpend, number>();
@@ -343,28 +360,53 @@ async function renewalOrder(
     .sort((a, b) =>
       expiry.get(a)! < expiry.get(b)! ? -1 : expiry.get(a)! > expiry.get(b)! ? 1 : 0
     );
-  const taken = new Map<string, number>();
-  const share: PendingSpend[] = [];
-  const beyond: PendingSpend[] = [];
-  for (const p of goes) {
-    const merchant = rows.get(p.paymentId)?.merchantPubkey ?? "";
-    const count = (taken.get(merchant) ?? 0) + 1;
-    taken.set(merchant, count);
-    (count <= RENEWALS_PER_MERCHANT ? share : beyond).push(p);
-  }
-  return [...share, ...beyond, ...renewals.filter((p) => Number.isNaN(expiry.get(p)!))];
+  const shared = (list: PendingSpend[]) => {
+    const taken = new Map<string, number>();
+    const share: PendingSpend[] = [];
+    const beyond: PendingSpend[] = [];
+    for (const p of list) {
+      const merchant = rows.get(p.paymentId)?.merchantPubkey ?? "";
+      const count = (taken.get(merchant) ?? 0) + 1;
+      taken.set(merchant, count);
+      (count <= RENEWALS_PER_MERCHANT ? share : beyond).push(p);
+    }
+    return [...share, ...beyond];
+  };
+  const overdue = (p: PendingSpend) => expiry.get(p)! - now < RENEW_OVERDUE_MS;
+  const last = (p: PendingSpend) => attempts.get(spendKey(p));
+  const failed = (p: PendingSpend) => (last(p)?.failures ?? 0) > 0;
+  const fresh = goes.filter((p) => !failed(p));
+  const retries = goes
+    .filter(failed)
+    .sort(
+      (a, b) =>
+        Number(overdue(b)) - Number(overdue(a)) ||
+        last(a)!.lastAttemptAt.getTime() - last(b)!.lastAttemptAt.getTime()
+    );
+  return [
+    ...interleave(
+      {
+        items: [...shared(fresh.filter(overdue)), ...shared(fresh.filter((p) => !overdue(p)))],
+        share: 3,
+      },
+      { items: retries, share: 1 }
+    ),
+    ...renewals.filter((p) => Number.isNaN(expiry.get(p)!)),
+  ];
 }
 
 /**
  * The renew route's part: renew each coin listed for `renew` in {@link renewalOrder}, one intent
  * per coin, at most {@link RENEW_CONCURRENCY} in flight (each waits for a batch), none started past
- * `deadline`; those in flight are aborted at the deadline (the SDK deletes an intent aborted before
- * the batch's forfeits, and finishes one already forfeiting). Results come in the listed order.
+ * `deadline`. Each is aborted after `timeoutMs` ({@link RENEW_TIMEOUT_MS}), or at the deadline (the
+ * SDK deletes an intent aborted before the batch's forfeits, and finishes one already forfeiting),
+ * and its slot is freed at most `graceMs` later even if it never answers, so hung renewals cannot
+ * stop the job. Results come in the listed order.
  *
  * Intents of one keyless client do not interfere: each has its own signing session, event stream
  * and abort controller (SDK 0.5.20, `renewProgramContractOutputs`). Two coins of the **same
- * payment** are never in flight together: renewed in one commitment, the watcher might not tell
- * them apart (`ambiguous_renewal`).
+ * payment** are never in flight together, not even when one hangs: renewed in one commitment, the
+ * watcher might not tell them apart (`ambiguous_renewal`).
  *
  * A coin the tick is also spending (`claim`, `bounce`, `fallback` listed) is held (`skipped`)
  * unless it is less than {@link RENEW_OVERDUE_MS} from expiry, so the two do not race for it while
@@ -372,10 +414,10 @@ async function renewalOrder(
  */
 export async function renewPending(
   pending: PendingSpend[],
-  options: { deadline: number; ports?: SpendPorts }
+  options: { deadline: number; ports?: SpendPorts; timeoutMs?: number; graceMs?: number }
 ): Promise<{ results: SpendResult[] }> {
   const ports = options.ports ?? operatorPorts();
-  const { deadline } = options;
+  const { deadline, timeoutMs = RENEW_TIMEOUT_MS, graceMs = RENEW_GRACE_MS } = options;
   const all = dedupe(pending);
   const spentByTick = new Set(all.filter((p) => p.action !== "renew").map((p) => p.coin));
   const renewals = all.filter((p) => p.action === "renew");
@@ -388,26 +430,40 @@ export async function renewPending(
   const queue =
     Date.now() < deadline ? await renewalOrder(renewals, rows, ports, hold, deadline) : [];
   const done = new Map<string, SpendResult>();
-  /** By payment: at most one renewal each. */
-  const inFlight = new Map<string, Promise<void>>();
+  /** Payments with a renewal not settled yet, given up or not: at most one each. */
+  const busy = new Set<string>();
+  const slots = new Set<Promise<void>>();
   while (queue.length > 0 && Date.now() < deadline) {
     const next =
-      inFlight.size < RENEW_CONCURRENCY ? queue.findIndex((p) => !inFlight.has(p.paymentId)) : -1;
+      slots.size < RENEW_CONCURRENCY ? queue.findIndex((p) => !busy.has(p.paymentId)) : -1;
     if (next < 0) {
-      await Promise.race(inFlight.values());
+      if (slots.size === 0) break; // only coins of payments whose renewal hangs are left
+      await Promise.race(slots);
       continue;
     }
     const [p] = queue.splice(next, 1);
-    const signal = AbortSignal.timeout(Math.max(0, deadline - Date.now()));
-    inFlight.set(
-      p.paymentId,
-      attempt(p, rows, ports, signal, (coin) => hold(p, coin)).then((result) => {
-        done.set(p.coin, result);
-        inFlight.delete(p.paymentId);
-      })
-    );
+    if (rows.has(p.paymentId)) await recordAttempt(p);
+    const left = Math.max(0, deadline - Date.now());
+    const ms = Math.min(timeoutMs, left);
+    const renewal = attempt(p, rows, ports, AbortSignal.timeout(ms), (coin) => hold(p, coin));
+    busy.add(p.paymentId);
+    void renewal.then(() => busy.delete(p.paymentId));
+    const slot = within<SpendResult>(renewal, ms + graceMs, () => ({
+      ...p,
+      outcome: "failed",
+      detail: "aborted: no answer in time",
+      unavailable: true,
+    })).then(async (result) => {
+      done.set(p.coin, result);
+      if (result.outcome === "submitted" || result.outcome === "duplicate") await recordSuccess(p);
+      // Failed on its own account: refused by the operator, or given its whole time in vain.
+      const timedOut = result.detail?.startsWith("aborted") && ms === timeoutMs;
+      if (result.outcome === "failed" && (!result.unavailable || timedOut)) await recordFailure(p);
+      slots.delete(slot);
+    });
+    slots.add(slot);
   }
-  await Promise.all(inFlight.values());
+  await Promise.all(slots);
   return { results: renewals.map((p) => done.get(p.coin) ?? { ...p, outcome: "deferred" }) };
 }
 
@@ -523,9 +579,9 @@ async function attempt(
     }
     const message = error instanceof Error ? error.message : String(error);
     if (signal.aborted) {
-      console.warn("[spends] aborted at the deadline", p.action, p.paymentId, p.coin);
+      console.warn("[spends] aborted, out of time", p.action, p.paymentId, p.coin);
       return result("failed", {
-        detail: `aborted at the deadline: ${message}`,
+        detail: `aborted, out of time: ${message}`,
         unavailable: true,
       });
     }

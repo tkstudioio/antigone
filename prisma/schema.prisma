@@ -228,17 +228,19 @@ model Payment {
   @@unique([merchantPubkey, idempotencyKey])
   @@index([merchantPubkey, createdAt], name: "idx_payment_merchant")
   @@index([status], name: "idx_payment_status")
+  // A merchant's open links, counted at every creation (the cap).
+  @@index([merchantPubkey, status], name: "idx_payment_merchant_status")
   // The tick's expiry pass: unpaid payments, oldest deadline first.
   @@index([status, expiresAt], name: "idx_payment_status_expires")
   @@map("payment")
 }
 
-// The tick's bookkeeping of the keyless spends it attempts (claim, bounce, fallback), one row per
+// The jobs' bookkeeping of the keyless spends they attempt (tick and renewal job), one row per
 // spend: when it was last attempted (the least recent is retried first, so a spend that cannot
 // succeed never holds the head of the queue) and how many attempts failed in a row (flag
 // `spend_failing`). Rows untouched for 30 days are pruned. Losing a row only resets its turn.
 model SpendAttempt {
-  // claim | bounce | fallback
+  // claim | bounce | fallback | renew
   action        String   @map("action")
   // "txid:vout" of the coin to spend.
   coin          String   @map("coin")
@@ -250,6 +252,7 @@ model SpendAttempt {
 
   @@id([action, coin])
   @@index([paymentId], name: "idx_spend_attempt_payment")
+  @@index([lastAttemptAt], name: "idx_spend_attempt_last")
   @@map("spend_attempt")
 }
 

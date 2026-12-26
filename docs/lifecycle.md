@@ -293,7 +293,7 @@ submitted from a browser (**Claim now** on the merchant's payment page, **Pay th
 | `skipped`   | swept, past its expiry, or (renewal) held while the tick spends the coin                 |
 | `refused`   | the contract or a rule above forbids it: never submitted (flag `unspendable` if builder) |
 | `renew_fee` | the operator charges for the renewal: not renewed, flag `renew_fee`                      |
-| `failed`    | the operator or the network failed, or the renewal was aborted at the deadline           |
+| `failed`    | the operator or the network failed, or the renewal was aborted out of time               |
 | `deferred`  | not attempted (cap or deadline): a later run lists it again                              |
 
 What a spend did is recorded by the next sync, which sees it on the indexer and classifies it
@@ -318,14 +318,18 @@ for the tick's budget, so renewals have their own route and schedule (R-P2-31):
    compare-and-set as in the tick, so the two jobs overlap safely; the webhook events it writes
    are delivered by the next tick; it expires no checkout.
 2. `renewPending(pending, { deadline: start + RENEW_BUDGET_MS })`: each coin listed for `renew`,
-   **one intent per coin**, nearest expiry first (the coin read again from the indexer), at most
-   `RENEW_CONCURRENCY` (8) in flight, none started past `RENEW_BUDGET_MS` (240 s, the
-   rest `deferred`). A merchant's renewals beyond `RENEWALS_PER_MERCHANT` (8) wait for everyone
-   else's, then use the time left. Concurrent intents of the keyless client are independent (own
+   **one intent per coin**, at most `RENEW_CONCURRENCY` (8) in flight, none started past
+   `RENEW_BUDGET_MS` (240 s, the rest `deferred`). Order (`renewalOrder`), on each coin's expiry
+   read again from the indexer: coins less than 12 h from expiry first, then the others, nearest
+   expiry first; within each of the two, a merchant's coins beyond `RENEWALS_PER_MERCHANT` (4) wait
+   for everyone else's, then use the time left. One start in four goes to a coin whose last renewal
+   failed (its `SpendAttempt` row), so it keeps a turn without going first every run. A renewal is
+   aborted after `RENEW_TIMEOUT_MS` (90 s), and its slot is freed at most 30 s later even if it
+   never answers, so hung renewals cannot stop the job. Concurrent intents of the keyless client are independent (own
    signing session, event stream and abort in the SDK), but two coins of the **same payment** are
    never renewed at the same time: in one commitment the watcher might not tell them apart
-   (`ambiguous_renewal`). Those in flight are aborted at the deadline (outcome `failed`, "aborted at
-   the deadline"): the SDK deletes an intent aborted before the batch's forfeits and finishes one
+   (`ambiguous_renewal`). Those in flight are aborted at the deadline (outcome `failed`, "aborted, out
+   of time"): the SDK deletes an intent aborted before the batch's forfeits and finishes one
    already forfeiting, which is what the 60 s left to `maxDuration` (300 s) is for. A coin the tick
    is also spending (`claim`, `bounce` or `fallback` listed) is held (`skipped`) unless it is less
    than 12 h from expiry, so the two do not race for it while there is time.
