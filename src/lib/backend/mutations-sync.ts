@@ -395,6 +395,7 @@ async function advance(
     return true;
   };
   const claimDue = Boolean(row.claimAt && row.claimAt <= now);
+  const fallbackDue = Boolean(row.arbitrateBy && row.arbitrateBy <= now);
   // Flags that belong to a write this run won: kept even if a later compare-and-set loses.
   const wonFlags = new Set<PaymentFlag>();
   const lost = async () => {
@@ -471,7 +472,7 @@ async function advance(
       if (status !== "disputed" && claimDue) {
         pending.push({ paymentId: row.id, action: "claim", coin: coinRef! });
       }
-      if (status === "disputed" && row.arbitrateBy && row.arbitrateBy <= now) {
+      if (status === "disputed" && fallbackDue) {
         pending.push({ paymentId: row.id, action: "fallback", coin: coinRef! });
       }
       if (renewDue(coin)) pending.push({ paymentId: row.id, action: "renew", coin: coinRef! });
@@ -608,9 +609,10 @@ async function advance(
   } else {
     // An unfinished walk (an ambiguous renewal, an unclassified or unrolled spend, lag, the step
     // limit) may stop at the same place every run: the money must still not be left to expire.
-    // Every unspent coin of the payment's scripts is renewed in its window, and claimed after T
-    // when it is funded at the open script and the payment is not disputed. No bounce and no
-    // `extraCoins` write: which coin is the payment's own is not known here (R-P2-29).
+    // Every unspent coin of the payment's scripts is renewed in its window; claimed after T when it
+    // is funded at the open script and the payment is not disputed; and, at the disputed script,
+    // sent through `fallback` after T2, the only spend left to it (the arbiter's time is over). No
+    // bounce and no `extraCoins` write: which coin is the payment's own is not known (R-P2-29).
     for (const coin of all.filter((c) => !spent(c)).sort(byAge)) {
       const ref = outpoint(coin);
       if (renewDue(coin)) pending.push({ paymentId: row.id, action: "renew", coin: ref });
@@ -621,6 +623,9 @@ async function advance(
         isFunded(params, coin.value)
       ) {
         pending.push({ paymentId: row.id, action: "claim", coin: ref });
+      }
+      if (fallbackDue && coin.script === contract.disputeScript) {
+        pending.push({ paymentId: row.id, action: "fallback", coin: ref });
       }
     }
   }

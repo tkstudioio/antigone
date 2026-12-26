@@ -113,7 +113,8 @@ coins of the chain may be the payment's own, so no coin is bounced and `extraCoi
 written in that run. Such a stop can repeat every run, so the money is still kept alive (R-P2-29):
 every unspent coin at the payment's open and disputed scripts gets `renew` in its window, and
 every unspent funded coin at the open script gets `claim` after `claimAt` unless the payment is
-`disputed`.
+`disputed`, and every unspent coin at the disputed script gets `fallback` after `arbitrateBy` (the
+only spend left to it: the arbiter's deadline has passed).
 
 Coins with a non-integer or non-positive value, or a malformed outpoint, are ignored.
 
