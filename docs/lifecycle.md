@@ -208,15 +208,25 @@ registered before these columns existed) is flagged `no_watch_data` and not watc
    open and disputed scripts, deduplicated, go to the indexer in batches of **≤ 200 scripts per
    `getVtxos` call** (`SCRIPTS_PER_CALL`); a
    failed batch skips its payments until the next run; a payment that throws is logged and skipped
-   (both reported in `skipped`).
-2. Expire unpaid checkouts: `created`/`awaiting_payment` past `expiresAt` → `expired`, each by
-   compare-and-set, **after** the sync so a payment that just arrived is paid, not expired. A
-   payment the sync skipped in this run is not expired: its coins are unknown.
-3. At the same time: deliver the due webhook events (`deliverDue(now)`,
-   [merchant/webhooks.md](merchant/webhooks.md)): those steps 1–2 wrote, those the public sync
-   (or the renewal job) wrote since the last run, and due retries; and submit the `claim`,
-   `bounce` and `fallback` spends the sync listed (`submitPendingSpends`, below). Renewals are not
-   the tick's: the renewal job submits them ([below](#the-renewal-job)).
+   (both reported in `skipped`). The sync is time-boxed (`syncWithin`, `SYNC_BUDGET_MS`, 25 s):
+   chunks of 500 payments, two chunks of payments that have a coin for each chunk of unpaid
+   checkouts, each kind from a random starting point (`syncOrder`, `src/lib/sync-order.ts`), so
+   a flood of unpaid checkouts cannot hold back the payments with money in them. Payments a run
+   does not reach count as `skipped`.
+2. Then three steps **at the same time**, each with its own budget from the start of the run, so
+   none starves another:
+   - submit the `claim`, `bounce` and `fallback` spends the sync listed (`submitPendingSpends`,
+     below; 45 s). Renewals are not the tick's: the renewal job submits them
+     ([below](#the-renewal-job));
+   - deliver the due webhook events (`deliverDue(now)`, [merchant/webhooks.md](merchant/webhooks.md)),
+     batch after batch until none is due (no batch started past 40 s): those of this run, those the
+     public sync (or the renewal job) wrote since the last run, and due retries;
+   - expire unpaid checkouts (`expireStale`): `created`/`awaiting_payment` past `expiresAt` →
+     `expired`, oldest deadline first, each by compare-and-set with its `payment.expired` event, at
+     most `MAX_EXPIRED_PER_RUN` (2,000) and none started past 45 s; the rest wait for the next run.
+     It runs **after** the sync, so a payment that just arrived is paid, not expired. A payment the
+     sync skipped in this run is not expired: its coins are unknown.
+3. Deliver the events the expiries wrote, if there is time left (else the next run does).
 4. Report `{ watched, transitions, pending, spends, webhooks }` (`webhooks`: attempted, delivered,
    retrying, failed, noEndpoint). `pending` lists the keyless spends due: `bounce` (unfunded coins
    other than the payment's), `claim` (the payment's coin unless disputed, and extra coins, past
@@ -289,7 +299,7 @@ A renewal is an intent that waits for the operator's next batch (14–61 s on mu
 for the tick's budget, so renewals have their own route and schedule (R-P2-31):
 `runRenewals(now)` (`src/lib/renew.ts`), served by `GET /api/internal/renew`.
 
-1. The tick's sync over the same payments (`watchedRows`, `syncRows`): transitions are
+1. The tick's sync over the same payments (`watchedRows`, `syncWithin`, within 60 s): transitions are
    compare-and-set as in the tick, so the two jobs overlap safely; the webhook events it writes
    are delivered by the next tick; it expires no checkout.
 2. `renewPending(pending, { deadline: start + RENEW_BUDGET_MS })`: each coin listed for `renew`,

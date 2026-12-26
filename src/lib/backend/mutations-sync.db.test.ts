@@ -10,6 +10,7 @@ import { deriveContract, offlineClient, type DeriveOperator } from "@/lib/contra
 import { OPERATOR, PAYMENT_PARAMS } from "@/lib/contract/fixtures";
 import type { PaymentParams } from "@/lib/contract/params";
 import { buildSpend, buildUnsignedTx } from "@/lib/contract/spend";
+import { DELIVERY_BATCH } from "@/lib/webhooks/deliver";
 import { testKey } from "@/test/sign-request";
 
 // The Arkade indexer is the only network boundary: an in-memory one, filled per test with coins
@@ -1006,6 +1007,86 @@ describe("runTick", () => {
     );
     expect((await row(fresh.id)).status).toBe("created");
     expect((await row(late.id)).status).toBe("paid");
+  });
+
+  const stale = (minutes: number, status: Status = "created") =>
+    registered(status, {
+      expiresAt: new Date(Date.now() - minutes * MINUTE),
+      ...(status === "created" ? { contractAddress: null, contractParams: null } : {}),
+    });
+
+  it("expires at most `limit` checkouts per pass, oldest first, each with one event", async () => {
+    const ids: string[] = [];
+    for (const minutes of [1, 5, 3, 2, 4]) ids.push((await stale(minutes)).id);
+    const options = { skip: new Set<string>(), deadline: Date.now() + 30_000, limit: 3 };
+    const first = await tick.expireStale(new Date(), options);
+    expect(first.map((t) => t.paymentId).sort()).toEqual([ids[1], ids[4], ids[2]].sort());
+    const second = await tick.expireStale(new Date(), options);
+    expect(second.map((t) => t.paymentId).sort()).toEqual([ids[0], ids[3]].sort());
+    expect(await tick.expireStale(new Date(), options)).toEqual([]);
+    for (const id of ids) {
+      expect(await db.webhookEvent.count({ where: { paymentId: id } })).toBe(1);
+    }
+  });
+
+  it("expires past a full page of skipped payments, and nothing past the deadline", async () => {
+    const skip = new Set<string>();
+    for (let i = 0; i < tick.EXPIRE_PAGE + 1; i++) {
+      skip.add((await stale(100, "awaiting_payment")).id);
+    }
+    const { id } = await stale(1);
+    const late = { skip, deadline: Date.now() - 1, limit: 10 };
+    expect(await tick.expireStale(new Date(), late)).toEqual([]);
+    const won = await tick.expireStale(new Date(), { ...late, deadline: Date.now() + 30_000 });
+    expect(won.map((t) => t.paymentId)).toEqual([id]);
+    expect(await db.payment.count({ where: { status: "awaiting_payment" } })).toBe(skip.size);
+  });
+
+  it("submits the spends without waiting for the expiry pass", async () => {
+    const paid = await registered("paid", { claimAt: new Date(Date.now() - MINUTE) });
+    const c = coin(paid.openScript, 100_000);
+    await db.payment.update({ where: { id: paid.id }, data: { coinOutpoint: `${c.txid}:0` } });
+    const { id } = await stale(1);
+    const original = db.payment.findMany.bind(db.payment);
+    // The expiry pass is held until the spends were handed over.
+    const spy = vi
+      .spyOn(db.payment, "findMany")
+      .mockImplementation(((args: Parameters<typeof original>[0]) =>
+        args?.where && "expiresAt" in args.where
+          ? vi.waitFor(() => expect(spendCalls).toHaveLength(1)).then(() => original(args))
+          : original(args)) as never);
+    try {
+      const report = await tick.runTick(new Date());
+      expect(report.spends).toHaveLength(1);
+      expect(report.transitions.map((t) => t.paymentId)).toEqual([id]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("delivers more than one batch of webhook events per run", async () => {
+    // A URL without its secret: each event is due, then settled as `no_endpoint` with no request.
+    await db.merchant.update({
+      where: { pubkey: merchantPubkey },
+      data: { webhookUrl: "https://shop.example/hook" },
+    });
+    const count = DELIVERY_BATCH + 5;
+    for (let i = 0; i < count; i++) await stale(1);
+    const report = await tick.runTick(new Date());
+    expect(report.transitions).toHaveLength(count);
+
+    expect(report.webhooks.noEndpoint).toBe(count);
+    expect(await db.webhookEvent.count({ where: { status: "pending" } })).toBe(0);
+  });
+
+  it("a sync out of time leaves payments unsynced and does not expire them", async () => {
+    const unpaid = await stale(1, "awaiting_payment");
+    const created = await stale(1);
+    const report = await tick.runTick(new Date(), { syncBudgetMs: 0 });
+    expect(report.watched).toBe(0);
+    expect(chain.getVtxosCalls).toEqual([]);
+    expect(report.transitions.map((t) => t.paymentId)).toEqual([created.id]);
+    expect((await row(unpaid.id)).status).toBe("awaiting_payment");
   });
 
   it("queries the indexer in batches of at most 200 scripts", async () => {

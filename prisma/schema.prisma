@@ -227,6 +227,8 @@ model Payment {
   @@unique([merchantPubkey, idempotencyKey])
   @@index([merchantPubkey, createdAt], name: "idx_payment_merchant")
   @@index([status], name: "idx_payment_status")
+  // The tick's expiry pass: unpaid payments, oldest deadline first.
+  @@index([status, expiresAt], name: "idx_payment_status_expires")
   @@map("payment")
 }
 

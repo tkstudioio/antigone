@@ -1,12 +1,8 @@
 import "server-only";
 
 import { renewPending, type SpendPorts, type SpendResult } from "@/lib/backend/mutations-spends";
-import {
-  syncRows,
-  watchedRows,
-  type PendingSpend,
-  type Transition,
-} from "@/lib/backend/mutations-sync";
+import { watchedRows, type PendingSpend, type Transition } from "@/lib/backend/mutations-sync";
+import { syncWithin } from "@/lib/backend/sync-within";
 
 /**
  * How long, from the start of a run, the renewal job may start renewals. The route's
@@ -14,6 +10,8 @@ import {
  * falls, which the SDK finishes rather than aborts.
  */
 export const RENEW_BUDGET_MS = 240_000;
+/** How long, from the start of a run, the job may start syncing: the rest is for the renewals. */
+export const RENEW_SYNC_BUDGET_MS = 60_000;
 
 export type RenewReport = {
   /** Payments whose coins were read from the indexer. */
@@ -28,7 +26,7 @@ export type RenewReport = {
 
 /**
  * One run of the renewal job (R-P2-31, docs/lifecycle.md), `GET /api/internal/renew`: the tick's
- * sync over the same payments (`watchedRows`, `syncRows`; overlapping runs are safe, every change
+ * sync over the same payments (`watchedRows`, `syncWithin`; overlapping runs are safe, every change
  * is a compare-and-set, and the sync flags `renew_overdue`), then `renewPending` with a deadline of
  * {@link RENEW_BUDGET_MS} from the start. The webhook events its transitions wrote are delivered by
  * the next tick; it expires no checkout.
@@ -39,7 +37,7 @@ export async function runRenewals(
 ): Promise<RenewReport> {
   const started = Date.now();
   const rows = await watchedRows(now);
-  const synced = await syncRows(rows, now);
+  const synced = await syncWithin(rows, now, started + RENEW_SYNC_BUDGET_MS);
   const due = synced.pending.some((p) => p.action === "renew");
   const renewals = due
     ? await renewPending(synced.pending, {
@@ -48,7 +46,7 @@ export async function runRenewals(
       })
     : { results: [] };
   return {
-    watched: rows.length,
+    watched: synced.synced,
     transitions: synced.transitions,
     pending: synced.pending,
     renewals: renewals.results,
