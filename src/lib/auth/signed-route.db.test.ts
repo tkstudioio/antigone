@@ -1,7 +1,12 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { SIGNED_REQUEST_TTL_MS } from "@/lib/auth/signed-envelope";
+import { signMessage } from "@/lib/auth/signature";
+import {
+  bodySha256Hex,
+  canonicalSignedMessage,
+  SIGNED_REQUEST_TTL_MS,
+} from "@/lib/auth/signed-envelope";
 import { signedRequest, testKey } from "@/test/sign-request";
 
 // The session boundary: the dashboard's cookie, set per test (null: signed out).
@@ -116,6 +121,17 @@ describe("signedRoute audience", () => {
     expect(await stored(nonce)).toBeNull();
   });
 
+  it("does not accept a request signed for a previous origin", async () => {
+    vi.stubEnv("APP_URL", "https://pay.example");
+    vi.stubEnv("NEXT_PUBLIC_PREVIOUS_ORIGINS", "https://old.example");
+    const { privateKey, pubkey } = testKey();
+    const args = { privateKey, path: PATH, body: { pubkey, note: "x" } };
+    const old = signedRequest({ ...args, audience: "https://old.example" });
+    expect((await route(old, ctx)).status).toBe(401);
+    const lying = { audience: "https://old.example", claimedAudience: "https://pay.example" };
+    expect((await route(signedRequest({ ...args, ...lying }), ctx)).status).toBe(401);
+  });
+
   it("refuses a request without the audience header (an old client)", async () => {
     const { privateKey, pubkey } = testKey();
     const req = signedRequest({ privateKey, path: PATH, body: { pubkey, note: "x" } });
@@ -135,6 +151,152 @@ describe("signedRoute audience", () => {
     vi.stubEnv("APP_URL", "");
     vi.stubEnv("NODE_ENV", "production");
     expect((await route(req, ctx)).status).toBe(503);
+  });
+});
+
+describe("signedRoute body bytes", () => {
+  /** A request correctly signed over exactly `bytes`. */
+  function signedBytes(key: { privateKey: string }, bytes: Uint8Array, nonce: string) {
+    const ts = Date.now();
+    const signature = signMessage(
+      canonicalSignedMessage({
+        audience: "http://localhost:3000",
+        method: "POST",
+        path: PATH,
+        ts,
+        nonce,
+        bodySha256: bodySha256Hex(bytes),
+      }),
+      key.privateKey
+    );
+    return new NextRequest(`http://localhost${PATH}`, {
+      method: "POST",
+      headers: {
+        "x-request-signature": signature,
+        "x-request-timestamp": String(ts),
+        "x-request-nonce": nonce,
+        "x-request-audience": "http://localhost:3000",
+      },
+      body: bytes as BodyInit,
+    });
+  }
+
+  it("refuses a BOM and invalid UTF-8 with 400: the stored text would not hash to the bytes", async () => {
+    const key = testKey();
+    const text = JSON.stringify({ pubkey: key.pubkey, note: "é?" });
+    const plain = new TextEncoder().encode(text);
+    const bom = new Uint8Array([0xef, 0xbb, 0xbf, ...plain]);
+    const invalid = plain.slice();
+    invalid[invalid.lastIndexOf("?".charCodeAt(0))] = 0xff;
+    for (const bytes of [bom, invalid]) {
+      const nonce = crypto.randomUUID();
+      expect((await route(signedBytes(key, bytes, nonce), ctx)).status).toBe(400);
+      expect(await db.signedAction.count({ where: { nonce } })).toBe(0);
+    }
+    const nonce = crypto.randomUUID();
+    expect((await route(signedBytes(key, plain, nonce), ctx)).status).toBe(200);
+    const row = await db.signedAction.findUniqueOrThrow({ where: { nonce } });
+    expect(row.body).toBe(text);
+    expect(bodySha256Hex(new TextEncoder().encode(row.body!))).toBe(row.bodySha256);
+  });
+
+  /** A signed request whose body is `stream`. */
+  function streamed(stream: ReadableStream<Uint8Array>, ip?: string) {
+    const { privateKey, pubkey } = testKey();
+    const signed = signedRequest({ privateKey, path: PATH, body: { pubkey, note: "x" } });
+    if (ip) signed.headers.set("x-forwarded-for", ip);
+    return new NextRequest(signed.url, {
+      method: "POST",
+      headers: signed.headers,
+      body: stream,
+      duplex: "half",
+    });
+  }
+
+  it("answers 408 when the body does not arrive in time", async () => {
+    const { BODY_READ_TIMEOUT_MS } = await import("@/lib/auth/signed-route");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let cancelled = false;
+      const stalled = new ReadableStream<Uint8Array>({
+        start: (controller) => controller.enqueue(new Uint8Array([0x7b])),
+        cancel: () => {
+          cancelled = true;
+        },
+      });
+      const pending = route(streamed(stalled), ctx);
+      await vi.advanceTimersByTimeAsync(BODY_READ_TIMEOUT_MS);
+      expect((await pending).status).toBe(408);
+      expect(cancelled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("answers 429 without reading the body once the client IP is over its budget", async () => {
+    const one = signedRoute({
+      schema: z.object({ pubkey: z.string(), note: z.string() }),
+      signer: "body-pubkey",
+      rateLimit: { name: "test-before-body", limit: 1, windowMs: 60_000 },
+      handler: () => Response.json({ ok: true }),
+    });
+    const { privateKey, pubkey } = testKey();
+    const first = signedRequest({ privateKey, path: PATH, body: { pubkey, note: "x" } });
+    first.headers.set("x-forwarded-for", "203.0.113.50");
+    expect((await one(first, ctx)).status).toBe(200);
+
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull: () => {
+          pulled += 1;
+        },
+      },
+      { highWaterMark: 0 }
+    );
+    expect((await one(streamed(body, "203.0.113.50"), ctx)).status).toBe(429);
+    expect(pulled).toBe(0);
+  });
+});
+
+describe("signedRoute nonce use", () => {
+  const schema = z.object({ pubkey: z.string() });
+  const rateLimit = { name: "test-nonce", limit: 1000, windowMs: 60_000 };
+  const once = () => {
+    const { privateKey, pubkey } = testKey();
+    return { privateKey, path: PATH, body: { pubkey }, nonce: crypto.randomUUID(), ts: Date.now() };
+  };
+
+  it("lets exactly one of several concurrent copies of a request through", async () => {
+    for (const evidence of [true, false]) {
+      let handled = 0;
+      const handler = () => {
+        handled += 1;
+        return Response.json({ ok: true });
+      };
+      const r = signedRoute({ schema, signer: "body-pubkey", evidence, rateLimit, handler });
+      const args = once();
+      const responses = await Promise.all(
+        Array.from({ length: 5 }, () => r(signedRequest(args), ctx))
+      );
+      expect(responses.map((res) => res.status).sort()).toEqual([200, 409, 409, 409, 409]);
+      expect(handled).toBe(1);
+    }
+  });
+
+  it("keeps the nonce used when the handler throws after the store", async () => {
+    for (const evidence of [true, false]) {
+      let handled = 0;
+      const handler = (): Response => {
+        handled += 1;
+        throw new Error("boom");
+      };
+      const r = signedRoute({ schema, signer: "body-pubkey", evidence, rateLimit, handler });
+      const args = once();
+      await expect(r(signedRequest(args), ctx)).rejects.toThrow("boom");
+      expect((await r(signedRequest(args), ctx)).status).toBe(409);
+      expect(handled).toBe(1);
+    }
   });
 });
 

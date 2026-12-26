@@ -30,7 +30,8 @@ import { pubkeySchema } from "@/validators";
  * The single server-side entry point for signed mutations. A route exports
  * `signedRoute({ ... })` instead of a bare handler; there is no other way to verify a signature.
  *
- * Pipeline: auth gating -> audience -> read raw body (capped) -> pre-storage rate limit -> freshness
+ * Pipeline: auth gating -> audience -> per-IP rate limit -> read raw body (size and time capped) ->
+ * signer -> freshness
  * -> rebuild the v3 envelope for THIS gateway's audience and Schnorr verify against the signer pubkey
  * -> validate the payload with the Zod schema -> persist a `SignedAction` row (the unique nonce is the
  * anti-replay store; with `evidence: false` a short-lived `SignedNonce`) -> call the handler.
@@ -208,24 +209,47 @@ async function storeNonce(nonce: string, ts: number): Promise<void> {
   }
 }
 
+/** How long a client may take to send the whole body (408 beyond it). */
+export const BODY_READ_TIMEOUT_MS = 10_000;
+
 /**
- * The request body, or null as soon as it exceeds `maxBytes`: a chunked body declares no length, so
- * the cap is enforced while reading and the rest is never buffered.
+ * Spend one request of `limit` for `client` (`ip:…`, or a fallback key); false when the budget is
+ * gone. The only place in this file that touches the rate limiter.
  */
-async function readBody(req: NextRequest, maxBytes: number): Promise<Uint8Array | null> {
+async function withinLimit(limit: SignedRateLimit, client: string): Promise<boolean> {
+  return rateLimit(`signed:${limit.name}:${client}`, limit.limit, limit.windowMs);
+}
+
+/**
+ * The request body, `"too-large"` as soon as it exceeds `maxBytes` (a chunked body declares no
+ * length, so the cap is enforced while reading and the rest is never buffered), or `"timeout"` when
+ * it is not complete within `BODY_READ_TIMEOUT_MS`.
+ */
+async function readBody(
+  req: NextRequest,
+  maxBytes: number
+): Promise<Uint8Array | "too-large" | "timeout"> {
   if (!req.body) return new Uint8Array();
   const reader = req.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > maxBytes) {
-      void reader.cancel().catch(() => {});
-      return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), BODY_READ_TIMEOUT_MS);
+  });
+  try {
+    for (;;) {
+      const next = await Promise.race([reader.read(), deadline]);
+      if (next !== "timeout" && next.done) break;
+      if (next !== "timeout") size += next.value.byteLength;
+      if (next === "timeout" || size > maxBytes) {
+        void reader.cancel().catch(() => {});
+        return next === "timeout" ? "timeout" : "too-large";
+      }
+      chunks.push(next.value);
     }
-    chunks.push(value);
+  } finally {
+    clearTimeout(timer);
   }
   const bytes = new Uint8Array(size);
   let offset = 0;
@@ -275,7 +299,7 @@ async function verifySignedRequest(
 
   // 1. Auth gating (before any verification work).
   let session: Session | null = null;
-  // `merchant` without a session: the key named by the header signs (resolved in step 5b).
+  // `merchant` without a session: the key named by the header signs (resolved in step 5).
   const merchantKey = signer === "merchant" ? req.headers.get(SIGNER_PUBKEY_HEADER) : null;
   if (signer === "session" || (signer === "merchant" && merchantKey === null)) {
     const auth = await requireSessionRoute();
@@ -327,13 +351,35 @@ async function verifySignedRequest(
     };
   }
 
+  // 2c. Rate limit, before the body is read when the client IP is known (always, behind the hosting
+  // proxy). Without a proxy IP header (local development) the bucket falls back to the signer pubkey
+  // or the payment id, known only in step 5.
+  const limit =
+    opts.rateLimit ??
+    (merchantKey !== null
+      ? MERCHANT_KEY_RATE_LIMIT
+      : isPublicSigner(signer)
+        ? DEFAULT_PUBLIC_RATE_LIMIT
+        : null);
+  const ip = clientIp(req);
+  const tooMany = () => ({
+    ok: false as const,
+    response: fail(429, "Too many requests. Try again shortly."),
+  });
+  if (limit && ip && !(await withinLimit(limit, `ip:${ip}`))) return tooMany();
+  const overLimit = async (fallback: string) =>
+    limit !== null && !ip && !(await withinLimit(limit, fallback));
+
   // 3. Raw body, size-capped in both modes (declared length first, then the bytes actually read).
   const declared = Number(req.headers.get("content-length") ?? "0");
   if (declared > opts.maxBytes) {
     return { ok: false, response: fail(413, opts.maxBytesMessage ?? "Request body too large") };
   }
   const bytes = await readBody(req, opts.maxBytes);
-  if (!bytes) {
+  if (bytes === "timeout") {
+    return { ok: false, response: fail(408, "The request body took too long to arrive") };
+  }
+  if (bytes === "too-large") {
     return { ok: false, response: fail(413, opts.maxBytesMessage ?? "Request body too large") };
   }
 
@@ -341,33 +387,17 @@ async function verifySignedRequest(
   let json: unknown;
   let bodyText: string | null = null;
   if (mode === "json") {
-    bodyText = new TextDecoder().decode(bytes);
     try {
+      // Strict: the stored text must hash to the signed bytes. A lenient decoder would drop a BOM or
+      // replace invalid bytes, and the evidence would later read as altered by the server.
+      bodyText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
       json = JSON.parse(bodyText);
     } catch {
       return { ok: false, response: fail(400, "Invalid JSON body") };
     }
   }
 
-  // 5. Pre-storage rate limit per client IP: cheap, before the Schnorr check and any DB write
-  // (and, for `payment-buyer`, before the payment lookup). Without a proxy IP header (local
-  // development) the bucket falls back to the signer pubkey (body-pubkey) or the payment id.
-  const limit = opts.rateLimit ?? (isPublicSigner(signer) ? DEFAULT_PUBLIC_RATE_LIMIT : null);
-  const overLimit = (fallback: string) => {
-    if (!limit) return false;
-    const ip = clientIp(req);
-    return !rateLimit(
-      `signed:${limit.name}:${ip ? `ip:${ip}` : fallback}`,
-      limit.limit,
-      limit.windowMs
-    );
-  };
-  const tooMany = () => ({
-    ok: false as const,
-    response: fail(429, "Too many requests. Try again shortly."),
-  });
-
-  // 5b. Resolve the signer pubkey.
+  // 5. Resolve the signer pubkey (and the rate limit of a client without a known IP, before any query).
   let pubkey: string;
   if (signer === "body-pubkey") {
     const candidate = pubkeySchema.safeParse((json as { pubkey?: unknown } | null)?.pubkey);
@@ -375,10 +405,10 @@ async function verifySignedRequest(
       return { ok: false, response: fail(400, "Invalid request body") };
     }
     pubkey = candidate.data;
-    if (overLimit(`pk:${pubkey}`)) return tooMany();
+    if (await overLimit(`pk:${pubkey}`)) return tooMany();
   } else if (signer === "payment-buyer") {
     const id = opts.params.id ?? "";
-    if (overLimit(`payment:${id}`)) return tooMany();
+    if (await overLimit(`payment:${id}`)) return tooMany();
     const payment = id
       ? await db.payment.findUnique({ where: { id }, select: { buyerPubkey: true } })
       : null;
@@ -393,7 +423,7 @@ async function verifySignedRequest(
       return { ok: false, response: fail(400, "Invalid request body") };
     }
     const id = opts.params.id ?? "";
-    if (overLimit(`payment:${id}`)) return tooMany();
+    if (await overLimit(`payment:${id}`)) return tooMany();
     const parties = id ? await chatPartyKeys(id) : null;
     if (!parties) return { ok: false, response: fail(404, "Payment not found") };
     if (!parties.includes(candidate.data)) {
@@ -405,17 +435,7 @@ async function verifySignedRequest(
     if (!candidate.success) {
       return { ok: false, response: fail(400, "Invalid signer pubkey") };
     }
-    const keyLimit = opts.rateLimit ?? MERCHANT_KEY_RATE_LIMIT;
-    const ip = clientIp(req);
-    if (
-      !rateLimit(
-        `signed:${keyLimit.name}:${ip ? `ip:${ip}` : `pk:${candidate.data}`}`,
-        keyLimit.limit,
-        keyLimit.windowMs
-      )
-    ) {
-      return tooMany();
-    }
+    if (await overLimit(`pk:${candidate.data}`)) return tooMany();
     // The arbiter decides disputes, so it must never be a party of a payment.
     if (isArbiterKey(candidate.data)) {
       return { ok: false, response: fail(403, ARBITER_NOT_MERCHANT) };
@@ -445,7 +465,7 @@ async function verifySignedRequest(
     if (signer !== "admin" && isArbiterKey(pubkey)) {
       return { ok: false, response: fail(403, ARBITER_NOT_MERCHANT) };
     }
-    if (overLimit(`pk:${pubkey}`)) return tooMany();
+    if (await overLimit(`pk:${pubkey}`)) return tooMany();
   }
 
   // 6. Freshness: stale requests and requests future-dated beyond a small clock skew are rejected,

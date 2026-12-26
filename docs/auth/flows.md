@@ -51,13 +51,17 @@ Every mutation is signed by the client (`postSigned`) and verified by `signedRou
    sends `crypto.randomUUID()`) or a non-integer timestamp → 401.
    Then the audience: no `x-request-audience` header → 401; another origin than this gateway's → 401 ("This
    request was signed for another address. Use …"); `APP_URL` unset in production or invalid → 503.
+   Then the per-IP rate limit (step 5), before the body is read, when the client IP is known.
 3. Body size cap: JSON bodies default to 32 KiB (`DEFAULT_JSON_MAX_BYTES`, overridable per route with
    `maxBytes`), checked on `Content-Length` and, while reading, on the bytes received: a chunked body without a
-   length is cut off at the cap, never buffered whole → 413.
-4. Invalid JSON → 400; for `body-pubkey`, a `pubkey` that is not a compressed lowercase-hex key
+   length is cut off at the cap, never buffered whole → 413. The whole body must arrive within
+   `BODY_READ_TIMEOUT_MS` (10 s) → 408.
+4. Invalid JSON → 400, and so are a UTF-8 BOM and invalid UTF-8: a lenient decoder would change the text, and
+   the stored evidence would no longer hash to the signed bytes; for `body-pubkey`, a `pubkey` that is not a compressed lowercase-hex key
    (`pubkeySchema`, `^0[23][0-9a-f]{64}$`) → 400.
 5. Pre-storage rate limit (`rateLimit: { name, limit, windowMs }`) per client IP (`clientIp`: first
-   `x-forwarded-for` hop, else `x-real-ip`; without either header the bucket falls back to the signer
+   `x-forwarded-for` hop, else `x-real-ip`; checked at the end of step 2; without either header, in local
+   development, it is checked here, once the signer is named, and the bucket falls back to the signer
    pubkey, or the payment id for `payment-buyer`) → 429. Every `body-pubkey`, `payment-buyer` and `chat-party`
    route gets `DEFAULT_PUBLIC_RATE_LIMIT` (20/min, bucket
    `public`) unless it names its own: anyone can mint a key and sign, so a valid signature alone would
@@ -99,14 +103,50 @@ another alias (a `*.vercel.app` name, `www`) signing answers 401 and stored evid
 A preview deployment that inherits production's `APP_URL` refuses every signature (fail closed).
 
 The audience is stored with the evidence (`signed_action.audience`, `SignedActionRecord.audience`) and
-`verifySignedAction` requires it to be the expected one (`expected.audience`, default
-`currentAudience()`) before it checks the signature, so a server cannot pass off settings signed on
-another deployment. Two consequences:
+`verifySignedAction` requires it to be an expected one (`expected.audience`, default
+`evidenceAudiences()`) before it checks the signature, so a server cannot pass off settings signed on
+another deployment. `evidenceAudiences()` is this gateway's origin plus the origins it had before
+(below). Incoming requests and logins accept `currentAudience()` only.
 
-- **Records from before v3 no longer verify** (their `audience` is empty): the arbiter must save the fee
-  settings again and merchants their payout and webhook settings; open payments and chats that point at
-  old records stay unverifiable. There is no fallback to v2: it would accept what v3 is meant to refuse.
-- **Changing the gateway's domain** has the same effect on everything signed for the old one.
+### Changing the gateway's domain
+
+Every stored record names the origin it was signed for. If `APP_URL` simply changed, no record would
+verify, and with them every live payment: buyers could no longer confirm or report a problem while the
+keyless `claim` keeps running. So the old origin goes into **`NEXT_PUBLIC_PREVIOUS_ORIGINS`**
+(comma-separated origins, `src/lib/auth/previous-origins.ts`), which browsers and server accept **only
+for stored evidence**. It is inlined at build time, never read from a server response, and an entry that
+is not an `http(s)` origin fails the build.
+
+1. Set `APP_URL` (and `NEXTAUTH_URL`) to the new origin and add the old one to
+   `NEXT_PUBLIC_PREVIOUS_ORIGINS`. **Rebuild** and deploy: changing the variable at runtime does not reach
+   browsers.
+2. Tell people before the switch. Browser storage belongs to an origin, so the new address starts empty:
+   merchants and the admin restore their account with the seed phrase, buyers open their payment with the
+   **receipt code**, and each browser pins the arbiter key again on first sight. A buyer who relied on the
+   old address's storage needs the code from it: keep the old address serving until its payments settle, or
+   make the change with few payments open.
+3. Links already sent point at the old address: redirect `/pay/*` to the new one (once buyers no longer
+   need the old address's storage) and reissue the unopened ones.
+4. The mobile app verifies against the origin of the gateway it is configured for, without a list of
+   previous ones: it needs a build with the new address, and refuses evidence signed for the old one until
+   merchants and the arbiter have saved their settings again.
+5. Ask the arbiter and the merchants to save their settings again, and drop the old origin from the list
+   when no live payment points at a record signed for it. **Keep the old domain registered** while it is
+   listed: whoever controls it could collect signatures that this gateway accepts as evidence.
+
+### Release notes: v2 → v3
+
+Records signed before v3 have no audience and **never verify again**; there is no fallback, which would
+accept what v3 is meant to refuse, and `NEXT_PUBLIC_PREVIOUS_ORIGINS` does not help them. **At this deploy
+funded payments lose their verification in the browser**: buyers cannot confirm or report a problem,
+merchants cannot refund from the dashboard, while the keyless `claim` and `fallback` keep running. So:
+
+1. Deploy only on a database with **no payment in `awaiting_payment`, `paid` or `disputed`** (nor an
+   `expired` one with a coin), or on a wiped one.
+2. The **arbiter saves the fee settings again first**: payment creation answers 503 until then.
+3. Merchants save their payout settings again (no buyer can register before), and their webhook settings.
+4. Links still `created` must be **reissued**: they froze the old fee action, so registration answers 409.
+5. The mobile app must be updated together with the gateway: an old build gets 401 on every signed call.
 
 `raw` mode (`body: "raw"`, mandatory `maxBytes`, 413) exists for non-JSON uploads.
 
@@ -148,8 +188,11 @@ the merchant from logging in.
 
 ## Login — NextAuth `[...nextauth]`
 
-The client obtains a nonce, signs `loginChallengeMessage(nonce, pubkey)` = `"antigone-pay:login ${nonce} ${pubkey}"` (plain
+The client obtains a nonce, signs `loginChallengeMessage(audience, nonce, pubkey)` =
+`"antigone-pay:login ${audience} ${nonce} ${pubkey}"` (plain
 Schnorr, not the envelope; domain-tagged so a login signature made for Antigone cannot log in here,
+and bound to the [audience](#audience): the browser signs its own origin, the server checks its `APP_URL`
+origin, so another site cannot relay this gateway's challenge to a user and log in with the answer;
 helper in `signed-envelope.ts`, check in `login-signature.ts`) and calls
 `signIn("credentials", …)`. `authorize()` in `src/lib/auth-options.ts`:
 
