@@ -72,6 +72,9 @@ export type AdminDisputeDetail = AdminDisputeRow & {
   /** The contract version the payment pinned (`contractVersionOf`, 64 hex): a label for the registry. */
   contractVersion: string;
   contractParams: unknown;
+  /** With the id and the merchant key, the inputs of the contract's `paymentRef`. */
+  reference: string | null;
+  nonce: string;
   /** The payment's coin as the watcher stores it (at the dispute script once disputed). */
   coinOutpoint: string | null;
   coinValue: number | null;
@@ -110,6 +113,8 @@ export async function getAdminDispute(id: string): Promise<AdminDisputeDetail | 
     contractAddress: p.contractAddress,
     contractVersion: contractVersionOf(p.artifact, p.disputedArtifact),
     contractParams: p.contractParams ? (JSON.parse(p.contractParams) as unknown) : null,
+    reference: p.reference,
+    nonce: p.nonce,
     coinOutpoint: p.coinOutpoint,
     coinValue: p.paidAmount === null ? null : Number(p.paidAmount),
     disputeReason: p.disputeReason,

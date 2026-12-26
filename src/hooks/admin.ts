@@ -1,7 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { SingleKey } from "@arkade-os/sdk";
+import { SingleKey, type VirtualCoin } from "@arkade-os/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { isAxiosError } from "axios";
 import { useSession } from "next-auth/react";
@@ -10,7 +10,8 @@ import { useForm } from "react-hook-form";
 import { toast } from "@tkstudio/design-system";
 import * as z from "zod";
 import { signingKey, useMerchantKey } from "@/hooks/accounts";
-import { getOperatorInfo } from "@/lib/ark/operator";
+import { useOperatorInfo } from "@/hooks/checkout";
+import { getOperatorInfo, type OperatorInfo } from "@/lib/ark/operator";
 import { postSigned, requestSigned } from "@/lib/auth/signed-request";
 import type {
   AdminDisputeDetail,
@@ -20,15 +21,19 @@ import type {
 import type { AdminMerchantRow } from "@/lib/backend/query-admin-merchants";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { backend } from "@/lib/backend";
+import { PaymentCoinError, pickPaymentCoin, readPaymentCoins } from "@/lib/contract/coins";
 import { CONTRACT_DUST } from "@/lib/contract/fee";
 import {
   buildSpend,
   connectSpendClient,
-  readContractCoin,
   submitArbitrate,
   type UnsignedSpend,
 } from "@/lib/contract/spend";
-import { MISMATCH_LABELS, verifyDisputeForArbiter } from "@/lib/contract/verify";
+import {
+  MISMATCH_LABELS,
+  verifyDisputeForArbiter,
+  type VerifiedDispute,
+} from "@/lib/contract/verify";
 import { computeVerdictSplit } from "@/lib/verdict";
 import { claimedFeeSettings, feeFormPrefill, type AdminSettings } from "@/lib/fee-address";
 import { MAX_FEE_BPS, arkadeAddressSchema } from "@/validators";
@@ -225,6 +230,8 @@ export function useFeeForm(current: AdminSettings | null) {
 export class VerdictNotRecordedError extends Error {
   constructor(
     readonly txid: string,
+    /** What the submitted verdict gave the buyer: the record must say the same. */
+    readonly buyerAmount: number,
     detail: string
   ) {
     super(
@@ -234,15 +241,115 @@ export class VerdictNotRecordedError extends Error {
   }
 }
 
+/** The dispute's contract, checked by this browser alone (`verifyDisputeForArbiter`). */
+function verifyDispute(d: AdminDisputeDetail, arbiterPubkey: string, operator: OperatorInfo) {
+  return verifyDisputeForArbiter({
+    params: d.contractParams,
+    address: d.contractAddress ?? "",
+    contractVersion: d.contractVersion,
+    paymentId: d.id,
+    reference: d.reference,
+    nonce: d.nonce,
+    arbiterPubkey,
+    operator,
+    expected: { amount: d.amount, fee: d.fee },
+  });
+}
+
+/**
+ * What the arbiter's browser could establish about a dispute. `verified`: the contract is well
+ * formed, names this browser's key and binds this payment. `coin` is the disputed coin at the
+ * DERIVED disputed script, read from the operator: with one, the parameters (keys and payees
+ * included) are those of the real on-chain contract; without one they are only consistent.
+ */
+export type DisputeCheck =
+  | { status: "loading" }
+  | { status: "no-contract" }
+  | { status: "locked" }
+  | { status: "identity-mismatch" }
+  | { status: "error"; detail: string }
+  | { status: "blocked"; mismatches: string[] }
+  | {
+      status: "verified";
+      verified: VerifiedDispute;
+      coin: VirtualCoin | null;
+      /** Why there is no coin; null while it is still being read, or when there is one. */
+      coinError: string | null;
+    };
+
+/** Verify the dispute shown on the page, and find its coin, before anything in it is believed. */
+export function useDisputeCheck(d: AdminDisputeDetail): DisputeCheck {
+  const key = useMerchantKey();
+  const { data: session } = useSession();
+  const operator = useOperatorInfo();
+  const contract = useQuery({
+    queryKey: [
+      "admin",
+      "dispute-check",
+      d.id,
+      d.contractVersion,
+      d.contractAddress,
+      JSON.stringify(d.contractParams),
+      d.reference,
+      d.nonce,
+      d.amount,
+      d.fee,
+      key?.pubkey,
+      operator.data?.signerPubkey,
+    ],
+    enabled: Boolean(d.contractAddress && key && operator.data),
+    queryFn: () => verifyDispute(d, key!.pubkey, operator.data!),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const verified = contract.data?.ok ? contract.data : null;
+  const coin = useQuery({
+    queryKey: ["admin", "dispute-coin", verified?.derived.disputeScript, d.coinOutpoint],
+    enabled: verified !== null,
+    queryFn: async (): Promise<{ coin: VirtualCoin | null; error: string | null }> => {
+      const coins = await readPaymentCoins(await connectSpendClient(), verified!.derived);
+      try {
+        const { params } = verified!;
+        const found = pickPaymentCoin({ coins, params, hint: d.coinOutpoint, at: "disputed" });
+        return { coin: found.coin, error: null };
+      } catch (error) {
+        if (error instanceof PaymentCoinError) return { coin: null, error: error.message };
+        throw error;
+      }
+    },
+    refetchInterval: 60_000,
+  });
+
+  if (!d.contractAddress || !d.contractParams) return { status: "no-contract" };
+  if (!key) return { status: "locked" };
+  if (session?.user.pubkey && session.user.pubkey !== key.pubkey) {
+    return { status: "identity-mismatch" };
+  }
+  if (operator.isError) {
+    return { status: "error", detail: "The Arkade operator could not be reached." };
+  }
+  if (contract.isError) return { status: "error", detail: "The check did not complete." };
+  if (!contract.data) return { status: "loading" };
+  if (!contract.data.ok) return { status: "blocked", mismatches: contract.data.mismatches };
+  return {
+    status: "verified",
+    verified: contract.data,
+    coin: coin.data?.coin ?? null,
+    coinError: coin.isError
+      ? "The Arkade operator could not be reached to read the disputed funds"
+      : (coin.data?.error ?? null),
+  };
+}
+
 /**
  * Everything the arbiter's browser checks and builds before signing (spec: arbiter trusts nothing
  * the gateway says about funds). Throws a user-facing error on any mismatch; signs nothing.
  *  1. the unlocked key is the session's (and so the admin's);
- *  2. the stored parameters name this key as arbiter, the amount and fee shown, and re-derive to the
- *     gateway's address on the operator this browser reads itself;
- *  3. the coin, re-read from the operator's indexer by outpoint, is unspent, not swept or expired
- *     and sits at the DERIVED PaymentDisputed script: that is what proves the parameters (payees
- *     included) are the real on-chain contract;
+ *  2. the stored parameters name this key as arbiter, the amount and fee shown, bind this payment
+ *     (`paymentRef`) and re-derive to the gateway's address on the operator this browser reads itself;
+ *  3. the coin is looked up at the DERIVED PaymentDisputed script on the operator's indexer (the
+ *     gateway's outpoint only chooses among several), unspent, not swept or expired: that is what
+ *     proves the parameters (payees included) are the real on-chain contract;
  *  4. the split and the `arbitrate` spend are built from those verified values.
  */
 async function prepareVerdict(input: {
@@ -255,25 +362,20 @@ async function prepareVerdict(input: {
   if (sessionPubkey !== key.pubkey) {
     throw new Error("Identity mismatch: the unlocked key is not the signed-in account's");
   }
-  if (!d.contractAddress || !d.coinOutpoint)
-    throw new Error("This dispute has no contract coin yet");
-  const operator = await getOperatorInfo();
-  const verified = await verifyDisputeForArbiter({
-    params: d.contractParams,
-    address: d.contractAddress,
-    contractVersion: d.contractVersion,
-    arbiterPubkey: key.pubkey,
-    operator,
-    expected: { amount: d.amount, fee: d.fee },
-  });
+  if (!d.contractAddress) throw new Error("This dispute has no contract yet");
+  const verified = await verifyDispute(d, key.pubkey, await getOperatorInfo());
   if (!verified.ok) {
     throw new Error(
       `Not verified: ${verified.mismatches.map((m) => MISMATCH_LABELS[m] ?? m).join("; ")}`
     );
   }
   const client = await connectSpendClient({ identity: SingleKey.fromHex(key.privateKey) });
-  const { coin, at } = await readContractCoin(client, verified.derived, d.coinOutpoint);
-  if (at !== "disputed") throw new Error("The coin is not in the disputed contract");
+  const { coin, at } = pickPaymentCoin({
+    coins: await readPaymentCoins(client, verified.derived),
+    params: verified.params,
+    hint: d.coinOutpoint,
+    at: "disputed",
+  });
   const split = computeVerdictSplit({
     value: coin.value,
     fee: verified.params.fee,
@@ -387,12 +489,15 @@ export function useSubmitVerdict(id: string) {
           : error instanceof Error
             ? error.message
             : "unknown error";
-        throw new VerdictNotRecordedError(txid, detail);
+        throw new VerdictNotRecordedError(txid, buyerAmount, detail);
       }
       await backend.post(`/pay/${id}/sync`).catch(() => null);
     },
     onSuccess: () => toast.success("Verdict signed and sent"),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["admin", "dispute", id] }),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["admin", "dispute", id] });
+      void queryClient.invalidateQueries({ queryKey: ["admin", "dispute-coin"] });
+    },
     onError: (err) =>
       toast.error(err instanceof Error ? err.message : "Could not sign the verdict"),
   });

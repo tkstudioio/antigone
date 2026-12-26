@@ -353,6 +353,10 @@ export type VerifyArbiterInput = {
   address: string;
   /** The contract version the payment pinned (a label; see `VerifyPaymentInput`). */
   contractVersion?: string | null;
+  /** The payment the page is about: `paymentRef` must bind the contract to it. */
+  paymentId: string;
+  reference: string | null;
+  nonce: string;
   /** The arbiter key held in THIS browser (derived from the unlocked private key). */
   arbiterPubkey: string;
   /** The operator's info as this browser fetched it from the operator itself. */
@@ -370,7 +374,8 @@ export type VerifiedDispute = {
 
 /**
  * What the arbiter can check on its own before signing a verdict: the parameters are well formed,
- * name this browser's arbiter key and the amount and fee the page shows, and re-derive to
+ * name this browser's arbiter key and the amount and fee the page shows, bind THIS payment
+ * (`paymentRef`, so another payment's contract cannot be passed off as this one's), and re-derive to
  * the gateway's address. The payees (merchant, buyer refund, fee) cannot be checked against buyer
  * or merchant evidence here; the caller proves they are the real on-chain contract by finding the
  * coin at the derived disputed script (`readPaymentCoins`). Never throws.
@@ -385,6 +390,7 @@ export async function verifyDisputeForArbiter(
   if (!sameKey(params.arbiterPk, input.arbiterPubkey)) mismatches.push("arbiterPk");
   if (params.amount !== input.expected.amount) mismatches.push("amount");
   if (params.fee !== input.expected.fee) mismatches.push("fee");
+  if (!bindsPayment(params, input)) mismatches.push("paymentRef");
   const version =
     input.contractVersion === undefined
       ? CURRENT_VERSION

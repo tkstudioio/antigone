@@ -458,6 +458,9 @@ describe("verifyDisputeForArbiter", () => {
   const arbiterInput = (overrides: Partial<VerifyArbiterInput> = {}): VerifyArbiterInput => ({
     params: honestParams,
     address: honestAddress,
+    paymentId: PAYMENT_ID,
+    reference: REFERENCE,
+    nonce: NONCE,
     arbiterPubkey: arbiter.pubkey,
     operator,
     expected: { amount: AMOUNT, fee: honestParams.fee },
@@ -491,6 +494,18 @@ describe("verifyDisputeForArbiter", () => {
       arbiterInput({ expected: { amount: AMOUNT + 1, fee: honestParams.fee + 1 } })
     );
     expect(result).toEqual({ ok: false, mismatches: ["amount", "fee"] });
+  });
+
+  it("flags another payment's real contract passed off as this one's", async () => {
+    for (const other of [
+      { paymentId: "pay_" + "00".repeat(16) },
+      { reference: "another-order" },
+      { nonce: "ef".repeat(32) },
+      { nonce: "" },
+    ]) {
+      const result = await verifyDisputeForArbiter(arbiterInput(other));
+      expect(result).toEqual({ ok: false, mismatches: ["paymentRef"] });
+    }
   });
 
   it("flags malformed parameters without throwing", async () => {
@@ -545,6 +560,9 @@ describe("contract versions", () => {
       params: honestParams,
       address,
       contractVersion: v1.id,
+      paymentId: PAYMENT_ID,
+      reference: REFERENCE,
+      nonce: NONCE,
       arbiterPubkey: arbiter.pubkey,
       operator,
       expected: { amount: AMOUNT, fee: honestParams.fee },
@@ -554,6 +572,9 @@ describe("contract versions", () => {
       params: honestParams,
       address,
       contractVersion: "11".repeat(32),
+      paymentId: PAYMENT_ID,
+      reference: REFERENCE,
+      nonce: NONCE,
       arbiterPubkey: arbiter.pubkey,
       operator,
       expected: { amount: AMOUNT, fee: honestParams.fee },

@@ -1,9 +1,9 @@
 "use client";
 
-import { use } from "react";
+import { use, useMemo } from "react";
 import { isAxiosError } from "axios";
 import Link from "next/link";
-import { ChevronDown, Gavel } from "lucide-react";
+import { ChevronDown, Gavel, ShieldAlert, ShieldCheck } from "lucide-react";
 import { match } from "ts-pattern";
 import {
   Alert,
@@ -29,14 +29,17 @@ import { PageHeader } from "@/components/page-header";
 import { PaymentFlags, PaymentStatusBadge } from "@/components/payment-status-badge";
 import { useMerchantKey } from "@/hooks/accounts";
 import { formatDateTime } from "@/components/common/format";
-import { useAdminDispute } from "@/hooks/admin";
+import { useAdminDispute, useDisputeCheck, type DisputeCheck } from "@/hooks/admin";
 import type { AdminDisputeDetail as Dispute } from "@/lib/backend/query-admin-disputes";
+import { outpointOf } from "@/lib/contract/coins";
+import { MISMATCH_LABELS } from "@/lib/contract/verify";
+import { verifyDisputeReason, verifyVerdictRecord } from "@/lib/dispute-evidence";
 import type { PaymentStatus } from "@/lib/payment-status";
 import { formatPrice } from "@/lib/utils";
 
-/** The verdict form is shown for a disputed payment whose coin is known and has no verdict yet. */
+/** The gateway's view, for the header link only: the page itself decides from what it verified. */
 function awaitingVerdict(d: Dispute): boolean {
-  return d.status === "disputed" && d.coinValue !== null && !d.verdictAction;
+  return d.status === "disputed" && !d.verdictAction;
 }
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
@@ -102,30 +105,162 @@ export function AdminDisputeDetail({ params }: { params: Promise<{ id: string }>
   );
 }
 
-function VerdictSigned({ action }: { action: NonNullable<Dispute["verdictAction"]> }) {
-  let body: { buyerAmount?: number; txid?: string } = {};
-  try {
-    body = JSON.parse(action.body ?? "{}") as typeof body;
-  } catch {
-    // an unreadable record is shown without details
-  }
+function VerdictSigned({ body }: { body: { buyerAmount: number; txid: string } }) {
   return (
     <Alert action="positive">
       <AlertTitle>Verdict signed</AlertTitle>
       <AlertDescription>
-        Buyer {typeof body.buyerAmount === "number" ? formatPrice(body.buyerAmount) : "—"}
-        {body.txid && (
-          <>
-            , transaction <span className="font-mono text-xs break-all">{body.txid}</span>
-          </>
-        )}
+        Buyer {formatPrice(body.buyerAmount)}, transaction{" "}
+        <span className="font-mono text-xs break-all">{body.txid}</span>
       </AlertDescription>
     </Alert>
   );
 }
 
+/** What this browser established about the dispute, and what is still only the gateway's word. */
+function CheckBanner({ check }: { check: DisputeCheck }) {
+  return match(check)
+    .with({ status: "verified" }, ({ coin, coinError }) =>
+      coin ? (
+        <Alert action="positive" icon={<ShieldCheck />}>
+          <AlertTitle>Checked in this browser</AlertTitle>
+          <AlertDescription>
+            The contract names your key and this payment, and {formatPrice(coin.value)} are held in
+            it on the network. Names and the description are the gateway&apos;s words.
+          </AlertDescription>
+        </Alert>
+      ) : coinError ? (
+        <Alert action="warning" icon={<ShieldAlert />}>
+          <AlertTitle>The contract is consistent, but no disputed funds were found</AlertTitle>
+          <AlertDescription>
+            {coinError}. Without them nothing proves that the buyer and the merchant shown here are
+            real, and there is nothing to decide on.
+          </AlertDescription>
+        </Alert>
+      ) : (
+        <Alert action="muted">
+          <AlertTitle>Reading the disputed funds from the network…</AlertTitle>
+        </Alert>
+      )
+    )
+    .with({ status: "blocked" }, ({ mismatches }) => (
+      <Alert action="negative" icon={<ShieldAlert />}>
+        <AlertTitle>This dispute did not pass the check</AlertTitle>
+        <AlertDescription>
+          <p>Do not rely on anything on this page. What did not match:</p>
+          <ul className="list-disc pl-4">
+            {mismatches.map((m) => (
+              <li key={m}>{MISMATCH_LABELS[m] ?? m}</li>
+            ))}
+          </ul>
+        </AlertDescription>
+      </Alert>
+    ))
+    .with({ status: "error" }, ({ detail }) => (
+      <Alert action="warning" icon={<ShieldAlert />}>
+        <AlertTitle>Not checked yet</AlertTitle>
+        <AlertDescription>
+          {detail} Until it is, everything here is only what the gateway says. Reload to try again.
+        </AlertDescription>
+      </Alert>
+    ))
+    .with({ status: "locked" }, () => (
+      <Alert action="warning">
+        <AlertTitle>Unlock your key to check this dispute</AlertTitle>
+        <AlertDescription>
+          Until then everything here is only what the gateway says.
+        </AlertDescription>
+      </Alert>
+    ))
+    .with({ status: "identity-mismatch" }, () => (
+      <Alert action="negative">
+        <AlertTitle>Identity mismatch</AlertTitle>
+        <AlertDescription>
+          The unlocked key is not the signed-in account&apos;s: nothing here can be checked.
+        </AlertDescription>
+      </Alert>
+    ))
+    .with({ status: "no-contract" }, () => (
+      <Alert action="warning">
+        <AlertTitle>This payment has no contract</AlertTitle>
+        <AlertDescription>There is nothing to check or to decide on.</AlertDescription>
+      </Alert>
+    ))
+    .with({ status: "loading" }, () => (
+      <Alert action="muted">
+        <AlertTitle>Checking the contract in this browser…</AlertTitle>
+      </Alert>
+    ))
+    .exhaustive();
+}
+
+/**
+ * The buyer's reason. Shown as evidence only from the body signed by the buyer key of the VERIFIED
+ * contract for this very payment; anything else is labelled as the gateway's claim.
+ */
+function ReasonCard({ dispute: d, buyerPk }: { dispute: Dispute; buyerPk: string | null }) {
+  const signed = useMemo(
+    () => (buyerPk ? verifyDisputeReason(d.disputeAction, buyerPk, d.id) : null),
+    [d.disputeAction, d.id, buyerPk]
+  );
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Buyer&apos;s reason</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-2">
+        {signed?.ok ? (
+          <>
+            <p className="text-sm whitespace-pre-wrap">{signed.body.reason}</p>
+            <p className="flex items-center gap-1 text-xs text-positive-text">
+              <ShieldCheck className="size-3 shrink-0" aria-hidden />
+              Signed by the buyer of this payment
+            </p>
+          </>
+        ) : !d.disputeReason && !d.disputeAction ? (
+          <p className="text-sm text-muted-foreground">No reason was recorded.</p>
+        ) : (
+          <>
+            <Alert action="warning" icon={<ShieldAlert />}>
+              <AlertTitle>
+                {signed ? "This is not proven to be the buyer's" : "Not checked"}
+              </AlertTitle>
+              <AlertDescription>
+                {signed
+                  ? `${signed.reason}. The text below is only what the gateway says.`
+                  : "The text below is only what the gateway says until the contract is checked."}
+              </AlertDescription>
+            </Alert>
+            <p className="text-sm whitespace-pre-wrap text-muted-foreground">
+              {d.disputeReason ?? "—"}
+            </p>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 function DisputeView({ dispute: d }: { dispute: Dispute }) {
   const key = useMerchantKey();
+  const check = useDisputeCheck(d);
+  const verified = check.status === "verified" ? check.verified : null;
+  const coin = check.status === "verified" ? check.coin : null;
+  const params = verified?.params ?? null;
+  const verdict = useMemo(
+    () => (key ? verifyVerdictRecord(d.verdictAction, key.pubkey, d.id) : null),
+    [d.verdictAction, d.id, key]
+  );
+  // From the contract once verified; until then the gateway's values, marked as such.
+  const facts = {
+    merchantPk: params?.merchantPk ?? d.merchantPubkey,
+    buyerPk: params?.buyerPk ?? d.buyerPubkey,
+    amount: params?.amount ?? d.amount,
+    fee: params?.fee ?? d.fee,
+    arbitrateBy: params ? new Date(params.arbitrateBy * 1000).toISOString() : d.arbitrateBy,
+    coin: coin ? outpointOf(coin) : verified ? null : d.coinOutpoint,
+    coinValue: coin ? coin.value : verified ? null : d.coinValue,
+  };
   return (
     <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
       <div className="flex min-w-0 flex-col gap-6">
@@ -133,94 +268,94 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
           payment={{ ...d, status: d.status as PaymentStatus, paidAmount: d.coinValue }}
         />
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Buyer&apos;s reason</CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-2">
-            {d.disputeReason ? (
-              <>
-                <p className="text-sm whitespace-pre-wrap">{d.disputeReason}</p>
-                <p className="font-mono text-xs break-all text-muted-foreground">
-                  Signed by {d.disputeAction?.pubkey ?? "unknown"}
-                </p>
-              </>
-            ) : (
-              <p className="text-sm text-muted-foreground">No reason was recorded.</p>
-            )}
-          </CardContent>
-        </Card>
+        <CheckBanner check={check} />
 
-        {d.verdictAction ? <VerdictSigned action={d.verdictAction} /> : null}
+        <ReasonCard dispute={d} buyerPk={params?.buyerPk ?? null} />
 
-        {d.buyerPubkey ? (
-          // The merchant and buyer keys are the gateway's claim here (the arbiter cannot verify the
-          // contract); the arbiter side is this browser's pinned key.
+        {verdict?.ok ? <VerdictSigned body={verdict.body} /> : null}
+        {d.verdictAction && verdict && !verdict.ok ? (
+          <Alert action="negative" icon={<ShieldAlert />}>
+            <AlertTitle>The gateway shows a verdict you did not sign</AlertTitle>
+            <AlertDescription>{verdict.reason}. It is ignored.</AlertDescription>
+          </Alert>
+        ) : null}
+
+        {params ? (
+          // Both keys from the verified contract; the arbiter side is this browser's pinned key.
           <DisputeChatThread
             paymentId={d.id}
             privateKey={key?.privateKey ?? null}
-            merchant={d.merchantPubkey}
-            buyer={d.buyerPubkey}
+            merchant={params.merchantPk}
+            buyer={params.buyerPk}
           />
         ) : (
           <Alert action="muted">
-            <AlertTitle>No chat yet</AlertTitle>
-            <AlertDescription>No buyer registered for this payment.</AlertDescription>
+            <AlertTitle>Messages with the buyer and the merchant</AlertTitle>
+            <AlertDescription>
+              The conversation opens once this dispute has been checked in this browser.
+            </AlertDescription>
           </Alert>
         )}
 
         {/* The evidence (reason, chat) comes first; the decision follows it. */}
-        {awaitingVerdict(d) && <AdminVerdictForm dispute={d} />}
+        {params && !verdict?.ok && (coin || awaitingVerdict(d)) && (
+          <AdminVerdictForm dispute={d} params={params} coinValue={coin?.value ?? null} />
+        )}
       </div>
 
       <div className="flex min-w-0 flex-col gap-6">
         <Card size="sm">
           <CardHeader>
-            <CardTitle>Payment</CardTitle>
+            <CardTitle className="flex flex-wrap items-center gap-2">
+              Payment
+              <Badge variant="soft" action={params ? "positive" : "warning"}>
+                {params ? "From the checked contract" : "As the gateway says"}
+              </Badge>
+            </CardTitle>
           </CardHeader>
           <CardContent>
             <dl className="flex flex-col gap-4">
               <Fact label="Merchant">
                 <Link
-                  href={`/admin/merchants?search=${encodeURIComponent(d.merchantPubkey)}`}
+                  href={`/admin/merchants?search=${encodeURIComponent(facts.merchantPk)}`}
                   className="font-sans-medium underline-offset-4 hover:underline"
                 >
                   {d.merchantName}
                 </Link>
-                <CopyText value={d.merchantPubkey} label="merchant key" className="flex" />
+                <CopyText value={facts.merchantPk} label="merchant key" className="flex" />
               </Fact>
               <Fact label="Buyer">
-                {d.buyerPubkey ? (
-                  <CopyText value={d.buyerPubkey} label="buyer key" className="flex" />
+                {facts.buyerPk ? (
+                  <CopyText value={facts.buyerPk} label="buyer key" className="flex" />
                 ) : (
                   "—"
                 )}
               </Fact>
               <div className="grid grid-cols-3 gap-3">
                 <Fact label="Amount">
-                  <span className="tabular-nums">{formatPrice(d.amount)}</span>
+                  <span className="tabular-nums">{formatPrice(facts.amount)}</span>
                 </Fact>
                 <Fact label="Fee">
-                  <span className="tabular-nums">{formatPrice(d.fee)}</span>
+                  <span className="tabular-nums">{formatPrice(facts.fee)}</span>
                 </Fact>
                 <Fact label="Coin">
                   <span className="tabular-nums">
-                    {d.coinValue === null ? "—" : formatPrice(d.coinValue)}
+                    {facts.coinValue === null ? "—" : formatPrice(facts.coinValue)}
                   </span>
                 </Fact>
               </div>
               <Fact label="Coin outpoint">
-                {d.coinOutpoint ? (
-                  <CopyText value={d.coinOutpoint} label="coin outpoint" className="flex" />
+                {facts.coin ? (
+                  <CopyText value={facts.coin} label="coin outpoint" className="flex" />
                 ) : (
                   "—"
                 )}
               </Fact>
               <Fact label="Arbitration deadline">
                 <span className="flex flex-wrap items-center gap-2">
-                  <span>{formatDateTime(d.arbitrateBy)}</span>
-                  <Badge variant="soft" action={timeLeftAction(d.arbitrateBy)}>
-                    {timeLeft(d.arbitrateBy)}
+                  <span>{formatDateTime(facts.arbitrateBy)}</span>
+                  <Badge variant="soft" action={timeLeftAction(facts.arbitrateBy)}>
+                    {timeLeft(facts.arbitrateBy)}
                   </Badge>
                 </span>
               </Fact>
@@ -229,9 +364,6 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
           </CardContent>
         </Card>
 
-        {/* ponytail: no verification badge. verifyPaymentContract needs the buyer's browser inputs
-            (own key, entered refund address, registration time) which the admin lacks, so the
-            stored parameters are shown read-only and marked as the gateway's claim. */}
         <Card size="sm">
           <Collapsible>
             <CardHeader>
@@ -249,13 +381,12 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
             </CardHeader>
             <CollapsibleContent>
               <CardContent className="flex flex-col gap-4 pt-4">
-                <Alert action="muted">
-                  <AlertTitle>Stored by the gateway</AlertTitle>
-                  <AlertDescription>
-                    Not checked here: the verdict re-derives the contract and reads the coin from
-                    the operator before it signs.
-                  </AlertDescription>
-                </Alert>
+                {!params && (
+                  <Alert action="muted">
+                    <AlertTitle>Stored by the gateway</AlertTitle>
+                    <AlertDescription>Not checked in this browser.</AlertDescription>
+                  </Alert>
+                )}
                 {d.contractAddress && (
                   <div className="flex flex-col gap-0.5">
                     <span className="text-xs text-muted-foreground">Contract address</span>
