@@ -14,6 +14,13 @@ import type { EncryptedVault } from "@/types/account";
  */
 
 const PBKDF2_ITERATIONS = 600_000;
+/**
+ * Accepted range of a stored count. The floor is the lowest this app has ever written: raising
+ * `PBKDF2_ITERATIONS` must not move it, or older vaults stop opening. Above the ceiling a tampered
+ * count would only freeze the tab.
+ */
+const MIN_ITERATIONS = 600_000;
+const MAX_ITERATIONS = 10_000_000;
 const PBKDF2_HASH = "SHA-256";
 const SALT_BYTES = 16;
 const IV_BYTES = 12;
@@ -84,9 +91,15 @@ export async function encryptMnemonic(
  * passphrase makes `decrypt` fail and we raise a readable error.
  */
 export async function decryptMnemonic(vault: EncryptedVault, passphrase: string): Promise<string> {
+  const { iterations } = vault;
+  if (!Number.isInteger(iterations) || iterations < MIN_ITERATIONS || iterations > MAX_ITERATIONS) {
+    throw new Error(
+      "The account saved on this device is damaged. Restore it from your seed phrase."
+    );
+  }
   const salt = fromBase64(vault.salt);
   const iv = fromBase64(vault.iv);
-  const key = await deriveAesKey(passphrase, salt, vault.iterations);
+  const key = await deriveAesKey(passphrase, salt, iterations);
 
   try {
     const plaintext = await crypto.subtle.decrypt(

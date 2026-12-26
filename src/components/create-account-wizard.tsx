@@ -11,6 +11,7 @@ import {
   AlertTitle,
   Button,
   Field,
+  FieldDescription,
   FieldError,
   FieldGroup,
   FieldLabel,
@@ -26,6 +27,7 @@ import {
   useCreatePassphraseForm,
   useCreateUsernameForm,
 } from "@/hooks/accounts";
+import { MIN_PASSPHRASE_LENGTH } from "@/lib/auth/passphrase";
 import { generateMnemonic } from "@/lib/utils";
 
 import { AccountCreatedScene } from "@/components/account-created-scene";
@@ -278,7 +280,14 @@ function PassphraseStep({
                   />
                   {toggle}
                 </InputGroup>
-                <FieldError errors={[fieldState.error]} />
+                {fieldState.error ? (
+                  <FieldError errors={[fieldState.error]} />
+                ) : (
+                  <FieldDescription>
+                    At least {MIN_PASSPHRASE_LENGTH} characters. Four or more unrelated words work
+                    well.
+                  </FieldDescription>
+                )}
               </Field>
             )}
           />

@@ -27,7 +27,8 @@ claim loses that payment** (it goes back to the payer).
 
 ## The session
 
-`WalletRuntime` starts a session as soon as the key is unlocked and stops it on sign-out. Its client
+`WalletRuntime` starts a session as soon as the key is unlocked and stops it on sign-out or when the key locks (15 idle minutes,
+[../auth/keys-vault.md](../auth/keys-vault.md)). Its client
 claims what was paid to the wallet and takes back sends that did not complete, on any page, with no dialog
 open.
 
@@ -69,7 +70,8 @@ after that time.
 
 **Lightning** in the Receive dialog takes an amount and creates an invoice (valid ~30 min). The wallet gets
 exactly the amount; the payer pays the fee on top. The invoice must ask what the quote said, or it is not
-shown. The dialog can be closed, but the app must stay open and unlocked: a payment not claimed within
+shown. The dialog can be closed, but the app must stay open and unlocked (an open invoice
+defers the idle lock until 2 minutes past its expiry): a payment not claimed within
 ~2 h of the invoice goes back to the payer. Open invoices stay listed on the wallet page.
 
 | Status     | Meaning                                                              |
