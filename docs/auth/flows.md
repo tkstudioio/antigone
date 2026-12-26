@@ -118,6 +118,8 @@ helper in `signed-envelope.ts`, check in `login-signature.ts`) and calls
 ## Session
 
 - `CredentialsProvider`, `jwt` strategy, 24 h. `NEXTAUTH_SECRET` is read by NextAuth at runtime.
+  It must be at least 32 characters: `src/instrumentation.ts` runs `nextAuthSecret()` (`src/lib/config.ts`)
+  when a server starts, and a production server with a weaker value fails every request.
 - `jwt` callback copies `pubkey`/`username` and sets `isAdmin = (getAdminPubkey() === pubkey)` on every
   call (always false when `ADMIN_PUBKEY` is missing or invalid).
 - `session` callback exposes `session.user = { pubkey, username, isAdmin }`.

@@ -60,6 +60,23 @@ export function cronSecret(): string | null {
   return secret.length >= 16 ? secret : null;
 }
 
+const NEXTAUTH_SECRET_MIN_LENGTH = 32;
+
+/**
+ * The secret NextAuth signs session tokens with: whoever guesses it forges any session, the admin's
+ * included. A value shorter than 32 characters throws in production (`src/instrumentation.ts` calls
+ * this at server start) and is null elsewhere. The value is never part of the error.
+ */
+export function nextAuthSecret(): string | null {
+  const secret = process.env.NEXTAUTH_SECRET ?? "";
+  if (secret.length >= NEXTAUTH_SECRET_MIN_LENGTH) return secret;
+  if (process.env.NODE_ENV === "production")
+    throw new GatewayNotConfiguredError(
+      `NEXTAUTH_SECRET must be at least ${NEXTAUTH_SECRET_MIN_LENGTH} characters`
+    );
+  return null;
+}
+
 /**
  * The gateway-wide contract timing in whole seconds, as contracts carry it and as
  * `GET /api/public/config` publishes it for the buyer's browser to check `claimAt`, `arbitrateBy`
