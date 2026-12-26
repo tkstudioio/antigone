@@ -61,6 +61,13 @@ AES-256-GCM). API keys are stored as sha256 only. No private key of any party is
 server-side: merchant keys live encrypted in the merchant's browser, buyer keys in the buyer's
 browser (`pay:<id>`, the receipt code stays in the record); the buyer's only other copy is the receipt code they saved, from which the key is derived.
 
+## Scripts that write
+
+`pnpm db:seed:dispute` and `scripts/backfill-verdict-split.ts --apply` refuse a `DATABASE_URL` whose
+host is not `localhost`, `127.0.0.1` or `[::1]` (`assertLocalDatabase`, `src/db/local-database.ts`),
+unless the run passes `--allow-remote-db` or sets `ALLOW_REMOTE_DB=true`. A tunnel to a remote
+database on a local port looks local.
+
 ## Migrations
 
 Created with `prisma migrate diff --from-schema <previous schema> --to-schema prisma/schema.prisma
