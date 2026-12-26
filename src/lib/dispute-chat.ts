@@ -51,6 +51,8 @@ export const ENVELOPE_PROBLEMS: Record<EnvelopeErrorCode, string> = {
   "unwrap-failed": "The sender did not give your key a way to open this message",
   "commitment-mismatch":
     "The sender gave your key another content than the one the message commits to",
+  "wraps-mismatch":
+    "The sender did not give all three parties a way to open this message, so it is shown to nobody",
   "content-failed": "The sender signed a message that does not open",
 };
 

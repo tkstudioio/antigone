@@ -26,21 +26,30 @@ const lp = (b: Buffer) => {
   return Buffer.concat([n, b]);
 };
 const hexBuf = (h: string) => Buffer.from(h, "hex");
-const kdf = (ikm: Buffer, salt: Buffer, info: Buffer) =>
-  Buffer.from(hkdfSync("sha256", ikm, salt, info, 32));
+const kdf = (ikm: Buffer, salt: Buffer, info: Buffer, length = 32) =>
+  Buffer.from(hkdfSync("sha256", ikm, salt, info, length));
 
-function refContext(c: EnvelopeContext, ephemeral: string, recipients: string[]) {
+/** `base` when `ephemeral` is null, `ctx` otherwise. */
+function refContext(c: EnvelopeContext, ephemeral: string | null, recipients: string[]) {
   const parts = [
     Buffer.from(TAG),
     Buffer.from(c.paymentId),
     hexBuf(c.prevHash),
     hexBuf(c.senderPubkey),
-    hexBuf(ephemeral),
+    ...(ephemeral === null ? [] : [hexBuf(ephemeral)]),
     ...recipients.map(hexBuf).sort(Buffer.compare),
   ];
   return createHash("sha256")
     .update(Buffer.concat(parts.map(lp)))
     .digest();
+}
+
+/** Order of secp256k1 (SEC 2). */
+const N = BigInt("0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141");
+const ONE = BigInt(1);
+function refScalar(cek: Buffer, base: Buffer) {
+  const seed = kdf(cek, base, Buffer.from(`${TAG}/ephemeral`), 48);
+  return ((BigInt(`0x${seed.toString("hex")}`) % (N - ONE)) + ONE).toString(16).padStart(64, "0");
 }
 
 function refSeal(key: Buffer, iv: Buffer, text: Buffer, aad: Buffer) {
@@ -63,18 +72,23 @@ const ecdhOf = (priv: string) => {
 };
 const pub = (priv: string) => ecdhOf(priv).getPublicKey("hex", "compressed");
 
-/** Seal with every random value given; `cekFor` lets a dishonest sender wrap another key. */
+/**
+ * Seal with the random values given. The optional ones make a dishonest sender: another content key
+ * or another iv for one recipient, or an ephemeral key that is not the one the CEK gives.
+ */
 function refSealEnvelope(p: {
   context: EnvelopeContext;
   recipients: string[];
   plaintext: string;
-  ephemeral: string;
   cek: Buffer;
-  iv: (i: number) => Buffer;
+  contentIv: Buffer;
   cekFor?: (recipient: string) => Buffer;
+  ivFor?: (recipient: string) => Buffer | undefined;
+  ephemeral?: string;
 }): Envelope {
-  const e = ecdhOf(p.ephemeral);
-  const ephemeralPubkey = pub(p.ephemeral);
+  const scalar = p.ephemeral ?? refScalar(p.cek, refContext(p.context, null, p.recipients));
+  const e = ecdhOf(scalar);
+  const ephemeralPubkey = pub(scalar);
   const ctx = refContext(p.context, ephemeralPubkey, p.recipients);
   const commitment = kdf(p.cek, ctx, Buffer.from(`${TAG}/commit`));
   const aad = Buffer.concat([ctx, commitment]);
@@ -83,18 +97,18 @@ function refSealEnvelope(p: {
     commitment: commitment.toString("hex"),
     ciphertext: refSeal(
       kdf(p.cek, ctx, Buffer.from(`${TAG}/content`)),
-      p.iv(0),
+      p.contentIv,
       Buffer.from(p.plaintext),
       aad
     ),
-    keys: p.recipients.map((recipientPubkey, i) => {
+    keys: p.recipients.map((recipientPubkey) => {
       const r = hexBuf(recipientPubkey);
-      const key = kdf(e.computeSecret(r), ctx, Buffer.concat([Buffer.from(`${TAG}/wrap`), r]));
+      const info = (label: string) => Buffer.concat([Buffer.from(`${TAG}/${label}`), r]);
       return {
         recipientPubkey,
         wrappedCek: refSeal(
-          key,
-          p.iv(i + 1),
+          kdf(e.computeSecret(r), ctx, info("wrap")),
+          p.ivFor?.(recipientPubkey) ?? kdf(p.cek, ctx, info("wrap-iv"), 12),
           p.cekFor?.(recipientPubkey) ?? p.cek,
           Buffer.concat([aad, r])
         ),
@@ -135,9 +149,8 @@ const vectorInput = {
   context,
   recipients,
   plaintext: TEXT,
-  ephemeral: "44".repeat(32),
   cek: Buffer.from("55".repeat(32), "hex"),
-  iv: (i: number) => Buffer.alloc(12, 0x60 + i),
+  contentIv: Buffer.alloc(12, 0x60),
 };
 
 describe("known answers", () => {
@@ -145,21 +158,21 @@ describe("known answers", () => {
     const envelope = refSealEnvelope(vectorInput);
     expect(envelope).toMatchInlineSnapshot(`
       {
-        "ciphertext": "v2:YGBgYGBgYGBgYGBg:FsnfWLXncxOvvBTe/RmuyO/5Bbv3o3uYMHQoebFBaOxbRR7Z5SV9n5pYXXEJrRw=",
-        "commitment": "99d856d536b72ad2db6b79d3268c820d578103ea985a84cedcd73c23c37ee0ac",
-        "ephemeralPubkey": "032c0b7cf95324a07d05398b240174dc0c2be444d96b159aa6c7f7b1e668680991",
+        "ciphertext": "v2:YGBgYGBgYGBgYGBg:6Ukd2a4lnSqSEvzWBaaORQcANC8+28b+nnBDUN+FBaVvtFAN0qMZ0KLe511njl0=",
+        "commitment": "26e16b0aee9f4394c162bd746875c20af2a0218dd69086406b1c0e3b8d19d3b2",
+        "ephemeralPubkey": "0397ce20361781ecbc7781e504472920ae74c9c84c793ec410199142395c4b0d9b",
         "keys": [
           {
             "recipientPubkey": "034f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa",
-            "wrappedCek": "v2:YWFhYWFhYWFhYWFh:AtLHNCSZzBANzzJYkr9BIjOu4aOey4kIENHwo20E2CAiHtb1kPoia9uQothFFNAI",
+            "wrappedCek": "v2:BhTnm3CY9zJHSGwy:drERXlS6zPQmu+x+VMJqpmYILeRtO0QIoHZNNnTZj2iQSgfq/V6iEMegEa96rdx9",
           },
           {
             "recipientPubkey": "02466d7fcae563e5cb09a0d1870bb580344804617879a14949cf22285f1bae3f27",
-            "wrappedCek": "v2:YmJiYmJiYmJiYmJi:o3LTANw1aL1s6W+Jw2dokUyW+gxwZlB4sSduY72vPmlMZHbsXQN58+IaNT0LmQyc",
+            "wrappedCek": "v2:yWyg/N2PJCQECqU8:y1DEQ3fSVKtFZE64YpKcP4VMi7sHeE6H7aG4ey62tcuDo7k58DZAle1UjkTcwimU",
           },
           {
             "recipientPubkey": "023c72addb4fdf09af94f0c94d7fe92a386a7e70cf8a1d85916386bb2535c7b1b1",
-            "wrappedCek": "v2:Y2NjY2NjY2NjY2Nj:2RVIGUM9d3B8vYIH8JV3T43ViDzdwYgrsh6j1sLKtgUDRn5cHpp/bXKlw6PURMVi",
+            "wrappedCek": "v2:nVjJDSob/B17hojY:eIofc+ojmay/eC4vGD8mJx8jrm1F/Z6qGriiJbqCCAkDK0TGrD4hyqJ5MNMJZBXg",
           },
         ],
       }
@@ -274,8 +287,35 @@ describe("tampering", () => {
       ...vectorInput,
       cekFor: (r) => (r === pub(PRIV.arbiter) ? randomBytes(32) : vectorInput.cek),
     });
-    // The wrap itself is well formed: only the commitment gives the sender away.
     expect(await codeOf(openAs(PRIV.arbiter, envelope))).toBe("commitment-mismatch");
-    expect(await openAs(PRIV.merchant, envelope)).toBe(TEXT);
+    // The others hold the committed key, and still see that the arbiter was given another one.
+    expect(await codeOf(openAs(PRIV.merchant, envelope))).toBe("wraps-mismatch");
+    expect(await codeOf(openAs(PRIV.buyer, envelope))).toBe("wraps-mismatch");
+  });
+
+  it("nobody is shown a message that one recipient, whoever it is, cannot open", async () => {
+    const envelope = await seal();
+    for (let victim = 0; victim < privs.length; victim++) {
+      const keys = envelope.keys.map((k, i) =>
+        i === victim ? { ...k, wrappedCek: flip(k.wrappedCek) } : k
+      );
+      for (let reader = 0; reader < privs.length; reader++) {
+        expect(await codeOf(openAs(privs[reader]!, { ...envelope, keys }))).toBe(
+          reader === victim ? "unwrap-failed" : "wraps-mismatch"
+        );
+      }
+    }
+  });
+
+  it("refuses wraps that open but are not the ones the content key gives", async () => {
+    // Everyone could open both, but a reader could not tell them from a wrap that does not open.
+    const otherIv = refSealEnvelope({
+      ...vectorInput,
+      ivFor: (r) => (r === pub(PRIV.arbiter) ? Buffer.alloc(12, 1) : undefined),
+    });
+    const otherEphemeral = refSealEnvelope({ ...vectorInput, ephemeral: "44".repeat(32) });
+    for (const envelope of [otherIv, otherEphemeral]) {
+      for (const k of privs) expect(await codeOf(openAs(k, envelope))).toBe("wraps-mismatch");
+    }
   });
 });
