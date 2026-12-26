@@ -232,6 +232,7 @@ depends on the payment's status (`flagText`, `src/lib/payment-flag-text.ts`)
 | `renew_overdue`     | a coin listed for `renew` has less than 12 h to its batch expiry: it is about to be swept                                              |
 | `unspendable`       | a keyless spend of one of its coins never goes (the builder refuses it, or it is the bounce of a coin with an asset): ask a person     |
 | `spend_failing`     | a `claim`, `bounce` or `fallback` of one of its coins failed 8 runs in a row (still retried)                                           |
+| `unreadable`        | its coins could not be read whole for 8 ticks in a row, usually an address somebody filled with coins ([above](#crowded-addresses))    |
 
 ### `classifySpend(contract, coin, spend)` (`src/lib/contract/classify.ts`)
 
@@ -272,11 +273,9 @@ registered before these columns existed) is flagged `no_watch_data` and not watc
    25 s): chunks of one kind each, 25 payments with money (they may read a transaction each) or 100
    without (200 scripts, one call), four at a time, each loaded when its turn comes, none started
    past the deadline and none waited for more than 5 s after it.
-   What cannot answer is bounded too: an indexer call 8 s (`INDEXER_TIMEOUT_MS`), one payment's walk
-   8 s, one chunk 20 s. When a call shared by several payments fails, each is read again on its own
-   (four at a time, stopping if none of the first four answers: then the indexer is what failed), so
-   an address crowded with coins until its answer never ends costs only its own payment its sync.
-   Payments not read are `skipped` and stay due.
+   A chunk takes at most 20 s, its reads 14 of them, so the payments read in time are always synced; one
+   payment's walk takes at most 8 s. Payments not read are `skipped` and stay due
+   ([crowded addresses](#crowded-addresses)).
 2. Then three steps **at the same time**, each with its own budget from the start of the run, so
    none starves another:
    - submit the `claim`, `bounce` and `fallback` spends the sync listed (`submitPendingSpends`,
@@ -291,6 +290,7 @@ registered before these columns existed) is flagged `no_watch_data` and not watc
      It runs **after** the sync, so a payment that just arrived is paid, not expired. A payment with a
      contract is expired only when a sync has read its coins since its deadline (`last_synced_at`
      not before `expires_at`): until then a coin may be there, unseen.
+     After 24 h (`EXPIRE_UNREAD_AFTER_MS`) it is expired all the same: a coin found later still makes it paid.
 3. Deliver the events the expiries wrote, if there is time left (else the next run does).
 4. Report `{ watched, covered, deferred, transitions, pending, spends, webhooks }`: `watched` is the size
    of the watch list, `covered` the payments whose coins this run read, `deferred` those due for a look
@@ -308,7 +308,8 @@ registered before these columns existed) is flagged `no_watch_data` and not watc
 `watchPage(now)` (`src/lib/backend/watch-list.ts`). Anybody can pile up checkouts, so no run depends
 on reading the whole watch list, and no kind of payment, merchant or stuck payment can keep the
 others out. The watch list: `awaiting_payment`, `paid`, `disputed`; `expired` payments with a contract
-until their `arbitrateBy` (late payments) or with a coin (an underpaid one: until it settles); any
+until their `arbitrateBy` (late payments), with a coin (an underpaid one: until it settles) or with a coin to
+bounce (until it is gone); any
 payment with `extraCoins`. Its kinds, in order:
 
 | Kind      | Payments                                                                                                                                                             | Places in turn |
@@ -325,8 +326,11 @@ payment with `extraCoins`. Its kinds, in order:
   (`watched_at`, or the pay deadline when never taken), which guarantees every payment its turn; and the
   same with merchants taking one place each in turn, so one merchant's backlog does not hold back the
   others.
-- **Bounds.** With `n` payments of a kind and `p` places for it in a page, each is taken within
-  `2n / p` runs, whatever arrives meanwhile. A full page has at least about 450 `due`, 300 `money`, 600
+- **Bounds.** With `n` payments of a kind due and `p` places for it in a page, each is **taken** within
+  about `2n / p` runs, whatever arrives meanwhile. That holds for runs that get through their page (a slow
+  indexer or database makes `p` what a run has time for), for payments of the chunks (those hard to read
+  wait for their own queue, below), and counts being taken, not being read: a payment whose read fails
+  waits for another turn. A full page has at least about 450 `due`, 300 `money`, 600
   `waiting` and 600 `tail` places; a kind alone has all 2,000. At four runs an hour, 10,000 expired
   checkouts and nothing else are read once in 75 minutes. A small gateway reads all its money every run.
 - **`watched_at` is the tick's alone**, written as a chunk starts, read or not: a payment that fails, or
@@ -344,6 +348,38 @@ These columns are written with raw SQL: they never move `updated_at`, which the 
 shows as the date of the dispute. `coin_due_at` is written by every sync, by compare-and-set on the
 status, coin and extra coins it judged: the earliest time one of the payment's coins to renew enters
 its window, or, on a payment with no coin of its own, when a coin to bounce was seen.
+
+### Crowded addresses
+
+Anybody can send coins to a payment's address. An unfunded one is bounced back, so a payer can send the
+same sats again and again: the address's **history** grows for free, until reading it whole takes
+minutes. `readCoins` (`src/lib/backend/read-coins.ts`) reads in pages of 500 it asks for itself, with a
+check for time between them (left alone, the SDK pages on for up to 1,000 requests after its caller gave up):
+
+1. The payments of a chunk share a call: at most 4 pages and 5 s.
+2. If that is not enough, each is read on its own, four at a time: again 4 pages and 4 s. If none of the first
+   four answers, the indexer is what failed and the rest is left.
+3. If an address is longer than that, its **unspent** coins (`spendableOnly`, at most 10 pages: each such
+   coin holds somebody's sats) and the payment's **known** coins by outpoint (its own, the extra ones) in
+   4 s more. The walk goes on from there as usual, looking up by outpoint a coin it does not see: renewals,
+   disputes, claims and bounces (20 listed per run) work. What is lost is history nobody recorded: a coin
+   that arrived and was spent between two looks, and the arrival date of a coin already renewed.
+4. If not even those can all be read, the payment is synced as far as what was read goes, its known extra
+   coins are kept, and it does **not** count as read (`last_synced_at`).
+
+A payment not read whole (or not at all) is **troubled**: `read_failures` counts such ticks in a row, and a
+read that is whole starts over. From the first one it shares no call: troubled payments go one by one, in
+the page's order, through one worker of their own, joined by a second when the chunks are done. After 8
+(`UNREADABLE_AFTER`, about two hours) the payment is flagged `unreadable`. A tick in which nothing answered
+counts against nobody.
+
+**Money that could not be read is still moved.** For the `due` payments not read or not reached, both jobs
+use the coins the database knows of (`storedSpends`): the tick lists their `claim` or `fallback`, the renewal
+job their `renew`. The spend jobs read each coin again by its outpoint before spending it.
+
+**What is left.** An address with more than 5,000 **unspent** coins (over 1.6 million sats of the attacker's,
+locked while they sit there) hides new coins: a renewal's successor may not be found, and then the
+coin is renewed no further. The flag and the stale-money alert are what tells a person.
 
 ### Keyless spends (`src/lib/backend/mutations-spends.ts`)
 
@@ -378,7 +414,7 @@ submitted from a browser (**Claim now** on the merchant's payment page, **Pay th
   `deferred`. `renew` entries are ignored.
 - **Tick: fair order.** Spends that cannot succeed must not hold back the others, so the tick takes
   them from three queues, two, one and one at a time: settlements (`fallback`, then `claim`) never
-  attempted, by turns between merchants; settlements attempted before, least recent first; bounces,
+  attempted, by turns between merchants (each merchant's longest due first); settlements attempted before, least recent first; bounces,
   a new one and a retried one in turn. The last attempt of each spend is a `SpendAttempt` row, written before the
   attempt (so a run that dies in one also loses its turn) and pruned after 30 days.
 - **Failing spends.** The same row counts the failures in a row: the coin cannot be spent any more
@@ -424,13 +460,14 @@ for the tick's budget, so renewals have their own route and schedule (R-P2-31):
 
 1. The tick's sync (`syncWithin`, within 60 s) over the payments of `renewalPage(now)`. **First every
    payment with a coin in its renewal window, wherever the tick's queue is and however recently the tick
-   read it**: by `coin_due_at` (extra coins included), or by the expiry of its own coin; nearest first,
-   at most `RENEWAL_PAGE` (5,000, far more than a run can renew), a merchant's beyond 500 after everyone
-   else's. Then at most 1,000 payments with money that no sync has read for 2 h, so a tick that is
-   stopped or behind hides no coin. The job does not write `watched_at`: the two jobs never skip a
-   payment because of each other. A payment in its window that **could not be read** (indexer, time) is
-   still renewed: `storedRenewals` lists the coins the database knows of, and `renewPending` reads each
-   one again by outpoint and skips one that is spent or whose window is not open. Transitions are
+   read it**: by `coin_due_at` (extra coins included), or by the expiry of its own coin; at most
+   `RENEWAL_PAGE` (5,000, far more than a run can renew): coins under 12 h from expiry first, and within each
+   half merchants in turn, four coins at a time, nearest expiry first, so that no number of coins of other
+   merchants keeps one out. Then at most 1,000 payments with money that no sync has read for 2 h, so a tick
+   that is stopped or behind hides no coin (the troubled ones last and in a random order: they cannot hold
+   the places). The job does not write `watched_at`: the two jobs never skip a payment because of each other.
+   A payment in its window that **could not be read** is still renewed (`storedSpends`,
+   [above](#crowded-addresses)). Transitions are
    compare-and-set as in the tick, so the two jobs overlap safely; the webhook events it writes
    are delivered by the next tick; it expires no checkout.
 2. `renewPending(pending, { deadline: start + RENEW_BUDGET_MS })`: each coin listed for `renew`,
@@ -449,7 +486,10 @@ for the tick's budget, so renewals have their own route and schedule (R-P2-31):
    already forfeiting, which is what the 60 s left to `maxDuration` (300 s) is for. A coin the tick
    is also spending (`claim`, `bounce` or `fallback` listed) is held (`skipped`) unless it is less
    than 12 h from expiry, so the two do not race for it while there is time.
-3. Report `{ watched, covered, deferred, transitions, pending, renewals }` (`deferred`: payments of step 1
+3. Sync the payments whose renewal was submitted once more (12 s at most): it records where their coins went
+   (the watcher's own compare-and-set), so the next renewal, the tick's spends and **Claim now** / **Renew
+   now** in the browsers use the new coin and not the spent one. A coin not indexed yet is left to the next sync.
+4. Report `{ watched, covered, deferred, transitions, pending, renewals }` (`deferred`: payments of step 1
    not read); the route answers `{ watched, covered, deferred, transitions, renewals: { <outcome>: n } }`.
 
 Two overlapping runs (a slow run past the next 15-minute mark) may register the same coin twice:
@@ -471,10 +511,13 @@ yet); the coin is swept if nobody renews it.
 through unsigned): the same logic as the tick for one payment (`syncPublicPayment` →
 `syncPayment`), rate-limited to 30 calls per minute per client IP (per payment without an IP
 header). **The indexer is read at most once every 3 s per payment** (`PUBLIC_SYNC_INTERVAL_MS`), whoever
-asks and on every server instance (`claimPublicSync`, a compare-and-set on `sync_claimed_at`), not at all
+asks and on every server instance (`claimPublicSync`, a compare-and-set on `sync_claimed_at`), every 30 s after a
+read that failed, every 60 s for a troubled payment; not at all
 within 3 s of any other sync that read the payment nor for one that cannot move (`created`, settled), and for at
 most 10 s; otherwise the answer is the stored status. The pay page asks every 10 s, so its own calls are never
-held back. Answers `{ id, status }` and nothing else; 404 for an unknown id, 429 over the limit. A
+held back. `read` says whether the coins were read for this answer; when they were not and the payment can still
+move, `retryAfterMs` says when to ask again: a page that asks once after an action must do so, or it shows the
+old status until the next poll. Answers `{ id, status, read, retryAfterMs? }` and nothing else; 404 for an unknown id, 429 over the limit. A
 transition it wins writes its webhook event like the tick's; the next tick delivers it.
 
 ## End-to-end check
@@ -530,7 +573,7 @@ windows 300 s / 150 s; about 4,000 sats) covers the dispute outcomes. Details:
   the places per kind and the order by waiting time do, so such a flood slows the kind it is in (the
   `2n / p` bound) and no other.
 - **An indexer call that times out goes on in the background.** The SDK's reads take no abort signal:
-  the job stops waiting after 8 s, but the SDK keeps the request for up to 30 s an attempt, three attempts,
+  the job stops waiting, but the SDK keeps that one page's request for up to 30 s an attempt, three attempts,
   in one of its six slots per operator. Six such calls at once hold back the instance's other reads.
 - **`ambiguous_renewal` stops the walk.** When renewals cannot be paired with their old coins, the
   watcher stays at the old `coinOutpoint` (already spent) and moves nothing for that payment until
@@ -538,13 +581,13 @@ windows 300 s / 150 s; about 4,000 sats) covers the dispute outcomes. Details:
 
 ## Resource → endpoint → backend
 
-| Resource         | Endpoint                                  | Backend                                                                                                      |
-| ---------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Tick             | `GET /api/internal/tick` (`CRON_SECRET`)  | `runTick` (`src/lib/tick.ts`) → `watchPage`, `syncWithin`, `transition`, `deliverDue`, `submitPendingSpends` |
-| Renewal job      | `GET /api/internal/renew` (`CRON_SECRET`) | `runRenewals` (`src/lib/renew.ts`) → `renewalPage`, `syncWithin`, `storedRenewals`, `renewPending`           |
-| Sync one payment | `GET`/`POST /api/pay/[id]/sync` (public)  | `syncPublicPayment` (`mutations-sync.ts`); lists spends, submits none                                        |
-| Keyless spends   | operator `submitTx`/`finalizeTx`, intents | `submitPendingSpends`, `renewPending` (`mutations-spends.ts`) → `buildSpend`, `submitUnsigned` (`spend.ts`)  |
-| Indexer          | operator `getVtxos`, `getVirtualTxs`      | `getIndexer()` (`src/lib/ark/indexer.ts`); a spend's coin by outpoint through the spend client               |
+| Resource         | Endpoint                                  | Backend                                                                                                                          |
+| ---------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Tick             | `GET /api/internal/tick` (`CRON_SECRET`)  | `runTick` (`src/lib/tick.ts`) → `watchPage`, `syncWithin`, `withStoredSpends`, `transition`, `deliverDue`, `submitPendingSpends` |
+| Renewal job      | `GET /api/internal/renew` (`CRON_SECRET`) | `runRenewals` (`src/lib/renew.ts`) → `renewalPage`, `syncWithin`, `withStoredSpends`, `renewPending`                             |
+| Sync one payment | `GET`/`POST /api/pay/[id]/sync` (public)  | `syncPublicPayment` (`mutations-sync.ts`); lists spends, submits none                                                            |
+| Keyless spends   | operator `submitTx`/`finalizeTx`, intents | `submitPendingSpends`, `renewPending` (`mutations-spends.ts`) → `buildSpend`, `submitUnsigned` (`spend.ts`)                      |
+| Indexer          | operator `getVtxos`, `getVirtualTxs`      | `getIndexer()` (`src/lib/ark/indexer.ts`); a spend's coin by outpoint through the spend client                                   |
 
 ## Entities
 
@@ -553,7 +596,7 @@ coin's value; a number in the API), `coinOutpoint`, `extraCoins` (JSON), `vtxoEx
 `lastRenewedAt`, `settledAt`, `verdict` (`arbitrate` | `fallback`), `refundedAmount` (BigInt, on `refunded`), `refundedItems` (JSON, with it), `txids` (JSON
 array: the funding coin's txid, then each Arkade transaction that spent the payment's coin),
 `flags` (column `flag`, above), and the jobs' bookkeeping `lastSyncedAt`, `watchedAt`, `syncClaimedAt`,
-`coinDueAt` ([above](#which-payments-a-run-takes)). It clears `buyerReleasePsbt` and `merchantRefundOffer` when the coin moves. It reads `contractAddress`, `contractParams`, `disputeScript`,
+`coinDueAt`, `readFailures` ([above](#which-payments-a-run-takes)). It clears `buyerReleasePsbt` and `merchantRefundOffer` when the coin moves. It reads `contractAddress`, `contractParams`, `disputeScript`,
 `contractLeaves`, `claimAt`, `arbitrateBy`. Each transition with an event type also writes a
 `WebhookEvent` row (the outbox, [merchant/webhooks.md](merchant/webhooks.md#entities-and-mechanics)).
 

@@ -138,10 +138,11 @@ them; your shop may too.
   `contractVersion` (a hash naming the contract version the payment runs on), `disputeOpened`, `contract.claimAt` and `contract.arbitrateBy`. It never contains the webhook URL,
   metadata or idempotency key.
 - **`POST /api/pay/{id}/sync`** (or `GET`): asks the gateway to read the payment's coins from the
-  indexer **now** (the tick's logic for one payment) and answers `{ id, status }`. It may change the
+  indexer **now** (the tick's logic for one payment) and answers `{ id, status, read, retryAfterMs? }`. It may change the
   status and record the webhook event (delivered at the next tick). It never submits a spend: it
   does not claim or renew. The indexer is read at most once every 3 seconds per payment; a call within
-  them answers the stored status. 30 calls per minute per IP, 429 beyond.
+  them, or whose read failed, answers the stored status with `read: false` and, while the payment can still move,
+  `retryAfterMs`. 30 calls per minute per IP, 429 beyond.
 - **`GET /api/public/config`**: `arbiterPubkey`, the signed fee settings, `network`, and `timing`
   (`disputeWindowSec`, `arbitrationSec`, `renewalWindowSec`, `payWindowSec`). Record the
   arbiter key and timing once if you use `verifyPaymentEvent`.

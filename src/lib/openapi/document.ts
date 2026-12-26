@@ -309,7 +309,7 @@ export function buildOpenApiDocument(): Json {
           operationId: "syncPayment",
           summary: "Sync a payment now",
           description:
-            "Reads this payment's coins from the Arkade indexer now (the same logic as the 15-minute tick) and answers its status. Writes status changes and their webhook events; never submits a spend. The indexer is read at most once every 3 seconds per payment: a call within them answers the stored status. Also available as GET. Rate limit: 30 calls per minute per client IP.",
+            "Reads this payment's coins from the Arkade indexer now (the same logic as the 15-minute tick) and answers its status. Writes status changes and their webhook events; never submits a spend. The indexer is read at most once every 3 seconds per payment: a call within them, or whose read failed, answers the stored status with `read: false` and `retryAfterMs`. Also available as GET. Rate limit: 30 calls per minute per client IP.",
           tags: ["Public"],
           parameters: [paymentIdParam],
           responses: {

@@ -288,7 +288,18 @@ export const checkoutViewSchema = z
 assertSame<Same<z.infer<typeof checkoutViewSchema>, CheckoutView>>();
 
 export const syncResultSchema = z
-  .object({ id: z.string(), status: paymentStatusSchema })
+  .object({
+    id: z.string(),
+    status: paymentStatusSchema,
+    read: z.boolean().meta({
+      description:
+        "Whether the coins were read from the indexer for this answer. False: the status is the stored one.",
+    }),
+    retryAfterMs: z.number().int().optional().meta({
+      description:
+        "Only when `read` is false and the payment can still move: ask again after this many milliseconds.",
+    }),
+  })
   .meta({ id: "SyncResult" });
 
 export const publicConfigSchema = z

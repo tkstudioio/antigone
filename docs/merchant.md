@@ -450,7 +450,7 @@ buyer on settlement) and is a coin the merchant can count on: no Arkade asset (f
 payment unpaid with the flag `underpaid`: the merchant may refund it, and after the dispute window
 anyone may claim it (it then settles, paying the merchant less). `flags` lists the watcher's flags
 (`underpaid`, `carries_asset`, `coin_at_risk`, `late`, `extra_coin`, `bounced`, `swept`, `unclassified`, `no_watch_data`,
-`ambiguous_renewal`, `renew_fee`, `renew_overdue`, `unspendable`, `spend_failing`; see
+`ambiguous_renewal`, `renew_fee`, `renew_overdue`, `unspendable`, `spend_failing`, `unreadable`; see
 [lifecycle.md](lifecycle.md#flags)). `refundedAmount` is the sats the buyer received when the payment was refunded (the whole coin for a
 refund, the buyer's leg for a partial refund; null otherwise). `items` are the line items sent at creation and
 `refundedItems` which of them a refund gave back (`[{ index, amount }]`; both empty arrays when none). `extraCoins` lists other funded coins at the same address
