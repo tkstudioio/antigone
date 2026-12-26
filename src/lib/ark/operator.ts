@@ -1,14 +1,10 @@
 import { networks } from "@arkade-os/sdk";
 
-export type NetworkName = keyof typeof networks;
+import { OPERATOR_URL } from "@/lib/ark/operator-url";
 
-/**
- * The Arkade operator's URL. `NEXT_PUBLIC_` so the buyer's browser reads the same value as the
- * server: `config.ts` env reads are `undefined` client-side. The property access must stay
- * literal for Next to inline it.
- */
-export const OPERATOR_URL =
-  process.env.NEXT_PUBLIC_ARK_OPERATOR_URL || "https://mutinynet.arkade.sh";
+export { OPERATOR_URL };
+
+export type NetworkName = keyof typeof networks;
 
 export type OperatorInfo = {
   /** 33-byte compressed hex. */
