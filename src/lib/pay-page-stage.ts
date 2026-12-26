@@ -29,6 +29,7 @@ export type PayPageStage =
   | { kind: "pay"; remainingMs: number } // verified, unpaid: QR + expiry bar
   | { kind: "pay-blocked" } // no local record and a stale claimAt
   | { kind: "underpaid" } // no QR; management section below if verified
+  | { kind: "unconfirmed" } // the whole amount arrived but does not count (yet); like underpaid
   | { kind: "manage" }; // verified, a coin exists or the payment moved on
 
 export function payPageStage(input: {
@@ -38,6 +39,8 @@ export function payPageStage(input: {
   /** View, gateway, operator and local storage all at hand. */
   loaded: boolean;
   status: PaymentStatus;
+  /** The order's amount: the VERIFIED one when verified, else the view's. */
+  amount: number;
   paidAmount: number | null;
   expiresAtMs: number;
   nowMs: number;
@@ -96,7 +99,10 @@ export function payPageStage(input: {
   const expired: PayPageStage = { kind: input.lightning === "none" ? "expired" : "lightning-late" };
 
   const resting = input.status === "awaiting_payment" || input.status === "expired";
-  if (input.paidAmount !== null && resting) return { kind: "underpaid" };
+  if (input.paidAmount !== null && resting) {
+    // The whole amount, and still unpaid: it arrived about to expire, or with a token attached.
+    return { kind: input.paidAmount >= input.amount ? "unconfirmed" : "underpaid" };
+  }
 
   if (input.status === "awaiting_payment" && input.paidAmount === null) {
     if (pastExpiry) return expired;

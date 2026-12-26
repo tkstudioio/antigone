@@ -25,7 +25,8 @@ import { PaymentItemsList } from "@/components/payment-items-list";
 import { refundBreakdown } from "@/lib/payment-items";
 import { PageHeader } from "@/components/page-header";
 import { PaymentHero } from "@/components/payment-hero";
-import { FLAG_TEXT, PaymentFlags, actionableFlags } from "@/components/payment-status-badge";
+import { PaymentFlags } from "@/components/payment-status-badge";
+import { actionableFlags } from "@/lib/payment-flag-text";
 import { PaymentTechnicalDetails } from "@/components/payment-technical-details";
 import { PaymentTimeline } from "@/components/payment-timeline";
 import {
@@ -133,8 +134,8 @@ function PaymentView({
         address: payment.contractAddress,
       };
   const checkoutUrl = `${typeof window === "undefined" ? "" : window.location.origin}/pay/${payment.id}`;
-  const urgent = actionableFlags(payment.flags);
-  const quietFlags = payment.flags.filter((flag) => !FLAG_TEXT[flag].actionable);
+  const urgent = actionableFlags(payment);
+  const quietFlags = payment.flags.filter((flag) => !urgent.includes(flag));
   const partialRefund =
     payment.partialRefundSupported && (payment.status === "paid" || payment.status === "disputed");
   const showReceipt = payment.status !== "created" && payment.status !== "expired";
@@ -213,7 +214,7 @@ function PaymentView({
           />
 
           <PaymentVerificationBadge verification={verification} />
-          <PaymentFlags flags={urgent} only="actionable" />
+          <PaymentFlags payment={payment} only="actionable" />
 
           {payment.extraCoins.map((extra) => (
             <div

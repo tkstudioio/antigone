@@ -6,6 +6,7 @@ import { addressToScript } from "@/lib/ark/address";
 import { getIndexer, type IndexedCoin } from "@/lib/ark/indexer";
 import {
   buyerAmountOf,
+  carriesAsset,
   classifySpend,
   renewalOf,
   type ContractLeaves,
@@ -13,7 +14,7 @@ import {
   type WatchedContract,
 } from "@/lib/contract/classify";
 import type { PaymentParams } from "@/lib/contract/params";
-import { isCoinSpent, isFundedValue } from "@/lib/contract/spend";
+import { CONTRACT_DUST, isCoinSpent, isFundedValue } from "@/lib/contract/spend";
 import { parseRefundOffer } from "@/lib/backend/query-payments";
 import { addFlag, type PaymentFlag } from "@/lib/payment-flags";
 import {
@@ -70,6 +71,15 @@ const MAX_STEPS = 8;
  * `renew_overdue` (R-P2-31): its renewals have been failing, and it is about to be swept.
  */
 export const RENEW_OVERDUE_MS = 12 * 60 * 60 * 1000;
+/**
+ * The least time a coin must have left to its batch expiry for the payment to become `paid`. The
+ * merchant ships on `paid`, and only a renewal keeps the coin alive through the dispute window.
+ * The renewal job runs every 15 minutes, up to 15 minutes late, and renews one coin at a time, each
+ * waiting for the operator's next batch: 12 h leaves it some 24 to 48 runs, enough to outlast a
+ * queue or an operator outage of a few hours. It is also where a coin counts as overdue for
+ * renewal, so no payment becomes `paid` on a coin that is already late.
+ */
+export const MIN_PAID_LIFETIME_MS = RENEW_OVERDUE_MS;
 
 /**
  * Move `paymentId` from `from` to `to` if — and only if — it is still in `from`
@@ -167,10 +177,12 @@ const WATCH_SELECT = {
   disputeScript: true,
   contractLeaves: true,
   coinOutpoint: true,
+  paidAmount: true,
   extraCoins: true,
   txids: true,
   claimAt: true,
   arbitrateBy: true,
+  expiresAt: true,
   vtxoExpiresAt: true,
   flags: true,
 } satisfies Prisma.PaymentSelect;
@@ -181,14 +193,14 @@ export const watchSelect = WATCH_SELECT;
 
 /** Statuses whose own coin can still move the payment. */
 const OPEN: readonly PaymentStatus[] = ["awaiting_payment", "expired", "paid", "disputed"];
-/** Unpaid statuses: the payment's coin, if any, is underpaid. */
+/** Unpaid statuses: the payment's coin, if any, is underpaid or one it cannot count on. */
 const UNPAID: readonly PaymentStatus[] = ["awaiting_payment", "expired"];
 
 /**
  * The payments the periodic jobs (tick, renew) sync: `awaiting_payment`, `paid`, `disputed`;
  * `expired` payments with a contract until their `arbitrateBy` (a late payment still moves
- * `expired → paid`) or with a coin (an underpaid one, until it settles); and any payment with extra
- * coins, whatever its status.
+ * `expired → paid`) or with a coin (one that did not make it paid, until it settles); and any
+ * payment with extra coins, whatever its status.
  */
 export function watchedRows(now: Date): Promise<WatchRow[]> {
   return db.payment.findMany({
@@ -306,6 +318,32 @@ const byAge = (a: IndexedCoin, b: IndexedCoin) =>
   a.createdAt.getTime() - b.createdAt.getTime() || outpoint(a).localeCompare(outpoint(b));
 
 /**
+ * Why `coin`, whatever its value, cannot make a payment `paid` (empty: it can). The value alone is
+ * not money the merchant can count on:
+ * - `carries_asset`: the SDK's `.send()` and the operator refuse a spend that does not route the
+ *   coin's assets, and none of the app's spends (src/lib/contract/spend.ts) does.
+ * - `coin_at_risk`: swept or unrolled (not spendable in Arkade), or without
+ *   {@link MIN_PAID_LIFETIME_MS} left. A coin with no expiry time reported is at risk too: the
+ *   renewal job could not tell when to renew it.
+ */
+function unsoundness(coin: IndexedCoin, now: Date): PaymentFlag[] {
+  const reasons: PaymentFlag[] = [];
+  if (carriesAsset(coin)) reasons.push("carries_asset");
+  const left = coin.expiresAt ? coin.expiresAt.getTime() - now.getTime() : 0;
+  if (coin.isSwept || coin.isUnrolled || left < MIN_PAID_LIFETIME_MS) reasons.push("coin_at_risk");
+  return reasons;
+}
+
+/**
+ * Whether the tick can submit an Arkade transaction (claim, bounce, fallback) spending `coin`. One
+ * that carries an asset, or is swept or past its expiry, would fail on every run and take one of
+ * the run's few slots from a spend that works.
+ */
+function isSubmittable(coin: IndexedCoin, now: Date): boolean {
+  return !carriesAsset(coin) && !coin.isSwept && !(coin.expiresAt && coin.expiresAt <= now);
+}
+
+/**
  * The contract's own rule (`funded` in payment.ark): short of `amount` by at most the budget. The
  * same function the spend builders check (`bounce` refuses a funded coin, settlement an unfunded).
  */
@@ -337,11 +375,15 @@ const UNPAID_NEXT: Partial<Record<SpendFunction, PaymentStatus>> = {
   // The merchant and the buyer settled by hand (both signed); not offered by the app on an
   // underpaid coin, but classified rather than left `unclassified`.
   partialRefund: "refunded",
+  // The contract lets the buyer dispute any funded coin, short of `amount` or not: from here on it
+  // is a dispute like any other (arbiter, `fallback` after T2).
+  dispute: "disputed",
   // Not expected (a funded coin cannot be bounced) unless fee-paying renewals shrank it.
   bounce: "refunded",
 };
 const NEXT: Partial<Record<PaymentStatus, Partial<Record<SpendFunction, PaymentStatus>>>> = {
-  // An underpaid coin (funded for the contract, short of `amount`): refunded or claimed after T.
+  // An underpaid coin (funded for the contract, short of `amount`): refunded, disputed, or claimed
+  // after T.
   awaiting_payment: UNPAID_NEXT,
   expired: UNPAID_NEXT,
   // `bounce` of a paid coin: only if renewal fees pushed it out of the funded band (R-P2-27).
@@ -395,6 +437,7 @@ async function advance(
     return true;
   };
   const claimDue = Boolean(row.claimAt && row.claimAt <= now);
+  const fallbackDue = Boolean(row.arbitrateBy && row.arbitrateBy <= now);
   // Flags that belong to a write this run won: kept even if a later compare-and-set loses.
   const wonFlags = new Set<PaymentFlag>();
   const lost = async () => {
@@ -405,14 +448,60 @@ async function advance(
   let status = row.status;
   let coinRef = row.coinOutpoint;
   let txids = row.txids ? (JSON.parse(row.txids) as string[]) : [];
+  // What the buyer paid: the value of the payment's coin as sent, whatever renewals took since.
+  let paidAmount = row.paidAmount === null ? null : Number(row.paidAmount);
+
+  /**
+   * The unpaid payment becomes `paid` by the coin the buyer sent (`arrived`); false when another
+   * run moved it first. `late` is written with the transition, so the payment.paid event carries
+   * it: the contract takes the money after the pay deadline, but the price may no longer hold.
+   */
+  const markPaid = async (
+    arrived: IndexedCoin,
+    seenCoin: string | null,
+    patch: Prisma.PaymentUpdateManyMutationInput = {}
+  ): Promise<boolean> => {
+    const from = status;
+    const won = await transition(
+      row.id,
+      from,
+      "paid",
+      { ...patch, paidAt: arrived.createdAt },
+      { coinOutpoint: seenCoin },
+      { at: now, flags: arrived.createdAt > row.expiresAt ? ["late"] : [] }
+    );
+    if (!won) return false;
+    transitions.push({ paymentId: row.id, from, to: "paid", at: now, txid: arrived.txid });
+    status = "paid";
+    return true;
+  };
+
+  const isSound = (coin: IndexedCoin) => unsoundness(coin, now).length === 0;
+  /** The coin the buyer sent, when `coin` is the renewal of one (of a renewal, and so on). */
+  const originOf = (coin: IndexedCoin): IndexedCoin => {
+    let origin = coin;
+    for (let step = 0; step < MAX_STEPS; step++) {
+      const before = openCoins.find((c) => {
+        const renewal = c.settledBy ? renewalOf(contract, c, openCoins) : null;
+        return renewal?.kind === "renewed" && outpoint(renewal.coin) === outpoint(origin);
+      });
+      if (!before) break;
+      origin = before;
+    }
+    return origin;
+  };
 
   // 1. Funding: the first coin the contract counts as funded becomes the payment's coin. `paid`
-  // only when it carries the whole `amount` (R-P2-27); a coin within the renewal budget short of
-  // it is `underpaid`: the payment stays unpaid, the coin is still followed (refund, claim). Both
-  // writes require that no coin was recorded meanwhile.
+  // only when it carries the whole `amount` (R-P2-27) and is money the merchant can count on
+  // (`unsoundness`). A coin within the renewal budget short of the amount is `underpaid`; either
+  // way the payment stays unpaid and the coin is still followed (refund, renewal, claim) until a
+  // sound full coin takes its place (step 2). Both writes require that no coin was recorded
+  // meanwhile.
   if (UNPAID.includes(status) && !coinRef) {
     const first = openCoins.filter((coin) => isFunded(params, coin.value)).sort(byAge)[0];
     if (first) {
+      const reasons = unsoundness(first, now);
+      paidAmount = first.value;
       txids = appendTxid(txids, first.txid);
       const patch = {
         paidAmount: BigInt(first.value),
@@ -420,35 +509,46 @@ async function advance(
         vtxoExpiresAt: first.expiresAt ?? null,
         txids: JSON.stringify(txids),
       };
-      if (first.value >= params.amount) {
-        const won = await transition(
-          row.id,
-          status,
-          "paid",
-          { ...patch, paidAt: first.createdAt },
-          { coinOutpoint: null },
-          { at: now }
-        );
-        if (!won) return await lost();
-        transitions.push({
-          paymentId: row.id,
-          from: status,
-          to: "paid",
-          at: now,
-          txid: first.txid,
-        });
-        status = "paid";
+      if (first.value >= params.amount && reasons.length === 0) {
+        if (!(await markPaid(first, null, patch))) return await lost();
       } else {
         const { count } = await db.payment.updateMany({
           where: { id: row.id, status, coinOutpoint: null },
           data: patch,
         });
         if (count === 0) return await lost();
-        wonFlags.add("underpaid");
+        if (first.value < params.amount) wonFlags.add("underpaid");
+        for (const reason of reasons) wonFlags.add(reason);
       }
       coinRef = outpoint(first);
     }
   }
+
+  /**
+   * The oldest unspent, sound coin with the whole amount, if there is one, takes the place of the
+   * recorded coin, which cannot make the payment paid, and pays it. Anybody can send a coin to the
+   * address, so a bad one must not keep the buyer's money from counting.
+   */
+  const payWithAnother = async (): Promise<"none" | "lost" | "paid"> => {
+    const other = openCoins
+      .filter((c) => !spent(c) && c.value >= params.amount && isSound(c))
+      .sort(byAge)
+      .find((c) => outpoint(c) !== coinRef);
+    if (!other) return "none";
+    const arrived = originOf(other);
+    const sent = [arrived.txid];
+    const won = await markPaid(arrived, coinRef, {
+      coinOutpoint: outpoint(other),
+      paidAmount: BigInt(arrived.value),
+      vtxoExpiresAt: other.expiresAt ?? null,
+      txids: JSON.stringify(sent),
+    });
+    if (!won) return "lost";
+    coinRef = outpoint(other);
+    paidAmount = arrived.value;
+    txids = sent;
+    return "paid";
+  };
 
   // 2. Follow the payment's coin: its spends, renewals and the disputed coin. Every write is a
   // compare-and-set on the status and the coin this run saw; a lost one ends the run for this
@@ -457,6 +557,22 @@ async function advance(
   for (let step = 0; step < MAX_STEPS && stop === "unfinished"; step++) {
     const coin = all.find((c) => outpoint(c) === coinRef);
     if (!coin) break; // not indexed yet
+
+    // Still unpaid, and the coin has not moved (unspent, or unrolled out of Arkade). It pays now if
+    // it carries the whole amount and is sound: it was at risk when recorded and has been renewed.
+    // Otherwise a better coin takes its place. Not while the recorded coin is settled by a renewal
+    // that is not resolved: the other coin could be that very renewal.
+    const inPlace = !spent(coin) || (coin.isUnrolled && !coin.arkTxId && !coin.settledBy);
+    if (UNPAID.includes(status) && inPlace) {
+      if (paidAmount !== null && paidAmount >= params.amount && isSound(coin)) {
+        const arrived = openCoins.find((c) => c.txid === txids[0]) ?? coin;
+        if (!(await markPaid(arrived, coinRef))) return await lost();
+      } else {
+        const replaced = await payWithAnother();
+        if (replaced === "lost") return await lost();
+        if (replaced === "paid") continue;
+      }
+    }
 
     if (!spent(coin)) {
       if (coin.expiresAt && coin.expiresAt.getTime() !== row.vtxoExpiresAt?.getTime()) {
@@ -467,12 +583,15 @@ async function advance(
         if (count === 0) return await lost();
       }
       if (coin.isSwept) flags.add("swept");
+      if (carriesAsset(coin)) flags.add("carries_asset");
       // Never `bounce` for the payment's own coin: it was funded when it became the payment's.
-      if (status !== "disputed" && claimDue) {
-        pending.push({ paymentId: row.id, action: "claim", coin: coinRef! });
-      }
-      if (status === "disputed" && row.arbitrateBy && row.arbitrateBy <= now) {
-        pending.push({ paymentId: row.id, action: "fallback", coin: coinRef! });
+      if (isSubmittable(coin, now)) {
+        if (status !== "disputed" && claimDue) {
+          pending.push({ paymentId: row.id, action: "claim", coin: coinRef! });
+        }
+        if (status === "disputed" && fallbackDue) {
+          pending.push({ paymentId: row.id, action: "fallback", coin: coinRef! });
+        }
       }
       if (renewDue(coin)) pending.push({ paymentId: row.id, action: "renew", coin: coinRef! });
       stop = "settled";
@@ -488,6 +607,14 @@ async function advance(
         console.warn("[sync] unclassified spend", row.id, coin.arkTxId, fn);
         flags.add("unclassified");
         break;
+      }
+      // The unpaid payment's coin was refunded or claimed: that settles the payment only if the
+      // buyer's money is not waiting in another coin (a merchant could refund its own short coin
+      // to close the payment over it). A disputed coin is followed instead.
+      if (UNPAID.includes(status) && to !== "disputed") {
+        const replaced = await payWithAnother();
+        if (replaced === "lost") return await lost();
+        if (replaced === "paid") continue;
       }
       txids = appendTxid(txids, coin.arkTxId);
       const patch: Prisma.PaymentUpdateManyMutationInput = { txids: JSON.stringify(txids) };
@@ -587,12 +714,17 @@ async function advance(
     for (const coin of [...openCoins].sort(byAge)) {
       const ref = outpoint(coin);
       if (spent(coin) || ref === coinRef) continue;
+      const submittable = isSubmittable(coin, now);
       if (!isFunded(params, coin.value)) {
-        others.push({ paymentId: row.id, action: "bounce", coin: ref });
+        if (submittable) others.push({ paymentId: row.id, action: "bounce", coin: ref });
+        // Not `carries_asset`: anybody can send dust here, and it says nothing about the payment.
+        else if (carriesAsset(coin)) flags.add("unspendable");
         continue;
       }
       extras.push({ outpoint: ref, value: coin.value });
-      if (claimDue) others.push({ paymentId: row.id, action: "claim", coin: ref });
+      if (coin.isSwept) flags.add("swept");
+      if (carriesAsset(coin)) flags.add("carries_asset");
+      if (claimDue && submittable) others.push({ paymentId: row.id, action: "claim", coin: ref });
       if (renewDue(coin)) others.push({ paymentId: row.id, action: "renew", coin: ref });
     }
     const extraCoins = extras.length > 0 ? JSON.stringify(extras) : null;
@@ -608,12 +740,16 @@ async function advance(
   } else {
     // An unfinished walk (an ambiguous renewal, an unclassified or unrolled spend, lag, the step
     // limit) may stop at the same place every run: the money must still not be left to expire.
-    // Every unspent coin of the payment's scripts is renewed in its window, and claimed after T
-    // when it is funded at the open script and the payment is not disputed. No bounce and no
-    // `extraCoins` write: which coin is the payment's own is not known here (R-P2-29).
+    // Every unspent coin of the payment's scripts is renewed in its window; claimed after T when it
+    // is funded at the open script and the payment is not disputed; and, at the disputed script,
+    // sent through `fallback` after T2, once the arbiter's time is over, if it can be (a dust coin
+    // sent there by anybody cannot). No bounce and no `extraCoins` write: which coin is the
+    // payment's own is not known (R-P2-29).
     for (const coin of all.filter((c) => !spent(c)).sort(byAge)) {
       const ref = outpoint(coin);
       if (renewDue(coin)) pending.push({ paymentId: row.id, action: "renew", coin: ref });
+      if (carriesAsset(coin) && isFunded(params, coin.value)) flags.add("carries_asset");
+      if (!isSubmittable(coin, now)) continue;
       if (
         claimDue &&
         status !== "disputed" &&
@@ -621,6 +757,13 @@ async function advance(
         isFunded(params, coin.value)
       ) {
         pending.push({ paymentId: row.id, action: "claim", coin: ref });
+      }
+      if (
+        fallbackDue &&
+        coin.script === contract.disputeScript &&
+        coin.value - params.fee >= CONTRACT_DUST
+      ) {
+        pending.push({ paymentId: row.id, action: "fallback", coin: ref });
       }
     }
   }

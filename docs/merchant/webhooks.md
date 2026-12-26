@@ -8,14 +8,14 @@ you ship.
 
 ## Events
 
-| Type               | Sent when the payment becomes                                                                                                    |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| `payment.paid`     | `paid`: a coin carrying the whole `amount` arrived at the contract address (on time or late)                                     |
-| `payment.disputed` | `disputed`: the buyer opened a dispute (`dispute`)                                                                               |
-| `payment.released` | `released`: paid out to you by `release` (the buyer; legacy contracts: buyer and merchant) or `claim` (after the dispute window) |
-| `payment.refunded` | `refunded`: back to the buyer by your `refund`, or by `bounce` (flag `bounced`)                                                  |
-| `payment.resolved` | `resolved`: the arbiter's verdict (`arbitrate`) or the deadline split (`fallback`)                                               |
-| `payment.expired`  | `expired`: the checkout expired unpaid (a payment that arrives later still sends `payment.paid`)                                 |
+| Type               | Sent when the payment becomes                                                                                                                                                                   |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `payment.paid`     | `paid`: a coin carrying the whole `amount` arrived at the contract address (on time or late), with no Arkade asset and at least 12 h from its batch expiry ([why](../lifecycle.md#sound-coins)) |
+| `payment.disputed` | `disputed`: the buyer opened a dispute (`dispute`)                                                                                                                                              |
+| `payment.released` | `released`: paid out to you by `release` (the buyer; legacy contracts: buyer and merchant) or `claim` (after the dispute window)                                                                |
+| `payment.refunded` | `refunded`: back to the buyer by your `refund`, or by `bounce` (flag `bounced`)                                                                                                                 |
+| `payment.resolved` | `resolved`: the arbiter's verdict (`arbitrate`) or the deadline split (`fallback`)                                                                                                              |
+| `payment.expired`  | `expired`: the checkout expired unpaid (a payment that arrives later still sends `payment.paid`)                                                                                                |
 
 One event is **not** a status change: `payment.release_signed` (`data.status` stays `paid`) is
 written by `storeBuyerRelease` in the same transaction that stores the buyer's signed release
@@ -27,7 +27,8 @@ before `release` became buyer-only (contract version `v1`). On the current contr
 status every type carries, and `verifyPaymentEvent` checks `data.status` against it.
 
 The status machine is in [../lifecycle.md](../lifecycle.md). An underpaid payment that is refunded
-or claimed sends `payment.refunded` / `payment.released` without a `payment.paid` before it.
+or claimed sends `payment.refunded` / `payment.released` without a `payment.paid` before it, and one
+the buyer disputes sends `payment.disputed` the same way.
 
 ## Payload
 
@@ -70,6 +71,8 @@ or claimed sends `payment.refunded` / `payment.released` without a `payment.paid
 }
 ```
 
+- `flags` of `payment.paid` contains `late` when the coin was created after the pay deadline: check
+  that the price still holds before shipping.
 - `id` is the same on every retry of the event: deduplicate on it (delivery is at least once).
 - `data.status` is the status after the change (always the type without `payment.`); `amount`,
   `fee`, `paidAmount` are integer sats

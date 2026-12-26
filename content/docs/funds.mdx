@@ -104,7 +104,8 @@ reaches its batch expiry is swept by the operator. To prevent that, the **renewa
 contract coin in the last 24 hours before its expiry (keyless, one intent per coin), and the payment
 page has **Renew now** (under **Technical details**). If the operator charges for a renewal the job does not pay it (flag
 `renew_fee`); a coin under 12 hours from expiry raises `renew_overdue`. A swept coin raises `swept`
-and needs a person.
+and needs a person. A payment whose coin **arrives** with less than 12 hours left is not `paid`
+until that coin is renewed (flag `coin_at_risk`).
 
 ## Coins in your wallet: batch expiry and renewal
 
@@ -152,5 +153,7 @@ part in it. The **Wallet** page lists unfinished ones under **Lightning in progr
 | Contract verification fails on your page                | Co-sign, refund and renew are disabled                  | The page lists each mismatch. Do not sign; contact the gateway operator. If the payout does not match, the contract does not pay you. |
 | `renew_fee` / `renew_overdue`                           | A contract coin was not renewed and is near its expiry  | **Renew now** on the payment page, in its last 24 hours.                                                                              |
 | `swept`                                                 | The contract coin's batch was swept                     | Contact the gateway operator (recovery is not automated for contract coins).                                                          |
+| `coin_at_risk` | The coin arrived expired or about to expire: not `paid` | Do not ship. If it can still be renewed the payment becomes `paid` by itself; **Renew now** does it at once. |
+| `carries_asset` | A coin arrived with an Arkade asset (a token) attached: payout and refund cannot move it | Do not ship if the payment is not `paid`; contact the gateway operator. |
 | Wallet coins near expiry                                | Swept if no wallet tab runs before expiry               | **Refresh balance** on the Wallet page, open the app regularly, or send the funds on.                                                 |
 | A dispute                                               | Funds move only by arbitrate, your refund, or fallback  | Answer in the dispute chat; refund if the buyer is right.                                                                             |

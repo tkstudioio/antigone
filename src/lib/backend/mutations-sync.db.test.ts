@@ -337,14 +337,153 @@ describe("syncPayment: funding (Review Focus 2)", () => {
       flags: "underpaid",
       txids: JSON.stringify([band.txid]),
     });
-    // A full coin after it is an extra coin: the payment stays unpaid.
-    const full = coin(openScript, 100_000);
-    await sync.syncPayment(id);
-    expect(await row(id)).toMatchObject({
-      status: "awaiting_payment",
-      flags: "extra_coin,underpaid",
-      extraCoins: JSON.stringify([{ outpoint: `${full.txid}:0`, value: 100_000 }]),
+  });
+
+  describe("a sound full coin takes the place of one that cannot make the payment paid", () => {
+    const ASSETS = [{ assetId: "ab".repeat(34), amount: BigInt(7) }];
+
+    it.each<[string, number, Partial<FakeCoin>, string, boolean]>([
+      ["carrying an asset", 100_000, { assets: ASSETS }, "carries_asset,extra_coin", true],
+      ["short of the amount", 99_500, {}, "extra_coin,underpaid", true],
+      ["unrolled", 100_000, { isUnrolled: true }, "coin_at_risk", false],
+      ["swept", 100_000, { isSwept: true }, "coin_at_risk,extra_coin,swept", true],
+    ])("across two runs, after a coin %s", async (_label, value, extra, flags, listed) => {
+      const { id, openScript } = await registered();
+      const bad = coin(openScript, value, extra);
+      await sync.syncPayment(id);
+      expect(await row(id)).toMatchObject({
+        status: "awaiting_payment",
+        coinOutpoint: `${bad.txid}:0`,
+      });
+
+      const good = coin(openScript, 100_050);
+      const result = await sync.syncPayment(id);
+      expect(result.transitions).toEqual([
+        expect.objectContaining({ from: "awaiting_payment", to: "paid", txid: good.txid }),
+      ]);
+      expect(await row(id)).toMatchObject({
+        status: "paid",
+        coinOutpoint: `${good.txid}:0`,
+        paidAmount: BigInt(100_050),
+        paidAt: good.createdAt,
+        vtxoExpiresAt: good.expiresAt,
+        txids: JSON.stringify([good.txid]),
+        extraCoins: listed ? JSON.stringify([{ outpoint: `${bad.txid}:0`, value }]) : null,
+        flags,
+      });
+      const events = await db.webhookEvent.findMany({ where: { paymentId: id } });
+      expect(events.map((e) => e.type)).toEqual(["payment.paid"]);
     });
+
+    it("counts the buyer's coin when the recorded short one was refunded before this run", async () => {
+      const f = fixture("open.refund");
+      const id = await fromFixture(f, "awaiting_payment");
+      onChain(f);
+      const good = coin(f.coin.script, f.params.amount);
+      const result = await sync.syncPayment(id);
+      expect(result.transitions).toEqual([
+        expect.objectContaining({ from: "awaiting_payment", to: "paid", txid: good.txid }),
+      ]);
+      expect(await row(id)).toMatchObject({ status: "paid", coinOutpoint: `${good.txid}:0` });
+    });
+
+    it("lets one of two runs that see different candidates win", async () => {
+      const { id, openScript } = await registered();
+      const short = coin(openScript, 99_500);
+      await sync.syncPayment(id);
+      const stale = await db.payment.findUniqueOrThrow({ where: { id }, select: sync.watchSelect });
+      const x = coin(openScript, 100_000);
+      await sync.syncPayment(id);
+      chain.coins = [short];
+      coin(openScript, 100_000); // the stale run sees another coin only
+      const result = await sync.syncRows([stale], new Date());
+      expect(result).toEqual({ transitions: [], pending: [], skipped: [] });
+      expect(await row(id)).toMatchObject({ status: "paid", coinOutpoint: `${x.txid}:0` });
+      expect(await db.webhookEvent.count({ where: { paymentId: id } })).toBe(1);
+    });
+
+    it("waits while the recorded coin's renewal is not resolved", async () => {
+      const { id, openScript } = await registered();
+      const C = "e7".repeat(32);
+      const old = coin(openScript, 100_000, { expiresAt: new Date(Date.now() + 60 * MINUTE) });
+      await sync.syncPayment(id);
+      old.isSpent = true;
+      old.settledBy = C;
+      const good = coin(openScript, 100_000);
+      expect((await sync.syncPayment(id)).transitions).toEqual([]);
+      expect((await row(id)).coinOutpoint).toBe(`${old.txid}:0`);
+      // The renewal shows up: it is the payment's coin, the other one an extra coin.
+      const renewed = coin(openScript, 100_000, { commitmentTxIds: [C] });
+      await sync.syncPayment(id);
+      expect(await row(id)).toMatchObject({
+        status: "paid",
+        coinOutpoint: `${renewed.txid}:0`,
+        extraCoins: JSON.stringify([{ outpoint: `${good.txid}:0`, value: 100_000 }]),
+      });
+    });
+
+    it("never takes a coin that is already spent", async () => {
+      const { id, openScript } = await registered();
+      const old = coin(openScript, 100_000, {
+        expiresAt: new Date(Date.now() + 60 * MINUTE),
+        createdAt: new Date(Date.now() - 5 * MINUTE),
+      });
+      coin(openScript, 100_000, {
+        isSpent: true,
+        spentBy: "aa".repeat(32),
+        arkTxId: "bb".repeat(32),
+      });
+      expect((await sync.syncPayment(id)).transitions).toEqual([]);
+      expect(await row(id)).toMatchObject({
+        status: "awaiting_payment",
+        coinOutpoint: `${old.txid}:0`,
+      });
+    });
+
+    it("dates a coin that was itself renewed by the coin the buyer sent", async () => {
+      const { id, openScript } = await registered("expired", {
+        expiresAt: new Date(Date.now() - 60 * MINUTE),
+      });
+      const C = "e8".repeat(32);
+      coin(openScript, 99_500, { createdAt: new Date(Date.now() - 62 * MINUTE) });
+      const sent = coin(openScript, 100_000, {
+        createdAt: new Date(Date.now() - 61 * MINUTE),
+        isSpent: true,
+        settledBy: C,
+      });
+      const renewed = coin(openScript, 100_000, { commitmentTxIds: [C], createdAt: new Date() });
+      await sync.syncPayment(id);
+      expect(await row(id)).toMatchObject({
+        status: "paid",
+        coinOutpoint: `${renewed.txid}:0`,
+        paidAt: sent.createdAt,
+        txids: JSON.stringify([sent.txid]),
+        flags: "extra_coin,underpaid",
+      });
+    });
+  });
+
+  it("is not late when the first sync already sees the renewal of a coin that arrived in time", async () => {
+    const { id, openScript } = await registered("expired", {
+      expiresAt: new Date(Date.now() - 60 * MINUTE),
+    });
+    const C = "e9".repeat(32);
+    const sent = coin(openScript, 100_000, {
+      createdAt: new Date(Date.now() - 61 * MINUTE),
+      expiresAt: new Date(Date.now() + 60 * MINUTE),
+      isSpent: true,
+      settledBy: C,
+    });
+    const renewed = coin(openScript, 100_000, { commitmentTxIds: [C], createdAt: new Date() });
+    await sync.syncPayment(id);
+    const stored = await row(id);
+    expect(stored).toMatchObject({
+      status: "paid",
+      paidAt: sent.createdAt,
+      coinOutpoint: `${renewed.txid}:0`,
+      extraCoins: null,
+    });
+    expect(stored.flags ?? "").not.toContain("late");
   });
 
   it("is paid with the whole amount, recording what was received", async () => {
@@ -407,6 +546,180 @@ describe("syncPayment: funding (Review Focus 2)", () => {
     const result = await sync.syncPayment(id);
     expect(result.transitions).toEqual([expect.objectContaining({ from: "expired", to: "paid" })]);
     expect((await row(id)).status).toBe("paid");
+  });
+
+  it.each(["awaiting_payment", "expired"] as const)(
+    "flags a payment paid after its deadline as late, in the payment.paid event too (from %s)",
+    async (status) => {
+      const { id, openScript } = await registered(status, {
+        expiresAt: new Date(Date.now() - 60 * MINUTE),
+      });
+      coin(openScript, 100_000, { createdAt: new Date(Date.now() - 59 * MINUTE) });
+      await sync.syncPayment(id);
+      expect(await row(id)).toMatchObject({ status: "paid", flags: "late" });
+      expect((await queries.getPaymentForMerchant(merchantPubkey, id))?.flags).toEqual(["late"]);
+      const [event] = await db.webhookEvent.findMany({ where: { paymentId: id } });
+      expect(event.type).toBe("payment.paid");
+      expect(JSON.parse(event.payload).data.flags).toEqual(["late"]);
+    }
+  );
+
+  it("is not late when the coin arrived in time and was only seen after the deadline", async () => {
+    const { id, openScript } = await registered("expired", {
+      expiresAt: new Date(Date.now() - 60 * MINUTE),
+    });
+    coin(openScript, 100_000, { createdAt: new Date(Date.now() - 61 * MINUTE) });
+    await sync.syncPayment(id);
+    expect(await row(id)).toMatchObject({ status: "paid", flags: null });
+  });
+
+  it("judges lateness on the coin the buyer sent, not on its renewal", async () => {
+    for (const [arrivedAgo, flags] of [
+      [61, "coin_at_risk"],
+      [59, "coin_at_risk,late"],
+    ] as const) {
+      chain.coins = [];
+      const C = `${arrivedAgo}`.padStart(64, "f");
+      const { id, openScript } = await registered("expired", {
+        expiresAt: new Date(Date.now() - 60 * MINUTE),
+      });
+      const c = coin(openScript, 100_000, {
+        createdAt: new Date(Date.now() - arrivedAgo * MINUTE),
+        expiresAt: new Date(Date.now() + 2 * 60 * MINUTE),
+      });
+      await sync.syncPayment(id);
+      c.isSpent = true;
+      c.settledBy = C;
+      coin(openScript, 100_000, { commitmentTxIds: [C], createdAt: new Date() });
+      await sync.syncPayment(id);
+      const stored = await row(id);
+      expect(stored.status).toBe("paid");
+      expect(stored.flags!.split(",").filter((f) => f !== "renew_overdue")).toEqual(
+        flags.split(",")
+      );
+    }
+  });
+
+  describe("a full coin the payment cannot count on is recorded, not paid", () => {
+    const HOUR = 60 * MINUTE;
+    const ASSETS = [{ assetId: "ab".repeat(34), amount: BigInt(7) }];
+
+    it.each<[string, Partial<FakeCoin>, string]>([
+      ["carries an asset", { assets: ASSETS }, "carries_asset"],
+      ["is swept", { isSwept: true }, "coin_at_risk,swept"],
+      ["is unrolled", { isUnrolled: true }, "coin_at_risk"],
+      ["is past its expiry", { expiresAt: new Date(Date.now() - HOUR) }, "coin_at_risk"],
+      ["expires within 12 h", { expiresAt: new Date(Date.now() + 11 * HOUR) }, "coin_at_risk"],
+      ["has no known expiry", { expiresAt: undefined }, "coin_at_risk"],
+    ])("%s", async (_label, extra, flags) => {
+      const { id, openScript } = await registered();
+      const c = coin(openScript, 100_000, extra);
+      for (let run = 0; run < 2; run++) {
+        expect((await sync.syncPayment(id)).transitions).toEqual([]);
+        const stored = await row(id);
+        expect(stored).toMatchObject({
+          status: "awaiting_payment",
+          paidAt: null,
+          paidAmount: BigInt(100_000),
+          coinOutpoint: `${c.txid}:0`,
+          extraCoins: null,
+        });
+        const stable = stored.flags!.split(",").filter((f) => f !== "renew_overdue");
+        expect(stable.join(",")).toBe(flags);
+      }
+      expect(await db.webhookEvent.count({ where: { paymentId: id } })).toBe(0);
+    });
+
+    it("is paid with more than 12 h left", async () => {
+      const { id, openScript } = await registered();
+      coin(openScript, 100_000, { expiresAt: new Date(Date.now() + 13 * HOUR) });
+      await sync.syncPayment(id);
+      expect(await row(id)).toMatchObject({ status: "paid", flags: null });
+    });
+
+    it("becomes paid once the coin close to expiry is renewed", async () => {
+      const { id, openScript } = await registered();
+      const C = "e1".repeat(32);
+      const c = coin(openScript, 100_000, { expiresAt: new Date(Date.now() + 2 * HOUR) });
+      const first = await sync.syncPayment(id);
+      expect(first.pending).toEqual([{ paymentId: id, action: "renew", coin: `${c.txid}:0` }]);
+
+      c.isSpent = true;
+      c.settledBy = C;
+      const renewed = coin(openScript, 100_000, { commitmentTxIds: [C], createdAt: new Date() });
+      const second = await sync.syncPayment(id);
+      expect(second.transitions).toEqual([
+        expect.objectContaining({ from: "awaiting_payment", to: "paid", txid: c.txid }),
+      ]);
+      expect(await row(id)).toMatchObject({
+        status: "paid",
+        paidAt: c.createdAt,
+        paidAmount: BigInt(100_000),
+        coinOutpoint: `${renewed.txid}:0`,
+        txids: JSON.stringify([c.txid]),
+      });
+      const events = await db.webhookEvent.findMany({ where: { paymentId: id } });
+      expect(events.map((e) => e.type)).toEqual(["payment.paid"]);
+    });
+
+    it("does not become paid by a renewal while it carries an asset or is underpaid", async () => {
+      for (const [value, assets] of [
+        [100_000, ASSETS],
+        [99_500, undefined],
+      ] as const) {
+        const C = `${value}`.padStart(64, "e");
+        const { id, openScript } = await registered();
+        const old = coin(openScript, value, { assets, isSpent: true, settledBy: C });
+        coin(openScript, value, { assets, commitmentTxIds: [C] });
+        const result = await sync.syncPayment(id);
+        expect(result.transitions).toEqual([]);
+        expect(await row(id)).toMatchObject({ status: "awaiting_payment", paidAt: null });
+        chain.coins = [];
+        await db.payment.delete({ where: { id } });
+        expect(old.value).toBe(value);
+      }
+    });
+
+    it("takes a sound full coin seen in the same run over an older one it cannot count on", async () => {
+      const { id, openScript } = await registered();
+      const bad = coin(openScript, 100_000, {
+        assets: ASSETS,
+        createdAt: new Date(Date.now() - 5 * MINUTE),
+      });
+      const good = coin(openScript, 100_000);
+      await sync.syncPayment(id);
+      expect(await row(id)).toMatchObject({
+        status: "paid",
+        coinOutpoint: `${good.txid}:0`,
+        extraCoins: JSON.stringify([{ outpoint: `${bad.txid}:0`, value: 100_000 }]),
+        flags: "carries_asset,extra_coin",
+      });
+    });
+
+    it("lists no spend the app cannot submit: coins with an asset, swept or expired", async () => {
+      const now = new Date();
+      const { id, openScript } = await registered("awaiting_payment", {
+        claimAt: new Date(now.getTime() - MINUTE),
+      });
+      coin(openScript, 100_000, { assets: ASSETS }); // the payment's own
+      coin(openScript, 100_000, { assets: ASSETS }); // extra coins
+      coin(openScript, 100_000, { isSwept: true });
+      coin(openScript, 330, { assets: ASSETS }); // a bounce candidate
+      const result = await sync.syncPayment(id, now);
+      expect(result.pending).toEqual([]);
+      expect((await row(id)).flags).toBe("carries_asset,extra_coin,swept,unspendable");
+    });
+
+    it("lists no fallback for a disputed coin with an asset, and flags it", async () => {
+      const now = new Date();
+      const { id, disputeScript } = await registered("disputed", {
+        arbitrateBy: new Date(now.getTime() - MINUTE),
+      });
+      const c = coin(disputeScript, 100_000, { assets: ASSETS });
+      await db.payment.update({ where: { id }, data: { coinOutpoint: `${c.txid}:0` } });
+      expect((await sync.syncPayment(id, now)).pending).toEqual([]);
+      expect(await row(id)).toMatchObject({ status: "disputed", flags: "carries_asset" });
+    });
   });
 
   it("does nothing for a payment without a contract", async () => {
@@ -644,6 +957,43 @@ describe("syncPayment: spends of real fixtures", () => {
     expect((await row(id)).status).toBe(to);
   });
 
+  it.each(["awaiting_payment", "expired"] as const)(
+    "follows the dispute of an %s payment's underpaid coin, then lists its fallback",
+    async (status) => {
+      const f = fixture("open.dispute");
+      const id = await fromFixture(f, status);
+      const now = new Date();
+      await db.payment.update({
+        where: { id },
+        data: {
+          flags: "underpaid",
+          claimAt: new Date(now.getTime() - 2 * MINUTE),
+          arbitrateBy: new Date(now.getTime() + MINUTE),
+        },
+      });
+      onChain(f);
+      const disputed = coin(f.outputs[0].script, f.outputs[0].amount, { txid: f.txid });
+      const result = await sync.syncPayment(id, now);
+      expect(result.transitions).toEqual([
+        expect.objectContaining({ from: status, to: "disputed", spend: "dispute" }),
+      ]);
+      expect(result.pending).toEqual([]);
+      expect(await row(id)).toMatchObject({
+        status: "disputed",
+        coinOutpoint: `${disputed.txid}:0`,
+        flags: "underpaid",
+        settledAt: null,
+      });
+      const events = await db.webhookEvent.findMany({ where: { paymentId: id } });
+      expect(events.map((e) => e.type)).toEqual(["payment.disputed"]);
+
+      const later = new Date(now.getTime() + 2 * MINUTE);
+      expect((await sync.syncPayment(id, later)).pending).toEqual([
+        { paymentId: id, action: "fallback", coin: `${disputed.txid}:0` },
+      ]);
+    }
+  );
+
   it("flags a payment without stored watch data and never derives it", async () => {
     const { id } = await registered("awaiting_payment", {
       disputeScript: null,
@@ -870,6 +1220,50 @@ describe("syncPayment: the coin's chain and overlapping runs (R-P2-28)", () => {
       extraCoins: null,
       flags: "ambiguous_renewal",
     });
+  });
+
+  it("follows a renewal past a stranger's dust coin in its commitment, and bounces the dust", async () => {
+    const { id, openScript } = await registered("paid");
+    const C = "c7".repeat(32);
+    const mine = coin(openScript, 100_000, { isSpent: true, settledBy: C });
+    const renewed = coin(openScript, 100_000, { commitmentTxIds: [C] });
+    const dust = coin(openScript, 330, { commitmentTxIds: [C] });
+    await db.payment.update({ where: { id }, data: { coinOutpoint: `${mine.txid}:0` } });
+    const result = await sync.syncPayment(id);
+    expect(result.pending).toEqual([{ paymentId: id, action: "bounce", coin: `${dust.txid}:0` }]);
+    expect(await row(id)).toMatchObject({ coinOutpoint: `${renewed.txid}:0`, flags: null });
+  });
+
+  it("lists fallback for disputed coins past arbitrateBy after an ambiguous renewal", async () => {
+    const now = new Date();
+    const C = "c8".repeat(32);
+    const { id, disputeScript, openScript } = await registered("disputed", {
+      claimAt: new Date(now.getTime() - 2 * MINUTE),
+      arbitrateBy: new Date(now.getTime() - MINUTE),
+    });
+    const mine = coin(disputeScript, 100_000, { isSpent: true, settledBy: C });
+    coin(disputeScript, 100_000, { isSpent: true, settledBy: C });
+    const a = coin(disputeScript, 99_900, { commitmentTxIds: [C] });
+    const b = coin(disputeScript, 99_850, { commitmentTxIds: [C] });
+    coin(openScript, 100_000); // not at the disputed script: no fallback
+    // A stranger's dust: the fallback's buyer output would be below dust, so it is never listed.
+    const unpayable = PAYMENT_PARAMS.fee + 329;
+    for (let i = 0; i < 8; i++) coin(disputeScript, unpayable);
+    await db.payment.update({ where: { id }, data: { coinOutpoint: `${mine.txid}:0` } });
+    const result = await sync.syncPayment(id, now);
+    expect(result.pending).toEqual(
+      expect.arrayContaining(
+        [a, b].map((c) => ({ paymentId: id, action: "fallback", coin: `${c.txid}:0` }))
+      )
+    );
+    expect(result.pending).toHaveLength(2);
+
+    // Before the arbiter's deadline nothing is listed.
+    await db.payment.update({
+      where: { id },
+      data: { arbitrateBy: new Date(now.getTime() + MINUTE) },
+    });
+    expect((await sync.syncPayment(id, now)).pending).toEqual([]);
   });
 
   it("still renews and claims an extra coin after an unclassified spend, never bounces", async () => {

@@ -21,6 +21,7 @@ outputs the script fixes ([Keyless spends](#keyless-spends-srclibbackendmutation
 | `expired`                     | `paid`             | a late payment (the contract ignores the pay window; Review Focus 3)                                                         |
 | `awaiting_payment`, `expired` | `refunded`         | the merchant `refund`s an **underpaid** coin (below), or it is bounced (flag `bounced`)                                      |
 | `awaiting_payment`, `expired` | `released`         | an underpaid coin spent by `claim` after `claimAt` (or by `release`)                                                         |
+| `awaiting_payment`, `expired` | `disputed`         | the buyer `dispute`s an underpaid coin (the contract allows it): handled as from `paid`, with no `payment.paid` before it    |
 | `paid`                        | `released`         | the coin spent by `release` (buyer; contract `v1`: buyer + merchant) or `claim` (keyless, after `claimAt`)                   |
 | `paid`                        | `refunded`         | the coin spent by `refund` (merchant), `partialRefund` (merchant and buyer, below), or `bounce` (flag `bounced`)             |
 | `paid`                        | `disputed`         | the coin spent by `dispute` (buyer): the payment now follows the disputed coin (output 0)                                    |
@@ -82,24 +83,77 @@ Each coin at the open script is judged on its own, as the contract judges it: **
 first funded coin (oldest `createdAt`) becomes the payment's coin (`coinOutpoint`, `paidAmount` =
 its value `V`, `vtxoExpiresAt`, its txid appended to `txids`):
 
-- `V ≥ amount` → **`paid`** (`paidAt` = the coin's `createdAt`). An overpaid coin is paid; the
-  contract returns the surplus above 330 sats to the buyer on settlement.
+- `V ≥ amount`, on a coin the merchant [can count on](#sound-coins) → **`paid`** (`paidAt` = the
+  coin's `createdAt`). An overpaid coin is paid; the contract returns the surplus above 330 sats to
+  the buyer on settlement.
+- `V ≥ amount` on any other coin → recorded and followed, but the status stays `awaiting_payment`
+  (or `expired`), with the flag `carries_asset` or `coin_at_risk`.
 - `amount − 4·maxRenewFee ≤ V < amount` → **underpaid**: the status stays `awaiting_payment` (or
   `expired`), flag `underpaid`. The contract's tolerance is reserved for renewal fees, so a paid coin
   always has the whole budget as headroom. The contract cannot bounce such a coin; the merchant may
   `refund` it, and after `claimAt` anyone may `claim` it (the tick lists that claim): the payment
-  then moves to `refunded` / `released`. A later full coin does not make it `paid`: it is an extra
-  coin.
+  then moves to `refunded` / `released`. A later full coin takes its place
+  ([below](#replaced-coin)).
+
+**Late payments.** The contract ignores the pay window, so a coin created after `expiresAt` still makes the
+payment `paid`, with the flag `late` (in the API and in the `payment.paid` event): a shop with prices in
+another currency must check them before it ships. Lateness is judged on the coin the buyer sent, never on
+its renewal or on when the watcher saw it.
+
+<a id="sound-coins"></a>
+
+**A coin the merchant can count on.** Merchants ship on `payment.paid`, so the value is not enough
+(`unsoundness`, `mutations-sync.ts`):
+
+- **No Arkade asset** (`assets` in the indexer's answer, `[{ assetId, amount }]`; else
+  `carries_asset`). The app's spend builders route no asset and the SDK's `.send()` throws on such a
+  coin, so its release, claim, refund, dispute and verdict cannot be submitted from the app, while a
+  custom client that routes the asset could still dispute it and wait for `fallback`. It never makes
+  the payment `paid`; recovering it takes a person with such a client. (Renewals do route assets.)
+- **Alive long enough** (else `coin_at_risk`): not swept, not unrolled, and at least
+  `MIN_PAID_LIFETIME_MS` (**12 h**) before its batch expiry. Only a renewal keeps the coin alive
+  through the dispute window; the renewal job runs every 15 minutes, up to 15 minutes late, one coin
+  at a time, so 12 h is some 24 to 48 runs: enough to outlast a queue or an operator outage of a few
+  hours. It equals the `renew_overdue` threshold, so nothing becomes `paid` on a coin already late
+  for renewal. A coin with no expiry time reported counts as at risk: the job could not tell when to
+  renew it.
+
+A coin that was only close to expiry is renewed like any other (`renew` is listed inside
+`renewalWindow`), and the run that finds the renewed coin moves the payment to `paid` (`paidAt` is
+still the first coin's `createdAt`); the flag stays. What counts then is what the buyer paid
+(`paidAmount`), so an underpaid coin is never promoted.
+
+<a id="replaced-coin"></a>
+
+**A coin that cannot pay is replaced.** Anybody who has the link can send a coin to the contract
+address, so a recorded coin that cannot make the payment `paid` (underpaid, with an asset, at risk)
+must not keep the buyer's money from counting. While the payment is unpaid, every run looks for
+another unspent, sound coin with `V ≥ amount` at the open script; the oldest one becomes the
+payment's coin in the write that makes it `paid` (compare-and-set on the old `coinOutpoint`):
+`coinOutpoint`, `paidAmount`, `vtxoExpiresAt`, `txids` and `paidAt` are the new coin's, and the old
+one becomes an extra coin (an unrolled one is no longer in Arkade and is not listed). `paidAt`,
+`late` and the first `txids` entry come from the coin the buyer sent, also when the one found is its
+renewal. Flags the old coin raised stay (flags are never cleared): on a `paid` payment `underpaid`
+and `coin_at_risk` speak of that coin. Nothing is replaced while the recorded coin is settled by a
+renewal that is not resolved yet, nor once the payment is `paid`. The same check runs before the refund
+or claim of an unpaid payment's coin settles the payment: if the buyer's full coin is there, the
+payment is `paid` by it instead. A disputed coin is followed, not replaced.
 
 Every other **unspent** coin at the open script:
 
-- funded → an **extra coin** (a second payment, or a full coin after an underpaid one): listed in
+- funded → an **extra coin** (a second payment, or a coin a better one [replaced](#replaced-coin)): listed in
   `extraCoins` (`[{ outpoint, value }]`, shown to the merchant in the API, who may refund it before
   `claimAt`), flag `extra_coin`, and watched like the payment's coin (`renew` in the window, `claim`
   after `claimAt`). Its spends never move the payment's status. A payment with extra coins stays
-  on the tick's watch list whatever its status, until they are gone (`extraCoins` back to null).
+  on the tick's watch list whatever its status, until they are gone (`extraCoins` back to null). The
+  same checks apply: one with an asset raises `carries_asset`, a swept one `swept`, one under 12 h
+  from expiry `renew_overdue`.
 - not funded (an underpayment, each part of a split payment) → a `bounce` pending spend (Task 2.9
   submits it: the contract refunds it to the buyer).
+
+`claim`, `bounce` and `fallback` are never listed for a coin that carries an asset, is swept or is
+past its expiry: they would fail on every run and take one of the tick's 8 slots each. An unfunded
+coin with an asset, which can therefore not be bounced, raises `unspendable`.
 
 The watcher **never** lists `bounce` for the payment's own coin. If fee-paying renewals ever push
 the payment's coin below the funded band and someone bounces it anyway, the payment moves to
@@ -113,7 +167,9 @@ coins of the chain may be the payment's own, so no coin is bounced and `extraCoi
 written in that run. Such a stop can repeat every run, so the money is still kept alive (R-P2-29):
 every unspent coin at the payment's open and disputed scripts gets `renew` in its window, and
 every unspent funded coin at the open script gets `claim` after `claimAt` unless the payment is
-`disputed`.
+`disputed`, and every unspent coin at the disputed script gets `fallback` after `arbitrateBy` (the
+arbiter's deadline has passed) if the buyer's output would be at least 330 sats, which the spend
+needs: dust anybody sends there takes no slot of the tick.
 
 Coins with a non-integer or non-positive value, or a malformed outpoint, are ignored.
 
@@ -133,7 +189,7 @@ reports `isSpent`, `spentBy`, `arkTxId`, `settledBy` or `isUnrolled` (`isCoinSpe
   disputed coin (`<txid>:0`), drops the buyer's stored release (`buyerReleasePsbt`) and the merchant's
   stored refund offer (`merchantRefundOffer`) and the loop
   continues there. A spend that does not classify, or whose
-  function does not move the current status (e.g. a `dispute` of an underpaid coin), sets flag
+  function does not move the current status, sets flag
   `unclassified` and leaves the status; a transaction the indexer does not return yet is retried
   next run;
 - **settled by a batch** (`settledBy`, a renewal): the new coin with the same script in that
@@ -141,32 +197,40 @@ reports `isSpent`, `spentBy`, `arkTxId`, `settledBy` or `isUnrolled` (`isCoinSpe
   `lastRenewedAt` updated; the status stays). The buyer's stored release spent the old coin, so
   `buyerReleasePsbt` and `merchantRefundOffer` are cleared with it: the pay page offers "Confirm the order"
   again, and the merchant must offer the partial refund again. When an extra coin was renewed in the same
-  commitment, each old coin is paired with its own renewal (`renewalOf`: a candidate is kept only
-  if the other renewed coins can still be paired; equal values are interchangeable). Only batch
+  commitment, each old coin is paired with its own renewal (`renewalOf`: a candidate carries the
+  same assets, as the covenant demands, and is kept only if the other renewed coins can still be
+  paired; one of exactly the old value wins, since renewals in the window are free; equal values are
+  interchangeable). Only batch
   outputs of the commitment count (not preconfirmed coins, which list their ancestors'
-  commitments), and there must be exactly one per coin the commitment settled at the script. If
-  the count differs or the coins could still swap roles, the walk stops with flag
-  `ambiguous_renewal` (an unfinished walk, above);
+  commitments), and only those that could be the renewal of a coin the commitment settled at the
+  script: anybody can land a coin there in the same commitment, and one that fits no settled coin
+  (e.g. dust) is a stranger's and is ignored here (it is judged below like any other coin). If a
+  renewal is missing or the coins could still swap roles (candidates of different values, none
+  exact), the walk stops with flag `ambiguous_renewal` (an unfinished walk, above);
 - anything else (e.g. unrolled): left as it is.
 
 ## Flags
 
 `flags` (column `flag`): a sorted, comma-separated set (`src/lib/payment-flags.ts`), never cleared;
-exposed as an array in the merchant API. The merchant dashboard shows each one with an explanation
+exposed as an array in the merchant API. The merchant dashboard shows each one with an explanation that
+depends on the payment's status (`flagText`, `src/lib/payment-flag-text.ts`)
 ([merchant.md](merchant.md#payments-dashboard)); nothing alerts anyone today.
 
-| Flag                | Set when                                                                                   |
-| ------------------- | ------------------------------------------------------------------------------------------ |
-| `underpaid`         | the payment's coin is funded for the contract but short of `amount`                        |
-| `extra_coin`        | other funded coins sit at the payment's address (`extraCoins`)                             |
-| `bounced`           | the payment's own coin was bounced back to the buyer                                       |
-| `swept`             | the operator swept the payment's coin's batch                                              |
-| `unclassified`      | a spend of the payment's coin did not match a function that moves its status               |
-| `no_watch_data`     | the payment has no stored `disputeScript`/`contractLeaves`: it cannot be watched           |
-| `ambiguous_renewal` | the payment's coin was renewed with another coin and their renewals cannot be told apart   |
-| `renew_fee`         | the operator charged for a renewal the job submitted: the coin was **not** renewed (below) |
-| `renew_overdue`     | a coin listed for `renew` has less than 12 h to its batch expiry: it is about to be swept  |
-| `unspendable`       | a keyless spend of one of its coins is refused by the builder: it never goes, ask a person |
+| Flag                | Set when                                                                                                                               |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `underpaid`         | the payment's coin is funded for the contract but short of `amount`                                                                    |
+| `carries_asset`     | a funded coin of the payment carries an Arkade asset, which the app cannot spend: never `paid` on it ([above](#sound-coins))           |
+| `coin_at_risk`      | the payment's coin arrived swept, unrolled, or less than 12 h from its batch expiry: `paid` only once renewed ([above](#sound-coins))  |
+| `late`              | the payment was paid by a coin created after its pay deadline (`expiresAt`); written with the transition, so `payment.paid` carries it |
+| `extra_coin`        | other funded coins sit at the payment's address (`extraCoins`)                                                                         |
+| `bounced`           | the payment's own coin was bounced back to the buyer                                                                                   |
+| `swept`             | the operator swept the batch of the payment's coin or of an extra coin                                                                 |
+| `unclassified`      | a spend of the payment's coin did not match a function that moves its status                                                           |
+| `no_watch_data`     | the payment has no stored `disputeScript`/`contractLeaves`: it cannot be watched                                                       |
+| `ambiguous_renewal` | the payment's coin was renewed with another coin and their renewals cannot be told apart                                               |
+| `renew_fee`         | the operator charged for a renewal the job submitted: the coin was **not** renewed (below)                                             |
+| `renew_overdue`     | a coin listed for `renew` has less than 12 h to its batch expiry: it is about to be swept                                              |
+| `unspendable`       | a keyless spend of one of its coins never goes (the builder refuses it, or it is the bounce of a coin with an asset): ask a person     |
 
 ### `classifySpend(contract, coin, spend)` (`src/lib/contract/classify.ts`)
 

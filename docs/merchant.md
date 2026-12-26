@@ -261,7 +261,10 @@ plus **Cancel link**; `paid` shows "Paid" and the date it reaches the wallet (`c
 (`/wallet?tx=<last txid>`, the wallet highlights the row); `refunded` says how much went back (Partially refunded
 when less than was paid); `disputed` says "Under review" with the chat right underneath. Under the hero: the
 verification alert if needed, the flags the merchant can act on (`PaymentFlags only="actionable"`: underpaid, paid
-twice, renewal overdue, recovery needed; `FLAG_TEXT`, [lifecycle.md](lifecycle.md#flags)), the pending refund offer,
+twice, paid late, arrived with a token or close to expiry, renewal overdue, recovery needed; `flagText` in
+`src/lib/payment-flag-text.ts`, which depends on where the payment stands: a flag that speaks of another
+coin never tells the merchant of a `paid` payment not to ship, and once a payment settles only what an extra
+coin still needs stays actionable, [lifecycle.md](lifecycle.md#flags)), the pending refund offer,
 an **Extra payment** row with its own refund for each extra coin, the dispute chat and one **Summary** (the line items,
 amount, service fee and, while it is certain, what you receive). Beside them (`lg` and up; under them on smaller
 screens): **Progress** (`PaymentTimeline`: the payment's steps with their dates, the current one marked) and
@@ -439,10 +442,12 @@ After creation the status moves as [lifecycle.md](lifecycle.md) describes (the w
 tick). `paidAmount` is the value, in sats, of the payment's coin (the first coin at the contract
 address that the contract counts as funded). The payment is `paid` only when it carries the whole
 `amount` (above it for an overpayment, whose surplus above 330 sats the contract returns to the
-buyer on settlement). A coin short of `amount` by at most `4 × maxRenewFee` (≤ 0.8 %) leaves the
+buyer on settlement) and is a coin the merchant can count on: no Arkade asset (flag
+`carries_asset`) and at least 12 h from its batch expiry (flag `coin_at_risk`), see
+[lifecycle.md](lifecycle.md#sound-coins). A coin short of `amount` by at most `4 × maxRenewFee` (≤ 0.8 %) leaves the
 payment unpaid with the flag `underpaid`: the merchant may refund it, and after the dispute window
 anyone may claim it (it then settles, paying the merchant less). `flags` lists the watcher's flags
-(`underpaid`, `extra_coin`, `bounced`, `swept`, `unclassified`, `no_watch_data`,
+(`underpaid`, `carries_asset`, `coin_at_risk`, `late`, `extra_coin`, `bounced`, `swept`, `unclassified`, `no_watch_data`,
 `ambiguous_renewal`, `renew_fee`, `renew_overdue`, `unspendable`; see
 [lifecycle.md](lifecycle.md#flags)). `refundedAmount` is the sats the buyer received when the payment was refunded (the whole coin for a
 refund, the buyer's leg for a partial refund; null otherwise). `items` are the line items sent at creation and

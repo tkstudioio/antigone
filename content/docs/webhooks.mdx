@@ -73,6 +73,9 @@ x-gateway-signature: t=1765535400,v1=5f2b…(64 hex)
 - `data.status` is the status after the change (the type without `payment.`).
 - `params` and `contractAddress` are `null` only for `payment.expired` of a checkout the buyer
   never opened.
+- `flags` are the watcher's alerts ([list](/docs/payment-lifecycle#flags)). A `payment.paid` with
+  **`late`** was paid after its pay deadline: hold the order for review instead of shipping it
+  automatically, as the price may be stale ([late payments](/docs/payment-lifecycle#path-4-expiry-and-late-payments)).
 - `metadata` and `description` are never in the payload: look the order up by `reference` (or by
   `paymentId` you stored at creation).
 

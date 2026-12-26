@@ -6,6 +6,19 @@ export const PAYMENT_FLAGS = [
   "swept",
   /** The payment's coin is funded for the contract but short of `amount`: the payment stays unpaid. */
   "underpaid",
+  /**
+   * A funded coin of the payment carries an Arkade asset, which no spend of the app routes: the SDK
+   * refuses to send its release, claim, refund, dispute and verdict. Such a coin never makes the
+   * payment paid.
+   */
+  "carries_asset",
+  /**
+   * The payment's coin arrived swept, unrolled, or with too little time left before its batch
+   * expiry (or none known): the payment stays unpaid until the coin is renewed.
+   */
+  "coin_at_risk",
+  /** Paid by a coin created after the pay deadline (`expiresAt`): the price may be stale. */
+  "late",
   /** The payment's own coin was bounced back to the buyer (renewal fees pushed it out of the band). */
   "bounced",
   /** Other funded coins sit at the payment's address (see `extraCoins`). */
@@ -26,7 +39,10 @@ export const PAYMENT_FLAGS = [
    * alert, it is about to be swept.
    */
   "renew_overdue",
-  /** A keyless spend of one of the payment's coins was refused by its builder: it never goes. */
+  /**
+   * A keyless spend of one of the payment's coins never goes: its builder refused it, or it is the
+   * bounce of a coin that carries an asset.
+   */
   "unspendable",
 ] as const;
 
