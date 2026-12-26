@@ -262,7 +262,7 @@ plus **Cancel link**; `paid` shows "Paid" and the date it reaches the wallet (`c
 (`/wallet?tx=<last txid>`, the wallet highlights the row); `refunded` says how much went back (Partially refunded
 when less than was paid); `disputed` says "Under review" with the chat right underneath. Under the hero: the
 verification alert if needed, the flags the merchant can act on (`PaymentFlags only="actionable"`: underpaid, paid
-twice, renewal overdue, recovery needed; `FLAG_TEXT`, [lifecycle.md](lifecycle.md#flags)), the pending refund offer,
+twice, renewal overdue, recovery needed, automatic step failing; `FLAG_TEXT`, [lifecycle.md](lifecycle.md#flags)), the pending refund offer,
 an **Extra payment** row with its own refund for each extra coin, the dispute chat and one **Summary** (the line items,
 amount, service fee and, while it is certain, what you receive). Beside them (`lg` and up; under them on smaller
 screens): **Progress** (`PaymentTimeline`: the payment's steps with their dates, the current one marked) and
@@ -444,7 +444,7 @@ buyer on settlement). A coin short of `amount` by at most `4 Ã— maxRenewFee` (â‰
 payment unpaid with the flag `underpaid`: the merchant may refund it, and after the dispute window
 anyone may claim it (it then settles, paying the merchant less). `flags` lists the watcher's flags
 (`underpaid`, `extra_coin`, `bounced`, `swept`, `unclassified`, `no_watch_data`,
-`ambiguous_renewal`, `renew_fee`, `renew_overdue`, `unspendable`; see
+`ambiguous_renewal`, `renew_fee`, `renew_overdue`, `unspendable`, `spend_failing`; see
 [lifecycle.md](lifecycle.md#flags)). `refundedAmount` is the sats the buyer received when the payment was refunded (the whole coin for a
 refund, the buyer's leg for a partial refund; null otherwise). `items` are the line items sent at creation and
 `refundedItems` which of them a refund gave back (`[{ index, amount }]`; both empty arrays when none). `extraCoins` lists other funded coins at the same address

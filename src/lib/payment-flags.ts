@@ -28,6 +28,11 @@ export const PAYMENT_FLAGS = [
   "renew_overdue",
   /** A keyless spend of one of the payment's coins was refused by its builder: it never goes. */
   "unspendable",
+  /**
+   * A keyless spend of one of the payment's coins (claim, bounce, fallback) failed many runs in a
+   * row. It is still retried, but a person should look.
+   */
+  "spend_failing",
 ] as const;
 
 export type PaymentFlag = (typeof PAYMENT_FLAGS)[number];

@@ -155,18 +155,19 @@ reports `isSpent`, `spentBy`, `arkTxId`, `settledBy` or `isUnrolled` (`isCoinSpe
 exposed as an array in the merchant API. The merchant dashboard shows each one with an explanation
 ([merchant.md](merchant.md#payments-dashboard)); nothing alerts anyone today.
 
-| Flag                | Set when                                                                                   |
-| ------------------- | ------------------------------------------------------------------------------------------ |
-| `underpaid`         | the payment's coin is funded for the contract but short of `amount`                        |
-| `extra_coin`        | other funded coins sit at the payment's address (`extraCoins`)                             |
-| `bounced`           | the payment's own coin was bounced back to the buyer                                       |
-| `swept`             | the operator swept the payment's coin's batch                                              |
-| `unclassified`      | a spend of the payment's coin did not match a function that moves its status               |
-| `no_watch_data`     | the payment has no stored `disputeScript`/`contractLeaves`: it cannot be watched           |
-| `ambiguous_renewal` | the payment's coin was renewed with another coin and their renewals cannot be told apart   |
-| `renew_fee`         | the operator charged for a renewal the job submitted: the coin was **not** renewed (below) |
-| `renew_overdue`     | a coin listed for `renew` has less than 12 h to its batch expiry: it is about to be swept  |
-| `unspendable`       | a keyless spend of one of its coins is refused by the builder: it never goes, ask a person |
+| Flag                | Set when                                                                                     |
+| ------------------- | -------------------------------------------------------------------------------------------- |
+| `underpaid`         | the payment's coin is funded for the contract but short of `amount`                          |
+| `extra_coin`        | other funded coins sit at the payment's address (`extraCoins`)                               |
+| `bounced`           | the payment's own coin was bounced back to the buyer                                         |
+| `swept`             | the operator swept the payment's coin's batch                                                |
+| `unclassified`      | a spend of the payment's coin did not match a function that moves its status                 |
+| `no_watch_data`     | the payment has no stored `disputeScript`/`contractLeaves`: it cannot be watched             |
+| `ambiguous_renewal` | the payment's coin was renewed with another coin and their renewals cannot be told apart     |
+| `renew_fee`         | the operator charged for a renewal the job submitted: the coin was **not** renewed (below)   |
+| `renew_overdue`     | a coin listed for `renew` has less than 12 h to its batch expiry: it is about to be swept    |
+| `unspendable`       | a keyless spend of one of its coins is refused by the builder: it never goes, ask a person   |
+| `spend_failing`     | a `claim`, `bounce` or `fallback` of one of its coins failed 8 runs in a row (still retried) |
 
 ### `classifySpend(contract, coin, spend)` (`src/lib/contract/classify.ts`)
 
@@ -262,9 +263,17 @@ submitted from a browser (**Claim now** on the merchant's payment page, **Pay th
 - **Isolated.** Every spend runs in its own `try`: an operator or network error is logged and
   reported as `failed` (a later run lists it again), the others go on. Neither job throws because
   of a spend.
-- **Tick: order and cap.** `fallback` → `claim` → `bounce`, one by one, at most
-  `MAX_TX_SPENDS_PER_RUN` (8), none started past `SPEND_BUDGET_MS` (45 s from the start of the
+- **Tick: cap.** One by one, until `MAX_TX_SPENDS_PER_RUN` (8) were **submitted** (an attempt that
+  submits nothing does not count), none started past `SPEND_BUDGET_MS` (45 s from the start of the
   run; the tick's `maxDuration` is 60 s); the rest is `deferred`. `renew` entries are ignored.
+- **Tick: fair order.** Spends that cannot succeed must not hold back the others, so the tick takes
+  them from three queues, two, one and one at a time: settlements (`fallback`, then `claim`) never
+  attempted, by turns between merchants; settlements attempted before, least recent first; bounces,
+  new ones first. The last attempt of each spend is a `SpendAttempt` row, written before the
+  attempt (so a run that dies in one also loses its turn) and pruned after 30 days.
+- **Failing spends.** The same row counts the failures in a row (`failed` or `skipped`; `submitted`
+  and `duplicate` reset it). From `FAILING_AFTER` (8, about two hours of ticks) the payment is
+  flagged **`spend_failing`**; the spend keeps its turn among the retries.
 - **Renewal fee (R-P2-7).** Renewals happen only inside `renewalWindow` (default 24 h), where
   mutinynet charges no intent fee. The pinned SDK (0.5.20) refuses any renewal the operator
   charges for; the renewal is then not made: outcome `renew_fee`, flag `renew_fee` on the payment

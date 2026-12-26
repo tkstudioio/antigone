@@ -168,6 +168,11 @@ export const FLAG_TEXT: Record<PaymentFlag, FlagText> = {
     text: "An automatic step on these funds is refused by the rules and will not go through on its own.",
     actionable: false,
   },
+  spend_failing: {
+    label: "Automatic step failing",
+    text: "An automatic payout or return of these funds keeps failing and is still being retried. Contact support if this does not clear up.",
+    actionable: true,
+  },
 };
 
 /** The flags the merchant can act on (`PaymentFlags` shows them prominently). */

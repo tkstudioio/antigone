@@ -1076,7 +1076,8 @@
           "ambiguous_renewal",
           "renew_fee",
           "renew_overdue",
-          "unspendable"
+          "unspendable",
+          "spend_failing"
         ],
         "description": "A watcher alert on the payment. Flags are never removed once set."
       },

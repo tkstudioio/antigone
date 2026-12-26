@@ -191,8 +191,9 @@ judges each coin at the contract address:
 | `renew_fee`         | The operator charged for a renewal; the coin was **not** renewed.                        |
 | `renew_overdue`     | A coin is less than 12 h from its batch expiry and not renewed: it is about to be swept. |
 | `unspendable`       | A keyless spend of one of its coins is refused by the contract rules: ask a person.      |
+| `spend_failing`     | An automatic claim, fallback or bounce failed 8 runs in a row; it is still retried.      |
 
-`swept`, `renew_fee`, `renew_overdue` and `unspendable` need attention: see
+`swept`, `renew_fee`, `renew_overdue`, `unspendable` and `spend_failing` need attention: see
 [When is the money mine?](/docs/funds#what-can-go-wrong).
 
 ## Partial refund

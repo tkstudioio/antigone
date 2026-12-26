@@ -284,6 +284,98 @@ describe("submitPendingSpends", () => {
     expect(counts).toEqual({ submitted: spends.MAX_TX_SPENDS_PER_RUN, deferred: 3 });
   });
 
+  const attempts = () => db.spendAttempt.findMany({ orderBy: { lastAttemptAt: "asc" } });
+  const claimOf = async (extra: Partial<SpendCoin> = {}): Promise<PendingSpend> => {
+    const ref = coin(derived.script, P.amount, extra);
+    return { paymentId: await payment("paid", ref), action: "claim", coin: ref };
+  };
+
+  it("counts only submitted spends toward the cap: stuck coins do not defer the others", async () => {
+    const pending: PendingSpend[] = [];
+    for (let i = 0; i < spends.MAX_TX_SPENDS_PER_RUN; i++) {
+      pending.push(await claimOf({ isSwept: true }));
+      const failing = await claimOf();
+      failWith.set(`claim:${failing.coin}`, new Error("operator says no"));
+      pending.push(failing);
+    }
+    const good = await claimOf();
+    const report = await run([...pending, good]);
+    expect(report.results.find((r) => r.coin === good.coin)?.outcome).toBe("submitted");
+    expect(report.results.some((r) => r.outcome === "deferred")).toBe(false);
+  });
+
+  it("does not retry the stuck spends first: new ones go before them", async () => {
+    const stuck: PendingSpend[] = [];
+    for (let i = 0; i < 4; i++) stuck.push(await claimOf({ isSwept: true }));
+    await run(stuck);
+    const good = await claimOf();
+    const report = await run([...stuck, good]);
+    expect(report.results[0]).toMatchObject({ coin: good.coin, outcome: "submitted" });
+  });
+
+  it("retries the least recently attempted first", async () => {
+    const [a, b, c] = [
+      await claimOf({ isSwept: true }),
+      await claimOf({ isSwept: true }),
+      await claimOf({ isSwept: true }),
+    ];
+    for (const p of [b, c, a]) await run([p]);
+    const report = await run([a, b, c]);
+    expect(report.results.map((r) => r.coin)).toEqual([b.coin, c.coin, a.coin]);
+  });
+
+  it("gives retries and bounces a turn while new claims keep coming", async () => {
+    const retry = await claimOf();
+    failWith.set(`claim:${retry.coin}`, new Error("timeout"));
+    await run([retry]);
+    failWith.clear();
+    const pending: PendingSpend[] = [];
+    for (let i = 0; i < spends.MAX_TX_SPENDS_PER_RUN + 2; i++) pending.push(await claimOf());
+    const small = coin(derived.script, 500);
+    const bounce: PendingSpend = { paymentId: retry.paymentId, action: "bounce", coin: small };
+    const report = await run([...pending, bounce, retry]);
+    const done = report.results.filter((r) => r.outcome === "submitted").map((r) => r.coin);
+    expect(done).toHaveLength(spends.MAX_TX_SPENDS_PER_RUN);
+    expect(done).toContain(retry.coin);
+    expect(done).toContain(small);
+  });
+
+  it("takes turns between merchants", async () => {
+    const flood: PendingSpend[] = [];
+    for (let i = 0; i < spends.MAX_TX_SPENDS_PER_RUN + 2; i++) flood.push(await claimOf());
+    merchantPubkey = await merchant();
+    const other = await claimOf();
+    const report = await run([...flood, other]);
+    expect(report.results.slice(0, 2).map((r) => r.coin)).toContain(other.coin);
+  });
+
+  it("flags spend_failing after many failures in a row, and a success starts over", async () => {
+    const p = await claimOf();
+    failWith.set(`claim:${p.coin}`, new Error("operator says no"));
+    const flags = async () =>
+      (await db.payment.findUniqueOrThrow({ where: { id: p.paymentId } })).flags;
+    for (let i = 1; i < spends.FAILING_AFTER; i++) await run([p]);
+    expect(await flags()).toBeNull();
+    expect(await attempts()).toMatchObject([{ coin: p.coin, failures: spends.FAILING_AFTER - 1 }]);
+    await run([p]);
+    expect(await flags()).toBe("spend_failing");
+
+    failWith.clear();
+    await run([p]);
+    expect(await attempts()).toMatchObject([{ coin: p.coin, failures: 0 }]);
+  });
+
+  it("forgets attempts nobody repeated for a month", async () => {
+    const old = await claimOf();
+    await run([old]);
+    await db.spendAttempt.updateMany({
+      data: { lastAttemptAt: new Date(Date.now() - 31 * 24 * 60 * MINUTE) },
+    });
+    const p = await claimOf();
+    await run([p]);
+    expect((await attempts()).map((a) => a.coin)).toEqual([p.coin]);
+  });
+
   it("defers everything past the deadline", async () => {
     const ref = coin(derived.script, P.amount);
     const id = await payment("paid", ref);

@@ -26,8 +26,15 @@ import {
 // not recorded here: the next sync sees it on the indexer and classifies it (Task 2.7). Every spend
 // is isolated: an error is logged and reported, never thrown.
 
-/** Arkade transactions (claim, bounce, fallback) submitted per tick run, one after the other. */
+/**
+ * Arkade transactions (claim, bounce, fallback) the operator accepts per tick run, one after the
+ * other. Attempts that submit nothing do not count: the deadline bounds those.
+ */
 export const MAX_TX_SPENDS_PER_RUN = 8;
+/** Attempts of one spend that fail in a row (at most one per tick) before `spend_failing`. */
+export const FAILING_AFTER = 8;
+/** `spend_attempt` rows untouched for this long are pruned: the spend is no longer listed. */
+const ATTEMPT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export type SpendOutcome =
   /** Accepted by the operator: an Arkade transaction, or a renewal's commitment. */
@@ -81,12 +88,109 @@ const TX_ORDER: PendingSpend["action"][] = ["fallback", "claim", "bounce"];
 
 const dedupe = (pending: PendingSpend[]) => {
   const unique = new Map<string, PendingSpend>();
-  for (const p of pending) unique.set(`${p.action}|${p.coin}`, p);
+  for (const p of pending) unique.set(spendKey(p), p);
   return [...unique.values()];
 };
 
+const spendKey = (p: Pick<PendingSpend, "action" | "coin">) => `${p.action}|${p.coin}`;
+
+/** The items taking turns by merchant (stable: each merchant's own order is kept). */
+function byTurns(items: PendingSpend[], rows: Map<string, PaymentRow>): PendingSpend[] {
+  const taken = new Map<string, number>();
+  return items
+    .map((p) => {
+      const merchant = rows.get(p.paymentId)?.merchantPubkey ?? "";
+      const turn = taken.get(merchant) ?? 0;
+      taken.set(merchant, turn + 1);
+      return { p, turn };
+    })
+    .sort((a, b) => a.turn - b.turn)
+    .map(({ p }) => p);
+}
+
+/**
+ * The order spends are attempted in, so that none can hold the others back. Three queues, taken
+ * two, one and one at a time: settlements (`fallback`, then `claim`) never attempted, by turns
+ * between merchants; settlements attempted before, the least recent first; and bounces (which
+ * cost an attacker only dust), new ones first.
+ */
+function fairOrder(
+  txs: PendingSpend[],
+  rows: Map<string, PaymentRow>,
+  lastAttempts: Map<string, Date>
+): PendingSpend[] {
+  const last = (p: PendingSpend) => lastAttempts.get(spendKey(p))?.getTime();
+  const isNew = (p: PendingSpend) => last(p) === undefined;
+  const news = (list: PendingSpend[]) => byTurns(list.filter(isNew), rows);
+  const retries = (list: PendingSpend[]) =>
+    list.filter((p) => !isNew(p)).sort((a, b) => last(a)! - last(b)!);
+  const sorted = [...txs].sort((a, b) => TX_ORDER.indexOf(a.action) - TX_ORDER.indexOf(b.action));
+  const settlements = sorted.filter((p) => p.action !== "bounce");
+  const bounces = sorted.filter((p) => p.action === "bounce");
+
+  const queues: [PendingSpend[], number][] = [
+    [news(settlements), 2],
+    [retries(settlements), 1],
+    [[...news(bounces), ...retries(bounces)], 1],
+  ];
+  const order: PendingSpend[] = [];
+  for (let at = 0; order.length < txs.length; at++) {
+    for (const [queue, share] of queues) order.push(...queue.slice(at * share, (at + 1) * share));
+  }
+  return order;
+}
+
+/** When each spend was last attempted. Unknown (a database error): every spend counts as new. */
+async function readLastAttempts(txs: PendingSpend[]): Promise<Map<string, Date>> {
+  if (txs.length === 0) return new Map();
+  try {
+    const rows = await db.spendAttempt.findMany({
+      where: { paymentId: { in: [...new Set(txs.map((p) => p.paymentId))] } },
+      select: { action: true, coin: true, lastAttemptAt: true },
+    });
+    return new Map(rows.map((r) => [`${r.action}|${r.coin}`, r.lastAttemptAt]));
+  } catch (error) {
+    console.error("[spends] cannot read the attempts", error);
+    return new Map();
+  }
+}
+
+/**
+ * Record that `p` is about to be attempted, counted as failed until {@link recordSuccess}: a run
+ * killed in the middle of a spend also loses its turn. Returns the failures in a row, this one
+ * included (0 when it cannot be recorded).
+ */
+async function recordAttempt(p: PendingSpend): Promise<number> {
+  const { action, coin, paymentId } = p;
+  const lastAttemptAt = new Date();
+  try {
+    const row = await db.spendAttempt.upsert({
+      where: { action_coin: { action, coin } },
+      create: { action, coin, paymentId, failures: 1, lastAttemptAt },
+      update: { failures: { increment: 1 }, lastAttemptAt },
+    });
+    return row.failures;
+  } catch (error) {
+    console.error("[spends] cannot record the attempt", paymentId, coin, error);
+    return 0;
+  }
+}
+
+async function recordSuccess({ action, coin }: PendingSpend): Promise<void> {
+  await db.spendAttempt
+    .updateMany({ where: { action, coin }, data: { failures: 0 } })
+    .catch((error) => console.error("[spends] cannot record the success", coin, error));
+}
+
+async function pruneAttempts(): Promise<void> {
+  await db.spendAttempt
+    .deleteMany({ where: { lastAttemptAt: { lt: new Date(Date.now() - ATTEMPT_TTL_MS) } } })
+    .catch((error) => console.error("[spends] cannot prune the attempts", error));
+}
+
 type PaymentRow = {
   id: string;
+  merchantPubkey: string;
   coinOutpoint: string | null;
   params: PaymentParams;
   openScript: string;
@@ -95,10 +199,11 @@ type PaymentRow = {
 };
 
 /**
- * The tick's part: submit the `claim`, `bounce` and `fallback` spends due, one by one
- * (`fallback` → `claim` → `bounce`), at most {@link MAX_TX_SPENDS_PER_RUN}, none started past
+ * The tick's part: submit the `claim`, `bounce` and `fallback` spends due, one by one in
+ * {@link fairOrder}, until {@link MAX_TX_SPENDS_PER_RUN} were submitted, none started past
  * `deadline` (epoch ms). Duplicates in `pending` are merged; `renew` entries are left to
- * {@link renewPending}.
+ * {@link renewPending}. A spend that failed {@link FAILING_AFTER} times in a row flags its payment
+ * `spend_failing` and is still retried in its turn.
  */
 export async function submitPendingSpends(
   pending: PendingSpend[],
@@ -106,19 +211,28 @@ export async function submitPendingSpends(
 ): Promise<{ results: SpendResult[] }> {
   const ports = options.ports ?? operatorPorts();
   const { deadline } = options;
-  const txs = dedupe(pending)
-    .filter((p) => p.action !== "renew")
-    .sort((a, b) => TX_ORDER.indexOf(a.action) - TX_ORDER.indexOf(b.action));
+  const txs = dedupe(pending).filter((p) => p.action !== "renew");
   const rows = await loadPayments([...new Set(txs.map((p) => p.paymentId))]);
+  const order = fairOrder(txs, rows, await readLastAttempts(txs));
   const signal = AbortSignal.timeout(Math.max(0, deadline - Date.now()));
   const results: SpendResult[] = [];
-  for (const p of txs) {
-    if (Date.now() >= deadline || results.length >= MAX_TX_SPENDS_PER_RUN) {
+  let submitted = 0;
+  for (const p of order) {
+    if (Date.now() >= deadline || submitted >= MAX_TX_SPENDS_PER_RUN) {
       results.push({ ...p, outcome: "deferred" });
       continue;
     }
-    results.push(await attempt(p, rows, ports, signal));
+    const failures = rows.has(p.paymentId) ? await recordAttempt(p) : 0;
+    const result = await attempt(p, rows, ports, signal);
+    results.push(result);
+    if (result.outcome === "submitted") submitted++;
+    if (result.outcome === "submitted" || result.outcome === "duplicate") await recordSuccess(p);
+    // A refused spend has its own flag (`unspendable`), set at once.
+    else if (failures >= FAILING_AFTER && result.outcome !== "refused") {
+      await flag(p.paymentId, "spend_failing");
+    }
   }
+  await pruneAttempts();
   // Results in the order spends were attempted, deferred ones in place.
   return { results };
 }
@@ -164,6 +278,7 @@ async function loadPayments(ids: string[]): Promise<Map<string, PaymentRow>> {
     where: { id: { in: ids } },
     select: {
       id: true,
+      merchantPubkey: true,
       coinOutpoint: true,
       contractAddress: true,
       contractParams: true,
@@ -178,6 +293,7 @@ async function loadPayments(ids: string[]): Promise<Map<string, PaymentRow>> {
     try {
       map.set(row.id, {
         id: row.id,
+        merchantPubkey: row.merchantPubkey,
         coinOutpoint: row.coinOutpoint,
         params: JSON.parse(row.contractParams) as PaymentParams,
         openScript: addressToScript(row.contractAddress),
@@ -191,7 +307,7 @@ async function loadPayments(ids: string[]): Promise<Map<string, PaymentRow>> {
   return map;
 }
 
-async function flag(paymentId: string, name: "renew_fee" | "unspendable") {
+async function flag(paymentId: string, name: "renew_fee" | "unspendable" | "spend_failing") {
   await addFlags(paymentId, [name]).catch((e) =>
     console.error(`[spends] cannot flag ${name}`, paymentId, e)
   );
