@@ -18,16 +18,8 @@
 // The windows are shortened through DISPUTE_WINDOW_DAYS / ARBITRATION_DAYS. Needs the mutinynet
 // test keys as JSON `{ funder, merchant, buyer, arbiter, owner }` (E2E_KEYS, default
 // spike/.keys.json, gitignored). Spends about 6,000 sats plus fees.
-import { spawn, execSync, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import {
-  createWriteStream,
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -44,7 +36,6 @@ import {
 } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { base64, hex } from "@scure/base";
-import EmbeddedPostgres from "embedded-postgres";
 import { addressToScript } from "@/lib/ark/address";
 import { getOperatorInfo, OPERATOR_URL, type OperatorInfo } from "@/lib/ark/operator";
 import { signMessage } from "@/lib/auth/signature";
@@ -82,6 +73,7 @@ import {
 import { computeVerdictSplit } from "@/lib/verdict";
 import { derivePubkey } from "@/lib/utils";
 import { verifyPaymentEvent } from "@/lib/webhooks/sign";
+import { appEnv, migrate, startNextDev, startPostgres } from "./lib/app-stack";
 
 const PG_PORT = 5438;
 const APP_PORT = 3202;
@@ -174,49 +166,13 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 
-/** Stops `child` and its process tree, and waits (up to 15 s) until it has exited. */
-async function kill(child: ChildProcess) {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
-  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
-  try {
-    if (process.platform === "win32") {
-      execSync(`taskkill /pid ${child.pid} /T /F`, { stdio: "ignore" });
-    } else {
-      process.kill(-child.pid, "SIGTERM");
-    }
-  } catch {
-    // already gone
-  }
-  await Promise.race([exited, sleep(15_000)]);
-}
-
-/** The only variables of this shell the app's processes inherit (see e2e-happy-path.ts). */
-const INHERITED_ENV =
-  /^(PATH|PATHEXT|HOME|USERPROFILE|SYSTEMROOT|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|APPDATA|LOCALAPPDATA|XDG_[A-Z_]+|PNPM_HOME|COREPACK_[A-Z_]+|NODE[A-Z_]*)$/i;
-const inheritedEnv = (): NodeJS.ProcessEnv =>
-  Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => INHERITED_ENV.test(name))
-  ) as NodeJS.ProcessEnv;
-
-async function startPostgres(): Promise<string> {
-  const dir = mkdtempSync(join(tmpdir(), "antigone-pay-e2e-dispute-"));
-  const pg = new EmbeddedPostgres({
-    databaseDir: dir,
+async function startDatabase(): Promise<string> {
+  const { url, stop } = await startPostgres({
     port: PG_PORT,
-    user: "postgres",
-    password: "postgres",
-    persistent: false,
-    initdbFlags: ["--encoding=UTF8", "--locale=C"],
-    onLog: () => {},
+    database: "antigone_pay_e2e_dispute",
   });
-  await pg.initialise();
-  await pg.start();
-  cleanups.push(async () => {
-    await pg.stop();
-    rmSync(dir, { recursive: true, force: true });
-  });
-  await pg.createDatabase("antigone_pay_e2e_dispute");
-  return `postgresql://postgres:postgres@localhost:${PG_PORT}/antigone_pay_e2e_dispute`;
+  cleanups.push(stop);
+  return url;
 }
 
 const secrets = {
@@ -226,8 +182,7 @@ const secrets = {
 };
 
 async function startApp(databaseUrl: string) {
-  const env = {
-    ...inheritedEnv(),
+  const env = appEnv({
     DATABASE_URL: databaseUrl,
     NEXT_PUBLIC_ARK_OPERATOR_URL: OPERATOR_URL,
     APP_URL: APP,
@@ -245,37 +200,12 @@ async function startApp(databaseUrl: string) {
     NEXT_PUBLIC_ALLOW_TEST_TIMING: "true",
     // Its own build directory: `next dev` allows one server per distDir (e2e:happy uses `.next-e2e`).
     NEXT_DIST_DIR: ".next-e2e-dispute",
-  };
-  execSync("pnpm exec prisma migrate deploy", { stdio: "ignore", env });
-  // `next dev` rewrites these two: put both back afterwards.
-  for (const file of ["tsconfig.json", "next-env.d.ts"]) {
-    if (!existsSync(file)) continue;
-    const text = readFileSync(file, "utf8");
-    cleanups.push(() => writeFileSync(file, text));
-  }
-  const logFile = join(tmpdir(), "antigone-pay-e2e-dispute-next.log");
-  const out = createWriteStream(logFile);
-  const child = spawn("pnpm", ["exec", "next", "dev", "-p", String(APP_PORT)], {
-    env,
-    shell: process.platform === "win32",
-    detached: process.platform !== "win32",
-    stdio: ["ignore", "pipe", "pipe"],
   });
-  child.stdout?.pipe(out);
-  child.stderr?.pipe(out);
-  cleanups.push(() => kill(child));
+  migrate(env);
+  const logFile = join(tmpdir(), "antigone-pay-e2e-dispute-next.log");
   log(`next dev -p ${APP_PORT} starting (log: ${logFile})`);
-  for (let i = 0; i < 90; i++) {
-    if (child.exitCode !== null)
-      throw new Error(`next dev exited (${child.exitCode}): see ${logFile}`);
-    try {
-      if ((await fetch(`${APP}/api/public/config`)).status < 500) return;
-    } catch {
-      // not up yet
-    }
-    await sleep(2_000);
-  }
-  throw new Error("next dev did not answer in 3 minutes");
+  const { stop } = await startNextDev({ port: APP_PORT, env, logFile });
+  cleanups.push(stop);
 }
 
 /** The merchant's webhook endpoint: keeps every delivery (raw body + signature header). */
@@ -663,7 +593,7 @@ async function say(p: Payment, k: Key, text: string) {
 
 async function main() {
   await init();
-  const databaseUrl = await startPostgres();
+  const databaseUrl = await startDatabase();
   startWebhookReceiver();
   await startApp(databaseUrl);
   timing = ok(await http("GET", "/api/public/config"), "config").timing;
