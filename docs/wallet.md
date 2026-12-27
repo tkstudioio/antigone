@@ -23,7 +23,7 @@ The server never sees the key or the wallet.
 | `/admin/wallet` | `(admin)/admin/wallet/page.tsx` | the same component (`area="admin"`: gateway fees land here, no payment links) |
 
 Both are linked from their sidebar; `/wallet` is session-gated in `src/proxy.ts`. The overview is a
-dashboard: **Send** and **Receive** in the page header, a card with the spendable balance ("Incoming ·
+dashboard: **Withdraw** (`SendDialog`) and **Deposit** (`ReceiveDialog`) in the page header, a card with the spendable balance ("Incoming ·
 confirming" appears under it only while on-chain funds wait for their batch), its change over the
 chosen period and the balance chart ([below](#balance-chart)), an alert "Part of your balance needs refreshing" with a single
 **Refresh balance** button when coins are within 3 days of expiry ([Coin expiry](#coin-expiry)), and
@@ -40,28 +40,48 @@ the balance at a moment. The SDK keeps no past balances, so `balanceHistory`
 off-chain balance (`total − boarding − contractLocked`: sats locked in a Lightning send have already left in the history). Unconfirmed on-chain deposits are left out until they settle.
 Without any transaction there is no chart.
 
-### Receive
+### Deposit
 
-`ReceiveDialog` opens on one QR that works from any wallet: a BIP21 URI carrying the on-chain
-(boarding) address and the Arkade address (`bitcoin:<boarding>?ark=<ark>`, `receiveValue`,
-`src/lib/wallet/receive-uri.ts`), with Copy and, where `navigator.share` exists, Share. A quiet
-toggle narrows it to **Instant** (Arkade address) or **Bitcoin network** (boarding address). An
-optional amount in sats is added to the QR (exact BTC decimal, integer arithmetic). While the dialog
-is open the history is watched (it already polls every 10 s and refreshes on the operator's
-incoming-funds notification): a new received transaction replaces the QR with "Received {amount}".
+`ReceiveDialog` (**Deposit**) starts like Withdraw (`ChoiceList`, shared): how to deposit. **Back**
+returns one step.
 
-### Send
+| Choice                                | Then                                                                              |
+| ------------------------------------- | --------------------------------------------------------------------------------- |
+| **Arkade**                            | the Arkade address                                                                |
+| **Lightning** (with its flag on)      | the amount, then its invoice ([wallet/lightning.md](wallet/lightning.md#receive)) |
+| **Bitcoin network**                   | the on-chain (boarding) address, plain: exchanges accept it                       |
+| "Not sure? Use one code for …" (link) | one BIP21 URI with both addresses (`bitcoin:<boarding>?ark=<ark>`)                |
 
-`SendDialog` is one dialog with three states. **Form**: destination and amount together (balance
-shown, **Max**, Paste); as soon as the destination parses a chip says what it is
+An address (`ReceiveAddress`) shows its QR with Copy and, where `navigator.share` exists, Share. **Set
+an amount** adds one in sats, which turns the address into a payment request (`receiveValue`,
+`src/lib/wallet/receive-uri.ts`: exact BTC decimal, integer arithmetic). While the dialog is open the
+history is watched (it already polls every 10 s and refreshes on the operator's incoming-funds
+notification): a received transaction that was not in the history when the dialog opened (or when the
+history first loaded) turns it into "Deposit received" with the amount.
+
+### Withdraw
+
+`SendDialog` (**Withdraw**) asks one question at a time, with a stepper and **Back** on every step (the answers stay):
+
+| Step | Arkade, Bitcoin network                               | Lightning invoice                        |
+| ---- | ----------------------------------------------------- | ---------------------------------------- |
+| 1    | how: **Arkade**, **Lightning** or **Bitcoin network** | the same                                 |
+| 2    | the address                                           | the invoice (it states its amount)       |
+| 3    | the amount (balance shown, **Max**)                   | review and confirm ("Withdraw {amount}") |
+| 4    | review and confirm ("Withdraw {amount}")              | the outcome                              |
+| 5    | the outcome                                           |                                          |
+
+Lightning is offered only with its flag on. A Lightning address is accepted in place of the invoice and
+then asks for the amount like the others. As soon as an address parses a chip says what it is
 (`resolveDestination`, `src/lib/wallet/destination.ts`): "Your own address" or "Your account {name}
 on this device" (**Between your wallets**), "External wallet", or "Bitcoin address (on-chain) ·
-arrives after confirmation". Sending to this wallet's own Arkade address is refused up front (it
-moves nothing). The Arkade addresses of the other accounts saved on the device are derived from their
-public keys (`arkadeAddressForPubkey`), nothing is unlocked. A BIP21 amount fills the amount. **Review**:
-from, to (same label), amount, arrival note, then "Send {amount}". **Sent**: amount, the relation,
-"Direct transfer · no receipt" and **View transaction** (opens its detail in the list) / **Done**.
-Errors stay in the review state in plain words with "Try again".
+arrives after confirmation". Text that belongs to another method is not an error: the dialog offers to
+switch to it. Of a BIP21 request with both addresses the chosen method's one is used, and its amount
+is fixed. Sending to this wallet's own Arkade address is refused up front (it moves nothing). The
+Arkade addresses of the other accounts saved on the device are derived from their public keys
+(`arkadeAddressForPubkey`), nothing is unlocked. **Review**: from, to (same label), amount, arrival
+note; errors stay here in plain words with "Try again". **Outcome**: amount, the relation, "Direct
+transfer · no receipt" and **View transaction** (opens its detail in the list) / **Done**.
 
 A direct transfer involves no smart contract, so it has **no receipt**; only payments (the
 contract) do, and the UI never offers one for a transfer.
@@ -117,14 +137,14 @@ fee income stays "Received".
 
 ## Code
 
-| Piece                                        | Path                                                                                                                                                                              |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Wallet store (`wallet`, `addresses`, `init`) | `src/stores/wallet.ts`; IndexedDB per identity (`antigone-pay-wallet-<pubkey>`)                                                                                                   |
-| Hooks                                        | `src/hooks/wallet.ts`: `useWalletAutoInit`, `useWalletNotifications`, `useWalletBalance`, `useWalletTransactions`, `useWalletActivity`, `useDestinationContext`, `useSendPayment` |
-| Mounted once                                 | `WalletRuntime` in `AppProviders` (`src/components/wallet-runtime.tsx`)                                                                                                           |
-| UI                                           | `wallet-overview.tsx`, `wallet-activity.tsx` (list + detail), `send-dialog.tsx`, `receive-dialog.tsx`; `CopyButton showLabel` (`common/copy-button.tsx`)                          |
-| Pure logic (tested)                          | `src/lib/wallet/{activity,balance-history,destination,receive-uri,send-log}.ts`                                                                                                   |
-| Destination parser                           | `src/lib/ark/payment-uri.ts` (`parseDestination`: Arkade, on-chain, BIP21; Lightning is parsed first by `parseLightningDestination`)                                              |
+| Piece                                        | Path                                                                                                                                                                                                         |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Wallet store (`wallet`, `addresses`, `init`) | `src/stores/wallet.ts`; IndexedDB per identity (`antigone-pay-wallet-<pubkey>`)                                                                                                                              |
+| Hooks                                        | `src/hooks/wallet.ts`: `useWalletAutoInit`, `useWalletNotifications`, `useWalletBalance`, `useWalletTransactions`, `useWalletActivity`, `useDestinationContext`, `useSendPayment`                            |
+| Mounted once                                 | `WalletRuntime` in `AppProviders` (`src/components/wallet-runtime.tsx`)                                                                                                                                      |
+| UI                                           | `wallet-overview.tsx`, `wallet-activity.tsx` (list + detail), `send-dialog.tsx`, `receive-dialog.tsx` (+ `receive-address.tsx`), `common/choice-list.tsx`; `CopyButton showLabel` (`common/copy-button.tsx`) |
+| Pure logic (tested)                          | `src/lib/wallet/{activity,balance-history,destination,receive-uri,send-log}.ts`                                                                                                                              |
+| Destination parser                           | `src/lib/ark/payment-uri.ts` (`parseDestination`: Arkade, on-chain, BIP21; Lightning is parsed first by `parseLightningDestination`)                                                                         |
 
 `useWalletAutoInit` builds the wallet when a key is unlocked (retrying with backoff while the operator
 is unreachable) and clears it when the key goes (sign out). Incoming funds refresh the queries

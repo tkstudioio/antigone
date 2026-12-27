@@ -1,6 +1,6 @@
 import { QRCodeSVG } from "qrcode.react";
 
-/** The QR of the Receive dialog: dark on light with a quiet zone, so it scans in both themes. */
+/** The QR of the Deposit dialog: dark on light with a quiet zone, so it scans in both themes. */
 export function ReceiveQr({ value, title }: { value: string; title: string }) {
   return (
     <div className="mx-auto w-full max-w-60 rounded-xl border border-border bg-white p-4">

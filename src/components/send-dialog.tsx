@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowUpRight, ClipboardPaste, Link2, UserRound, Zap } from "lucide-react";
+import { ArrowUpRight, Bitcoin, ClipboardPaste, Link2, UserRound, Zap } from "lucide-react";
 import {
   Alert,
   AlertDescription,
@@ -17,7 +17,6 @@ import {
   Field,
   FieldDescription,
   FieldError,
-  FieldGroup,
   FieldLabel,
   InputGroup,
   InputGroupAddon,
@@ -27,8 +26,10 @@ import {
   toast,
 } from "@tkstudio/design-system";
 
+import { StepFooter, Stepper } from "@/components/common/step-wizard";
 import { SHEET_DIALOG, Ticket, TicketRow, TicketSection } from "@/components/common/ticket";
 import { SendLightningProgress, SendLightningReview } from "@/components/send-lightning";
+import { ChoiceList } from "@/components/common/choice-list";
 import { WalletSuccess } from "@/components/wallet-success";
 import {
   useDestinationContext,
@@ -45,7 +46,62 @@ import { shortenAddress } from "@/lib/wallet/activity";
 import { resolveDestination, type ResolvedDestination } from "@/lib/wallet/destination";
 import useProfileStore from "@/stores/profile";
 
-type Step = "form" | "review" | "sent";
+type Step = "method" | "destination" | "amount" | "review" | "sent";
+type Method = "arkade" | "lightning" | "bitcoin";
+
+const METHODS: Record<
+  Method,
+  {
+    label: string;
+    hint: string;
+    icon: React.ReactNode;
+    /** Names the second step in the stepper. */
+    step: string;
+    title: string;
+    description: string;
+    field: string;
+    placeholder: string;
+    unrecognized: string;
+  }
+> = {
+  arkade: {
+    label: "Arkade",
+    hint: "To an Arkade wallet. Arrives in seconds.",
+    icon: <ArrowUpRight />,
+    step: "Address",
+    title: "Where should it go?",
+    description: "Paste the Arkade address to withdraw to.",
+    field: "Arkade address",
+    placeholder: "Paste an Arkade address",
+    unrecognized: "That is not an Arkade address. Check it and try again.",
+  },
+  lightning: {
+    label: "Lightning",
+    hint: "To any Lightning wallet, with an invoice. Arrives in seconds.",
+    icon: <Zap />,
+    step: "Invoice",
+    title: "Where should it go?",
+    description:
+      "Create an invoice in the wallet to withdraw to and paste it. A Lightning address works too.",
+    field: "Lightning invoice",
+    placeholder: "Paste an invoice",
+    unrecognized: "That is not a Lightning invoice or address. Check it and try again.",
+  },
+  bitcoin: {
+    label: "Bitcoin network",
+    hint: "To any Bitcoin wallet or exchange. Arrives after the network confirms it.",
+    icon: <Bitcoin />,
+    step: "Address",
+    title: "Where should it go?",
+    description: "Paste the Bitcoin address to withdraw to.",
+    field: "Bitcoin address",
+    placeholder: "Paste a Bitcoin address",
+    unrecognized: "That is not a Bitcoin address. Check it and try again.",
+  },
+};
+const OFFERED: Method[] = LIGHTNING_ENABLED
+  ? ["arkade", "lightning", "bitcoin"]
+  : ["arkade", "bitcoin"];
 
 const CHIP_ACTION = { self: "primary", external: "muted", onchain: "warning" } as const;
 
@@ -67,21 +123,22 @@ function ArrivalNote({ destination }: { destination: ResolvedDestination }) {
 }
 
 /**
- * Send, in three states in one dialog: the destination and amount together (the app names what the
- * address is as soon as it parses), a review, and a confirmation. A direct transfer involves no
- * smart contract, so the confirmation says there is no receipt.
+ * Withdraw, one question at a time in one dialog: how (Arkade, Lightning, Bitcoin network), to whom, how
+ * much, a review, and the outcome. An invoice states its own amount, so it goes straight to the
+ * review. A direct transfer involves no smart contract, so the outcome says there is no receipt.
  */
 export function SendDialog({
   children,
   onViewTransaction,
 }: {
-  /** Custom trigger (rendered as the dialog trigger); defaults to the Send button. */
+  /** Custom trigger (rendered as the dialog trigger); defaults to the Withdraw button. */
   children?: React.ReactNode;
   /** Opens the sent transaction in the activity list. */
   onViewTransaction?: (txid: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [step, setStep] = useState<Step>("form");
+  const [step, setStep] = useState<Step>("method");
+  const [method, setMethod] = useState<Method>("arkade");
   const [destination, setDestination] = useState("");
   const [amount, setAmount] = useState("");
   const [result, setResult] = useState<SendResult | null>(null);
@@ -95,24 +152,46 @@ export function SendDialog({
 
   const available = balance.data?.available ?? 0;
   const typed = destination.trim();
-  const lightning = LIGHTNING_ENABLED && typed ? parseLightningDestination(typed) : null;
-  const resolved = typed && context && !lightning ? resolveDestination(typed, context) : null;
-  const unrecognized = !!typed && !resolved && !lightning;
+  const copy = METHODS[method];
+  const parsedLightning = LIGHTNING_ENABLED && typed ? parseLightningDestination(typed) : null;
+  const parsedAddress =
+    typed && context && !parsedLightning
+      ? resolveDestination(typed, context, method === "bitcoin" ? "onchain" : "arkade")
+      : null;
+  // What the text is for, whatever was chosen: a mismatch offers to switch instead of an error.
+  const typedMethod: Method | null = parsedLightning
+    ? "lightning"
+    : parsedAddress
+      ? parsedAddress.route === "onchain"
+        ? "bitcoin"
+        : "arkade"
+      : null;
+  const lightning = method === "lightning" ? parsedLightning : null;
+  const resolved = typedMethod === method ? parsedAddress : null;
+  const mismatch = typedMethod !== null && typedMethod !== method ? typedMethod : null;
+  const unrecognized = !!typed && !!context && !typedMethod;
   // An invoice or a payment request states its own amount.
   const fixedSats = lightning?.kind === "invoice" ? lightning.sats : (resolved?.uriAmount ?? null);
   const sats = fixedSats ?? (amount ? Number(amount) : 0);
-  // An invoice without an amount cannot be paid: the review says so.
+  // An invoice without an amount cannot be paid.
   const amountless = lightning?.kind === "invoice" && lightning.sats === null;
   // Over Lightning the fee comes on top of what the recipient gets.
   const max = lightning ? (maxInvoiceSats(available) ?? 0) : available;
   const validSats = Number.isSafeInteger(sats) && sats > 0;
   const tooMuch = validSats && sats > available;
-  const canReview = lightning
-    ? (validSats || amountless) && !tooMuch
-    : !!resolved && !resolved.pointless && validSats && !tooMuch;
+  const isInvoice = lightning?.kind === "invoice";
+  const canLeaveDestination = isInvoice
+    ? validSats && !tooMuch
+    : !!lightning || (!!resolved && !resolved.pointless);
+  const canReview = canLeaveDestination && validSats && !tooMuch;
+  // Lightning asks for the amount only when it is paid to an address.
+  const asksAmount = method !== "lightning" || lightning?.kind === "address";
+  const labels = ["Method", copy.step, ...(asksAmount ? ["Amount"] : []), "Review"];
+  const current = step === "destination" ? 2 : step === "amount" ? 3 : labels.length;
 
   function reset() {
-    setStep("form");
+    setStep("method");
+    setMethod("arkade");
     setDestination("");
     setAmount("");
     setResult(null);
@@ -135,6 +214,15 @@ export function SendDialog({
     }
   }
 
+  function choose(next: Method) {
+    if (next !== method) {
+      setDestination("");
+      setAmount("");
+    }
+    setMethod(next);
+    setStep("destination");
+  }
+
   function review() {
     if (!lightning) return setStep("review");
     reviewLightning.mutate(
@@ -152,9 +240,10 @@ export function SendDialog({
     );
   }
 
-  function backToForm() {
+  function backFromReview() {
     setPlan(null);
-    setStep("form");
+    send.reset();
+    setStep(isInvoice ? "destination" : "amount");
   }
 
   async function confirm() {
@@ -164,160 +253,249 @@ export function SendDialog({
     setStep("sent");
   }
 
+  const prepareError = reviewLightning.error && (
+    <Alert action="negative">
+      <AlertDescription>
+        {reviewLightning.error.message || "The withdrawal could not be prepared."}
+      </AlertDescription>
+    </Alert>
+  );
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger asChild>
         {children ?? (
           <Button size="lg" variant="outline" action="muted">
             <ArrowUpRight />
-            Send
+            Withdraw
           </Button>
         )}
       </DialogTrigger>
       <DialogContent className={SHEET_DIALOG}>
-        {step === "form" && (
+        {step !== "method" && step !== "sent" && (
+          // Clear of the close button.
+          <div className="flex pr-8">
+            <Stepper labels={labels} current={current} ariaLabel="Withdrawal progress" />
+          </div>
+        )}
+
+        {step === "method" && (
           <>
             <DialogHeader>
-              <DialogTitle>Send Bitcoin</DialogTitle>
-              <DialogDescription>
-                {LIGHTNING_ENABLED
-                  ? "To any Arkade, Bitcoin or Lightning wallet."
-                  : "To any Arkade or Bitcoin address."}
+              <DialogTitle>Withdraw Bitcoin</DialogTitle>
+              <DialogDescription>How do you want to withdraw?</DialogDescription>
+            </DialogHeader>
+            <ChoiceList
+              options={OFFERED.map((value) => ({ value, ...METHODS[value] }))}
+              onChoose={choose}
+            />
+          </>
+        )}
+
+        {step === "destination" && (
+          <>
+            <DialogHeader>
+              <DialogTitle>{copy.title}</DialogTitle>
+              <DialogDescription>{copy.description}</DialogDescription>
+            </DialogHeader>
+            <form
+              className="flex flex-col gap-6"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!canLeaveDestination || reviewLightning.isPending) return;
+                if (isInvoice) review();
+                else setStep("amount");
+              }}
+            >
+              <Field invalid={unrecognized || amountless || (isInvoice && tooMuch)}>
+                <FieldLabel>{copy.field}</FieldLabel>
+                <InputGroup>
+                  <InputGroupInput
+                    mono
+                    autoFocus
+                    placeholder={copy.placeholder}
+                    value={destination}
+                    onChange={(e) => {
+                      setDestination(e.target.value);
+                      reviewLightning.reset();
+                    }}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                  <InputGroupAddon>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      action="muted"
+                      onClick={() => void paste()}
+                    >
+                      <ClipboardPaste />
+                      Paste
+                    </Button>
+                  </InputGroupAddon>
+                </InputGroup>
+                {unrecognized && <FieldError>{copy.unrecognized}</FieldError>}
+                {amountless && (
+                  <FieldError>This invoice has no amount. Ask for one with an amount.</FieldError>
+                )}
+                {isInvoice && tooMuch && (
+                  <FieldError>
+                    This invoice asks for {formatPrice(sats)}. You have {formatPrice(available)}{" "}
+                    available.
+                  </FieldError>
+                )}
+                {lightning && !amountless && !(isInvoice && tooMuch) && (
+                  <div className="flex">
+                    <Badge variant="soft" action="primary">
+                      <Zap />
+                      {isInvoice ? `Invoice for ${formatPrice(sats)}` : "Lightning address"}
+                    </Badge>
+                  </div>
+                )}
+                {resolved && (
+                  <div className="flex">
+                    <Badge variant="soft" action={CHIP_ACTION[resolved.kind]}>
+                      {resolved.kind === "self" ? <UserRound /> : <Link2 />}
+                      {resolved.chip}
+                    </Badge>
+                  </div>
+                )}
+              </Field>
+
+              {mismatch && (
+                <Alert action="muted">
+                  <AlertDescription className="flex flex-col items-start gap-2">
+                    This one is for {METHODS[mismatch].label}, not {copy.label}.
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      action="muted"
+                      onClick={() => setMethod(mismatch)}
+                    >
+                      Withdraw with {METHODS[mismatch].label}
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              )}
+
+              {resolved?.pointless && (
+                <Alert action="muted">
+                  <AlertDescription>
+                    This is your own address: withdrawing to it would not move anything.
+                  </AlertDescription>
+                </Alert>
+              )}
+
+              {prepareError}
+
+              <StepFooter>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  action="muted"
+                  disabled={reviewLightning.isPending}
+                  onClick={() => {
+                    reviewLightning.reset();
+                    setStep("method");
+                  }}
+                >
+                  Back
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={!canLeaveDestination}
+                  loading={reviewLightning.isPending}
+                >
+                  Continue
+                </Button>
+              </StepFooter>
+            </form>
+          </>
+        )}
+
+        {step === "amount" && (
+          <>
+            <DialogHeader>
+              <DialogTitle>How much do you want to withdraw?</DialogTitle>
+              <DialogDescription className="break-all">
+                To {resolved ? destinationText(resolved) : typed.replace(/^lightning:/i, "")}
               </DialogDescription>
             </DialogHeader>
             <form
               className="flex flex-col gap-6"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (canReview) review();
+                if (canReview && !reviewLightning.isPending) review();
               }}
             >
-              <FieldGroup>
-                <Field invalid={unrecognized}>
-                  <FieldLabel>To</FieldLabel>
-                  <InputGroup>
-                    <InputGroupInput
-                      mono
-                      autoFocus
-                      placeholder={
-                        LIGHTNING_ENABLED ? "Address or Lightning invoice" : "Paste an address"
-                      }
-                      value={destination}
-                      onChange={(e) => {
-                        setDestination(e.target.value);
-                        reviewLightning.reset();
-                      }}
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
+              <Field invalid={tooMuch}>
+                <FieldLabel>Amount</FieldLabel>
+                <InputGroup>
+                  <InputGroupInput
+                    type="number"
+                    inputMode="numeric"
+                    autoFocus
+                    placeholder="0"
+                    min={1}
+                    value={fixedSats ? String(fixedSats) : amount}
+                    readOnly={!!fixedSats}
+                    onChange={(e) => {
+                      setAmount(e.target.value);
+                      reviewLightning.reset();
+                    }}
+                    className="tabular-nums"
+                  />
+                  <InputGroupAddon>sats</InputGroupAddon>
+                  {!fixedSats && (
                     <InputGroupAddon>
                       <Button
                         type="button"
                         size="sm"
                         variant="ghost"
                         action="muted"
-                        onClick={() => void paste()}
+                        disabled={max <= 0}
+                        onClick={() => {
+                          setAmount(String(max));
+                          reviewLightning.reset();
+                        }}
                       >
-                        <ClipboardPaste />
-                        Paste
+                        Max
                       </Button>
                     </InputGroupAddon>
-                  </InputGroup>
-                  {unrecognized && (
-                    <FieldError>
-                      That is not an Arkade or Bitcoin address
-                      {LIGHTNING_ENABLED && ", nor a Lightning invoice or address"}. Check it and
-                      try again.
-                    </FieldError>
                   )}
-                  {lightning && (
-                    <div className="flex">
-                      <Badge variant="soft" action="primary">
-                        <Zap />
-                        {lightning.kind === "invoice" ? "Lightning invoice" : "Lightning address"}
-                      </Badge>
-                    </div>
-                  )}
-                  {resolved && (
-                    <div className="flex">
-                      <Badge variant="soft" action={CHIP_ACTION[resolved.kind]}>
-                        {resolved.kind === "self" ? <UserRound /> : <Link2 />}
-                        {resolved.chip}
-                      </Badge>
-                    </div>
-                  )}
-                </Field>
+                </InputGroup>
+                {tooMuch ? (
+                  <FieldError>You have {formatPrice(available)} available.</FieldError>
+                ) : (
+                  <FieldDescription>
+                    Available: {formatPrice(available)}
+                    {fixedSats && ". The payment request sets this amount."}
+                    {lightning && ". This is what arrives; the Lightning fee is added."}
+                  </FieldDescription>
+                )}
+              </Field>
 
-                <Field invalid={!!tooMuch}>
-                  <FieldLabel>Amount</FieldLabel>
-                  <InputGroup>
-                    <InputGroupInput
-                      type="number"
-                      inputMode="numeric"
-                      placeholder="0"
-                      min={1}
-                      value={amountless ? "" : fixedSats ? String(fixedSats) : amount}
-                      readOnly={!!fixedSats || amountless}
-                      onChange={(e) => {
-                        setAmount(e.target.value);
-                        reviewLightning.reset();
-                      }}
-                      className="tabular-nums"
-                    />
-                    <InputGroupAddon>sats</InputGroupAddon>
-                    {!fixedSats && !amountless && (
-                      <InputGroupAddon>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          action="muted"
-                          disabled={max <= 0}
-                          onClick={() => setAmount(String(max))}
-                        >
-                          Max
-                        </Button>
-                      </InputGroupAddon>
-                    )}
-                  </InputGroup>
-                  {tooMuch ? (
-                    <FieldError>You have {formatPrice(available)} available.</FieldError>
-                  ) : (
-                    <FieldDescription>
-                      Available: {formatPrice(available)}
-                      {lightning && ". The recipient gets this amount; the Lightning fee is added."}
-                    </FieldDescription>
-                  )}
-                </Field>
-              </FieldGroup>
+              {prepareError}
 
-              {resolved?.pointless && (
-                <Alert action="muted">
-                  <AlertDescription>
-                    This is your own address: sending to it would not move anything.
-                  </AlertDescription>
-                </Alert>
-              )}
-
-              {reviewLightning.error && (
-                <Alert action="negative">
-                  <AlertDescription>
-                    {reviewLightning.error.message || "The payment could not be prepared."}
-                  </AlertDescription>
-                </Alert>
-              )}
-
-              <DialogFooter>
+              <StepFooter>
                 <Button
-                  type="submit"
-                  size="lg"
-                  className="w-full"
-                  disabled={!canReview}
-                  loading={reviewLightning.isPending}
+                  type="button"
+                  variant="ghost"
+                  action="muted"
+                  disabled={reviewLightning.isPending}
+                  onClick={() => {
+                    reviewLightning.reset();
+                    setStep("destination");
+                  }}
                 >
-                  Review
+                  Back
                 </Button>
-              </DialogFooter>
+                <Button type="submit" disabled={!canReview} loading={reviewLightning.isPending}>
+                  Continue
+                </Button>
+              </StepFooter>
             </form>
           </>
         )}
@@ -325,9 +503,9 @@ export function SendDialog({
         {step === "review" && plan && (
           <SendLightningReview
             plan={plan}
-            onBack={backToForm}
+            onBack={backFromReview}
             onReviewAgain={() => {
-              backToForm();
+              backFromReview();
               review();
             }}
             onPaid={(id) => {
@@ -384,7 +562,7 @@ export function SendDialog({
               {send.error && (
                 <Alert action="negative">
                   <AlertDescription>
-                    {send.error.message || "The transfer did not go through."} You can try again.
+                    {send.error.message || "The withdrawal did not go through."} You can try again.
                   </AlertDescription>
                 </Alert>
               )}
@@ -393,16 +571,13 @@ export function SendDialog({
                 loading={send.isPending}
                 onClick={() => void confirm().catch(() => {})}
               >
-                {send.error ? "Try again" : `Send ${formatPrice(sats)}`}
+                {send.error ? "Try again" : `Withdraw ${formatPrice(sats)}`}
               </Button>
               <Button
                 variant="ghost"
                 action="muted"
                 disabled={send.isPending}
-                onClick={() => {
-                  send.reset();
-                  setStep("form");
-                }}
+                onClick={backFromReview}
               >
                 Back
               </Button>
@@ -413,7 +588,9 @@ export function SendDialog({
         {step === "sent" && result && (
           <>
             <WalletSuccess
-              title={result.destination.route === "onchain" ? "On its way" : "Sent"}
+              title={
+                result.destination.route === "onchain" ? "Withdrawal on its way" : "Withdrawal sent"
+              }
               amount={result.amount}
             >
               <p className="mt-1 text-sm text-foreground">{result.destination.relation}</p>

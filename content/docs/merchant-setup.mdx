@@ -55,12 +55,12 @@ payout address: payouts and refunds land here and you can spend them right away.
 - **Available balance**: spendable off-chain now.
 - **Onboarding (on-chain, not yet usable)**: on-chain coins sent to your boarding address, moved
   into Arkade automatically at the next batch.
-- **Receive** shows the Arkade address (`tark1…`, "off-chain · instant") or the on-chain boarding
-  address (`tb1…`) with a QR code.
-- **Send** pays an Arkade address, an on-chain address (a collaborative exit, settled in the next
-  batch) or a BIP21 URI.
-- With Lightning enabled by the gateway, **Send** also pays a Lightning invoice or a Lightning address
-  (`name@domain`), and **Receive → Lightning** creates an invoice for an exact amount (330 to 5,000,000
+- **Deposit** asks how, then shows the address with a QR code: **Arkade** (`tark1…`, arrives in seconds)
+  or **Bitcoin network** (the on-chain boarding address, `tb1…`).
+- **Withdraw** asks how, to which address and how much: **Arkade**, or **Bitcoin network** (a
+  collaborative exit, settled in the next batch). A BIP21 URI works too.
+- With Lightning enabled by the gateway, **Withdraw** also pays a Lightning invoice or a Lightning address
+  (`name@domain`), and **Deposit → Lightning** creates an invoice for an exact amount (330 to 5,000,000
   sats). Whoever pays bears a small swap fee, shown before anything is sent. Keep the app open and
   unlocked until an incoming Lightning payment is in your wallet: unclaimed after about two hours, it goes
   back to the payer.

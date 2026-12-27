@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowDownLeft, CloudOff, Share2 } from "lucide-react";
+import { ArrowDownLeft, Bitcoin, CloudOff, Zap } from "lucide-react";
 import {
   Alert,
   AlertDescription,
@@ -13,63 +13,78 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-  Field,
-  FieldDescription,
-  FieldLabel,
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
   Muted,
-  SegmentedControl,
-  SegmentedControlItem,
-  Typography,
 } from "@tkstudio/design-system";
 
-import { CopyButton } from "@/components/common/copy-button";
 import { SHEET_DIALOG } from "@/components/common/ticket";
+import { ReceiveAddress } from "@/components/receive-address";
 import { ReceiveLightning } from "@/components/receive-lightning";
-import { ReceiveQr } from "@/components/receive-qr";
+import { ChoiceList, type Choice } from "@/components/common/choice-list";
 import { WalletSuccess } from "@/components/wallet-success";
 import { useWalletTransactions } from "@/hooks/wallet";
 import { useCreateLightningInvoice } from "@/hooks/wallet-lightning";
 import { LIGHTNING_ENABLED } from "@/lib/lightning/config";
-import { activityTxid, shortenAddress } from "@/lib/wallet/activity";
-import { RECEIVE_MODE_LABELS, receiveValue, type ReceiveMode } from "@/lib/wallet/receive-uri";
-import { formatPrice } from "@/lib/utils";
+import { activityTxid } from "@/lib/wallet/activity";
+import type { ReceiveMode } from "@/lib/wallet/receive-uri";
 import { useWalletStore } from "@/stores/wallet";
 
-const MODE_HINTS: Record<ReceiveMode | "lightning", string> = {
-  any: "Works from any Bitcoin or Arkade wallet.",
-  instant: "From an Arkade wallet: arrives in seconds.",
-  bitcoin: "From any Bitcoin wallet: arrives after network confirmation.",
-  lightning: "From any Lightning wallet: arrives in seconds.",
-};
 /** Lightning needs an invoice for an amount, so it is not one of the address modes. */
-type Mode = ReceiveMode | "lightning";
-const MODES: { value: Mode; label: string }[] = [
-  ...(Object.keys(RECEIVE_MODE_LABELS) as ReceiveMode[]).map((value) => ({
-    value,
-    label: RECEIVE_MODE_LABELS[value],
-  })),
-  ...(LIGHTNING_ENABLED ? [{ value: "lightning" as const, label: "Lightning" }] : []),
+type Method = ReceiveMode | "lightning";
+
+const OPTIONS: Choice<Method>[] = [
+  {
+    value: "instant",
+    label: "Arkade",
+    hint: "From an Arkade wallet. Arrives in seconds.",
+    icon: <ArrowDownLeft />,
+  },
+  ...(LIGHTNING_ENABLED
+    ? [
+        {
+          value: "lightning" as const,
+          label: "Lightning",
+          hint: "From any Lightning wallet. Arrives in seconds.",
+          icon: <Zap />,
+        },
+      ]
+    : []),
+  {
+    value: "bitcoin",
+    label: "Bitcoin network",
+    hint: "From any Bitcoin wallet or exchange. Arrives after the network confirms it.",
+    icon: <Bitcoin />,
+  },
 ];
-const MODE_FIELD_LABELS: Record<ReceiveMode, string> = {
-  any: "Payment request",
-  instant: "Arkade address",
-  bitcoin: "Bitcoin address",
+
+const TITLES: Record<Method, { title: string; description: string }> = {
+  any: {
+    title: "Deposit from any wallet",
+    description: "One code for Arkade and Bitcoin wallets: the wallet that scans it picks the way.",
+  },
+  instant: {
+    title: "Deposit with Arkade",
+    description: "Scan the code with the wallet you deposit from, or copy the address.",
+  },
+  bitcoin: {
+    title: "Deposit on the Bitcoin network",
+    description: "Scan the code with the wallet you deposit from, or copy the address.",
+  },
+  lightning: {
+    title: "Deposit with Lightning",
+    description: "An invoice asks for an exact amount and is paid once.",
+  },
 };
 
 /**
- * Receive: one QR that any wallet can pay, copy and (where the browser has it) Share; an optional
- * amount updates the QR; Instant / Bitcoin network narrow it to one address; Lightning makes an
- * invoice instead (with the feature on). While open it watches
- * the history and replaces the QR with "Received …" the moment funds arrive.
+ * Deposit, in the same steps as Withdraw: where the money comes from, then what to show the payer (an
+ * address with an optional amount, or a Lightning invoice for an exact one). While open it watches
+ * the history and turns into "Deposit received" the moment funds arrive.
  */
 export function ReceiveDialog({
   children,
   onViewTransaction,
 }: {
-  /** Custom trigger (rendered as the dialog trigger); defaults to the Receive button. */
+  /** Custom trigger (rendered as the dialog trigger); defaults to the Deposit button. */
   children?: React.ReactNode;
   /** Opens the received transaction in the activity list. */
   onViewTransaction?: (txid: string) => void;
@@ -77,53 +92,41 @@ export function ReceiveDialog({
   const addresses = useWalletStore((s) => s.addresses);
   const txs = useWalletTransactions();
   const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState<Mode>("any");
+  const [method, setMethod] = useState<Method | null>(null);
   const [amount, setAmount] = useState("");
   const invoice = useCreateLightningInvoice();
   // The transactions already in the history when the dialog opened: anything new and received is
-  // the payment being waited for.
-  const [baseline, setBaseline] = useState<ReadonlySet<string>>(new Set());
+  // the payment being waited for. Null until the history has loaded.
+  const [baseline, setBaseline] = useState<ReadonlySet<string> | null>(null);
+  if (open && !baseline && txs.data) {
+    setBaseline(new Set(txs.data.map((tx) => activityTxid(tx) ?? "")));
+  }
 
   function onOpenChange(next: boolean) {
-    if (next) {
-      setBaseline(new Set((txs.data ?? []).map((tx) => activityTxid(tx) ?? "")));
-    } else {
+    setOpen(next);
+    setBaseline(null);
+    if (!next) {
+      setMethod(null);
       setAmount("");
-      setMode("any");
       // The invoice stays payable: the wallet page lists it while it is open.
       invoice.reset();
     }
-    setOpen(next);
   }
 
-  const arrived = open
-    ? txs.data?.find(
-        (tx) => (tx.type as string) === "RECEIVED" && !baseline.has(activityTxid(tx) ?? "")
-      )
-    : undefined;
+  function back() {
+    // From an invoice back to its amount, from there to the choice.
+    if (method === "lightning" && invoice.data) return invoice.reset();
+    invoice.reset();
+    setAmount("");
+    setMethod(null);
+  }
 
-  const sats = amount ? Number(amount) : undefined;
-  const validSats = sats !== undefined && Number.isSafeInteger(sats) && sats > 0 ? sats : undefined;
-  const value = addresses && mode !== "lightning" ? receiveValue(mode, addresses, validSats) : null;
-  const shownSats = mode === "lightning" ? invoice.data?.sats : validSats;
-  const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
-
-  const modes = (
-    <div className="flex flex-col items-center gap-1.5">
-      <SegmentedControl
-        aria-label="Where the money comes from"
-        value={mode}
-        onValueChange={(v) => setMode(v as Mode)}
-      >
-        {MODES.map(({ value, label }) => (
-          <SegmentedControlItem key={value} value={value}>
-            {label}
-          </SegmentedControlItem>
-        ))}
-      </SegmentedControl>
-      <Muted className="text-xs">{MODE_HINTS[mode]}</Muted>
-    </div>
-  );
+  const arrived =
+    open && baseline
+      ? txs.data?.find(
+          (tx) => (tx.type as string) === "RECEIVED" && !baseline.has(activityTxid(tx) ?? "")
+        )
+      : undefined;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -131,14 +134,14 @@ export function ReceiveDialog({
         {children ?? (
           <Button size="lg">
             <ArrowDownLeft />
-            Receive
+            Deposit
           </Button>
         )}
       </DialogTrigger>
       <DialogContent className={SHEET_DIALOG}>
         {arrived ? (
           <>
-            <WalletSuccess title="Received" amount={Math.abs(arrived.amount)}>
+            <WalletSuccess title="Deposit received" amount={Math.abs(arrived.amount)}>
               {!arrived.settled && (
                 <Muted>Incoming · confirming. It is yours; it just needs a confirmation.</Muted>
               )}
@@ -148,103 +151,64 @@ export function ReceiveDialog({
                 <Button
                   variant="outline"
                   action="muted"
+                  className="w-full"
                   onClick={() => {
                     const id = activityTxid(arrived);
-                    setOpen(false);
+                    onOpenChange(false);
                     if (id) onViewTransaction(id);
                   }}
                 >
                   View transaction
                 </Button>
               )}
-              <Button onClick={() => onOpenChange(false)}>Done</Button>
+              <Button className="w-full" onClick={() => onOpenChange(false)}>
+                Done
+              </Button>
             </DialogFooter>
+          </>
+        ) : !method ? (
+          <>
+            <DialogHeader>
+              <DialogTitle>Deposit Bitcoin</DialogTitle>
+              <DialogDescription>How do you want to deposit?</DialogDescription>
+            </DialogHeader>
+            <ChoiceList options={OPTIONS} onChoose={setMethod} />
+            <Button
+              variant="link"
+              action="muted"
+              size="sm"
+              className="self-center"
+              onClick={() => setMethod("any")}
+            >
+              Not sure? Use one code for Arkade and Bitcoin
+            </Button>
           </>
         ) : (
           <>
-            <DialogHeader className="items-center pt-2 text-center">
-              <DialogTitle>Receive Bitcoin</DialogTitle>
-              {shownSats && (
-                <Typography variant="figure" className="text-4xl">
-                  {formatPrice(shownSats)}
-                </Typography>
-              )}
-              {mode === "lightning" && !invoice.data ? (
-                <DialogDescription>Create an invoice for an exact amount.</DialogDescription>
-              ) : (
-                <DialogDescription className="flex items-center gap-2">
-                  <span
-                    aria-hidden
-                    className="size-2 rounded-full bg-primary-text motion-safe:animate-pulse"
-                  />
-                  Waiting for the money…
-                </DialogDescription>
-              )}
+            <DialogHeader>
+              <DialogTitle>{TITLES[method].title}</DialogTitle>
+              <DialogDescription>{TITLES[method].description}</DialogDescription>
             </DialogHeader>
-
-            {mode === "lightning" ? (
-              <div className="flex flex-col gap-5">
-                {modes}
-                <ReceiveLightning amount={amount} onAmount={setAmount} invoice={invoice} />
-              </div>
-            ) : !value ? (
+            {method === "lightning" ? (
+              <ReceiveLightning amount={amount} onAmount={setAmount} invoice={invoice} />
+            ) : addresses ? (
+              <ReceiveAddress
+                mode={method}
+                addresses={addresses}
+                amount={amount}
+                onAmount={setAmount}
+              />
+            ) : (
               <Alert action="negative" icon={<CloudOff />}>
                 <AlertDescription>
                   Your addresses are not ready: the Arkade operator is unreachable. Try again in a
                   moment.
                 </AlertDescription>
               </Alert>
-            ) : (
-              <div className="flex flex-col gap-5">
-                <ReceiveQr value={value} title="QR code to receive Bitcoin" />
-
-                {modes}
-
-                <div className="flex flex-col items-center gap-3">
-                  <div className="flex flex-wrap justify-center gap-2">
-                    {canShare && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        action="muted"
-                        onClick={() => void navigator.share({ text: value }).catch(() => {})}
-                      >
-                        <Share2 />
-                        Share
-                      </Button>
-                    )}
-                    <CopyButton
-                      showLabel
-                      value={value}
-                      label={`Copy ${MODE_FIELD_LABELS[mode].toLowerCase()}`}
-                      className="border border-border"
-                    />
-                  </div>
-                  <Muted className="font-mono text-xs" title={value}>
-                    {shortenAddress(value, 18, 10)}
-                  </Muted>
-                </div>
-
-                <Field>
-                  <FieldLabel>Amount (optional)</FieldLabel>
-                  <InputGroup>
-                    <InputGroupInput
-                      type="number"
-                      inputMode="numeric"
-                      min={1}
-                      placeholder="Any amount"
-                      value={amount}
-                      onChange={(e) => setAmount(e.target.value)}
-                      className="tabular-nums"
-                    />
-                    <InputGroupAddon>sats</InputGroupAddon>
-                  </InputGroup>
-                  <FieldDescription>
-                    Added to the QR so the payer does not type it.
-                  </FieldDescription>
-                </Field>
-              </div>
             )}
+            <Button variant="ghost" action="muted" disabled={invoice.isPending} onClick={back}>
+              Back
+            </Button>
           </>
         )}
       </DialogContent>

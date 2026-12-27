@@ -63,15 +63,15 @@ export function SendLightningReview({
           <TicketRow label="Stays in your wallet">{formatPrice(plan.leftover)}</TicketRow>
         </dl>
         <Muted className="text-xs">
-          A payment that arrives cannot be undone. One that does not go through comes back to this
-          wallet; that can take a few hours.
+          A withdrawal that arrives cannot be undone. One that does not go through comes back to
+          this wallet; that can take a few hours.
         </Muted>
       </TicketSection>
       <TicketSection>
         {pay.error && (
           <Alert action="negative">
             <AlertDescription>
-              {pay.error.message || "The payment could not be started."}
+              {pay.error.message || "The withdrawal could not be started."}
             </AlertDescription>
           </Alert>
         )}
@@ -85,7 +85,7 @@ export function SendLightningReview({
             loading={pay.isPending}
             onClick={() => pay.mutate(plan, { onSuccess: onPaid })}
           >
-            Send {formatPrice(plan.sats)}
+            Withdraw {formatPrice(plan.sats)}
           </Button>
         )}
         <Button variant="ghost" action="muted" disabled={pay.isPending} onClick={onBack}>
@@ -128,36 +128,36 @@ export function SendLightningProgress({
       <div aria-live="polite">
         {match(status)
           .with("paid", () => (
-            <WalletSuccess title="Sent" amount={sats}>
+            <WalletSuccess title="Withdrawal sent" amount={sats}>
               <Muted className="text-xs">Over Lightning · fee {formatPrice(swap!.feeSats)}</Muted>
             </WalletSuccess>
           ))
           .with("sending", () =>
             heading(
-              `Sending ${formatPrice(sats)}…`,
+              `Withdrawing ${formatPrice(sats)}…`,
               <Spinner />,
-              `You can close this window: the payment goes on. If it does not go through, the sats come back${
+              `You can close this window: the withdrawal goes on. If it does not go through, the sats come back${
                 back ? ` after ${back}` : " in a few hours"
               }, while the app is open and unlocked in this browser.`
             )
           )
           .with("unsent", () =>
             heading(
-              "Nothing was sent",
+              "Nothing was withdrawn",
               <ArrowUpRight className="size-6 text-muted-foreground" />,
-              "The payment was refused before anything left your wallet."
+              "The withdrawal was refused before anything left your wallet."
             )
           )
           .with("returned", () =>
             heading(
-              "The payment did not go through",
+              "The withdrawal did not go through",
               <Zap className="size-6 text-muted-foreground" />,
               "The sats are back in your wallet."
             )
           )
           .with("returning", "stuck", () =>
             heading(
-              "The payment did not go through",
+              "The withdrawal did not go through",
               <Zap className="size-6 text-warning-text" />,
               `The sats are not back in your wallet yet${
                 back ? `: that can happen from ${back}` : ""

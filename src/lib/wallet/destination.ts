@@ -12,7 +12,7 @@ export type DestinationContext = {
 
 export type ResolvedDestination = {
   kind: Exclude<SendLogKind, "lightning">;
-  /** The address the funds go to (the Arkade part of a BIP21 URI wins). */
+  /** The address the funds go to (of a BIP21 URI, the Arkade part unless `prefer` says otherwise). */
   address: string;
   /** `arkade`: an instant off-chain send. `onchain`: a collaborative exit, settled in a batch. */
   route: "arkade" | "onchain";
@@ -29,15 +29,20 @@ export type ResolvedDestination = {
   uriAmount?: number;
 };
 
-/** Classifies a typed or pasted destination; null when it is not a recognised address. */
+/**
+ * Classifies a typed or pasted destination; null when it is not a recognised address. A payment
+ * request can carry both addresses: `prefer` picks the one to use when it is there.
+ */
 export function resolveDestination(
   input: string,
-  context: DestinationContext
+  context: DestinationContext,
+  prefer: ResolvedDestination["route"] = "arkade"
 ): ResolvedDestination | null {
   const parsed = parseDestination(input);
   if (!parsed) return null;
-  const route = parsed.arkAddress ? "arkade" : "onchain";
-  const address = (parsed.arkAddress ?? parsed.onchainAddress)!;
+  const onchain = !parsed.arkAddress || (prefer === "onchain" && !!parsed.onchainAddress);
+  const route = onchain ? "onchain" : "arkade";
+  const address = (onchain ? parsed.onchainAddress : parsed.arkAddress)!;
   const base = { address, route, uriAmount: parsed.amount } as const;
 
   if (context.ownAddresses.offchain === address) {

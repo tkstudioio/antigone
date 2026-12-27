@@ -48,12 +48,13 @@ open.
 
 ## Send
 
-The dialog recognises an invoice (`lntbs…`, with or without `lightning:`) or a Lightning address before
-it tries Arkade and Bitcoin addresses. An invoice fixes the amount; for an address the typed amount is
-what the recipient gets (**Max** leaves room for the fee), and an invoice for any other amount is refused.
-**Review** asks for the solver's binding quote (`planSend`, `quoteSend`) and shows recipient, amount,
+**Lightning** is a method of the Withdraw dialog ([../wallet.md](../wallet.md#withdraw)): it takes an invoice
+(`lntbs…`, with or without `lightning:`) or a Lightning address. An invoice fixes the amount and goes
+straight to the review (one without an amount is refused); for an address the next step asks the amount,
+which is what the recipient gets (**Max** leaves room for the fee), and an invoice for any other amount is
+refused. **Continue** asks for the solver's binding quote (`planSend`, `quoteSend`) and shows recipient, amount,
 invoice, fee, what leaves the wallet and what stays. Limits: 330..5,000,000 sats, fee at most
-`100 + ceil(1 %)`. **Send** accepts exactly that quote, which lasts about 2 minutes.
+`100 + ceil(1 %)`. **Withdraw {amount}** accepts exactly that quote, which lasts about 2 minutes.
 
 **Never twice.** `paymentConflict` compares payment hashes, before the quote and again under the write lock
 before paying: an invoice that was paid, or whose earlier attempt is not proven to be back (with its refund
@@ -67,9 +68,9 @@ after that time.
 
 ## Receive
 
-**Lightning** in the Receive dialog takes an amount and creates an invoice (valid ~30 min). The wallet gets
+**Lightning** in the Deposit dialog takes an amount and creates an invoice (valid ~30 min). The wallet gets
 exactly the amount; the payer pays the fee on top. The invoice must ask what the quote said, or it is not
-shown. The dialog can be closed, but the app must stay open and unlocked: a payment not claimed within
+shown. **Back** returns to the amount; the invoice stays payable. The dialog can be closed, but the app must stay open and unlocked: a payment not claimed within
 ~2 h of the invoice goes back to the payer. Open invoices stay listed on the wallet page.
 
 | Status     | Meaning                                                              |

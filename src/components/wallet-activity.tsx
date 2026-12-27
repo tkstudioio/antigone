@@ -324,7 +324,7 @@ export function WalletActivity({
           <EmptyState
             icon={<WalletCards />}
             title="Nothing here yet"
-            description="Press Receive to add Bitcoin. Your payouts will show up here too."
+            description="Press Deposit to add Bitcoin. Your payouts will show up here too."
           />
         ) : (
           <div className="flex flex-col gap-3">

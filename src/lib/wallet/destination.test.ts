@@ -60,4 +60,11 @@ describe("resolveDestination", () => {
       uriAmount: 1000,
     });
   });
+
+  it("takes the on-chain part of a BIP21 URI when asked, if there is one", () => {
+    expect(
+      resolveDestination("bitcoin:tb1xyz?ark=tark1shop&amount=0.00001", ctx, "onchain")
+    ).toMatchObject({ kind: "onchain", route: "onchain", address: "tb1xyz", uriAmount: 1000 });
+    expect(resolveDestination("tark1shop", ctx, "onchain")).toMatchObject({ route: "arkade" });
+  });
 });

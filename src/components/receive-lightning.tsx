@@ -14,17 +14,19 @@ import {
   InputGroupInput,
   Muted,
   Spinner,
+  Typography,
 } from "@tkstudio/design-system";
 
 import { CopyButton } from "@/components/common/copy-button";
 import { ReceiveQr } from "@/components/receive-qr";
+import { ReceiveWaiting } from "@/components/receive-waiting";
 import { useWalletSwaps, type useCreateLightningInvoice } from "@/hooks/wallet-lightning";
 import { LN_MAX_SATS, LN_MIN_SATS } from "@/lib/lightning/config";
 import { formatPrice } from "@/lib/utils";
 import { shortenAddress } from "@/lib/wallet/activity";
 
 /**
- * The Lightning side of the Receive dialog: an amount, then an invoice for it. The payer pays the
+ * The Lightning side of the Deposit dialog: an amount, then an invoice for it. The payer pays the
  * Lightning fee on top, so the wallet gets exactly the amount asked. The app-wide session collects
  * the money, so the dialog may be closed.
  */
@@ -35,7 +37,7 @@ export function ReceiveLightning({
 }: {
   amount: string;
   onAmount: (value: string) => void;
-  /** Held by the dialog: switching to another way to receive and back keeps the invoice. */
+  /** Held by the dialog, whose Back goes from the invoice to its amount. */
   invoice: ReturnType<typeof useCreateLightningInvoice>;
 }) {
   const swaps = useWalletSwaps();
@@ -59,33 +61,31 @@ export function ReceiveLightning({
         {match(status)
           .with("waiting", () => (
             <>
+              <Typography variant="figure" className="text-3xl">
+                {formatPrice(created.sats)}
+              </Typography>
               <ReceiveQr
                 value={`lightning:${created.bolt11}`}
                 title="QR code of the Lightning invoice"
               />
-              <div className="flex flex-col gap-1">
-                <p className="text-sm">
-                  The payer pays {formatPrice(created.payerSats)}: {formatPrice(created.sats)} for
-                  you and {formatPrice(created.feeSats)} of Lightning fee.
-                </p>
-                <Muted className="text-xs">
-                  Valid until{" "}
-                  {new Date(created.expiresAtMs).toLocaleTimeString("en-US", {
-                    timeStyle: "short",
-                  })}
-                  . You can close this window, but keep the app open and unlocked until the money
-                  arrives.
-                </Muted>
-              </div>
+              <Muted className="font-mono text-xs" title={created.bolt11}>
+                {shortenAddress(created.bolt11, 18, 10)}
+              </Muted>
               <CopyButton
                 showLabel
                 value={created.bolt11}
                 label="Copy Lightning invoice"
                 className="border border-border"
               />
-              <Muted className="font-mono text-xs" title={created.bolt11}>
-                {shortenAddress(created.bolt11, 18, 10)}
+              <Muted className="text-xs">
+                The invoice asks for {formatPrice(created.payerSats)}, of which{" "}
+                {formatPrice(created.feeSats)} of Lightning fee. Valid until{" "}
+                {new Date(created.expiresAtMs).toLocaleTimeString("en-US", { timeStyle: "short" })}.
               </Muted>
+              <ReceiveWaiting>
+                You can close this window, but keep the app open and unlocked until the money
+                arrives.
+              </ReceiveWaiting>
             </>
           ))
           .with("arriving", "received", () => (
@@ -103,8 +103,8 @@ export function ReceiveLightning({
           .with("missed", () => (
             <>
               <p className="text-sm">
-                The payment was not completed in time, so it goes back to the payer. Ask them to pay
-                a new invoice.
+                The deposit was not completed in time, so the money goes back to the wallet that
+                paid. Create a new invoice.
               </p>
               {again}
             </>
@@ -112,7 +112,7 @@ export function ReceiveLightning({
           .with("stuck", () => (
             <>
               <p className="text-sm text-negative-text">
-                {swap?.failure ?? "The payment could not be completed."}
+                {swap?.failure ?? "The deposit could not be completed."}
               </p>
               {again}
             </>
@@ -134,11 +134,12 @@ export function ReceiveLightning({
       }}
     >
       <Field invalid={!!amount && !inRange}>
-        <FieldLabel>Amount you receive</FieldLabel>
+        <FieldLabel>Amount to deposit</FieldLabel>
         <InputGroup>
           <InputGroupInput
             type="number"
             inputMode="numeric"
+            autoFocus
             placeholder="0"
             value={amount}
             onChange={(e) => onAmount(e.target.value)}
@@ -147,10 +148,10 @@ export function ReceiveLightning({
           <InputGroupAddon>sats</InputGroupAddon>
         </InputGroup>
         {amount && !inRange ? (
-          <FieldError>Over Lightning you can receive {limits}.</FieldError>
+          <FieldError>Over Lightning you can deposit {limits}.</FieldError>
         ) : (
           <FieldDescription>
-            {limits}. The payer pays a small Lightning fee on top.
+            {limits}. The wallet that pays adds a small Lightning fee.
           </FieldDescription>
         )}
       </Field>

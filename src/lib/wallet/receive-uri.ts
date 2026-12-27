@@ -9,12 +9,6 @@ export type ReceiveMode =
   /** The on-chain (boarding) address: arrives after network confirmation. */
   | "bitcoin";
 
-export const RECEIVE_MODE_LABELS: Record<ReceiveMode, string> = {
-  any: "Any wallet",
-  instant: "Instant",
-  bitcoin: "Bitcoin network",
-};
-
 /** The text behind the QR and the copy button: an address, or a BIP21 URI when it adds something. */
 export function receiveValue(
   mode: ReceiveMode,

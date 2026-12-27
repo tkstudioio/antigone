@@ -173,7 +173,7 @@ const DESCRIPTION = {
 };
 
 /**
- * The wallet of the unlocked key as a dashboard: Receive and Send in the header, the balance with
+ * The wallet of the unlocked key as a dashboard: Deposit and Withdraw in the header, the balance with
  * its chart, then the activity. The same key signs in, receives payouts and refunds, and owns this
  * wallet; it works for merchants and the admin alike (`area`: the admin has no payments to link
  * activity to).
