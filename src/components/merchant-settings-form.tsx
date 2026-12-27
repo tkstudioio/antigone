@@ -193,7 +193,7 @@ export function MerchantSettingsForm() {
           <CardHeader className="py-5">
             <CardTitle>New payments</CardTitle>
             <CardDescription>
-              The starting point: each payment can still choose its own.
+              Every payment you create here uses these. The API can set its own.
             </CardDescription>
           </CardHeader>
           <Controller

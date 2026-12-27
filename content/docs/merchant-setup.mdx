@@ -136,9 +136,9 @@ to 10 active keys; **Revoke** stops a key immediately and cannot be undone.
 Once your payout address is saved (the dashboard's setup does it) you can take
 payments from the dashboard, no API key needed (for example at a counter):
 
-1. **Dashboard → New payment**: type the **amount in sats** and press **Create payment link**. A
-   description is optional (it defaults to "Payment"); the reference, the **link lifetime** and the
-   return URLs (your defaults from Settings are filled in) are under **More options**.
+1. **Dashboard → New payment** asks one thing at a time: **a fixed total** or **a list of items**; the amount
+   in sats, or the items with their quantity and price; then **what it is for** (optional for a list). Press
+   **Create payment link**. The link lifetime and the return URLs are your defaults from Settings.
 2. The dialog shows a **QR code of the payment link**. Let the customer scan it with their phone.
    **Do not open the link on your own device**: its **Pay \{amount\}** button would make your browser the payer.
 3. The dialog follows the payment live: **Waiting for the customer…**, then **Customer is paying…**
@@ -146,8 +146,8 @@ payments from the dashboard, no API key needed (for example at a counter):
    **View payment** opens the payment page and **New payment** starts the next one.
 
 The link lifetime is how long the link can be opened before the customer taps **Pay \{amount\}** (10 minutes
-to 30 days). Set a default under **Settings → Payment link lifetime**; each payment, and the API's
-`linkTtlMinutes`, can override it. A link is single-use: if the customer taps **Pay \{amount\}** and does
+to 30 days). Set a default under **Settings → Payment link lifetime**; the API's
+`linkTtlMinutes` can override it for one payment. A link is single-use: if the customer taps **Pay \{amount\}** and does
 not pay in time, create a new payment. **Cancel link** (in the dialog or on the payment page)
 invalidates a link nobody opened yet; the payment then shows as **Cancelled**.
 

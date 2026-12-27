@@ -38,8 +38,8 @@ import {
   MAX_ITEM_QUANTITY,
   MAX_PAYMENT_ITEMS,
   type ItemRefund,
+  type PaymentItem,
 } from "@/lib/payment-items";
-import { returnUrlFieldSchema } from "@/lib/payment-link";
 import { computeVerdictSplit } from "@/lib/verdict";
 import {
   MAX_PAYMENT_AMOUNT,
@@ -506,26 +506,28 @@ export function formItemsTotal(items: readonly ItemFormValues[]): number {
 }
 
 /**
- * The new payment form: text inputs, turned into the signed body on submit. With items the amount
- * is their total and the amount field is ignored; without, the amount is typed.
+ * The new payment form: text inputs, turned into the signed body on submit. A fixed total has a typed
+ * amount and a reason; a list of items adds up to the amount, and its title is optional.
  */
-const createPaymentFormSchema = z
+export const createPaymentFormSchema = z
   .object({
+    kind: z.enum(["total", "items"]),
     amount: z.string().trim(),
     items: z.array(itemFormSchema).max(MAX_PAYMENT_ITEMS),
-    // Optional at the counter: empty is the items' summary, or DEFAULT_DESCRIPTION without items.
     description: z.string().trim().max(500),
-    reference: z.string().trim().max(128),
-    linkTtlMinutes: z.string(),
-    successUrl: z.string().trim().pipe(returnUrlFieldSchema),
-    cancelUrl: z.string().trim().pipe(returnUrlFieldSchema),
   })
   .superRefine((v, ctx) => {
-    if (v.items.length > 0) {
+    if (v.kind === "items") {
+      if (v.items.length === 0) {
+        ctx.addIssue({ code: "custom", path: ["amount"], message: "Add at least one item" });
+      }
       if (formItemsTotal(v.items) > MAX_PAYMENT_AMOUNT) {
         ctx.addIssue({ code: "custom", path: ["amount"], message: "The total is too large" });
       }
       return;
+    }
+    if (!v.description) {
+      ctx.addIssue({ code: "custom", path: ["description"], message: "Say what it is for" });
     }
     if (!/^\d+$/.test(v.amount)) {
       ctx.addIssue({ code: "custom", path: ["amount"], message: "Enter a whole number of sats" });
@@ -536,52 +538,39 @@ const createPaymentFormSchema = z
 
 export type CreatePaymentFormValues = z.infer<typeof createPaymentFormSchema>;
 
-/** What a payment is called when the merchant types nothing (the API requires a description). */
-export const DEFAULT_DESCRIPTION = "Payment";
-
-/** The merchant's defaults for a new payment; an empty URL is none. */
-export type PaymentDefaults = { linkTtlMinutes: number; successUrl: string; cancelUrl: string };
-
-/** The empty form, with the merchant's defaults. */
-export const emptyPaymentForm = (defaults: PaymentDefaults): CreatePaymentFormValues => ({
+export const EMPTY_PAYMENT_FORM: CreatePaymentFormValues = {
+  kind: "total",
   amount: "",
   items: [],
   description: "",
-  reference: "",
-  linkTtlMinutes: String(defaults.linkTtlMinutes),
-  successUrl: defaults.successUrl,
-  cancelUrl: defaults.cancelUrl,
-});
+};
 
-export function useCreatePaymentForm(defaults: PaymentDefaults) {
-  return useForm<CreatePaymentFormValues>({
-    defaultValues: emptyPaymentForm(defaults),
-    resolver: zodResolver(createPaymentFormSchema),
-  });
-}
-
-/** The signed body of `POST /api/merchant/payments` from the form's values. */
-export function createPaymentBody(v: CreatePaymentFormValues): MerchantCreatePaymentInput {
-  const items = v.items.map((item) => ({
+/** The form's lines as the payment's items. */
+export const formItems = (items: readonly ItemFormValues[]): PaymentItem[] =>
+  items.map((item) => ({
     name: item.name.trim(),
     unitPrice: Number(item.unitPrice),
     quantity: Number(item.quantity),
   }));
-  const hasItems = items.length > 0;
+
+export function useCreatePaymentForm() {
+  return useForm<CreatePaymentFormValues>({
+    defaultValues: EMPTY_PAYMENT_FORM,
+    resolver: zodResolver(createPaymentFormSchema),
+  });
+}
+
+/**
+ * The signed body of `POST /api/merchant/payments` from the form's values. The link lifetime and the
+ * return URLs are left out: the server uses the merchant's defaults.
+ */
+export function createPaymentBody(v: CreatePaymentFormValues): MerchantCreatePaymentInput {
+  if (v.kind === "total") return { amount: Number(v.amount), description: v.description };
   return {
-    amount: hasItems ? formItemsTotal(v.items) : Number(v.amount),
-    // With items an empty description is left out: the server uses the items' summary.
-    ...(v.description
-      ? { description: v.description }
-      : hasItems
-        ? {}
-        : { description: DEFAULT_DESCRIPTION }),
-    ...(hasItems ? { items } : {}),
-    linkTtlMinutes: Number(v.linkTtlMinutes),
-    ...(v.reference ? { reference: v.reference } : {}),
-    // The form starts from the merchant's defaults: an emptied field means none (null).
-    successUrl: v.successUrl || null,
-    cancelUrl: v.cancelUrl || null,
+    amount: formItemsTotal(v.items),
+    items: formItems(v.items),
+    // Without a title the server uses the items' summary.
+    ...(v.description ? { description: v.description } : {}),
   };
 }
 

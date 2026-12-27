@@ -7,87 +7,49 @@ import {
   AlertDescription,
   Amount,
   Button,
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
   Field,
   FieldDescription,
   FieldError,
-  FieldGroup,
   FieldLabel,
   Input,
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Skeleton,
   Spinner,
 } from "@tkstudio/design-system";
-import { ChevronDown, CircleCheck, Link2Off, Plus, X } from "lucide-react";
+import { Banknote, CircleCheck, Link2Off, ListOrdered, Plus, X } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { Controller, useFieldArray, useWatch } from "react-hook-form";
 
 import { CancelPaymentLinkButton } from "@/components/cancel-payment-link-button";
+import { ChoiceList, type Choice } from "@/components/common/choice-list";
 import { CopyButton } from "@/components/common/copy-button";
 import { StatusHero } from "@/components/common/status-hero";
-import { useMerchantSettingsQuery } from "@/hooks/merchant";
+import { StepFooter, Stepper } from "@/components/common/step-wizard";
 import {
   emptyItem,
-  emptyPaymentForm,
+  EMPTY_PAYMENT_FORM,
   errorText,
+  formItems,
   formItemsTotal,
   useCreatePayment,
   useCreatePaymentForm,
   useMerchantPayment,
   wasCancelled,
   type CreatePaymentFormValues,
-  type PaymentDefaults,
   type PaymentDto,
 } from "@/hooks/payments";
-import { LINK_TTL_PRESETS, linkTtlLabel } from "@/lib/payment-link";
-import { MAX_PAYMENT_ITEMS } from "@/lib/payment-items";
+import { MAX_PAYMENT_ITEMS, summarizeItems } from "@/lib/payment-items";
 import { formatPrice } from "@/lib/utils";
 
 /** How often the open dialog asks whether the customer has paid. */
 const LIVE_POLL_MS = 2_500;
-
-/** Text inputs bound to one form field each; the dialog's secondary fields share this shape. */
-function TextField({
-  form,
-  name,
-  label,
-  placeholder,
-  inputMode,
-}: {
-  form: ReturnType<typeof useCreatePaymentForm>;
-  name: "description" | "reference" | "successUrl" | "cancelUrl";
-  label: string;
-  placeholder?: string;
-  inputMode?: "url";
-}) {
-  return (
-    <Controller
-      control={form.control}
-      name={name}
-      render={({ field, fieldState }) => (
-        <Field invalid={fieldState.invalid}>
-          <FieldLabel>{label}</FieldLabel>
-          <Input {...field} placeholder={placeholder} inputMode={inputMode} autoComplete="off" />
-          {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
-        </Field>
-      )}
-    />
-  );
-}
 
 /**
  * The created payment, live. While the customer has not paid it shows the QR to scan and what the
@@ -211,8 +173,7 @@ type PaymentForm = ReturnType<typeof useCreatePaymentForm>;
 
 /**
  * The items of the payment, line by line: name, quantity, unit price. Their total is the amount
- * (shown live under the list), so the amount field is gone while there is at least one line;
- * removing the last line brings it back.
+ * (shown live under the list). There is always at least one line.
  */
 function ItemsEditor({
   form,
@@ -272,6 +233,7 @@ function ItemsEditor({
                   action="muted"
                   size="icon"
                   aria-label={`Remove item ${index + 1}`}
+                  disabled={items.fields.length === 1}
                   onClick={() => items.remove(index)}
                 >
                   <X />
@@ -306,53 +268,56 @@ function ItemsEditor({
   );
 }
 
-/** Waits for the merchant's defaults, which the form starts from. */
-function CounterFlow({ onClose }: { onClose: () => void }) {
-  const settings = useMerchantSettingsQuery();
-  if (settings.isPending) {
-    return (
-      <div className="flex flex-col gap-4" aria-hidden>
-        <DialogHeader>
-          <DialogTitle>New payment</DialogTitle>
-        </DialogHeader>
-        <Skeleton className="h-16 w-full" />
-        <Skeleton className="h-10 w-full" />
-      </div>
-    );
-  }
-  const merchant = settings.data?.merchant;
-  return (
-    <CounterForm
-      onClose={onClose}
-      defaults={{
-        linkTtlMinutes:
-          merchant?.defaultLinkTtlMinutes ?? settings.data?.gatewayDefaultLinkTtlMinutes ?? 30,
-        successUrl: merchant?.defaultSuccessUrl ?? "",
-        cancelUrl: merchant?.defaultCancelUrl ?? "",
-      }}
-    />
-  );
-}
+type Step = "kind" | "price" | "title";
 
-/** The counter flow: amount first, one button, then the live payment. */
-function CounterForm({ onClose, defaults }: { onClose: () => void; defaults: PaymentDefaults }) {
-  const defaultTtl = defaults.linkTtlMinutes;
+const KINDS: Choice<CreatePaymentFormValues["kind"]>[] = [
+  {
+    value: "total",
+    label: "A fixed total",
+    hint: "One amount, with what it is for.",
+    icon: <Banknote />,
+  },
+  {
+    value: "items",
+    label: "A list of items",
+    hint: "Name, quantity and price of each. The total adds up by itself.",
+    icon: <ListOrdered />,
+  },
+];
+
+/**
+ * The counter flow, one question at a time: a total or a list, the price, what it is for; then the
+ * live payment. The link lifetime and the return URLs are the merchant's defaults (Settings).
+ */
+function CounterFlow({ onClose }: { onClose: () => void }) {
   const [created, setCreated] = useState<PaymentDto | null>(null);
-  const [moreOpen, setMoreOpen] = useState(false);
-  const form = useCreatePaymentForm(defaults);
+  const [step, setStep] = useState<Step>("kind");
+  const form = useCreatePaymentForm();
   const items = useFieldArray({ control: form.control, name: "items" });
-  const hasItems = items.fields.length > 0;
+  const kind = useWatch({ control: form.control, name: "kind" });
   const create = useCreatePayment();
-  // The merchant's default may be outside the presets (set through the API).
-  const presets = LINK_TTL_PRESETS.some((p) => p.minutes === defaultTtl)
-    ? LINK_TTL_PRESETS
-    : [...LINK_TTL_PRESETS, { minutes: defaultTtl, label: linkTtlLabel(defaultTtl) }];
+  const isList = kind === "items";
+
+  function choose(next: CreatePaymentFormValues["kind"]) {
+    if (next !== kind || (next === "items" && items.fields.length === 0)) {
+      form.reset({
+        ...EMPTY_PAYMENT_FORM,
+        kind: next,
+        items: next === "items" ? [emptyItem()] : [],
+      });
+    }
+    setStep("price");
+  }
 
   function createAnother() {
-    // Each new payment starts empty, with the merchant's current defaults.
-    form.reset(emptyPaymentForm(defaults));
-    setMoreOpen(false);
+    form.reset(EMPTY_PAYMENT_FORM);
+    create.reset();
+    setStep("kind");
     setCreated(null);
+  }
+
+  async function toTitle() {
+    if (await form.trigger(isList ? ["items", "amount"] : "amount")) setStep("title");
   }
 
   async function onSubmit(values: CreatePaymentFormValues) {
@@ -364,108 +329,130 @@ function CounterForm({ onClose, defaults }: { onClose: () => void; defaults: Pay
     return <LivePayment payment={created} onDone={onClose} onCreateAnother={createAnother} />;
   }
 
-  return (
-    <form onSubmit={form.handleSubmit(onSubmit)} noValidate className="flex flex-col gap-6">
-      <DialogHeader>
-        <DialogTitle>New payment</DialogTitle>
-      </DialogHeader>
-      <FieldGroup>
-        {hasItems ? (
+  if (step === "kind") {
+    return (
+      <div className="flex flex-col gap-6">
+        <DialogHeader>
+          <DialogTitle>New payment</DialogTitle>
+          <DialogDescription>How do you want to set the price?</DialogDescription>
+        </DialogHeader>
+        <ChoiceList options={KINDS} onChoose={choose} />
+      </div>
+    );
+  }
+
+  const stepper = (
+    // Clear of the close button.
+    <div className="flex pr-8">
+      <Stepper
+        labels={isList ? ["Type", "Items", "Title"] : ["Type", "Amount", "Reason"]}
+        current={step === "price" ? 2 : 3}
+        ariaLabel="New payment progress"
+      />
+    </div>
+  );
+
+  if (step === "price") {
+    return (
+      <form
+        key="price"
+        noValidate
+        className="flex flex-col gap-6"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void toTitle();
+        }}
+      >
+        {stepper}
+        <DialogHeader>
+          <DialogTitle>{isList ? "What are you selling?" : "How much?"}</DialogTitle>
+          <DialogDescription>
+            {isList
+              ? "The customer sees the list before paying."
+              : "The amount the customer pays, in sats."}
+          </DialogDescription>
+        </DialogHeader>
+        {isList ? (
           <ItemsEditor form={form} items={items} />
         ) : (
-          <>
-            <Controller
-              control={form.control}
-              name="amount"
-              render={({ field, fieldState }) => (
-                <Field invalid={fieldState.invalid}>
-                  <FieldLabel className="sr-only">Amount</FieldLabel>
-                  <InputGroup className="h-16 px-4">
-                    <InputGroupInput
-                      {...field}
-                      autoFocus
-                      inputMode="numeric"
-                      placeholder="0"
-                      autoComplete="off"
-                      aria-label="Amount in sats"
-                      className="text-3xl tabular-nums"
-                    />
-                    <InputGroupAddon>sats</InputGroupAddon>
-                  </InputGroup>
-                  {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
-                </Field>
-              )}
-            />
-            <Button
-              type="button"
-              variant="ghost"
-              action="muted"
-              size="sm"
-              className="-ml-3 self-start"
-              onClick={() => items.append(emptyItem())}
-            >
-              <Plus /> List the items instead
-            </Button>
-          </>
+          <Controller
+            control={form.control}
+            name="amount"
+            render={({ field, fieldState }) => (
+              <Field invalid={fieldState.invalid}>
+                <FieldLabel className="sr-only">Amount</FieldLabel>
+                <InputGroup className="h-16 px-4">
+                  <InputGroupInput
+                    {...field}
+                    autoFocus
+                    inputMode="numeric"
+                    placeholder="0"
+                    autoComplete="off"
+                    className="text-3xl tabular-nums"
+                  />
+                  <InputGroupAddon>sats</InputGroupAddon>
+                </InputGroup>
+                {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
+              </Field>
+            )}
+          />
         )}
-        <TextField
-          form={form}
-          name="description"
-          label="What is it for? (optional)"
-          placeholder="Payment"
-        />
-        <Collapsible open={moreOpen} onOpenChange={setMoreOpen}>
-          <CollapsibleTrigger asChild>
-            <Button type="button" variant="ghost" action="muted" size="sm" className="-ml-3">
-              More options <ChevronDown className={moreOpen ? "rotate-180" : undefined} />
-            </Button>
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <div className="flex flex-col gap-4 pt-2">
-              <TextField form={form} name="reference" label="Reference" placeholder="table-7" />
-              <Controller
-                control={form.control}
-                name="linkTtlMinutes"
-                render={({ field }) => (
-                  <Field>
-                    <FieldLabel>Link valid for</FieldLabel>
-                    <Select value={field.value} onValueChange={field.onChange}>
-                      <SelectTrigger className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {presets.map((p) => (
-                          <SelectItem key={p.minutes} value={String(p.minutes)}>
-                            {p.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <FieldDescription>
-                      How long the customer can open the link. Once they start paying they have a
-                      few minutes to finish.
-                    </FieldDescription>
-                  </Field>
-                )}
-              />
-              <TextField
-                form={form}
-                name="successUrl"
-                label="After payment, send the customer to"
-                placeholder="https://shop.example/thanks"
-                inputMode="url"
-              />
-              <TextField
-                form={form}
-                name="cancelUrl"
-                label="If they go back, send them to"
-                placeholder="https://shop.example"
-                inputMode="url"
-              />
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
-      </FieldGroup>
+        <StepFooter>
+          <Button type="button" variant="ghost" action="muted" onClick={() => setStep("kind")}>
+            Back
+          </Button>
+          <Button type="submit">Continue</Button>
+        </StepFooter>
+      </form>
+    );
+  }
+
+  const values = form.getValues();
+  return (
+    <form
+      key="title"
+      onSubmit={form.handleSubmit(onSubmit)}
+      noValidate
+      className="flex flex-col gap-6"
+    >
+      {stepper}
+      <DialogHeader>
+        <DialogTitle>What is it for?</DialogTitle>
+        <DialogDescription>
+          The customer sees it on the payment page and on the receipt.
+        </DialogDescription>
+      </DialogHeader>
+      <div className="flex items-baseline justify-between gap-3 rounded-lg border border-border bg-muted px-4 py-3">
+        <span className="text-sm text-muted-foreground">
+          {isList
+            ? `${items.fields.length} ${items.fields.length === 1 ? "item" : "items"}`
+            : "Total"}
+        </span>
+        <Amount>
+          {formatPrice(isList ? formItemsTotal(values.items) : Number(values.amount))}
+        </Amount>
+      </div>
+      <Controller
+        control={form.control}
+        name="description"
+        render={({ field, fieldState }) => (
+          <Field invalid={fieldState.invalid}>
+            <FieldLabel>{isList ? "Title (optional)" : "Payment reason"}</FieldLabel>
+            <Input
+              {...field}
+              autoFocus
+              maxLength={500}
+              autoComplete="off"
+              placeholder={isList ? summarizeItems(formItems(values.items), 60) : "Haircut"}
+            />
+            {fieldState.invalid ? (
+              <FieldError errors={[fieldState.error]} />
+            ) : (
+              isList && <FieldDescription>Left empty, it is the list of items.</FieldDescription>
+            )}
+          </Field>
+        )}
+      />
       {create.isError && (
         <Alert action="negative">
           <AlertDescription>
@@ -473,17 +460,29 @@ function CounterForm({ onClose, defaults }: { onClose: () => void; defaults: Pay
           </AlertDescription>
         </Alert>
       )}
-      <DialogFooter>
-        <Button type="submit" size="lg" className="w-full" loading={create.isPending}>
+      <StepFooter>
+        <Button
+          type="button"
+          variant="ghost"
+          action="muted"
+          disabled={create.isPending}
+          onClick={() => {
+            create.reset();
+            setStep("price");
+          }}
+        >
+          Back
+        </Button>
+        <Button type="submit" loading={create.isPending}>
           Create payment link
         </Button>
-      </DialogFooter>
+      </StepFooter>
     </form>
   );
 }
 
 /**
- * Take a payment at the counter: amount, one button, QR, and a live "Paid". Only opened once the
+ * Take a payment at the counter: a short wizard, the QR, and a live "Paid". Only opened once the
  * account is set up (`PaymentsHome`). The content mounts fresh on every open.
  */
 export function CreatePaymentDialog({
@@ -495,7 +494,7 @@ export function CreatePaymentDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent aria-describedby={undefined}>
+      <DialogContent>
         <CounterFlow onClose={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>

@@ -101,7 +101,7 @@ One form and one **Save changes** (`MerchantSettingsForm`), in two cards as wide
 - **Business name** (shown to customers on the payment page).
 - **Where payments go**, a choice: _Into your Antigone wallet (Recommended)_, the default, which always means the Arkade address derived in the browser from the unlocked key (`useOwnArkadeAddress`); or _Another Arkade address_, which reveals a mono input. A merchant whose verified stored payout differs from the wallet address opens on the second choice.
 
-**New payments** (defaults; each payment can still choose its own)
+**New payments** (what every dashboard payment uses; an API request can set its own)
 
 - **Payment link lifetime** (`LinkLifetimeSelect`): _Standard (the gateway's default)_ or a preset.
 - **After a payment** (`defaultSuccessUrl`) and **Cancelled payment** (`defaultCancelUrl`): where the pay page's "Return to {merchant}" button and "Back to {merchant}" link lead; empty means none. Absolute http(s) URLs (`returnUrlSchema`, `src/lib/payment-link.ts`). They are links the customer clicks, never automatic redirects. `createPayment` copies them into a payment whose request leaves the field out (`null` means none), so a later change does not touch existing payments. `POST /api/v1/payments` still requires both URLs. Like the lifetime, they are display settings the browser does not re-verify.
@@ -183,15 +183,16 @@ in the page header.
 1..50 lines, `src/lib/payment-items.ts`, pure and shared with the browsers and the mobile app; column
 `Payment.items`, JSON text). Their total must equal `amount` (422 otherwise) and the description becomes
 optional (default `summarizeItems`: "2× Coffee, Croissant"). Items are display data like the description: the
-contract knows only the total. The dialog's **List the items instead** replaces the amount field with an
-editor (`ItemsEditor`: name, quantity, unit price per line, the live total; removing the last line brings the
-amount field back); the detail shows an **Items** card (`PaymentItemsList`), with the lines of a pending offer
+contract knows only the total. In the New payment dialog **A list of items** opens an
+editor (`ItemsEditor`: name, quantity, unit price per line, the live total; at least one line); the detail shows an **Items** card (`PaymentItemsList`), with the lines of a pending offer
 marked "offered back" and those of a settled refund "Refunded" / "X refunded".
 
-**New payment** (`CreatePaymentDialog`, the counter flow). The amount is first, large and focused; an optional
-"What is it for?" (empty is sent as "Payment": the API requires a description); everything else (reference, link
-lifetime and return URLs, filled in with the merchant's defaults) is under "More options". One button, "Create payment
-link". `POST /api/merchant/payments` (`signedRoute`, signer `session`, `merchantCreatePaymentSchema`: the API's
+**New payment** (`CreatePaymentDialog`, the counter flow): a wizard, one question at a time with **Back** on each step.
+(1) _How do you want to set the price?_ **A fixed total** or **A list of items** (`ChoiceList`). (2) The amount, or the
+items ([above](#line-items)). (3) _What is it for?_ For a fixed total the payment reason, required; for a list an
+optional title (empty: the items' summary). Then "Create payment link". Nothing else is asked: the body has no
+reference, link lifetime or return URLs, so the merchant's defaults apply (Settings); only the API sets them per
+payment. `POST /api/merchant/payments` (`signedRoute`, signer `session`, `merchantCreatePaymentSchema`: the API's
 fields without metadata, `successUrl`/`cancelUrl` optional: left out is the merchant's default, `null` is none) runs `createMerchantPayment` (`mutations-payments.ts`):
 403 for a suspended merchant (the API-key check does not run on a session) or one without settings, 422 with
 `minimum` for an amount too small, 503 when the gateway is not configured, 429 past 30 creations a minute per
