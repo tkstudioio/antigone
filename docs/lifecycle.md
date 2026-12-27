@@ -139,8 +139,7 @@ reports `isSpent`, `spentBy`, `arkTxId`, `settledBy` or `isUnrolled` (`isCoinSpe
 - **settled by a batch** (`settledBy`, a renewal): the new coin with the same script in that
   commitment, at most `maxRenewFee` smaller, becomes `coinOutpoint` (`vtxoExpiresAt`,
   `lastRenewedAt` updated; the status stays). The buyer's stored release spent the old coin, so
-  `buyerReleasePsbt` and `merchantRefundOffer` are cleared with it: the pay page offers "Confirm the order"
-  again, and the merchant must offer the partial refund again. When an extra coin was renewed in the same
+  `buyerReleasePsbt` and `merchantRefundOffer` are cleared with it: the merchant must offer the partial refund again. When an extra coin was renewed in the same
   commitment, each old coin is paired with its own renewal (`renewalOf`: a candidate is kept only
   if the other renewed coins can still be paired; equal values are interchangeable). Only batch
   outputs of the commitment count (not preconfirmed coins, which list their ancestors'

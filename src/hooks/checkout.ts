@@ -45,12 +45,10 @@ import {
   buildSpend,
   connectSpendClient,
   cosignPartialRefund,
-  presignRelease,
   readContractCoin,
   readOpenCoins,
   receiptCoins,
   submitDispute,
-  submitRelease,
   sameOutputs,
   type Payout,
 } from "@/lib/contract/spend";
@@ -432,66 +430,6 @@ export function useReceiptCoin(verified: VerifiedPayment | null, coinOutpoint: s
 }
 
 /**
- * The buyer's release, built in this browser from the VERIFIED contract and the coin as the
- * indexer reports it. On a contract version where `release` needs the buyer and the operator only
- * (`version.buyerOnlyRelease`) the buyer submits it straight to the operator with the receipt key
- * and asks `/sync` to read it: the merchant does nothing. On an older version (the leaf also
- * needs the merchant, legacy) the Arkade transaction and every checkpoint are signed once
- * (R-P2-32) and stored for the merchant to co-sign (`POST /api/pay/<id>/release`, signed by that key).
- */
-export function useBuyerRelease(id: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationKey: ["checkout", id, "release"],
-    mutationFn: async ({
-      verified,
-      outpoint,
-      privateKey,
-    }: {
-      verified: VerifiedPayment;
-      outpoint: string;
-      privateKey: string;
-    }) => {
-      if (verified.version.buyerOnlyRelease) {
-        const client = await connectSpendClient({ identity: SingleKey.fromHex(privateKey) });
-        const { coin, at } = await readContractCoin(client, verified.derived, outpoint);
-        if (at !== "open")
-          throw new Error("A problem was reported on this payment: it can no longer be confirmed");
-        const spend = buildSpend("release", { params: verified.params, vtxo: coin });
-        const outcome = await submitRelease(client, spend, verified.version);
-        if (outcome.kind === "duplicate") {
-          throw new Error("This payment changed in the meantime: reload the page");
-        }
-        await backend.post(`/pay/${id}/sync`).catch(() => null);
-        return "released" as const;
-      }
-      const client = await connectSpendClient();
-      const { coin, at } = await readContractCoin(client, verified.derived, outpoint);
-      if (at !== "open")
-        throw new Error("A problem was reported on this payment: it can no longer be confirmed");
-      const spend = buildSpend("release", { params: verified.params, vtxo: coin });
-      const signed = await presignRelease(
-        client,
-        spend,
-        SingleKey.fromHex(privateKey),
-        verified.version
-      );
-      await postSigned(`/pay/${id}/release`, signed, privateKey);
-      return "signed" as const;
-    },
-    onSuccess: (result) =>
-      toast.success(
-        result === "released"
-          ? "Order confirmed: the merchant is being paid"
-          : "Order confirmed: the merchant can now collect the payment"
-      ),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: viewKey(id) }),
-    onError: (err) =>
-      toast.error(err instanceof Error ? err.message : "Could not confirm the order"),
-  });
-}
-
-/**
  * The merchant's partial refund offer (its share and signed PSBTs), fetched while the view says
  * there is one. Nothing in it is trusted: `useAcceptPartialRefund` rebuilds the spend from the
  * verified contract and requires the PSBTs to be exactly that build.
@@ -667,7 +605,7 @@ export function useDisputeForm() {
 }
 
 /** What the buyer just did in this page, from the mutations of this payment (inline confirmation). */
-export type BuyerActionNotice = "confirmed" | "reported" | "refund-accepted";
+export type BuyerActionNotice = "reported" | "refund-accepted";
 
 export function useBuyerActionNotice(id: string): BuyerActionNotice | null {
   const done = useMutationState({
@@ -676,7 +614,6 @@ export function useBuyerActionNotice(id: string): BuyerActionNotice | null {
   });
   const kinds = done.filter((key) => key[0] === "checkout" && key[1] === id).map((key) => key[2]);
   if (kinds.includes("dispute")) return "reported";
-  if (kinds.includes("release")) return "confirmed";
   if (kinds.includes("accept-refund")) return "refund-accepted";
   return null;
 }

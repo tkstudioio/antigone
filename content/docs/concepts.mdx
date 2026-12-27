@@ -35,7 +35,7 @@ webhooks.
 | Actor        | Who                                        | Holds                                                   | Can                                                                      |
 | ------------ | ------------------------------------------ | ------------------------------------------------------- | ------------------------------------------------------------------------ |
 | **Merchant** | You: a shop with an account on the gateway | A key derived from a 12-word seed and passphrase        | Create payments (API key), refund, renew, read the dispute chat          |
-| **Buyer**    | Your customer; no account needed           | A fresh key per checkout, derived from the receipt code | Pay, release early, open a dispute before the window ends                |
+| **Buyer**    | Your customer; no account needed           | A fresh key per checkout, derived from the receipt code | Pay, open a dispute before the window ends                               |
 | **Arbiter**  | The gateway owner (admin), `ADMIN_PUBKEY`  | The admin key                                           | Earn the fee; split a disputed payment before its deadline. Nothing else |
 
 The arbiter key is baked into every contract and signs the fee settings. Browsers pin it on first

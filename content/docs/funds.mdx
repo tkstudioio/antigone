@@ -20,17 +20,16 @@ transaction is accepted by the operator (seconds), with no on-chain confirmation
 
 ## Path by path
 
-| Path                         | Who must act, and when                                                                            | You receive                        | Buyer receives             | Gateway | Status / webhook                  |
-| ---------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------- | -------------------------- | ------- | --------------------------------- |
-| Buyer releases early         | Buyer: **Confirm the order** on the payment page, any time before `claimAt`. **You: nothing**           | `amount − fee` at once             | overpayment above 330 sats | `fee`   | `released` / `payment.released`   |
-| Nobody acts                  | Nobody. The **tick** submits `claim` at its first run after `claimAt` (7 days after registration) | `amount − fee` after `claimAt`     | overpayment above 330 sats | `fee`   | `released` / `payment.released`   |
-| You refund                   | You: **Refund…** → **Everything** on the payment page                                                               | nothing                            | the whole coin, no fee     | nothing | `refunded` / `payment.refunded`   |
+| Path                         | Who must act, and when                                                                              | You receive                        | Buyer receives             | Gateway | Status / webhook                  |
+| ---------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------- | -------------------------- | ------- | --------------------------------- |
+| Nobody acts                  | Nobody. The **tick** submits `claim` at its first run after `claimAt` (7 days after registration)   | `amount − fee` after `claimAt`     | overpayment above 330 sats | `fee`   | `released` / `payment.released`   |
+| You refund                   | You: **Refund…** → **Everything** on the payment page                                               | nothing                            | the whole coin, no fee     | nothing | `refunded` / `payment.refunded`   |
 | Partial refund (agreed)      | You: **Refund…** → **Part of it** on the payment page. Buyer: **Accept refund** on the payment page | your share `m`                     | `value − fee − m`          | `fee`   | `refunded` / `payment.refunded`   |
-| Dispute, arbiter decides     | Buyer: dispute before `claimAt`. Arbiter: split before `arbitrateBy`                              | the arbiter's share                | `value − fee − your share` | `fee`   | `resolved` / `payment.resolved`   |
-| Dispute, you concede         | You: **Refund…** the disputed coin                                                                 | nothing                            | the whole coin, no fee     | nothing | `refunded` / `payment.refunded`   |
-| Dispute, arbiter silent      | Nobody. The tick submits `fallback` after `arbitrateBy`                                           | nothing                            | `value − fee`              | `fee`   | `resolved` / `payment.resolved`   |
-| Underpaid coin, not refunded | Nobody. The tick claims it after `claimAt`                                                        | `value − fee` (less than expected) | nothing                    | `fee`   | `released` / `payment.released`   |
-| Coin too small (not funded)  | Nobody. The tick bounces it                                                                       | nothing                            | the whole coin             | nothing | no status change for another coin |
+| Dispute, arbiter decides     | Buyer: dispute before `claimAt`. Arbiter: split before `arbitrateBy`                                | the arbiter's share                | `value − fee − your share` | `fee`   | `resolved` / `payment.resolved`   |
+| Dispute, you concede         | You: **Refund…** the disputed coin                                                                  | nothing                            | the whole coin, no fee     | nothing | `refunded` / `payment.refunded`   |
+| Dispute, arbiter silent      | Nobody. The tick submits `fallback` after `arbitrateBy`                                             | nothing                            | `value − fee`              | `fee`   | `resolved` / `payment.resolved`   |
+| Underpaid coin, not refunded | Nobody. The tick claims it after `claimAt`                                                          | `value − fee` (less than expected) | nothing                    | `fee`   | `released` / `payment.released`   |
+| Coin too small (not funded)  | Nobody. The tick bounces it                                                                         | nothing                            | the whole coin             | nothing | no status change for another coin |
 
 `payment.released` is the moment the money is **yours**: treat it as "funds collected". Until then
 a `paid` payment can still be disputed (before `claimAt`) or refunded.
@@ -38,9 +37,9 @@ a `paid` payment can still be disputed (before `claimAt`) or refunded.
 ## After the buyer releases: nothing to do
 
 The contract's `release` is signed by the buyer and the operator only: its outputs are fixed by the
-script (the same ones `claim` pays after `claimAt`), so your signature would add no protection. When
-the buyer clicks **Confirm the order**, their browser submits the release straight to the operator;
-`amount − fee` is in your wallet within seconds, with no action from you. The status becomes
+script (the same ones `claim` pays after `claimAt`), so your signature would add no protection. The
+payment page does not offer it: a payment nobody reports is claimed for you after `claimAt`. If a buyer
+releases from the mobile app, `amount − fee` is in your wallet within seconds, with no action from you. The status becomes
 `released` at the next sync and your webhook receives `payment.released`.
 
 A refund you want to make must happen **before** the buyer releases: once the coin is released the
@@ -49,8 +48,8 @@ contract can no longer refund it (return the money from your wallet instead).
 ### Payments created before this change
 
 Payments registered on the first contract version (before `release` became buyer-only) keep their
-old contract: the buyer's **Confirm the order** only stores a signed release, and the money moves when you
-co-sign. They keep working unchanged, and new payments never use that path.
+old contract: a release the buyer already signed on the payment page is stored, and the money moves when
+you co-sign. The page no longer lets a buyer sign one, and new payments never use that path.
 
 - **To get paid now (old payments only)**: open the payment (`/payments/<id>`). Its top block says
   **Customer confirmed**. Click **Get paid now**. Your browser rebuilds the release from the verified contract, checks the
@@ -60,13 +59,13 @@ co-sign. They keep working unchanged, and new payments never use that path.
   with exactly the same outputs. You get the same amount, later.
 
 How you find out, on an old payment: your webhook receives **`payment.release_signed`** (the
-status stays `paid`; it is sent again if the buyer re-signs, e.g. after a renewal), and the
+status stays `paid`), and the
 dashboard list shows a **Customer confirmed** badge on the payment. `GET /api/pay/{id}` also answers
 `buyerRelease: true`. Use the webhook to alert whoever operates the dashboard (e-mail, Slack…).
 
 On an old payment, if the coin is renewed after the buyer signed (or the buyer opens a dispute), the stored release no
 longer matches the coin: the gateway drops it at its next sync (until then **Get paid now** answers **The
-customer must confirm again**), and the buyer's page offers **Confirm the order** again. The `claim` after
+customer must confirm again**), and you are paid by the `claim` instead. The `claim` after
 `claimAt` is unaffected.
 
 ## The tick, and Claim now

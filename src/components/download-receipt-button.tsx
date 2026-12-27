@@ -76,8 +76,8 @@ export function DownloadReceiptButton({
         onClick={download}
         loading={building}
       >
-        {!building && <Download />}
         {label}
+        {!building && <Download />}
       </Button>
     </>
   );

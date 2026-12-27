@@ -439,9 +439,8 @@ webhook (or the polling job) still updates the order.
   (arbiter split, or fallback to the buyer after the deadline). The event does not say how the coin
   was split: check the payment page (its transactions) before you close the order.
 - **Funds collected**: `payment.released`. Until then a `paid` order can still be disputed (before
-  `claimAt`) or refunded. If the buyer clicks **Confirm the order** on their payment page, the money moves
-  at once with no action from you (an old payment needs your co-signature in the dashboard); otherwise
-  the gateway claims it for you after `claimAt` (see
+  `claimAt`) or refunded. The gateway claims the money for you after `claimAt`, with no action
+  from you (see
   [When is the money mine?](/docs/funds)).
 
 ## 9. Checklist

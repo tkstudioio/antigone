@@ -9,12 +9,10 @@ with one obvious thing to do**:
    **receipt code**, registers it (refunds go to that key's own wallet address, so there is no refund
    address to enter), **verifies the contract the server built** and shows the payment QR (the
    request _with_ the amount), **Open in wallet** and a slim countdown.
-2. **Paid.** When the status flips to `paid` the page prints a paper receipt ("Payment received",
-   the merchant, the lines, the total, the date and the receipt code), with **Download
-   receipt** (PDF) in it and **Return to {merchant}** right under it.
+2. **Paid.** When the status flips to `paid` the same paper becomes the receipt (the merchant, the lines, the
+   total and the date), with **Download receipt** (PDF) in it and **Return to {merchant}** right under it.
 3. **Receipt.** The same page afterwards, and what a returning buyer sees: the status on top,
-   the receipt facts, and exactly two plain choices while the payment is protected: **Confirm the
-   order** (pays the merchant now) and **Report a problem**. A refund offer, the chat and the refund
+   the receipt facts, and one plain choice while the payment is protected: **Report a problem**. A refund offer, the chat and the refund
    wallet appear only when they matter.
 
 The receipt code carries the key: this browser keeps it in `pay:<id>`, and any other device opens
@@ -36,20 +34,23 @@ it a gate. There is no `/receipt/<id>` any more (404, no redirect: pre-alpha).
 | ----------- | ------------------- | ----------------------------------------------------------------------------------------------- |
 | `/pay/[id]` | `pay/[id]/page.tsx` | `PaymentPage` (`src/components/payment-page.tsx`) behind `Suspense` (`use(params)`), whole life |
 
-`PaymentPage` renders `CheckoutOrderSummary` on top of every stage before the receipt (merchant,
-description, the line items when the merchant listed them, amount; neutral until the contract is verified, then a small "Checked on this device"
-mark, never a warning-coloured "not verified"), then **one stage** computed by `payPageStage`
-(`src/lib/pay-page-stage.ts`, pure and tested) and rendered with `match()`. From the `manage` stage
-on, the summary is replaced by the paper receipt. The page has one 1-second clock (`nowMs`), shared by
+The layout shows only the centred Antigone Pay logo. The whole page is **one paper receipt** from the
+start: before the payment `PaymentPage` renders `CheckoutTicket` (the merchant's identicon over the edge, then
+the printed order: merchant, description, the line items when the merchant listed them, TOTAL; neutral until the
+contract is verified, then a small "Checked on this device" mark, never a warning-coloured "not verified") and,
+past the perforation, **one stage** computed by `payPageStage` (`src/lib/pay-page-stage.ts`, pure and tested)
+and rendered with `match()`. `loading` and `error` have no order to print. A payment wallet with money in it,
+the underpaid sections and the receipt code card sit under the paper. From the `manage` stage on,
+`ReceiptTicket` takes its place with the same printed part (`PrintedOrder`). The page has one 1-second clock (`nowMs`), shared by
 the stage, the `ExpiryBar` and the receipt's deadlines.
 
-Components: `checkout-order-summary.tsx`, `checkout-pay-step.tsx` (QR, Open in wallet, copy rows),
+Components: `checkout-ticket.tsx`, `printed-order.tsx` (the printed part shared with the receipt), `checkout-pay-step.tsx` (QR, Open in wallet, copy rows),
 `expiry-bar.tsx`, `checkout-stage-notices.tsx` (every non-happy stage, each with a next action),
-`receipt-ticket.tsx` (the paper receipt and the CSS-only success moment, on `common/ticket.tsx`), `receipt-presentation.ts`
+`receipt-ticket.tsx` (the paper receipt, on `common/ticket.tsx`), `receipt-presentation.ts`
 (pure copy and date helpers, unit-tested: `receiptHeroText`, `timeLeftLabel`, `canActOnOrder`),
 `receipt-code-card.tsx` ("Keep your receipt", outside the paper receipt), `receipt-release-card.tsx`
-(`ReceiptOrderSection`: download and confirm, inside the paper receipt; `ReceiptReleaseCard`: "Report a
-problem" and "Advanced", under it), `receipt-dispute-dialog.tsx`, `receipt-refund-offer-card.tsx`,
+(`ReceiptOrderSection`: the footer of the paper receipt, download and report; `ReceiptReleaseCard`: coin trouble
+and "Advanced", under it), `receipt-dispute-dialog.tsx`, `receipt-refund-offer-card.tsx`,
 `receipt-refund-wallet-card.tsx`, `download-receipt-button.tsx`, `lightning-panel.tsx` (the Arkade |
 Lightning switch and the Lightning steps), `lightning-send.tsx` (Send to Lightning).
 
@@ -82,7 +83,7 @@ saved receipt code could not be read, so no payment details are shown): no QR.
 
 **Copy rule:** the page speaks plainly. No "Sign and …" labels, and no gateway, contract, arbiter,
 coin, batch, operator, release, settle, renew, BIP21 or dispute window in the visible text (they
-become "Antigone Pay", "held safely", "independent reviewer", "Confirm the order", "protected until
+become "Antigone Pay", "held safely", "independent reviewer", "protected until
 {date}", "report a problem", "service fee"). Every error stage ends in a next action (reload, or ask
 the merchant for a new link).
 
@@ -141,10 +142,10 @@ the merchant for a new link).
 5. **Receipt code** while paying: only a one-line note ("Your receipt code is saved in this browser.
    You can download your receipt right after you pay."), so it never competes with the countdown. The
    code `XXXX-…-XXXX-CCCC` (`formatReceiptCode`: 8 groups of the 128-bit code, then a 16-bit check
-   group, in 4-character groups that only wrap after a dash) is presented at the paid moment in
-   **Keep your receipt**, a part of the paper receipt (`ReceiptCode`: the code with the common copy
-   button), with **Download receipt** at the end of the paper receipt (`ReceiptCodeCard` is the same as a card of its own, for
-   the `underpaid` and Lightning stages). The PDF is built in the browser (`receiptCodeCardData`, `buildReceiptPdf`,
+   group, in 4-character groups that only wrap after a dash) is never shown on the page: at the
+   paid moment the paper receipt offers **Download receipt** and says that without the PDF the receipt cannot be
+   recovered. The `underpaid` and Lightning stages have a "Keep your receipt" card (`ReceiptCodeCard`) with the
+   PDF and **Copy receipt code**. The PDF is built in the browser (`receiptCodeCardData`, `buildReceiptPdf`,
    `src/lib/receipt-pdf.ts`: payment, merchant, amount, the code, a QR of it and the payment page
    `/pay/<id>` as "Payment page"; nothing is uploaded; text is WinAnsi-safe, `winAnsiSafe`, so
    Latin-1 names such as "Caffè" print as they are and anything else becomes "?"; the card data is
@@ -193,46 +194,45 @@ payment"). Which key wins when several exist: `pickReceiptKey` (the one that mat
 before receipt codes (a stored private key) still unlock; legacy `#k=<key>` links are gone with
 `/receipt/<id>`.
 
-**The receipt, top to bottom** (`ReceiptTicket`, then `ReceiptBody` in `payment-page.tsx`):
+**The receipt, top to bottom** (`ReceiptTicket`, `ReceiptBody` in `payment-page.tsx`, then `ReceiptCheckedNote`):
 
 1. **Refund offer**, when present, is the top card.
 2. **The paper receipt** (`ReceiptTicket`, one till receipt with perforated parts and a torn edge):
-   - _Status_ (`receiptHeroText`, `src/components/receipt-presentation.ts`): a mark, the title, one
-     plain sentence and a relative hint. By state: `paid` "Payment received" the moment this page
-     watched it arrive (a check mark that scales in with a one-off ring, CSS only, off under
-     `prefers-reduced-motion`), "Paid" afterwards, both with "Protected until {date}" and "6 days
-     left"; `released` "Completed, {merchant} has been paid"; `disputed` "Under review, an independent
-     reviewer decides by {date}"; `refunded` "{amount} is back with you"; `resolved` the outcome with
-     the refunded amount. What the buyer just did gets an **inline confirmation** here ("You confirmed
-     this order. {merchant} is being paid."), read from the page's mutations
+   - The merchant's identicon over the edge, as before the payment.
+   - _Status_ (`receiptHeroText`, `src/components/receipt-presentation.ts`), **not drawn while `paid`**: a title,
+     one plain sentence and a relative hint. `released` "Completed, {merchant} has been paid"; `disputed`
+     "Under review, an independent reviewer decides by {date}"; `refunded` "{amount} is back with you";
+     `resolved` the outcome with the refunded amount. What the buyer just did gets an **inline confirmation**
+     here in every status ("You reported a problem. …"), read from the page's mutations
      (`useBuyerActionNotice`), in addition to the toast.
    - _The printed part_ (monospace): merchant, what and the date (the registration time, from this
      browser's record or `claimAt − disputeWindowSec`); the line items when the payment has them
      (`PaymentItemsList`; once refunded each refunded line is marked, "Refunded" or the sats, only
-     through `refundBreakdown` against `refundedAmount`); **TOTAL** and, small under it, the service
-     fee, what was refunded, the reference and the payment id (copyable).
-   - _Keep your receipt_: the code, copy, and one sentence on why (only when this device holds it).
-   - _Checked on this device_, folded: when this browser has the checkout record for the key
-     (`pay:<id>`), the terms were checked against the refund address and time it saved; otherwise
-     against the key alone, and the protection date and refund address are said to be as Antigone Pay
-     reports them. Pin mismatch, mismatches or no verdict block the whole receipt. Nothing is signed
-     for an unverified contract.
-   - _Actions_ (`ReceiptOrderSection`): **Download receipt** (the PDF, see Flow step 5) and, while the
-     payment is `paid` and protected (`canActOnOrder`), **Confirm the order** beside it.
+     through `refundBreakdown` against `refundedAmount`); **TOTAL** and, small under it, what was refunded
+     and the reference. The service fee and the payment id are not printed: the fee stays in the pay step's
+     folded details, the id in the page address and in the PDF.
+   - _Footer_ (`ReceiptOrderSection`): **Download receipt** (the main button, only when this device holds the
+     code), then, while the payment is `paid` and protected (`canActOnOrder`),
+     **Report a problem** (negative link). One small note
+     under them: until when a problem can be reported and what happens after, and to save the PDF.
 3. **Return to {merchant}** (`successUrl?payment_id=`, when set).
 4. **The chat** (`DisputeChatThread`), once a problem is reported.
-5. **Report a problem** (`ReceiptReleaseCard`, a quiet link with the hours and minutes left,
-   `hoursMinutesLeft`, and one small line on what happens after; only while `canActOnOrder`).
+5. **Trouble with the coin and Advanced** (`ReceiptReleaseCard`), only when there is something to say.
 6. **Refund wallet** (`ReceiptRefundWalletCard`), only when its balance is above 0 or the payment is
    `refunded`, `resolved` or `disputed` (and a failed load only then), or this browser stored a
    Lightning send of it ([checkout/lightning.md](checkout/lightning.md#send-to-lightning-refund-wallet)):
    the card is not drawn at a zero balance on a happy payment.
 7. **Lock this receipt**, only for a receipt opened with a typed code: a labelled secondary action
    with its explanation (it forgets the typed code on this device; the local record stays).
+8. **Checked on this device** (`ReceiptCheckedNote`), the last line of the page, outside the paper and
+   folded: when this browser has the checkout record for the key (`pay:<id>`), the terms were checked
+   against the refund address and time it saved; otherwise against the key alone, and the protection
+   date and refund address are said to be as Antigone Pay reports them. Pin mismatch, mismatches or no
+   verdict block the whole receipt. Nothing is signed for an unverified contract.
 
 - **Read-only** without a key: merchant, description, amount, status, an underpaid note. A key whose
   pubkey is not the contract's `buyerPubkey` is refused.
-- **The two choices are shown** only while the coin can still move and the protection period runs
+- **Report a problem is shown** only while the coin can still move and the protection period runs
   (`receiptActsOnCoin`, `src/lib/payment-status.ts`: `awaiting_payment`, `expired` with an underpaid
   coin, `paid`, and `claimAt` in the future); in any other state there is nothing to sign and the
   receipt says what happened.
@@ -242,23 +242,12 @@ before receipt codes (a stored private key) still unlock; legacy `#k=<key>` link
   can't check this payment right now" with **Check again**, or "You paid more than once" (amounts
   only, ask the merchant to refund the extra payments before the protection date; after it they are
   claimed with this one).
-- **Confirm the order** (status `paid`; a confirmation dialog in plain words: the merchant is paid
-  `amount − fee` now instead of on {date}, a problem can no longer be reported, it cannot be undone;
-  the outputs breakdown, built from the verified params and the coin, is collapsed under "Show the
-  breakdown"; `useBuyerRelease`). `release` needs the buyer and the operator only
-  ([contract.md](contract.md#spend-builders)), so on the current contract version this browser
-  submits it itself: the coin is re-read by outpoint (`readContractCoin`, must be at the verified open
-  script), `buildSpend("release")` from the verified params, `submitRelease` (`.send()` with the
-  buyer key) to the operator, then `POST /api/pay/<id>/sync` so the page reads it now. The merchant
-  does nothing and is paid at once. The confirmation is final; a coin the operator reports spent in
-  the meantime is refused ("reload the page").
-  **Legacy contract versions** (payments created before `release` became buyer-only,
-  `verified.version.buyerOnlyRelease` false, [contract.md](contract.md#contract-versions)): one round
-  (R-P2-32) as before: `presignRelease` signs input 0 of the Arkade transaction and of every checkpoint
-  with the buyer key, and `POST /api/pay/<id>/release` stores them, signed by the same key; the
-  merchant's dashboard co-signs, submits and finalizes ([merchant.md](merchant.md#payments-dashboard)).
-  Once stored the card says so ("You confirmed this order…", **Confirm again** re-signs); a renewal
-  (or a problem report) moves the coin: the watcher drops the stored release.
+- **No early release.** The page does not offer the contract's `release`: a payment nobody reports is paid to
+  the merchant by `claim` after `claimAt`. The contract still has the function and `submitRelease`
+  (`spend.ts`) still builds it ([contract.md](contract.md#spend-builders)); the mobile app and the e2e script use it. On a
+  legacy contract version whose buyer already stored a signed release, the receipt says "You closed this
+  order. {merchant} collects the payment when they confirm too." and the merchant can still co-sign it
+  ([merchant.md](merchant.md#payments-dashboard)); a renewal drops it and the buyer cannot sign again.
 - **Advanced** (collapsed, and drawn only when something is actually available): "Pay the merchant
   now" (`ClaimNowButton`, the keyless `useClaimCoin`) once `claimAt` has passed on a `paid` payment,
   and a refresh of the payment (`RenewNowButton`, the keyless `useRenewCoin`) once its renewal
@@ -325,7 +314,7 @@ partial refund while the payment is `paid` or `disputed`, `{ merchantShare, psbt
 signatures only, useless without the buyer's), `getPublicRefundOffer`; 404 when there is none. Nothing in it is
 trusted: the page rebuilds the spend.
 
-**`POST /api/pay/[id]/release`** (legacy relay, `src/app/api/pay/[id]/release/route.ts`; only for payments on a
+**`POST /api/pay/[id]/release`** (legacy relay, no longer called by the pay page, `src/app/api/pay/[id]/release/route.ts`; only for payments on a
 contract version whose `release` needs the merchant too, the current version answers 409: the buyer releases
 alone): `signedRoute`, signer
 `payment-buyer` (the payment's `buyerPubkey`, [auth/flows.md](auth/flows.md)), body
@@ -467,7 +456,6 @@ saves its settings again.
 | Lightning       | `useLightningPayment` (`src/hooks/lightning.ts`)           | none (the solver and the operator, from the browser); only `POST /api/pay/[id]/sync` after the forward | —                                                                                |
 | Sync now        | `useCheckoutView` (each poll while awaiting)               | `GET`/`POST /api/pay/[id]/sync` (public, per-IP limit)                                                 | `syncPublicPayment` (`mutations-sync.ts`, [lifecycle.md](lifecycle.md))          |
 | Coin            | `useReceiptCoin`                                           | operator indexer `getVtxos` (from the browser)                                                         | —                                                                                |
-| Buyer release   | `useBuyerRelease` (`submitRelease`; legacy: `postSigned`)  | the operator, then `/sync`; legacy versions: `POST /api/pay/[id]/release` (signed, `payment-buyer`)    | `storeBuyerRelease` (`mutations-checkout.ts`)                                    |
 | Refund offer    | `useRefundOffer`, `useOfferCoin`, `useAcceptPartialRefund` | `GET /api/pay/[id]/refund-offer` (public); the operator (`submitTx`/`finalizeTx`), then `/sync`        | `getPublicRefundOffer` (`query-checkout.ts`), `cosignPartialRefund` (`spend.ts`) |
 | Renew now       | `useRenewCoin` (`src/hooks/payments.ts`, no key)           | the operator (intent), then `/sync`                                                                    | `submitUnsigned` (`src/lib/contract/spend.ts`)                                   |
 | Open dispute    | `useOpenDispute` (`postSigned`, key in the browser)        | the operator (`dispute`), `POST /api/pay/[id]/dispute` (signed, `payment-buyer`)                       | `submitDispute` (`spend.ts`), `storeDispute` (`mutations-dispute.ts`)            |

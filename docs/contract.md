@@ -85,8 +85,7 @@ merchant signature protected nothing; it only forced a relay (the buyer presigne
 PSBTs, the merchant co-signed). The analysis is in
 [contract/release-buyer-only-security.md](contract/release-buyer-only-security.md) (verdict: unchanged).
 `submitRelease(client, spend, artifacts?)` (`spend.ts`) is `.send()` on a client with the buyer's identity,
-like `submitDispute`: the pay page builds `buildSpend("release")` from the verified parameters and the coin
-read from the indexer, submits it and asks `/sync`; the merchant does nothing. A coin the operator already
+like `submitDispute`; the merchant does nothing. The pay page no longer offers it ([checkout.md](checkout.md#after-payment)): the mobile app and the e2e script submit it. A coin the operator already
 reports spent returns `duplicate`. Which contract versions have this leaf: [below](#contract-versions).
 
 **Two-party release (legacy versions; `partialRefund` still works this way)** (R-P2-8; `.send()` refuses a leaf with two user keys): `buildUnsignedTx` →

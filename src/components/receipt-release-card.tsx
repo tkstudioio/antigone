@@ -9,28 +9,17 @@ import { TicketSection } from "@/components/common/ticket";
 import { DownloadReceiptButton } from "@/components/download-receipt-button";
 import { ReceiptDisputeDialog } from "@/components/receipt-dispute-dialog";
 import { RenewNowButton } from "@/components/renew-now-button";
-import { canActOnOrder, formatWhen, hoursMinutesLeft } from "@/components/receipt-presentation";
+import { canActOnOrder, formatWhen } from "@/components/receipt-presentation";
 import {
   Alert,
   AlertDescription,
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
   AlertTitle,
   Button,
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@tkstudio/design-system";
-import { useBuyerRelease, useReceiptCoin, type CheckoutView } from "@/hooks/checkout";
-import type { PaymentParams } from "@/lib/contract/params";
-import { buildSpend } from "@/lib/contract/spend";
+import { useReceiptCoin, type CheckoutView } from "@/hooks/checkout";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import type { ReceiptPdfData } from "@/lib/receipt-pdf";
 import { formatPrice } from "@/lib/utils";
@@ -38,19 +27,16 @@ import { formatPrice } from "@/lib/utils";
 const outpointOf = (coin: { txid: string; vout: number }) => `${coin.txid}:${coin.vout}`;
 
 /**
- * The last part of the paper receipt: **Download receipt** and, while the payment is protected,
- * **Confirm the order** (pays the merchant now: this browser
- * submits it to the operator; on a legacy contract version, whose `release` also needs the merchant,
- * it is signed once and the merchant co-signs). For a VERIFIED contract only. Nothing when there is
- * neither.
+ * The footer of the paper receipt: **Download receipt** when this device holds the receipt code (the
+ * PDF carries it) and, only while the payment is protected, **Report a problem**. One note closes it. For a VERIFIED contract only.
  */
 export function ReceiptOrderSection({
+  pdfData,
   view,
   verified,
   privateKey,
   merchant,
   nowMs,
-  pdfData,
 }: {
   view: CheckoutView;
   verified: VerifiedPayment;
@@ -61,100 +47,71 @@ export function ReceiptOrderSection({
   pdfData: ReceiptPdfData | null;
 }) {
   const coins = useReceiptCoin(verified, view.coinOutpoint);
-  const release = useBuyerRelease(view.id);
   const claimAt = verified.params.claimAt * 1000;
   // Legacy: the payment's contract version needs the merchant's signature on `release`.
   const legacy = !verified.version.buyerOnlyRelease;
   const coin = coins.data?.coin ?? null;
   const outpoint = coin ? outpointOf(coin) : null;
-  const canConfirm =
-    coin !== null && !view.disputeOpened && canActOnOrder(view.status, claimAt, nowMs);
-
-  if (!canConfirm && !pdfData) return null;
+  const canAct = !view.disputeOpened && canActOnOrder(view.status, claimAt, nowMs);
+  const showActions = canAct && coin !== null && outpoint !== null;
+  if (!showActions && !pdfData) return null;
   return (
     <TicketSection className="py-2">
-      {canConfirm && legacy && view.buyerRelease && (
-        <p className="flex items-center gap-2 text-sm text-positive-text">
-          <CircleCheck className="size-4 shrink-0" />
-          You confirmed this order. {merchant} collects the payment when they confirm too.
-        </p>
+      {pdfData && (
+        <DownloadReceiptButton
+          data={pdfData}
+          variant="solid"
+          action="primary"
+          size="lg"
+          className="w-full"
+        />
       )}
-      {/* Side by side when they fit; on a narrow phone the confirm button goes on top. */}
-      <div className="flex flex-wrap-reverse items-center justify-center gap-2">
-        {pdfData && <DownloadReceiptButton data={pdfData} variant="link" action="muted" />}
-        {canConfirm &&
-          outpoint &&
-          (legacy && view.buyerRelease ? (
-            <Button
-              variant="outline"
-              action="muted"
-              loading={release.isPending}
-              onClick={() => release.mutate({ verified, outpoint, privateKey })}
-            >
-              Confirm again
-            </Button>
-          ) : (
-            <AlertDialog>
-              <AlertDialogTrigger asChild>
-                <Button
-                  variant="outline"
-                  action="positive"
-                  className="grow sm:grow-0"
-                  loading={release.isPending}
-                >
-                  <CircleCheck />
-                  Confirm the order
-                </Button>
-              </AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Confirm the order?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    {legacy
-                      ? `${merchant} can collect ${formatPrice(coin.value)} as soon as they confirm too. After that you can no longer report a problem, and it cannot be undone.`
-                      : `${merchant} is paid ${formatPrice(verified.params.amount - verified.params.fee)} right now instead of on ${formatWhen(claimAt)}. You can no longer report a problem, and it cannot be undone.`}
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <Breakdown params={verified.params} coin={coin} merchant={merchant} />
-                <AlertDialogFooter className="flex-col-reverse sm:flex-row">
-                  <AlertDialogCancel asChild>
-                    <Button variant="outline" action="muted">
-                      Not yet
-                    </Button>
-                  </AlertDialogCancel>
-                  <AlertDialogAction asChild>
-                    <Button
-                      action="positive"
-                      onClick={() => release.mutate({ verified, outpoint, privateKey })}
-                    >
-                      Confirm the order
-                    </Button>
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          ))}
-      </div>
+      {showActions && (
+        <>
+          {legacy && view.buyerRelease && (
+            <p className="flex items-center gap-2 text-sm text-positive-text">
+              <CircleCheck className="size-4 shrink-0" />
+              You closed this order. {merchant} collects the payment when they confirm too.
+            </p>
+          )}
+          <div className="flex justify-center">
+            <ReceiptDisputeDialog
+              paymentId={view.id}
+              verified={verified}
+              coin={coin}
+              outpoint={outpoint}
+              privateKey={privateKey}
+              merchant={merchant}
+            />
+          </div>
+        </>
+      )}
+      <p className="text-center text-xs text-pretty text-muted-foreground">
+        {showActions && (
+          <>
+            You can report a problem until {formatWhen(claimAt)}. After that {merchant} is paid
+            automatically.{" "}
+          </>
+        )}
+        {pdfData && "Save the PDF: without it this receipt cannot be recovered, not even by us."}
+      </p>
     </TicketSection>
   );
 }
 
 /**
- * Under the paper receipt, for a VERIFIED contract only: "Report a problem" with the time left while
- * the payment is protected, and what went wrong with the coin (not found, paid twice). System upkeep (paying the
- * merchant after the protection period, renewing the coin) hides under a collapsed "Advanced" and
- * shows only when it is actually available.
+ * Under the paper receipt, for a VERIFIED contract only: what went wrong with the coin (not found,
+ * paid twice). System upkeep (paying the merchant after the protection period, renewing the coin)
+ * hides under a collapsed "Advanced" and shows only when it is actually available.
  */
 export function ReceiptReleaseCard({
   view,
   verified,
-  privateKey,
   merchant,
   nowMs,
 }: {
   view: CheckoutView;
   verified: VerifiedPayment;
-  privateKey: string;
   merchant: string;
   nowMs: number;
 }) {
@@ -197,27 +154,11 @@ export function ReceiptReleaseCard({
   const renewOpens = expiresAt === null ? null : expiresAt - verified.params.renewalWindow * 1000;
   const canSettle = view.status === "paid" && claimAt <= nowMs;
   const canRenew = renewOpens !== null && renewOpens <= nowMs;
+  if (!paidTwice && !canSettle && !canRenew) return null;
 
   return (
     <div className="space-y-4">
       {paidTwice}
-      {canActOnOrder(view.status, claimAt, nowMs) && (
-        <div className="flex flex-col items-center gap-1 text-center">
-          <ReceiptDisputeDialog
-            timeLeft={hoursMinutesLeft(claimAt, nowMs)}
-            paymentId={view.id}
-            verified={verified}
-            coin={coin}
-            outpoint={outpoint}
-            privateKey={privateKey}
-            merchant={merchant}
-          />
-          <p className="text-xs text-pretty text-muted-foreground">
-            You can report a problem until {formatWhen(claimAt)}. After that {merchant} is paid
-            automatically.
-          </p>
-        </div>
-      )}
       {(canSettle || canRenew) && (
         <Collapsible>
           <CollapsibleTrigger className="group flex items-center gap-1.5 text-sm text-muted-foreground">
@@ -251,54 +192,6 @@ export function ReceiptReleaseCard({
         </Collapsible>
       )}
     </div>
-  );
-}
-
-/** Who gets what when the order is confirmed (collapsed): from the verified contract and this coin. */
-function Breakdown({
-  params,
-  coin,
-  merchant,
-}: {
-  params: PaymentParams;
-  coin: VirtualCoin;
-  merchant: string;
-}) {
-  let outputs: { script: string; amount: number }[];
-  try {
-    outputs = buildSpend("release", { params, vtxo: coin }).outputs;
-  } catch {
-    return (
-      <p className="text-sm text-negative-text">
-        This order cannot be confirmed right now: nothing will be changed.
-      </p>
-    );
-  }
-  const label = (script: string) =>
-    script === params.merchantScript
-      ? `To ${merchant}`
-      : script === params.feeScript
-        ? "Service fee"
-        : script === params.buyerRefundScript
-          ? "Back to you (extra amount)"
-          : "Other";
-  return (
-    <Collapsible>
-      <CollapsibleTrigger className="group flex items-center gap-1.5 text-sm text-muted-foreground">
-        Show the breakdown
-        <ChevronDown className="size-4 transition-transform group-aria-expanded:rotate-180 motion-reduce:transition-none" />
-      </CollapsibleTrigger>
-      <CollapsibleContent className="pt-2">
-        <dl className="space-y-1 text-sm">
-          {outputs.map((out, i) => (
-            <div key={i} className="flex justify-between gap-4">
-              <dt className="text-muted-foreground">{label(out.script)}</dt>
-              <dd className="font-medium">{formatPrice(out.amount)}</dd>
-            </div>
-          ))}
-        </dl>
-      </CollapsibleContent>
-    </Collapsible>
   );
 }
 

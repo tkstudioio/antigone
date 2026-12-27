@@ -2,18 +2,19 @@
 
 import { ShieldCheck } from "lucide-react";
 
-import { Amount, Badge, Card, CardContent, Muted } from "@tkstudio/design-system";
+import { Badge } from "@tkstudio/design-system";
+import { Ticket, TicketSection } from "@/components/common/ticket";
 import { Identicon } from "@/components/identicon";
-import { PaymentItemsList } from "@/components/payment-items-list";
+import { PrintedOrder } from "@/components/printed-order";
 import { BUYER_STATUS_LABELS } from "@/components/receipt-presentation";
 import type { PaymentItem } from "@/lib/payment-items";
-import { formatPrice } from "@/lib/utils";
 
 /**
- * The order on top of every stage before the receipt: who, what, how much. Neutral until the
- * contract is verified in this browser; then a small "Checked" mark (never a warning before).
+ * The paper receipt of every stage before the payment: the printed order (who, what, how much),
+ * then, past the perforation, the stage itself (`children`). Neutral until the contract is
+ * verified in this browser; then a small "Checked" mark (never a warning before).
  */
-export function CheckoutOrderSummary({
+export function CheckoutTicket({
   merchantPubkey,
   merchant,
   description,
@@ -21,6 +22,7 @@ export function CheckoutOrderSummary({
   amount,
   status,
   checked,
+  children,
 }: {
   merchantPubkey: string;
   merchant: string;
@@ -31,22 +33,15 @@ export function CheckoutOrderSummary({
   status: string;
   /** The contract passed verification in this browser. */
   checked: boolean;
+  children: React.ReactNode;
 }) {
   const showStatus = status !== "created" && status !== "awaiting_payment";
   return (
-    <Card>
-      <CardContent className="flex flex-col gap-4">
-        <div className="flex items-center gap-3">
-          <Identicon value={merchantPubkey} size={40} />
-          <div className="min-w-0">
-            <p className="truncate font-medium">{merchant}</p>
-            <Muted className="text-pretty">{description}</Muted>
-          </div>
-        </div>
-        <PaymentItemsList items={items} className="border-y border-border" />
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Amount>{formatPrice(amount)}</Amount>
-          <div className="flex items-center gap-2">
+    <Ticket medallion={<Identicon value={merchantPubkey} size={64} />}>
+      <TicketSection className="gap-6 pt-2 font-mono">
+        <PrintedOrder merchant={merchant} description={description} items={items} amount={amount} />
+        {(showStatus || checked) && (
+          <div className="flex flex-wrap items-center justify-center gap-2 font-sans">
             {showStatus && (
               <Badge variant="soft" action="muted">
                 {BUYER_STATUS_LABELS[status] ?? status}
@@ -59,8 +54,9 @@ export function CheckoutOrderSummary({
               </span>
             )}
           </div>
-        </div>
-      </CardContent>
-    </Card>
+        )}
+      </TicketSection>
+      <TicketSection>{children}</TicketSection>
+    </Ticket>
   );
 }

@@ -60,11 +60,10 @@ Arkade operator co-signs every spend after checking it.
 | `bounce`    | nobody    | any time                         | buyer: the whole coin (only for a coin too small to be a payment)                                        | the gateway's tick                         |
 | `renew`     | nobody    | last 24 h before batch expiry    | the same contract, a fresh batch expiry                                                                  | the renewal job, or **Renew now**          |
 
-## Path 1: release (the happy path)
+## Path 1: nobody reports a problem (the happy path)
 
-The buyer pays and is satisfied. Either the buyer confirms the order early (you do nothing), or nobody does
-anything and the tick claims after `claimAt`. Both pay exactly the same outputs. (Payments created
-before `release` became buyer-only still need your co-signature, see
+The buyer pays and is satisfied: nobody does anything and the tick claims for you after `claimAt`. (The
+contract also has a `release`, which the payment page does not offer, see
 [Funds](/docs/funds#after-the-buyer-releases-nothing-to-do).)
 
 ```mermaid
@@ -76,13 +75,8 @@ sequenceDiagram
   B->>O: pays the contract address
   G->>O: watcher sees the full coin
   G->>M: payment.paid
-  alt Buyer confirms early
-    B->>O: Confirm the order (payment page): the buyer's browser submits the release
-    Note over M: nothing to do: the money is already on its way to your wallet
-  else Nobody acts
-    Note over G: claimAt passes (7 days)
-    G->>O: tick submits claim (keyless)
-  end
+  Note over G: claimAt passes (7 days)
+  G->>O: tick submits claim (keyless)
   G->>M: payment.released (amount − fee is in your wallet)
 ```
 
@@ -96,14 +90,13 @@ three moments, each with one obvious thing to do:
   window. Nothing is shown to pay until the buyer's browser has verified the payment. Where the
   gateway enables Lightning, an **Arkade** / **Lightning** switch lets the buyer pay from a Lightning
   wallet instead (they pay the Lightning provider's fee on top); for you it is the same payment.
-- **Paid.** When the payment arrives the page prints a receipt, **Payment received**, with your name,
+- **Paid.** When the payment arrives the page prints a receipt with your name,
   the items, the total and the date, and offers **Download receipt** (a PDF) and, if you set a `successUrl`, **Return to
-  \{your shop\}**. Its "Keep your receipt" part shows the receipt code.
-- **Receipt.** The same page afterwards. It reads, by status: `paid` "Protected until \{date\}" with
-  the days left, `released` "Completed, you have been paid", `disputed` "Under review, an independent
+  \{your shop\}**. Without the PDF, or this browser, the receipt cannot be recovered.
+- **Receipt.** The same page afterwards. It reads, by status: `paid` until when a problem can be
+  reported, `released` "Completed, you have been paid", `disputed` "Under review, an independent
   reviewer decides by \{date\}", `refunded` the amount that is back with the buyer, `resolved` the
-  outcome. While the payment is protected the buyer has two choices: **Confirm the order** (you are
-  paid at once) or **Report a problem** (Path 3). A refund you offered appears on top as **Accept
+  outcome. While the payment is protected the buyer has one choice: **Report a problem** (Path 3). A refund you offered appears on top as **Accept
   refund**.
 
 The page uses the words in bold above, not the API's: `released` is shown to the buyer as

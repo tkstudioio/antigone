@@ -6,8 +6,6 @@ import { ChevronDown, Wallet } from "lucide-react";
 
 import {
   Button,
-  Card,
-  CardContent,
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
@@ -70,68 +68,64 @@ export function CheckoutPayStep({ verified, refundAddress }: Props) {
   const qrValue = addressOnly ? address : request;
 
   return (
-    <Card>
-      <CardContent className="space-y-5">
-        <div className="space-y-3">
-          <QrBox
-            value={qrValue}
-            title={
-              addressOnly ? "QR code of the payment address" : "QR code of the payment request"
-            }
-          />
-          <p className="text-center text-sm text-muted-foreground" aria-live="polite">
-            {addressOnly
-              ? "Address only: enter the amount in your wallet"
-              : "Scan with an Arkade wallet"}
-          </p>
+    <div className="space-y-5">
+      <div className="space-y-3">
+        <QrBox
+          value={qrValue}
+          title={addressOnly ? "QR code of the payment address" : "QR code of the payment request"}
+        />
+        <p className="text-center text-sm text-muted-foreground" aria-live="polite">
+          {addressOnly
+            ? "Address only: enter the amount in your wallet"
+            : "Scan with an Arkade wallet"}
+        </p>
+      </div>
+
+      <Button size="lg" className="w-full" asChild>
+        <a href={request}>
+          <Wallet />
+          Open in wallet
+        </a>
+      </Button>
+
+      <div className="space-y-2">
+        <CopyRow label="Payment request" value={request} />
+        <CopyRow label="Address" value={address} />
+        <div className="flex justify-center">
+          <Button
+            type="button"
+            variant="link"
+            action="muted"
+            size="sm"
+            onClick={() => setAddressOnly((value) => !value)}
+          >
+            {addressOnly ? "Show the request with the amount" : "Show the address only"}
+          </Button>
         </div>
+      </div>
 
-        <Button size="lg" className="w-full" asChild>
-          <a href={request}>
-            <Wallet />
-            Open in wallet
-          </a>
-        </Button>
-
-        <div className="space-y-2">
-          <CopyRow label="Payment request" value={request} />
-          <CopyRow label="Address" value={address} />
-          <div className="flex justify-center">
-            <Button
-              type="button"
-              variant="link"
-              action="muted"
-              size="sm"
-              onClick={() => setAddressOnly((value) => !value)}
-            >
-              {addressOnly ? "Show the request with the amount" : "Show the address only"}
-            </Button>
-          </div>
-        </div>
-
-        <Collapsible className="border-t pt-4">
-          <CollapsibleTrigger className="group flex w-full items-center justify-between gap-2 text-left text-sm">
-            <span className="font-medium">
-              Protected until {formatWhen(params.claimAt * 1000)} · service fee included
-            </span>
-            <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-aria-expanded:rotate-180 motion-reduce:transition-none" />
-          </CollapsibleTrigger>
-          <CollapsibleContent className="pt-3">
-            <DetailList>
-              <DetailRow label="The merchant receives">
-                {formatPrice(params.amount - params.fee)}
-              </DetailRow>
-              <DetailRow label="Service fee">{formatPrice(params.fee)}</DetailRow>
-              <DetailRow label="Report a problem until">
-                {formatWhen(params.claimAt * 1000)}
-              </DetailRow>
-              <DetailRow label="A refund can only go to" mono>
-                {refundAddress}
-              </DetailRow>
-            </DetailList>
-          </CollapsibleContent>
-        </Collapsible>
-      </CardContent>
-    </Card>
+      <Collapsible className="border-t border-dashed border-input pt-4">
+        <CollapsibleTrigger className="group flex w-full items-center justify-between gap-2 text-left text-sm">
+          <span className="font-medium">
+            Protected until {formatWhen(params.claimAt * 1000)} · service fee included
+          </span>
+          <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-aria-expanded:rotate-180 motion-reduce:transition-none" />
+        </CollapsibleTrigger>
+        <CollapsibleContent className="pt-3">
+          <DetailList>
+            <DetailRow label="The merchant receives">
+              {formatPrice(params.amount - params.fee)}
+            </DetailRow>
+            <DetailRow label="Service fee">{formatPrice(params.fee)}</DetailRow>
+            <DetailRow label="Report a problem until">
+              {formatWhen(params.claimAt * 1000)}
+            </DetailRow>
+            <DetailRow label="A refund can only go to" mono>
+              {refundAddress}
+            </DetailRow>
+          </DetailList>
+        </CollapsibleContent>
+      </Collapsible>
+    </div>
   );
 }

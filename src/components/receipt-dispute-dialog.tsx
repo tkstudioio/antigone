@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { VirtualCoin } from "@arkade-os/sdk";
 import { Controller } from "react-hook-form";
-import { Scale, TriangleAlert } from "lucide-react";
+import { TriangleAlert } from "lucide-react";
 
 import {
   Alert,
@@ -46,11 +46,8 @@ export function ReceiptDisputeDialog({
   outpoint,
   privateKey,
   merchant,
-  timeLeft,
 }: {
   merchant: string;
-  /** Time left to report, shown in the button ("143h 05m"). */
-  timeLeft: string | null;
   paymentId: string;
   verified: VerifiedPayment;
   coin: VirtualCoin;
@@ -78,9 +75,8 @@ export function ReceiptDisputeDialog({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button action="muted" variant="link">
-          <Scale /> Report a problem
-          {timeLeft && <span className="font-mono text-xs tabular-nums">{timeLeft}</span>}
+        <Button action="negative" variant="link">
+          Report a problem
         </Button>
       </DialogTrigger>
       <DialogContent>

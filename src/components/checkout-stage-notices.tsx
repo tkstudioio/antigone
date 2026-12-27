@@ -8,11 +8,6 @@ import {
   AlertDescription,
   AlertTitle,
   Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
@@ -184,7 +179,7 @@ export function CheckoutWorking({ children }: { children: React.ReactNode }) {
   return (
     <div
       role="status"
-      className="flex items-center justify-center gap-3 rounded-lg border bg-card px-4 py-8 text-sm text-muted-foreground"
+      className="flex items-center justify-center gap-3 py-6 text-sm text-muted-foreground"
     >
       <Spinner />
       {children}
@@ -205,28 +200,26 @@ export function CheckoutLocked({
   onSubmit: (input: string) => void;
 }) {
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <KeyRound className="size-5 text-muted-foreground" />
+    <div className="space-y-4">
+      <div className="space-y-1.5">
+        <h2 className="flex items-center gap-2 font-sans-semibold text-base">
+          <KeyRound className="size-5 shrink-0 text-muted-foreground" />
           {wrongKey
             ? "That code belongs to a different payment"
             : unpaid
               ? "This payment was started on another device"
               : "Enter your receipt code"}
-        </CardTitle>
-        <CardDescription>
+        </h2>
+        <p className="text-sm text-muted-foreground">
           {wrongKey
             ? "Check that you are using the code saved for this payment."
             : unpaid
               ? `Enter its receipt code to continue here, or ask ${merchant} for a new payment link.`
               : "It opens your receipt on this device."}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <ReceiptCodeForm onSubmit={onSubmit} />
-      </CardContent>
-    </Card>
+        </p>
+      </div>
+      <ReceiptCodeForm onSubmit={onSubmit} />
+    </div>
   );
 }
 

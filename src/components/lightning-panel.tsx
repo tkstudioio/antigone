@@ -4,16 +4,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { match } from "ts-pattern";
 
 import { CopyRow, QrBox } from "@/components/checkout-pay-step";
-import {
-  Button,
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  SegmentedControl,
-  SegmentedControlItem,
-  Spinner,
-} from "@tkstudio/design-system";
+import { Button, SegmentedControl, SegmentedControlItem, Spinner } from "@tkstudio/design-system";
 import type { useLightningPayment } from "@/hooks/lightning";
 import { maxLightningFee } from "@/lib/lightning/guards";
 import type { LightningStage } from "@/lib/lightning/stage";
@@ -61,7 +52,7 @@ export function PaymentMethods({
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-5">
       <SegmentedControl
         aria-label="Payment method"
         value={shown}
@@ -126,11 +117,9 @@ export function LightningPanel({
   );
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">Pay with Lightning</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4" aria-live="polite">
+    <section className="space-y-4">
+      <h2 className="font-sans-semibold text-base">Pay with Lightning</h2>
+      <div className="space-y-4" aria-live="polite">
         {match(stage)
           .with({ kind: "idle" }, { kind: "quoting" }, () => (
             <Busy>Getting the Lightning fee…</Busy>
@@ -241,7 +230,7 @@ export function LightningPanel({
             </>
           ))
           .exhaustive()}
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 }

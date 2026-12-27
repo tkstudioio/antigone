@@ -1,42 +1,38 @@
 "use client";
 
-import { Fragment } from "react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@tkstudio/design-system";
+import { Card, CardContent, CardHeader, CardTitle } from "@tkstudio/design-system";
 import { KeyRound } from "lucide-react";
 
 import { CopyButton } from "@/components/common/copy-button";
 import { DownloadReceiptButton } from "@/components/download-receipt-button";
 import type { ReceiptPdfData } from "@/lib/receipt-pdf";
 
-/** Why the code matters, in one sentence. */
-export const RECEIPT_CODE_NOTE =
-  "This code is the only way to manage this payment from another device. Nobody can recover it for you.";
+/** Why to keep it: the code derives the buyer key, and the PDF carries the code. */
+const KEEP_RECEIPT_NOTE =
+  "Save the PDF or the receipt code. Without one of them this receipt cannot be recovered, not even by us.";
 
-/** The receipt code with its copy button. */
-export function ReceiptCode({ code }: { code: string }) {
+/** How to keep the receipt: the PDF first, the code as a plain copy. The code is never shown. */
+export function KeepReceipt({ code, pdfData }: { code: string; pdfData: ReceiptPdfData }) {
   return (
-    <div className="flex items-start gap-2 rounded-md border bg-muted px-3 py-2.5">
-      <p className="min-w-0 flex-1 font-mono text-sm" aria-label="Receipt code">
-        {/* Lines break only after a dash, never inside a group. */}
-        {code.split("-").map((group, i) => (
-          <Fragment key={i}>
-            {i > 0 && (
-              <>
-                -<wbr />
-              </>
-            )}
-            <span className="whitespace-nowrap">{group}</span>
-          </Fragment>
-        ))}
-      </p>
-      <CopyButton value={code} label="Copy receipt code" successText="Receipt code copied" />
+    <div className="flex flex-col items-center gap-3 text-center">
+      <p className="text-sm text-pretty text-muted-foreground">{KEEP_RECEIPT_NOTE}</p>
+      <div className="flex flex-col items-center gap-1">
+        <DownloadReceiptButton data={pdfData} variant="link" action="primary" />
+        <CopyButton
+          value={code}
+          label="Copy receipt code"
+          text="Copy receipt code"
+          successText="Receipt code copied"
+          showLabel
+        />
+      </div>
     </div>
   );
 }
 
 /**
  * "Keep your receipt" as a card of its own, for the stages without the paper receipt
- * (`ReceiptTicket` prints the code itself): the receipt code (copy, download) and why it matters.
+ * (`ReceiptTicket` has the same part): download the PDF, copy the code, and why it matters.
  * The code derives the buyer key, so it is the only way to manage this payment from another device.
  * There is no input and no gate.
  */
@@ -48,11 +44,9 @@ export function ReceiptCodeCard({ code, pdfData }: { code: string; pdfData: Rece
           <KeyRound className="size-4 text-muted-foreground" />
           Keep your receipt
         </CardTitle>
-        <CardDescription>{RECEIPT_CODE_NOTE}</CardDescription>
       </CardHeader>
-      <CardContent className="space-y-3">
-        <ReceiptCode code={code} />
-        <DownloadReceiptButton data={pdfData} label="Download receipt (PDF)" />
+      <CardContent>
+        <KeepReceipt code={code} pdfData={pdfData} />
       </CardContent>
     </Card>
   );
