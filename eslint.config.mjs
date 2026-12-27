@@ -36,6 +36,10 @@ const eslintConfig = defineConfig([
     ".next/**",
     // `pnpm e2e:happy`'s own build directory.
     ".next-e2e/**",
+    // `pnpm test:e2e`: its build directory and what it reports.
+    ".next-playwright/**",
+    "playwright-report/**",
+    "test-results/**",
     "out/**",
     "build/**",
     "next-env.d.ts",
