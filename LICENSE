@@ -1,0 +1,65 @@
+Antigone Pay — Source-Available License (view only)
+
+Copyright (c) 2026 TKStudio. All rights reserved.
+
+This repository is published so that anyone can read the code and check how
+Antigone Pay works. It is NOT open source software.
+
+1. What you may do
+
+   You may view and read the source code, the documentation and the other
+   files in this repository (the "Software"), on the platform where TKStudio
+   publishes it, for the purpose of inspecting, auditing and discussing it.
+
+   You may report security vulnerabilities as described in SECURITY.md.
+
+2. What you may not do
+
+   Without prior written permission from TKStudio you may not:
+
+   a. use, run, deploy or host the Software, in whole or in part, for any
+      purpose, commercial or not;
+   b. copy, modify, merge, translate or create derivative works of the
+      Software;
+   c. publish, distribute, sublicense or sell the Software or any copy or
+      derivative of it;
+   d. use the Software, or parts of it, to build or operate a product or
+      service;
+   e. remove or alter this notice or any copyright notice.
+
+   Rights that the hosting platform's terms of service grant to its users
+   (for example viewing and forking a public repository on GitHub) are not
+   restricted by this license, and are not extended by it either.
+
+3. Integration exception
+
+   A merchant that integrates its own shop with a gateway operated by
+   TKStudio may copy, unmodified, the files that the integration
+   documentation (the `/docs` section, `content/docs/`) explicitly tells
+   integrators to copy, and use them only to verify the events and payments
+   of that integration. Every copy must keep this notice.
+
+4. Third-party software
+
+   The Software depends on third-party packages, each under its own license.
+   This license does not apply to them.
+
+5. No trademark rights
+
+   This license grants no right to the names "Antigone", "Antigone Pay" or
+   "TKStudio", or to their logos.
+
+6. No warranty, no liability
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+   THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+   FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.
+
+7. Termination
+
+   Any use outside these terms ends the permissions above automatically.
+
+For permissions beyond this license: contact@tkstudio.io
