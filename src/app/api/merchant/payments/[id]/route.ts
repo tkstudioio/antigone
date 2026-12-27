@@ -1,4 +1,4 @@
-import { apiError } from "@/lib/api-route";
+import { paymentResponse } from "@/lib/api-route";
 import { requireSessionRoute } from "@/lib/auth/session";
 import { getMerchantPaymentDetail } from "@/lib/backend/query-payments";
 
@@ -9,7 +9,5 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   const auth = await requireSessionRoute();
   if (!auth.ok) return auth.response;
   const { id } = await params;
-  const payment = await getMerchantPaymentDetail(auth.session.user.pubkey, id);
-  if (!payment) return apiError(404, "Payment not found");
-  return Response.json(payment, { headers: { "Cache-Control": "no-store" } });
+  return paymentResponse(getMerchantPaymentDetail(auth.session.user.pubkey, id));
 }

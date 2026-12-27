@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { isLinkOf, requestedTerms } from "@/lib/link-pin";
 import { CONTRACT_VERSIONS, CURRENT_VERSION } from "@/lib/contract/versions";
 import { testKey } from "@/test/sign-request";
 import type { MerchantPaymentsQuery } from "@/validators/payments";
@@ -111,7 +112,11 @@ describe("createPayment", () => {
     });
     expect(payment.id).toMatch(/^pay_[0-9a-f]{32}$/);
     const { appUrl } = await import("@/lib/config");
-    expect(payment.checkoutUrl).toBe(`${appUrl()}/pay/${payment.id}`);
+    // The link of exactly this order, for this merchant's key.
+    expect(payment.checkoutUrl.startsWith(`${appUrl()}/pay/${payment.id}#c=`)).toBe(true);
+    const order = requestedTerms(payment.id, pubkey, INPUT);
+    expect(isLinkOf(payment.checkoutUrl, appUrl(), order)).toBe(true);
+    expect(isLinkOf(payment.checkoutUrl, appUrl(), { ...order, amount: 1 })).toBe(false);
     const ttl = new Date(payment.expiresAt).getTime() - before;
     expect(ttl).toBeGreaterThan(29 * 60_000);
     expect(ttl).toBeLessThan(31 * 60_000);
@@ -420,7 +425,7 @@ describe("listMerchantPayments", () => {
     });
   });
 
-  it("filters by status and searches id, reference and description", async () => {
+  it("filters by status and searches part of the id or the whole reference", async () => {
     const owner = await merchant();
     const { payment: tea } = await mutations.createPayment(owner, {
       ...INPUT,
@@ -434,9 +439,17 @@ describe("listMerchantPayments", () => {
       (await queries.listMerchantPayments(owner, { ...all, ...q })).data.map((r) => r.id);
     expect(await ids({ status: "paid" })).toEqual([coffee.id]);
     expect(await ids({ search: "order-TEA" })).toEqual([tea.id]);
-    expect(await ids({ search: "green" })).toEqual([tea.id]);
+    expect(await ids({ search: "order-TEA", status: "paid" })).toEqual([]);
+    // Encrypted in the database: neither a part of a reference nor a description can be searched.
+    expect(await ids({ search: "order-" })).toEqual([]);
+    expect(await ids({ search: "green" })).toEqual([]);
+    // The same reference of another merchant stays its own.
+    const { payment: foreign } = await mutations.createPayment(await merchant(), {
+      ...INPUT,
+      reference: "ORDER-tea",
+    });
+    expect(await ids({ search: "order-tea" })).not.toContain(foreign.id);
     expect(await ids({ search: coffee.id.slice(4, 14) })).toEqual([coffee.id]);
-    expect(await ids({ search: "green", status: "paid" })).toEqual([]);
   });
 
   it("flags a signed release only when it parses, as the detail does", async () => {
@@ -481,7 +494,8 @@ describe("getMerchantPaymentDetail", () => {
       description: INPUT.description,
       contractParams: null,
       buyerRelease: null,
-      feeAddressAction: { id: feeAction.id },
+      // This test's fee action is not really signed: it is no evidence, so it is not handed out.
+      feeAddressAction: null,
     });
     const ids = detail!.payoutActions.map((a) => a.id);
     expect(ids.slice(0, 2)).toEqual([third.id, second.id]);
@@ -522,7 +536,7 @@ describe("getMerchantPaymentDetail", () => {
     // Each stored release tells the merchant to co-sign; the refused one wrote nothing.
     const events = await db.webhookEvent.findMany({ where: { paymentId: payment.id } });
     expect(events.map((e) => e.type)).toEqual(["payment.release_signed", "payment.release_signed"]);
-    const payload = JSON.parse(events[0].payload) as { type: string; data: { status: string } };
+    const payload = JSON.parse(events[0].payload!) as { type: string; data: { status: string } };
     expect(payload.data.status).toBe("paid");
   });
 

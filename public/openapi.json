@@ -204,7 +204,17 @@
             }
           },
           "403": {
-            "description": "The merchant is suspended, or has no settings (no payout address) yet.",
+            "description": "The merchant is suspended, is the arbiter's account, or has no settings (no payout address) yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Idempotent replay of a payment that is no longer the one you created (its merchant, amount or order was changed): do not use it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -215,6 +225,16 @@
           },
           "422": {
             "description": "Invalid fields (`issues`); bad `Idempotency-Key`; the key reused with another body; amount too small (`minimum`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 60 calls per minute for the merchant, or 1,000 open (`created`) payments (defaults; the gateway may set others).",
             "content": {
               "application/json": {
                 "schema": {
@@ -286,7 +306,7 @@
             }
           },
           "403": {
-            "description": "The merchant is suspended.",
+            "description": "The merchant is suspended, or is the arbiter's account.",
             "content": {
               "application/json": {
                 "schema": {
@@ -304,6 +324,26 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "The stored payment is not the one you created (its merchant, amount or order was changed): do not use it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 600 `/api/v1` calls per minute from one IP address.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -311,8 +351,8 @@
     "/api/pay/{id}": {
       "get": {
         "operationId": "getCheckoutView",
-        "summary": "Public checkout view",
-        "description": "What the hosted checkout shows and verifies. Public: anyone with the payment link can read it. Never contains the webhook URL, metadata or idempotency key.",
+        "summary": "Checkout view",
+        "description": "What the hosted checkout shows and verifies, for whoever has the payment link: send the token of its fragment (`#c=<pin>.<token>`) in the `x-payment-access` header. With the id alone the answer is the limited view: status, amount, expiry and the merchant's name. Never contains the webhook URL, metadata or idempotency key.",
         "tags": [
           "Public"
         ],
@@ -326,21 +366,58 @@
               "type": "string",
               "pattern": "^pay_[0-9a-f]{32}$"
             }
+          },
+          {
+            "name": "x-payment-access",
+            "in": "header",
+            "required": false,
+            "description": "The token of the payment link: the 32 hex characters after the dot.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "The checkout view.",
+            "description": "The checkout view, limited without a valid token (`limited: true`).",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CheckoutView"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/CheckoutView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LimitedCheckoutView"
+                    }
+                  ]
                 }
               }
             }
           },
           "404": {
             "description": "Unknown or malformed id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The payment's record was changed after its creation: it cannot be paid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 240 calls per minute from one IP address.",
             "content": {
               "application/json": {
                 "schema": {
@@ -356,7 +433,7 @@
       "post": {
         "operationId": "syncPayment",
         "summary": "Sync a payment now",
-        "description": "Reads this payment's coins from the Arkade indexer now (the same logic as the 15-minute tick) and answers its status. Writes status changes and their webhook events; never submits a spend. Also available as GET. Rate limit: 30 calls per minute per client IP.",
+        "description": "Reads this payment's coins from the Arkade indexer now (the same logic as the 15-minute tick) and answers its status. Writes status changes and their webhook events; never submits a spend. The indexer is read at most once every 3 seconds per payment: a call within them, or whose read failed, answers the stored status with `read: false` and `retryAfterMs`. Also available as GET. Rate limit: 30 calls per minute per client IP.",
         "tags": [
           "Public"
         ],
@@ -473,6 +550,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PublicConfig"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -827,7 +914,7 @@
     "payment.release_signed": {
       "post": {
         "summary": "payment.release_signed",
-        "description": "Legacy, only for payments created before `release` became buyer-only (never sent for a current payment, whose release pays you with no action). Not a status change (`data.status` stays `paid`): the buyer clicked **Confirm the order** on the receipt. Open the payment in the dashboard and click **Get paid now** to collect now; otherwise the coin is claimed for you after `claimAt`. Sent again if the buyer re-signs (e.g. after a renewal).\n\nSent by the tick (every 15 minutes) to your webhook URL; retried after 1 m, 5 m, 30 m, 2 h and 12 h (6 attempts, at the first tick after each wait) until a 2xx. Redirects are not followed; the timeout is 10 s. Verify `x-gateway-signature` on the raw body, then deduplicate on `id`.",
+        "description": "Legacy, only for payments created before `release` became buyer-only (never sent for a current payment, whose release pays you with no action). Not a status change (`data.status` stays `paid`): the buyer signed a release (the payment page no longer offers it). Open the payment in the dashboard and click **Get paid now** to collect now; otherwise the coin is claimed for you after `claimAt`.\n\nSent by the tick (every 15 minutes) to your webhook URL; retried after 1 m, 5 m, 30 m, 2 h and 12 h (6 attempts, at the first tick after each wait) until a 2xx. Redirects are not followed; the timeout is 10 s. Verify `x-gateway-signature` on the raw body, then deduplicate on `id`.",
         "operationId": "webhook-payment-release_signed",
         "tags": [
           "Webhooks"
@@ -899,6 +986,11 @@
             "type": "string",
             "description": "`pay_` + 32 hex characters."
           },
+          "merchantPubkey": {
+            "type": "string",
+            "pattern": "^0[23][0-9a-f]{64}$",
+            "description": "The merchant the payment pays. Compare it with your own public key."
+          },
           "reference": {
             "description": "Your own reference (e.g. the order id), as sent at creation.",
             "type": [
@@ -911,7 +1003,7 @@
           },
           "checkoutUrl": {
             "type": "string",
-            "description": "Hosted checkout page to send the buyer to: `${APP_URL}/pay/<id>`."
+            "description": "Hosted checkout page to send the buyer to: `${APP_URL}/pay/<id>#c=<pin>.<token>`. Use it exactly as returned: without the part after `#` the page cannot open the order and does not take the payment. Whoever has the whole link can read the order."
           },
           "amount": {
             "type": "integer",
@@ -1021,6 +1113,7 @@
         },
         "required": [
           "id",
+          "merchantPubkey",
           "reference",
           "status",
           "checkoutUrl",
@@ -1059,6 +1152,10 @@
         "enum": [
           "swept",
           "underpaid",
+          "carries_asset",
+          "coin_at_risk",
+          "unrolled",
+          "late",
           "bounced",
           "extra_coin",
           "unclassified",
@@ -1066,7 +1163,10 @@
           "ambiguous_renewal",
           "renew_fee",
           "renew_overdue",
-          "unspendable"
+          "unspendable",
+          "spend_failing",
+          "unreadable",
+          "altered"
         ],
         "description": "A watcher alert on the payment. Flags are never removed once set."
       },
@@ -1196,6 +1296,10 @@
               "paymentId": {
                 "type": "string"
               },
+              "sequence": {
+                "description": "1, 2, 3, … per payment, in the order the changes happened. Events can arrive out of order: ignore one whose `sequence` is not above the highest you processed for the payment. Absent in events written before it existed.",
+                "type": "integer"
+              },
               "reference": {
                 "type": [
                   "string",
@@ -1234,7 +1338,8 @@
                 "type": "array",
                 "items": {
                   "type": "string"
-                }
+                },
+                "description": "The watcher's flags (`PaymentFlag`) as of the change. `late`: paid by a coin created after the pay deadline, so check the price before you ship; it is on `payment.paid` and on every later event of the payment."
               },
               "contractVersion": {
                 "type": "string",
@@ -1417,6 +1522,10 @@
             "pattern": "^0[23][0-9a-f]{64}$",
             "description": "33-byte compressed secp256k1 public key, hex."
           },
+          "audience": {
+            "type": "string",
+            "description": "Origin of the gateway the request was signed for. Part of the signed message: compare it with the origin you trust."
+          },
           "method": {
             "type": "string"
           },
@@ -1446,6 +1555,7 @@
         "required": [
           "id",
           "pubkey",
+          "audience",
           "method",
           "path",
           "ts",
@@ -1460,6 +1570,14 @@
       "CheckoutView": {
         "type": "object",
         "properties": {
+          "limited": {
+            "type": "boolean",
+            "const": false
+          },
+          "accessToken": {
+            "type": "string",
+            "description": "The token of the payment's link."
+          },
           "id": {
             "type": "string"
           },
@@ -1689,6 +1807,8 @@
           }
         },
         "required": [
+          "limited",
+          "accessToken",
           "id",
           "status",
           "amount",
@@ -1717,6 +1837,50 @@
         ],
         "additionalProperties": false
       },
+      "LimitedCheckoutView": {
+        "type": "object",
+        "properties": {
+          "limited": {
+            "type": "boolean",
+            "const": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "merchant": {
+            "type": "object",
+            "properties": {
+              "displayName": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "displayName"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "limited",
+          "id",
+          "status",
+          "amount",
+          "expiresAt",
+          "merchant"
+        ],
+        "additionalProperties": false,
+        "description": "What the payment id alone gives: nothing of the order."
+      },
       "SyncResult": {
         "type": "object",
         "properties": {
@@ -1725,11 +1889,20 @@
           },
           "status": {
             "$ref": "#/components/schemas/PaymentStatus"
+          },
+          "read": {
+            "type": "boolean",
+            "description": "Whether the coins were read from the indexer for this answer. False: the status is the stored one."
+          },
+          "retryAfterMs": {
+            "description": "Only when `read` is false and the payment can still move: ask again after this many milliseconds.",
+            "type": "integer"
           }
         },
         "required": [
           "id",
-          "status"
+          "status",
+          "read"
         ],
         "additionalProperties": false
       },

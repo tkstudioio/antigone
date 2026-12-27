@@ -86,8 +86,12 @@ describe("verifyPaymentEvent", () => {
   let mine: VerifyPaymentEventOptions;
 
   beforeAll(async () => {
+    // Registered now, with the default windows (7 and 3 days).
+    const claimAt = Math.floor(Date.now() / 1000) + 604_800;
     params = {
       ...PAYMENT_PARAMS,
+      claimAt,
+      arbitrateBy: claimAt + 259_200,
       paymentRef: computePaymentRef({
         merchantPk: PAYMENT_PARAMS.merchantPk,
         paymentId,
@@ -223,6 +227,34 @@ describe("verifyPaymentEvent", () => {
     );
   });
 
+  it("rejects a claimAt further away than one dispute window from now", async () => {
+    const timing = { ...mine.timing, disputeWindowSec: 604_800 };
+    await expect(verify(event(), undefined, { timing })).resolves.toBeTruthy();
+    const far = params.claimAt + 3_600;
+    const later = await rebuilt({ claimAt: far, arbitrateBy: far + 259_200 });
+    await expect(verify(later, undefined, { timing })).rejects.toThrow(/claimAt/);
+    // Without the published window: 14 days at most.
+    await expect(verify(later)).resolves.toBeTruthy();
+    const years = params.claimAt + 5 * 365 * 86_400;
+    await expect(
+      verify(await rebuilt({ claimAt: years, arbitrateBy: years + 259_200 }))
+    ).rejects.toThrow(/claimAt/);
+    // A late event of a payment whose window has ended is fine.
+    const past = Math.floor(Date.now() / 1000) - 86_400;
+    await expect(
+      verify(await rebuilt({ claimAt: past, arbitrateBy: past + 259_200 }), undefined, { timing })
+    ).resolves.toBeTruthy();
+    const bad = { ...mine.timing, disputeWindowSec: -1 };
+    await expect(verify(event(), undefined, { timing: bad })).rejects.toThrow(/disputeWindowSec/);
+  });
+
+  it("rejects timing outside this app's bounds, even when the merchant recorded it", async () => {
+    const body = await rebuilt({ arbitrateBy: params.claimAt + 60 });
+    await expect(
+      verify(body, undefined, { timing: { arbitrationSec: 60, renewalWindowSec: 86_400 } })
+    ).rejects.toThrow(/outside the accepted bounds/);
+  });
+
   it("rejects params the contract's own rules refuse", async () => {
     await expect(verify(await rebuilt({ fee: 1 }))).rejects.toThrow(/invalid payment parameters/);
   });
@@ -302,6 +334,12 @@ describe("verifyPaymentEvent", () => {
     await expect(verify(refunded({}))).resolves.toBeTruthy();
   });
 
+  it("accepts an event with or without its sequence, with the late flag", async () => {
+    const result = await verify(event({ sequence: 2, flags: ["late"] }));
+    expect(result.data).toMatchObject({ sequence: 2, flags: ["late"] });
+    expect((await verify(event())).data.sequence).toBeUndefined();
+  });
+
   it("accepts payment.release_signed only with status paid", async () => {
     await expect(verify(event({ status: "paid" }, "payment.release_signed"))).resolves.toBeTruthy();
     await expect(
@@ -318,6 +356,8 @@ describe("verifyPaymentEvent", () => {
       [{ paidAmount: "100000" }],
       [{ refundAmount: -1 }],
       [{ refundAmount: "5" }],
+      [{ sequence: 0 }],
+      [{ sequence: "1" }],
       [{ flags: "underpaid" }],
       [{ flags: [1] }],
       [{ txids: ["not-a-txid"] }],

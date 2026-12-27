@@ -257,7 +257,10 @@ fee on every settlement and arbitration; every coin either settles or bounces, n
 on the operator's clock; renewal only near expiry, one coin per intent, to the same script, within
 `maxRenewFee`.
 
-Not claimed: the operator's liveness and clock (it can accept `claim` or `fallback` early); the
+Not claimed: the operator's honesty (it is what runs these checks: Bitcoin sees only signatures, and on
+`claim`, `bounce`, `fallback` and `renew` the operator's is the only one), its liveness and clock (it can accept
+`claim` or `fallback` early); any check on a coin put on-chain, where only `exit` is left; withdrawing a registered
+renewal (`renew` accepts no `delete` proof); the
 arbiter's honesty within the split; the operator's intent fee, up to `maxRenewFee` per renewal (the
 renewal pins its outputs, so no one else can take that slack, but the operator sets its own fee
 within the cap); renewing many payments in one intent (each needs its own); a coin renewed for a fee more than `RENEWALS` times (it then
@@ -644,8 +647,9 @@ flowchart LR
 
 ### Exit
 
-If the operator is gone, the merchant and the buyer together spend the published coin through
-`exit` after `older(operatorExitDelay)`. The script pins no output.
+If the operator is gone, or anyone published the coin (it takes no key of the payment, only on-chain
+fees), the merchant and the buyer together spend it through `exit` after `older(operatorExitDelay)`. The
+script pins no output, and the arbiter is not among the signers.
 
 ```mermaid
 flowchart LR

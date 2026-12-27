@@ -9,7 +9,7 @@ import { merchantPaymentsQuerySchema } from "@/validators/payments";
 export const POST = signedRoute({
   schema: merchantPaymentsQuerySchema,
   signer: "merchant",
-  storeBody: false,
+  evidence: false,
   maxBytes: 1024,
   rateLimit: { name: "merchant-read", limit: 120, windowMs: 60_000 },
   handler: async ({ pubkey, payload }) =>

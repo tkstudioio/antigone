@@ -1,6 +1,7 @@
 "use client";
 
 import { signMessage } from "@/lib/auth/signature";
+import { currentAudience } from "@/lib/auth/audience";
 import { loginChallengeMessage } from "@/lib/auth/signed-envelope";
 import { postSigned } from "@/lib/auth/signed-request";
 import { decryptMnemonic, encryptMnemonic } from "@/lib/auth/vault";
@@ -9,7 +10,7 @@ import { backend } from "@/lib/backend";
 import { derivePubkey, mnemonicToPrivateKey } from "@/lib/utils";
 import useProfileStore from "@/stores/profile";
 import { StoredAccount } from "@/types/account";
-import { passphraseSchema, usernameSchema } from "@/validators";
+import { newPassphraseSchema, usernameSchema } from "@/validators";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation } from "@tanstack/react-query";
 import { getSession, signIn } from "next-auth/react";
@@ -96,7 +97,11 @@ async function signInWithKey(privateKey: string): Promise<string> {
     "/auth/challenge",
     { pubkey }
   );
-  const signature = signMessage(loginChallengeMessage(data.nonce, pubkey), privateKey);
+  const signature = signMessage(
+    // This page's own origin: the answer is useless to any other gateway.
+    loginChallengeMessage(currentAudience(), data.nonce, pubkey),
+    privateKey
+  );
   const attempt = () =>
     signIn("credentials", { redirect: false, pubkey, signature, nonce: data.nonce });
   // A slow session request from the page load can replace the CSRF cookie mid sign-in. NextAuth
@@ -119,6 +124,8 @@ export function useLoginMutation() {
 
   return useMutation({
     mutationKey: ["login"],
+    // The variables hold the passphrase: do not keep them once the form is gone.
+    gcTime: 0,
     mutationFn: async ({ account, passphrase }: LoginInput) => {
       // Decrypt the mnemonic (the auth tag verifies the passphrase: a wrong one throws "Wrong
       // passphrase") and derive the privkey using the passphrase also as the 13th BIP39 word.
@@ -147,7 +154,7 @@ export function useCreateUsernameForm(initial = "") {
 
 const createPassphraseSchema = z
   .object({
-    passphrase: passphraseSchema,
+    passphrase: newPassphraseSchema,
     confirmPassphrase: z.string(),
   })
   .refine((data) => data.passphrase === data.confirmPassphrase, {
@@ -178,6 +185,7 @@ export function useCreateAccountMutation() {
 
   return useMutation({
     mutationKey: ["generate-account"],
+    gcTime: 0, // as in login: the variables are secrets
     mutationFn: async ({ username, mnemonic, passphrase }: CreateAccountInput) => {
       // The passphrase is the 13th word: it enters the key derivation.
       const privateKey = mnemonicToPrivateKey(mnemonic, passphrase);
@@ -245,6 +253,7 @@ export function useRestoreAccountMutation() {
 
   return useMutation({
     mutationKey: ["restore-account"],
+    gcTime: 0, // as in login: the variables are secrets
     mutationFn: async ({ mnemonic: typed, passphrase, username }: RestoreAccountInput) => {
       const mnemonic = normalizeMnemonic(typed);
       // The passphrase is the 13th word: distinct accounts for different passphrases.

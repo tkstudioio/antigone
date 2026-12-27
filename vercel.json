@@ -10,6 +10,11 @@
       "schedule": "*/15 * * * *",
       "path": "/api/internal/renew",
       "requestMethod": "GET"
+    },
+    "database-prune": {
+      "schedule": "23 * * * *",
+      "path": "/api/internal/prune",
+      "requestMethod": "GET"
     }
   }
 }

@@ -30,30 +30,59 @@ minute).
 
 `GET /api/admin/disputes?page&filter` (admin session, 20 per page, `adminDisputesQuerySchema`, 422 for
 a bad query) lists payments by `arbitrateBy` ascending: the default `filter=disputed` lists status
-`disputed`; `filter=attention` lists payments flagged `swept` (any status; the coin needs a person).
+`disputed`; `filter=attention` lists payments flagged `swept` or `unrolled` (any status; the coin needs a person; `flag` says which, `unrolled` first).
 Rows: `{ id, merchantName, amount, fee, disputedAt, arbitrateBy, flag }`; the time left is computed
 in the browser (`timeLeft`). `disputedAt` is the row's `updatedAt` (the watcher's last write), since
 no column records the dispute time. `GET /api/admin/disputes/[id]` answers 404 unless the payment is
-`disputed` or flagged `swept`; it returns the row fields plus the stored `contractParams`,
+`disputed` or flagged `swept` or `unrolled`; it returns the row fields plus the stored `contractParams`,
 `contractAddress`, the coin (`coinOutpoint`, `coinValue` = `paidAmount`, as the watcher stores them),
+`reference` and `nonce` (with the id, the inputs of `paymentRef`),
 and `disputeReason` / `disputeAction` (set by the buyer's `POST /api/pay/[id]/dispute`, [checkout.md](checkout.md#after-payment); null until the buyer sends a reason, `disputeAction` being that signed request). The detail shows
-the stored parameters read-only, marked "not verified in this browser": `verifyPaymentContract`
-needs the buyer's own inputs (key, refund address, registration time) and
-`verifyMerchantPayment` the merchant's key, neither of which the arbiter has. The E2E chat with the buyer and
-merchant ([crypto/chat.md](crypto/chat.md)) is mounted below it (`DisputeChatThread`, the admin's unlocked key; the merchant and buyer keys are the gateway's claim here, the arbiter is the pinned key). `pnpm db:seed:dispute` seeds a disputed and a swept payment into the
+what the arbiter's browser could check ([below](#what-the-dispute-page-checks)). The E2E chat with the buyer and
+merchant ([crypto/chat.md](crypto/chat.md)) is mounted below it (`DisputeChatThread`, the admin's unlocked key; the merchant and buyer keys come from the checked contract only, the arbiter is the pinned key). `pnpm db:seed:dispute` seeds a disputed and a swept payment into the
 `DATABASE_URL` database (explicit run only).
+
+<a id="what-the-dispute-page-checks"></a>
+
+## What the dispute page checks
+
+`useDisputeCheck` (`src/hooks/admin.ts`) runs when the page opens, with the key unlocked in this browser:
+
+1. `verifyDisputeForArbiter`: well-formed parameters that name this key as arbiter and the amount and fee
+   shown, a `paymentRef` that binds **this** payment (merchant key, id, reference, nonce) and the
+   re-derived address. A failure lists what did not match, and nothing below is opened.
+2. The disputed coin, looked up at the **derived** disputed script on the operator's indexer (the
+   gateway's outpoint is only a hint, [contract.md](contract.md#timing-bounds)). Once a **funded** coin is,
+   or was, there (`provesDispute`) the parameters are those of a real payment. Until then they are only
+   **consistent, not proven**: the gateway could have invented the buyer and the merchant and signed the
+   reason itself, so the page says so, calls nothing the buyer's and keeps the chat closed
+   (`disputeAccess`). A few hundred sats anyone sent to the script prove nothing and are never decided on.
+
+| Shown                                  | Source                                                                                                                                                     |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Buyer's reason                         | the body signed by the contract's `buyerPk` for `POST /api/pay/<id>/dispute` (`verifyDisputeReason`); otherwise the gateway's text, labelled as not proven |
+| Merchant and buyer keys, amounts, date | the checked parameters; before the check the card is labelled "As the gateway says"                                                                        |
+| Coin and its value                     | the network                                                                                                                                                |
+| Verdict signed                         | the record signed by this browser's own key for this payment (`verifyVerdictRecord`); any other is ignored, with a warning                                 |
+| Merchant name, description, status     | the gateway's words, never checked                                                                                                                         |
+
+The verdict form shows for a checked contract as long as a disputed coin is there, even when a verdict of
+this arbiter is already recorded (the record moves no money, its spend does), and for a payment the
+gateway reports as disputed with no recorded verdict. Its choices use the coin's value on the network;
+without a coin nothing can be signed.
 
 ## Dispute detail layout
 
-The title is `Dispute · {merchant} · {amount}` (never the raw id); the header has a "Go to verdict" anchor while a verdict is pending. The left column reads in decision order: flags, the buyer's reason (with who signed it), the signed verdict if any, the E2E chat, and **then** the verdict form (`#verdict`). The right column holds the payment facts (the merchant name links to `/admin/merchants?search={pubkey}`) and a collapsed "Technical details" card (contract address and the raw stored parameters, marked as stored by the gateway and not verified here).
+The title is `Dispute · {merchant} · {amount}` (never the raw id); the header has a "Go to verdict" anchor while a verdict is pending. The left column reads in decision order: flags, the buyer's reason (with who signed it), the signed verdict if any, the E2E chat, and **then** the verdict form (`#verdict`). The right column holds the payment facts (the merchant name links to `/admin/merchants?search={pubkey}`) and a collapsed "Technical details" card (contract address and the raw stored parameters, marked as not checked until the check passed).
 
 ## Merchants and suspension
 
 `Merchant.suspendedAt` is set (or cleared) by `POST /api/admin/merchants/[pubkey]/suspend`
 (`signedRoute`, signer `admin`, body `{ suspended: boolean }`, `suspendMerchantSchema`; 404 for an
 unknown or malformed pubkey; 401/403 from the admin guard). A suspended merchant's API keys answer
-403 on `/api/v1` (`authenticateApiKey`, [merchant.md](merchant.md#api-keys)); existing payments are
-unaffected. The list (`GET /api/admin/merchants?page=N`, admin session, 20 per page, newest first)
+403 on `/api/v1` (`authenticateApiKey`, [merchant.md](merchant.md#api-keys)); contracts already registered are
+unaffected, but its open links take no new buyer (`registerBuyer` answers 409, [checkout.md](checkout.md#server-register-the-buyer))
+until it is restored. The list (`GET /api/admin/merchants?page=N`, admin session, 20 per page, newest first)
 returns `{ data, total, pageSize }` with `pubkey`, `displayName`, `payoutAddress`, `suspendedAt`,
 `createdAt`, `paymentCount`.
 
@@ -75,10 +104,12 @@ one unlocked in this browser (`useMerchantKey`, the pubkey derived from the priv
 equal the session pubkey:
 
 1. `verifyDisputeForArbiter` (`src/lib/contract/verify.ts`): the stored parameters are well formed,
-   `arbiterPk` is this browser's key, `amount`/`fee` equal the ones shown, and
+   `arbiterPk` is this browser's key, `amount`/`fee` equal the ones shown, `paymentRef` binds this
+   payment, and
    `deriveContract(params, operatorInfo)` (operator info fetched from the operator by the browser)
    gives the gateway's `contractAddress`.
-2. The coin is re-read from the operator's indexer by outpoint (`readContractCoin`): unspent, not
+2. The coin is looked up at the derived disputed script on the operator's indexer (`readPaymentCoins`,
+   `pickPaymentCoin`; the gateway's outpoint only chooses among several): unspent, not
    swept, not past its batch expiry, and at the **derived PaymentDisputed script**. That is what
    proves the stored parameters, payees included, are the real on-chain contract: the payee
    scripts are baked into the script, so forged parameters would derive another script. The arbiter
@@ -89,6 +120,9 @@ equal the session pubkey:
 4. `submitArbitrate` ([contract.md](contract.md#spend-builders)) signs with the arbiter key and
    submits to the operator; then `POST /api/admin/disputes/[id]/verdict` (signed, below) and
    `POST /api/pay/[id]/sync`.
+
+**A disputed coin put on-chain** (`strandedOf`, at the disputed script) takes no verdict: "Go to verdict" and the form
+are hidden and the page says that only the merchant and the buyer can move it, together; the chat stays open.
 
 If the operator accepted the spend but the record could not be posted, the form says the verdict is
 on the operator with its txid and offers to retry only the record (`VerdictNotRecordedError`).
@@ -182,7 +216,9 @@ checkout yet). Treat the arbiter key as long-lived.
 `arbiterPubkey` is `ADMIN_PUBKEY` (null when unset), `feeAddressAction` the full signed record (null
 when not configured), `timing` the gateway-wide contract timing in seconds (`{ disputeWindowSec,
 arbitrationSec, renewalWindowSec, payWindowSec }`, `gatewayTiming()` from `DISPUTE_WINDOW_DAYS`,
-`ARBITRATION_DAYS`, `RENEW_WINDOW_HOURS`, `PAY_WINDOW_MINUTES`). It is a GET, so `src/proxy.ts` (which only gates mutating
+`ARBITRATION_DAYS`, `RENEW_WINDOW_HOURS`, `PAY_WINDOW_MINUTES`). It is cached (60 s on the CDN, 30 s per instance, [ddos.md](ddos.md#3-caching)), so a
+saved fee change shows there within about 2.5 minutes; payments already created carry their own
+settings. It is a GET, so `src/proxy.ts` (which only gates mutating
 methods) needs no allowlist entry.
 
 Hooks: `src/hooks/admin.ts` (`useAdminSettings`, `useSaveAdminSettings`, `useFeeForm`).

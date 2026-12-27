@@ -1,9 +1,10 @@
 import { ArkAddress } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { hex } from "@scure/base";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { addressToScript } from "@/lib/ark/address";
 import type { OperatorInfo } from "@/lib/ark/operator";
+import { currentAudience } from "@/lib/auth/audience";
 import { signMessage } from "@/lib/auth/signature";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
@@ -46,7 +47,13 @@ function arkAddress(serverKey: Uint8Array = signerXOnly): string {
 function signPut(key: ReturnType<typeof testKey>, path: string, body: unknown): SignedActionRecord {
   const text = JSON.stringify(body);
   const bodySha256 = bodySha256Hex(new TextEncoder().encode(text));
-  const envelope = { method: "PUT", path, ts: 1_700_000_000_000, nonce: crypto.randomUUID() };
+  const envelope = {
+    audience: currentAudience(),
+    method: "PUT",
+    path,
+    ts: 1_700_000_000_000,
+    nonce: crypto.randomUUID(),
+  };
   return {
     id: 1,
     pubkey: key.pubkey,
@@ -173,6 +180,15 @@ describe("verifyPaymentContract", () => {
     ]);
   });
 
+  it("names arbiterParty when the merchant or the buyer is the arbiter, in either parity", async () => {
+    const twin = `${arbiter.pubkey.startsWith("02") ? "03" : "02"}${arbiter.pubkey.slice(2)}`;
+    expect(await mismatches({})).not.toContain("arbiterParty");
+    for (const key of [arbiter.pubkey, twin]) {
+      expect(await mismatches(await tampered({ buyerPk: key }))).toContain("arbiterParty");
+      expect(await mismatches(await tampered({ merchantPk: key }))).toContain("arbiterParty");
+    }
+  });
+
   it("names amount when the contract asks for another amount than the checkout shows", async () => {
     const amount = 120_000;
     const patch = {
@@ -209,7 +225,9 @@ describe("verifyPaymentContract", () => {
   });
 
   it("names the timing and renewal fields the gateway did not publish", async () => {
-    expect(await mismatches(await tampered({ renewalWindow: 3_600 }))).toEqual(["renewalWindow"]);
+    expect(await mismatches(await tampered({ renewalWindow: 2 * 86_400 }))).toEqual([
+      "renewalWindow",
+    ]);
     expect(await mismatches(await tampered({ maxRenewFee: honestParams.maxRenewFee - 1 }))).toEqual(
       ["maxRenewFee"]
     );
@@ -344,6 +362,7 @@ describe("verifyMerchantPayment", () => {
       arbiterPin: arbiter.pubkey,
       operator,
       gateway: GATEWAY,
+      knownAtSec: REGISTERED_AT,
       expected: {
         amount: AMOUNT,
         merchantPk: merchant.pubkey,
@@ -363,6 +382,11 @@ describe("verifyMerchantPayment", () => {
   it("accepts the honest contract against the merchant's own key", async () => {
     const result = await verifyMerchantPayment(merchantInput());
     expect(result).toMatchObject({ ok: true, address: honestAddress, displayName: "Acme Coffee" });
+  });
+
+  it("blocks a contract whose buyer is the arbiter", async () => {
+    const twin = `${arbiter.pubkey.startsWith("02") ? "03" : "02"}${arbiter.pubkey.slice(2)}`;
+    expect(await merchantMismatches(await tampered({ buyerPk: twin }))).toContain("arbiterParty");
   });
 
   it("accepts an older signed payout address after a settings change", async () => {
@@ -406,8 +430,71 @@ describe("verifyMerchantPayment", () => {
     ).toEqual(["buyerRefundScript"]);
   });
 
+  // The displayed claimAt is the server's too: a gateway colluding with a buyer shows the one it
+  // registered, and the merchant could never claim.
+  it("blocks a claimAt further away than the longest window, whatever the server shows", async () => {
+    const far = async (claimAt: number) => ({
+      ...(await tampered({ claimAt, arbitrateBy: claimAt + GATEWAY.arbitrationSec })),
+      expected: { ...merchantInput().expected, claimAt },
+    });
+    const max = REGISTERED_AT + 14 * 86_400;
+    expect(await merchantMismatches(await far(REGISTERED_AT + 10 * 365 * 86_400))).toEqual([
+      "timing",
+    ]);
+    expect(await merchantMismatches(await far(max + 601))).toEqual(["timing"]);
+    expect(await merchantMismatches(await far(max + 600))).toEqual([]);
+    // By default the anchor is this browser's clock.
+    const now = Math.floor(Date.now() / 1000);
+    expect(
+      await merchantMismatches({ ...(await far(now + 365 * 86_400)), knownAtSec: undefined })
+    ).toEqual(["timing"]);
+  });
+
   it("blocks without any signed payout", async () => {
     expect(await merchantMismatches({ payoutActions: [] })).toEqual(["merchantScript"]);
+  });
+});
+
+// The gateway publishes its own timing: one that lies in the config AND in the contract is consistent,
+// so only the bounds bundled in this app can refuse it.
+describe("timing bounds", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  async function consistentLie(patch: Partial<typeof GATEWAY>) {
+    const gateway = { ...GATEWAY, ...patch };
+    const claimAt = REGISTERED_AT + gateway.disputeWindowSec;
+    const server = await tampered({
+      claimAt,
+      arbitrateBy: claimAt + gateway.arbitrationSec,
+      renewalWindow: gateway.renewalWindowSec,
+    });
+    return { ...server, gateway };
+  }
+
+  it.each([
+    { disputeWindowSec: 1 },
+    { disputeWindowSec: 86_399 },
+    { disputeWindowSec: 365 * 86_400 },
+    { arbitrationSec: 60 },
+    { arbitrationSec: 365 * 86_400 },
+    { renewalWindowSec: 60 },
+    { payWindowSec: 30 * 86_400 },
+  ])("blocks a consistent gateway that publishes %o", async (patch) => {
+    expect(await mismatches(await consistentLie(patch))).toEqual(["timing"]);
+  });
+
+  it("accepts the bounds themselves", async () => {
+    expect(await mismatches(await consistentLie({ disputeWindowSec: 86_400 }))).toEqual([]);
+  });
+
+  it("honours the test switch in development only", async () => {
+    vi.stubEnv("NEXT_PUBLIC_ALLOW_TEST_TIMING", "true");
+    vi.stubEnv("NODE_ENV", "development");
+    expect(await mismatches(await consistentLie({ disputeWindowSec: 240 }))).toEqual([]);
+    // In production the evidence audience comes from APP_URL only: keep it the one the fixtures signed for.
+    vi.stubEnv("APP_URL", "http://localhost:3000");
+    vi.stubEnv("NODE_ENV", "production");
+    expect(await mismatches(await consistentLie({ disputeWindowSec: 240 }))).toEqual(["timing"]);
   });
 });
 
@@ -415,6 +502,9 @@ describe("verifyDisputeForArbiter", () => {
   const arbiterInput = (overrides: Partial<VerifyArbiterInput> = {}): VerifyArbiterInput => ({
     params: honestParams,
     address: honestAddress,
+    paymentId: PAYMENT_ID,
+    reference: REFERENCE,
+    nonce: NONCE,
     arbiterPubkey: arbiter.pubkey,
     operator,
     expected: { amount: AMOUNT, fee: honestParams.fee },
@@ -448,6 +538,18 @@ describe("verifyDisputeForArbiter", () => {
       arbiterInput({ expected: { amount: AMOUNT + 1, fee: honestParams.fee + 1 } })
     );
     expect(result).toEqual({ ok: false, mismatches: ["amount", "fee"] });
+  });
+
+  it("flags another payment's real contract passed off as this one's", async () => {
+    for (const other of [
+      { paymentId: "pay_" + "00".repeat(16) },
+      { reference: "another-order" },
+      { nonce: "ef".repeat(32) },
+      { nonce: "" },
+    ]) {
+      const result = await verifyDisputeForArbiter(arbiterInput(other));
+      expect(result).toEqual({ ok: false, mismatches: ["paymentRef"] });
+    }
   });
 
   it("flags malformed parameters without throwing", async () => {
@@ -502,6 +604,9 @@ describe("contract versions", () => {
       params: honestParams,
       address,
       contractVersion: v1.id,
+      paymentId: PAYMENT_ID,
+      reference: REFERENCE,
+      nonce: NONCE,
       arbiterPubkey: arbiter.pubkey,
       operator,
       expected: { amount: AMOUNT, fee: honestParams.fee },
@@ -511,6 +616,9 @@ describe("contract versions", () => {
       params: honestParams,
       address,
       contractVersion: "11".repeat(32),
+      paymentId: PAYMENT_ID,
+      reference: REFERENCE,
+      nonce: NONCE,
       arbiterPubkey: arbiter.pubkey,
       operator,
       expected: { amount: AMOUNT, fee: honestParams.fee },

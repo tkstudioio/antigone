@@ -74,7 +74,8 @@ carry pages, entities and `resource→endpoint→backend` tables; **L3** files `
 the mechanics. Planned: `auth.md`, `checkout.md`, `merchant.md`, `admin.md` and cross-cutting
 `contract.md`, `crypto.md`, `data.md`, `lifecycle.md`, `glossary.md`. Create each one when its domain
 is built, and reference it here with `@docs/<file>.md`. Built so far: @docs/auth.md, @docs/merchant.md, @docs/admin.md, @docs/checkout.md,
-@docs/wallet.md, @docs/contract.md, @docs/lifecycle.md, @docs/data.md, @docs/crypto.md, @docs/glossary.md. L3 merchant-facing: `docs/merchant/webhooks.md` (webhook events,
+@docs/wallet.md, @docs/contract.md, @docs/lifecycle.md, @docs/data.md, @docs/crypto.md, @docs/glossary.md, `docs/security-headers.md` (CSP and the other browser headers) and `docs/ddos.md` (rate limits, caching, timeouts and the
+platform firewall settings). L3 merchant-facing: `docs/merchant/webhooks.md` (webhook events,
 signature, retries, `verifyPaymentEvent`); `docs/crypto/chat.md` (E2E dispute chat); `docs/contract/dispute.md` (the dispute path end to end);
 `docs/checkout/lightning.md` (paying with Lightning).
 
@@ -101,12 +102,14 @@ pnpm dev              # Next dev server
 pnpm build            # prisma generate + migrate deploy + next build (needs DATABASE_URL)
 pnpm test             # vitest unit project (*.test.ts, excluding *.db.test.ts)
 pnpm test:db          # vitest db project (*.db.test.ts); boots a throwaway embedded Postgres on :5434 (TEST_DB_PORT overrides)
+pnpm test:e2e         # Playwright browser tests (e2e/*.spec.ts): own Postgres :5440 + next dev :3300; once before: pnpm test:e2e:install (docs/testing.md)
 pnpm db:start         # local dev Postgres (embedded, no Docker): data in .pgdata/, port 5433, foreground
 pnpm db:migrate:dev   # prisma migrate dev (create/apply a migration locally)
 pnpm db:generate      # prisma generate
 pnpm contract:compile # compile contracts/*.ark into the committed artifacts (see contracts/README.md)
 pnpm e2e:happy        # mutinynet end-to-end: own Postgres :5436 + next dev :3200, needs funded test keys (E2E_KEYS)
 pnpm e2e:dispute      # mutinynet dispute path (arbitrate + fallback): Postgres :5438 + next dev :3202, needs funded test keys
+pnpm secrets:reencrypt # re-encrypt what is encrypted at rest after rotating AT_REST_KEY (dry run; --apply writes; docs/data.md)
 pnpm docs:openapi     # regenerate public/openapi.json (the /docs API reference); --check verifies it and the route inventory
 pnpm lint             # ESLint (flat config, eslint.config.mjs)
 pnpm format           # prettier --write . (also runs on staged files via lint-staged/husky)

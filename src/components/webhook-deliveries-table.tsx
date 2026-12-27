@@ -29,6 +29,7 @@ import { DataPagination } from "@/components/common/data-pagination";
 import { EmptyState } from "@/components/common/empty-state";
 import { formatDateTime } from "@/components/common/format";
 import { useWebhookDeliveries, type WebhookDeliveryRow } from "@/hooks/merchant";
+import { webhookErrorText } from "@/lib/webhooks/errors";
 
 const STATUS: Record<WebhookDeliveryRow["status"], { label: string; action: BadgeAction }> = {
   pending: { label: "Pending", action: "warning" },
@@ -40,7 +41,10 @@ const STATUS: Record<WebhookDeliveryRow["status"], { label: string; action: Badg
 /** What the last attempt got back: the HTTP status, or the error (timeout, network, redirect). */
 function lastResponse(row: WebhookDeliveryRow): string {
   if (row.lastAttemptAt === null) return "—";
-  const parts = [row.lastHttpStatus === null ? null : `HTTP ${row.lastHttpStatus}`, row.lastError];
+  const parts = [
+    row.lastHttpStatus === null ? null : `HTTP ${row.lastHttpStatus}`,
+    webhookErrorText(row.lastError),
+  ];
   return parts.filter(Boolean).join(" · ") || "—";
 }
 

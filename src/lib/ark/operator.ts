@@ -1,14 +1,11 @@
 import { networks } from "@arkade-os/sdk";
 
-export type NetworkName = keyof typeof networks;
+import { OPERATOR_URL } from "@/lib/ark/operator-url";
+import { memoize } from "@/lib/memoize";
 
-/**
- * The Arkade operator's URL. `NEXT_PUBLIC_` so the buyer's browser reads the same value as the
- * server: `config.ts` env reads are `undefined` client-side. The property access must stay
- * literal for Next to inline it.
- */
-export const OPERATOR_URL =
-  process.env.NEXT_PUBLIC_ARK_OPERATOR_URL || "https://mutinynet.arkade.sh";
+export { OPERATOR_URL };
+
+export type NetworkName = keyof typeof networks;
 
 export type OperatorInfo = {
   /** 33-byte compressed hex. */
@@ -28,6 +25,13 @@ export type OperatorInfo = {
 
 const KEY = /^0[23][0-9a-f]{64}$/;
 
+/** An operator that does not answer within this is taken as down. */
+export const OPERATOR_INFO_TIMEOUT_MS = 8_000;
+/** How long the server reuses the info (dust, keys and delays change with operator upgrades). */
+export const OPERATOR_INFO_TTL_MS = 60_000;
+
+const serverInfo = memoize(() => fetchOperatorInfo({}), OPERATOR_INFO_TTL_MS);
+
 function positiveInteger(value: unknown, name: string): number {
   const n = typeof value === "string" || typeof value === "number" ? Number(value) : NaN;
   if (value === "" || !Number.isSafeInteger(n) || n <= 0) {
@@ -38,13 +42,24 @@ function positiveInteger(value: unknown, name: string): number {
 
 /**
  * Calls the operator's `GET /v1/info`. The same function runs in the browser (straight to the
- * operator, so the buyer never relies on the gateway for these numbers) and on the server.
+ * operator, so the buyer never relies on the gateway for these numbers) and on the server, which
+ * reuses the answer for {@link OPERATOR_INFO_TTL_MS} (the browser has its own query cache).
  */
-export async function getOperatorInfo(
+export function getOperatorInfo(
   options: { url?: string; fetch?: typeof fetch } = {}
 ): Promise<OperatorInfo> {
+  const shared = typeof window === "undefined" && !options.url && !options.fetch;
+  return shared ? serverInfo() : fetchOperatorInfo(options);
+}
+
+async function fetchOperatorInfo(options: {
+  url?: string;
+  fetch?: typeof fetch;
+}): Promise<OperatorInfo> {
   const base = (options.url ?? OPERATOR_URL).replace(/\/+$/, "");
-  const response = await (options.fetch ?? fetch)(`${base}/v1/info`);
+  const response = await (options.fetch ?? fetch)(`${base}/v1/info`, {
+    signal: AbortSignal.timeout(OPERATOR_INFO_TIMEOUT_MS),
+  });
   if (!response.ok) throw new Error(`operator info: HTTP ${response.status}`);
   const body = (await response.json()) as Record<string, unknown>;
 

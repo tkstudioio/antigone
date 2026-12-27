@@ -7,7 +7,7 @@ description: Self-custody, the three actors, satoshi amounts and the payment con
 
 A payment is not a balance on the gateway. When the buyer pays, the coin sits at an **Arkade
 address that belongs to a covenant contract** built for that one payment. The contract's script
-fixes every way the coin can move:
+sets out every way the coin can move:
 
 - to **your payout address** (minus the gateway fee), when the buyer releases it or after the
   dispute window;
@@ -15,7 +15,8 @@ fixes every way the coin can move:
 - as the **arbiter** splits it, only if the buyer opened a dispute.
 
 The Arkade operator checks that script before it co-signs any spend, so the gateway server cannot
-send the coin anywhere else, even if it is compromised. The gateway stores no private key that can
+send the coin anywhere else, even if it is compromised (see
+[what you still trust](#what-you-still-trust) for the limits). The gateway stores no private key that can
 move funds: your key lives encrypted in your browser, the buyer's key is derived in the buyer's browser
 from their receipt code.
 
@@ -29,6 +30,19 @@ a small swap fee on top; you always receive the full amount as an ordinary Arkad
 you refund can likewise send the refund on to a Lightning wallet from the pay page, at their own
 swap fee. Your own wallet can send to and receive from Lightning too. Nothing changes in the API or in
 webhooks.
+
+## What you still trust
+
+- **The web app's code.** On the web, the gateway serves the JavaScript that handles merchant keys
+  and receipt codes. Whoever controls the deployment, or a dependency of its build, could ship code
+  that steals them. The installed mobile app is not exposed to this in the same way: its code does
+  not come from the gateway each time you open it.
+- **The Arkade operator.** `claim`, `bounce`, `renew` and `fallback` need no signature from you, the
+  buyer or the arbiter: only the operator co-signs them, after running the contract script. A
+  malicious operator, or someone who stole its key, could spend those coins. The operator is trusted
+  to enforce the contract, not only to stay online.
+- **That nobody forces the coin on-chain.** Anyone who pays the Bitcoin fees can do it, and then only you and
+  the buyer together can spend it ([who can move the money](/docs/funds#who-can-move-the-money)).
 
 ## The three actors
 
@@ -91,17 +105,19 @@ flowchart TD
 "Registration" is the moment the buyer clicks **Pay \{amount\}** on the payment page (opening the page
 registers nothing): that is
 when the contract (and `claimAt`) is fixed. `GET /api/public/config` publishes the instance's
-timing in seconds.
+timing in seconds. An instance can change these values only within bounds built into the app: dispute
+window and arbitration 1 to 14 days, renewal window 12 to 72 hours, pay window 2 to 60 minutes. The
+buyer's and your browser refuse a payment outside them, whatever the gateway publishes.
 
 ## Glossary
 
-| Term               | Meaning                                                                                                                                                                         |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Operator           | The Arkade server: co-signs spends after checking the contract script, runs batches, indexes coins.                                                                             |
-| Coin (VTXO)        | An off-chain output at a script, with a value and a batch expiry.                                                                                                               |
-| Arkade transaction | An off-chain spend of coins, co-signed by the operator; final in seconds.                                                                                                       |
-| Batch, renewal     | An on-chain commitment that settles many coins; renewing moves a coin into a new batch, with a new expiry.                                                                      |
-| Keyless spend      | `claim`, `bounce`, `fallback`, `renew`: anyone may submit them; the script fixes the outputs.                                                                                   |
-| Tick               | The gateway's 15-minute job: reads coins, moves statuses, sends webhooks, submits keyless spends.                                                                               |
-| Receipt code       | `XXXX-…-XXXX-CCCC`: 128 random bits plus a check group; the buyer's key derives from it. It unlocks the payment page after payment, from another device, and the refund wallet. |
-| Payment page       | `/pay/<id>` (the `checkoutUrl`): the buyer's one page from checkout to settlement. It holds no secret; another device unlocks it with the receipt code.                         |
+| Term               | Meaning                                                                                                                                                                                               |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Operator           | The Arkade server: co-signs spends after checking the contract script, runs batches, indexes coins.                                                                                                   |
+| Coin (VTXO)        | An off-chain output at a script, with a value and a batch expiry.                                                                                                                                     |
+| Arkade transaction | An off-chain spend of coins, co-signed by the operator; final in seconds.                                                                                                                             |
+| Batch, renewal     | An on-chain commitment that settles many coins; renewing moves a coin into a new batch, with a new expiry.                                                                                            |
+| Keyless spend      | `claim`, `bounce`, `fallback`, `renew`: anyone may submit them; the script fixes the outputs.                                                                                                         |
+| Tick               | The gateway's 15-minute job: reads coins, moves statuses, sends webhooks, submits keyless spends.                                                                                                     |
+| Receipt code       | `XXXX-…-XXXX-CCCC`: 128 random bits plus a check group; the buyer's key derives from it. It unlocks the payment page after payment, from another device, and the refund wallet.                       |
+| Payment page       | `/pay/<id>` (the `checkoutUrl`, whose `#c=…` part opens and checks the order): the buyer's one page from checkout to settlement. It holds no secret; another device unlocks it with the receipt code. |

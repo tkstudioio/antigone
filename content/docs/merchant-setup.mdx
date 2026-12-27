@@ -26,7 +26,8 @@ Open **`/create`** (or **Create an account** on `/login`). The wizard has four s
    **Verify my backup** or **Skip verification**. The words are not shown again once the
    passphrase is set.
 3. **Verify** (optional): type the three highlighted words, then **Check words**.
-4. **Passphrase** ("Set your passphrase"): at least 8 characters, entered twice. It works as a
+4. **Passphrase** ("Set your passphrase"): at least 12 characters, entered twice; four or more
+   unrelated words work well, and easy-to-guess ones are refused. It works as a
    13th word and unlocks the key on this device; it cannot be reset. Click **Create account**.
 
 The account is registered (`POST /api/auth/register`, signed by the new key) and saved on this
@@ -40,7 +41,8 @@ device, encrypted with the passphrase.
 `/login` lists the accounts saved on this device. Click yours, enter the passphrase, **Sign in**.
 The passphrase is checked locally; the login itself is a signed challenge.
 
-After a page reload the key is no longer in memory: an **Unlock &lt;username&gt;** dialog asks for
+After a page reload, or 15 minutes without activity (longer while a payment QR or a Lightning
+invoice is waiting), the key is no longer in memory: an **Unlock &lt;username&gt;** dialog asks for
 the passphrase again. On another device, use **Restore from seed phrase** (`/restore`): the 12
 words, the same passphrase and your username rebuild the same key.
 
@@ -108,7 +110,7 @@ save again.
    `https://shop.example/api/antigone/webhook`). `http://` is accepted only for `localhost` and
    `127.0.0.1`, and only a gateway running outside production will deliver to it. Leave it empty
    to turn webhooks off. Click **Save**.
-2. A **Signing secret** (`whsec_…`) is created by the first save and then shows in the same card. Use the eye button to reveal it
+2. A **Signing secret** (`whsec_…`) is created by the first save and then shows in the same card. Use the eye button to reveal it (your key signs the request)
    and the copy button to copy it into your shop's environment (`ANTIGONE_WEBHOOK_SECRET`).
 3. **Rotate** replaces it right after you confirm: update your shop at the same time,
    or deliveries signed with the new secret will fail your check.
@@ -142,7 +144,8 @@ payments from the dashboard, no API key needed (for example at a counter):
 2. The dialog shows a **QR code of the payment link**. Let the customer scan it with their phone.
    **Do not open the link on your own device**: its **Pay \{amount\}** button would make your browser the payer.
 3. The dialog follows the payment live: **Waiting for the customer…**, then **Customer is paying…**
-   once they tap **Pay \{amount\}** (they have **10 minutes** to pay), then a green **Paid**. From there
+   once they tap **Pay \{amount\}** (they have **10 minutes** to pay), then a green **Paid**, once your own browser
+   has found the money on the network, for the amount you typed (until then: "Reported paid, checking…"). From there
    **View payment** opens the payment page and **New payment** starts the next one.
 
 The link lifetime is how long the link can be opened before the customer taps **Pay \{amount\}** (10 minutes
@@ -165,7 +168,7 @@ invalidates a link nobody opened yet; the payment then shows as **Cancelled**.
 ## Your payments
 
 The **Dashboard** starts with a summary (what needs your attention, who you are waiting for, what is on
-hold, what was paid out) and lists your payments (search by id, reference or description; filter by
+hold, what was paid out) and lists your payments (search by payment id or by the whole reference; filter by
 status, with **Needs attention** first). Click anywhere on a row to open the payment. Statuses read as:
 **Link not opened**, **Customer is paying**, **Paid · on hold** (paid, reaching your wallet automatically when
 the review period ends), **Paid out**, **Refunded** / **Partially refunded**, **Under review**,

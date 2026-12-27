@@ -2,22 +2,29 @@ import "server-only";
 
 import { randomBytes } from "node:crypto";
 import { db } from "@/db";
-import { encryptString } from "@/lib/crypto/symmetric";
+import { ARBITER_NOT_MERCHANT, isArbiterKey } from "@/lib/backend/admin-key";
+import { encryptString, webhookSecretContext } from "@/lib/crypto/symmetric";
 import type { MerchantCheckoutSettings, MerchantSettings, MerchantWebhook } from "@/validators";
 
 function newWebhookSecret(): string {
   return `whsec_${randomBytes(32).toString("base64url")}`;
 }
 
+/** A new URL or secret deserves a fresh start: the delivery pause of the endpoint is cleared. */
+const ENDPOINT_HEALTHY = { webhookFailures: 0, webhookPausedUntil: null };
+
 /**
  * Store the settings of a verified signed PUT (`actionId` is that request's evidence row). Creates
  * the merchant on the first save; the webhook columns are untouched (they have their own action).
+ * Throws for the arbiter's key: `signedRoute` already refuses it (403), this is the backstop at the
+ * only place a merchant row is created.
  */
 export async function saveMerchantSettings(
   pubkey: string,
   settings: MerchantSettings,
   actionId: number
 ) {
+  if (isArbiterKey(pubkey)) throw new Error(ARBITER_NOT_MERCHANT);
   const data = {
     displayName: settings.displayName,
     payoutAddress: settings.payoutAddress,
@@ -52,7 +59,11 @@ export async function saveMerchantWebhook(
       webhookUrl,
       webhookActionId: actionId,
       webhookSecretEnc:
-        existing.webhookSecretEnc ?? (webhookUrl ? encryptString(newWebhookSecret()) : null),
+        existing.webhookSecretEnc ??
+        (webhookUrl ? encryptString(newWebhookSecret(), webhookSecretContext(pubkey)) : null),
+      ...ENDPOINT_HEALTHY,
+      // Another endpoint: it has to show again that it answers quickly.
+      webhookResponsive: false,
     },
   });
   return true;
@@ -62,7 +73,10 @@ export async function saveMerchantWebhook(
 export async function rotateWebhookSecret(pubkey: string): Promise<boolean> {
   const { count } = await db.merchant.updateMany({
     where: { pubkey, webhookUrl: { not: null } },
-    data: { webhookSecretEnc: encryptString(newWebhookSecret()) },
+    data: {
+      webhookSecretEnc: encryptString(newWebhookSecret(), webhookSecretContext(pubkey)),
+      ...ENDPOINT_HEALTHY,
+    },
   });
   return count > 0;
 }

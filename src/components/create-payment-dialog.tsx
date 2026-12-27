@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Alert,
@@ -21,9 +21,10 @@ import {
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
+  Skeleton,
   Spinner,
 } from "@tkstudio/design-system";
-import { Banknote, CircleCheck, Link2Off, ListOrdered, Plus, X } from "lucide-react";
+import { Banknote, CircleCheck, Link2Off, ListOrdered, Plus, TriangleAlert, X } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { Controller, useFieldArray, useWatch } from "react-hook-form";
 
@@ -32,45 +33,132 @@ import { ChoiceList, type Choice } from "@/components/common/choice-list";
 import { CopyButton } from "@/components/common/copy-button";
 import { StatusHero } from "@/components/common/status-hero";
 import { StepFooter, Stepper } from "@/components/common/step-wizard";
+import { useMerchantKey } from "@/hooks/accounts";
+import { useMerchantSettingsQuery } from "@/hooks/merchant";
 import {
+  createPaymentBody,
   emptyItem,
   EMPTY_PAYMENT_FORM,
   errorText,
   formItems,
   formItemsTotal,
+  isGone,
+  isRequestedLink,
   useCreatePayment,
   useCreatePaymentForm,
   useMerchantPayment,
+  useMerchantVerification,
+  useReceivedCheck,
   wasCancelled,
   type CreatePaymentFormValues,
   type PaymentDto,
+  type ReturnUrls,
 } from "@/hooks/payments";
+import { holdIdleLock } from "@/lib/auth/idle-lock";
+import { checkSale, createSaleBook, saleSinceMs, type Sale } from "@/lib/paid-check";
 import { MAX_PAYMENT_ITEMS, summarizeItems } from "@/lib/payment-items";
 import { formatPrice } from "@/lib/utils";
 
 /** How often the open dialog asks whether the customer has paid. */
 const LIVE_POLL_MS = 2_500;
 
+/** The contracts already counted as paid while this page lives, and for which sale. */
+const saleBook = createSaleBook();
+
+/** What the merchant asks for and when, kept here: the gateway's answers are held against it. */
+const startSale = (amount: number): Sale => ({ amount, startedAtMs: Date.now() });
+
 /**
  * The created payment, live. While the customer has not paid it shows the QR to scan and what the
  * customer is doing; the moment the payment lands it flips to an unmistakable "Paid" with the
- * way to the payment. The dialog polls the payment for as long as it is open.
+ * way to the payment. "Paid" is this browser's own finding (`checkSale`: the contract verified with the
+ * merchant's key for the amount the merchant typed, the money read from the network and no older than
+ * the sale), never the gateway's word: until then it says it is checking. Once found it stays. The dialog polls the payment for as long as it is open.
  */
 function LivePayment({
+  sale,
   payment,
+  linkMatches,
   onDone,
   onCreateAnother,
 }: {
+  sale: Sale;
   payment: PaymentDto;
+  /** The answered link is the one of the typed order (`isRequestedLink`). */
+  linkMatches: boolean;
   onDone: () => void;
   onCreateAnother: () => void;
 }) {
   const live = useMerchantPayment(payment.id, { pollMs: LIVE_POLL_MS });
   const status = live.data?.status ?? payment.status;
   const cancelled = live.data ? wasCancelled(live.data) : false;
-  const amount = formatPrice(payment.amount);
+  // The merchant's own amount: the gateway's is compared with it, never shown.
+  const amount = formatPrice(sale.amount);
 
-  if (status === "paid" || status === "released") {
+  // The QR stands on the counter with nobody touching this device: do not lock over it.
+  const expiresAt = live.data?.expiresAt ?? payment.expiresAt;
+  useEffect(() => holdIdleLock(Date.parse(expiresAt)), [expiresAt]);
+
+  // The gateway says paid: this browser checks the contract with the merchant's key and looks for the
+  // money itself before saying so to a merchant who is about to hand over the goods.
+  const [paidAmount, setPaidAmount] = useState<number | null>(null);
+  const verification = useMerchantVerification(live.data);
+  const verified = verification.status === "verified" ? verification.verified : null;
+  const reported = status === "paid" || status === "released";
+  const received = useReceivedCheck(verified, saleSinceMs(sale), reported && paidAmount === null);
+  const address = verified?.address ?? null;
+  const check = checkSale({
+    sale,
+    created: payment,
+    linkMatches,
+    gone: isGone(live.error),
+    detail: live.data,
+    verification: verified
+      ? { status: "verified", amount: verified.params.amount }
+      : { status: verification.status === "verified" ? "loading" : verification.status },
+    received: received.data,
+    networkError: received.isError,
+    alreadyCounted: address !== null && saleBook.isCounted(address, sale),
+  });
+  // Latched: locking the account, or a later answer of the gateway, does not undo what was found.
+  if (check.kind === "paid" && paidAmount === null) setPaidAmount(check.amount);
+  useEffect(() => {
+    if (check.kind === "paid" && address !== null) saleBook.count(address, sale);
+  }, [check.kind, address, sale]);
+
+  if (paidAmount === null && (check.kind === "checking" || check.kind === "problem")) {
+    const problem = check.kind === "problem" ? check.text : null;
+    return (
+      <div className="flex flex-col gap-4">
+        <DialogHeader>
+          <DialogTitle className="sr-only">Checking the payment</DialogTitle>
+        </DialogHeader>
+        <StatusHero
+          tone={problem ? "warning" : "muted"}
+          icon={problem ? <TriangleAlert /> : <Spinner />}
+          title={
+            !problem
+              ? "Reported paid, checking…"
+              : reported
+                ? "Reported paid, not confirmed"
+                : "Something is wrong with this payment"
+          }
+          description={
+            problem ??
+            "Looking for the money on the network. Wait for Paid before you hand over the goods."
+          }
+          amount={amount}
+          actions={
+            <Button variant="outline" action="muted" asChild>
+              <Link href={`/payments/${payment.id}`}>View payment</Link>
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+
+  if (paidAmount !== null) {
     return (
       <div className="flex flex-col gap-4">
         <DialogHeader>
@@ -81,7 +169,7 @@ function LivePayment({
           icon={<CircleCheck />}
           title="Paid"
           description="The customer paid. It reaches your wallet automatically."
-          amount={amount}
+          amount={formatPrice(paidAmount)}
           actions={
             <>
               <Button asChild>
@@ -285,12 +373,63 @@ const KINDS: Choice<CreatePaymentFormValues["kind"]>[] = [
   },
 ];
 
+/** Waits for the merchant's default return URLs, which every payment made here is signed with. */
+function CounterFlow({ onClose }: { onClose: () => void }) {
+  const settings = useMerchantSettingsQuery();
+  if (!settings.data) {
+    return (
+      <div className="flex flex-col gap-4">
+        <DialogHeader>
+          <DialogTitle>New payment</DialogTitle>
+        </DialogHeader>
+        {settings.isError ? (
+          <Alert action="negative">
+            <AlertDescription className="space-y-2">
+              <p>Could not load your settings.</p>
+              <Button
+                type="button"
+                variant="outline"
+                action="muted"
+                size="sm"
+                loading={settings.isFetching}
+                onClick={() => settings.refetch()}
+              >
+                Try again
+              </Button>
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <>
+            <Skeleton className="h-16 w-full" />
+            <Skeleton className="h-16 w-full" />
+          </>
+        )}
+      </div>
+    );
+  }
+  const merchant = settings.data.merchant;
+  return (
+    <CounterWizard
+      onClose={onClose}
+      urls={{
+        successUrl: merchant?.defaultSuccessUrl ?? null,
+        cancelUrl: merchant?.defaultCancelUrl ?? null,
+      }}
+    />
+  );
+}
+
 /**
  * The counter flow, one question at a time: a total or a list, the price, what it is for; then the
  * live payment. The link lifetime and the return URLs are the merchant's defaults (Settings).
  */
-function CounterFlow({ onClose }: { onClose: () => void }) {
-  const [created, setCreated] = useState<PaymentDto | null>(null);
+function CounterWizard({ onClose, urls }: { onClose: () => void; urls: ReturnUrls }) {
+  const key = useMerchantKey();
+  const [created, setCreated] = useState<{
+    payment: PaymentDto;
+    sale: Sale;
+    linkMatches: boolean;
+  } | null>(null);
   const [step, setStep] = useState<Step>("kind");
   const form = useCreatePaymentForm();
   const items = useFieldArray({ control: form.control, name: "items" });
@@ -321,12 +460,26 @@ function CounterFlow({ onClose }: { onClose: () => void }) {
   }
 
   async function onSubmit(values: CreatePaymentFormValues) {
-    const payment = await create.mutateAsync(values).catch(() => null);
-    if (payment) setCreated(payment);
+    const body = createPaymentBody(values, urls);
+    const sale = startSale(body.amount);
+    const payment = await create.mutateAsync(body).catch(() => null);
+    if (payment) {
+      const linkMatches = key !== null && isRequestedLink(payment, key.pubkey, body);
+      setCreated({ payment, sale, linkMatches });
+    }
   }
 
   if (created) {
-    return <LivePayment payment={created} onDone={onClose} onCreateAnother={createAnother} />;
+    return (
+      <LivePayment
+        key={created.payment.id}
+        sale={created.sale}
+        payment={created.payment}
+        linkMatches={created.linkMatches}
+        onDone={onClose}
+        onCreateAnother={createAnother}
+      />
+    );
   }
 
   if (step === "kind") {

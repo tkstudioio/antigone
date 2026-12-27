@@ -59,8 +59,8 @@ export const ROUTES: readonly RouteEntry[] = [
     path: "/api/pay/{id}",
     method: "GET",
     audience: "public",
-    auth: "none",
-    summary: "Public checkout view of a payment (what the hosted page shows and verifies)",
+    auth: "the link's token (without it a limited view)",
+    summary: "Checkout view of a payment (what the hosted page shows and verifies)",
     openapi: true,
   },
   {
@@ -92,7 +92,7 @@ export const ROUTES: readonly RouteEntry[] = [
     path: "/api/pay/{id}/contract",
     method: "POST",
     audience: "hosted-checkout",
-    auth: "signed: body-pubkey (fresh buyer key)",
+    auth: "signed: body-pubkey (fresh buyer key) + the link's token",
     summary: "Register the buyer key and refund address; freezes the contract",
   },
   {
@@ -114,8 +114,22 @@ export const ROUTES: readonly RouteEntry[] = [
     path: "/api/pay/{id}/refund-offer",
     method: "GET",
     audience: "hosted-checkout",
-    auth: "none",
+    auth: "the link's token",
     summary: "The merchant's signed partial refund offer, for the buyer to verify and co-sign",
+  },
+  {
+    path: "/api/pay/{id}/refund-offer/read",
+    method: "POST",
+    audience: "hosted-checkout",
+    auth: "signed: payment-buyer",
+    summary: "The same offer, for the buyer without the link",
+  },
+  {
+    path: "/api/pay/{id}/read",
+    method: "POST",
+    audience: "hosted-checkout",
+    auth: "signed: payment-buyer",
+    summary: "The full checkout view, for the buyer without the link",
   },
   // Merchant dashboard
   {
@@ -147,10 +161,10 @@ export const ROUTES: readonly RouteEntry[] = [
     summary: "Save the default payment link lifetime and return URLs",
   },
   {
-    path: "/api/merchant/webhook-secret",
-    method: "GET",
+    path: "/api/merchant/webhook-secret/reveal",
+    method: "POST",
     audience: "merchant-dashboard",
-    auth: "session",
+    auth: "signed: session (10/min per IP)",
     summary: "Reveal the webhook signing secret",
   },
   {
@@ -329,14 +343,14 @@ export const ROUTES: readonly RouteEntry[] = [
     method: "POST",
     audience: "chat",
     auth: "signed: chat-party (20/min per IP)",
-    summary: "Post one E2E encrypted dispute-chat message",
+    summary: "Post one E2E encrypted dispute-chat message (envelope v2)",
   },
   {
     path: "/api/chat/{id}/read",
     method: "POST",
     audience: "chat",
     auth: "signed: chat-party (60/min per IP)",
-    summary: "Read the dispute chat's ciphertext",
+    summary: "Read one page of the dispute chat's ciphertext after a message id",
   },
   // Cron
   {
@@ -352,6 +366,13 @@ export const ROUTES: readonly RouteEntry[] = [
     audience: "cron",
     auth: "Bearer CRON_SECRET",
     summary: "Sync payments and renew contract coins near batch expiry",
+  },
+  {
+    path: "/api/internal/prune",
+    method: "GET",
+    audience: "cron",
+    auth: "Bearer CRON_SECRET",
+    summary: "Delete ended rate limits, expired challenges and old signed requests (not evidence)",
   },
   // Docs
   {

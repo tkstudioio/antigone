@@ -3,11 +3,13 @@ import { schnorr } from "@noble/curves/secp256k1.js";
 import { hex } from "@scure/base";
 import { describe, expect, it } from "vitest";
 
+import { currentAudience } from "@/lib/auth/audience";
 import { signMessage } from "@/lib/auth/signature";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import type { CheckoutView } from "@/hooks/checkout";
 import type { VerifiedPayment } from "@/lib/contract/verify";
+import { isLinkOf } from "@/lib/link-pin";
 import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
 import { formatPrice } from "@/lib/utils";
 import { testKey } from "@/test/sign-request";
@@ -49,6 +51,7 @@ const data: ReceiptPdfData = {
   network: "mutinynet",
   code: "0123-4567-89AB-CDEF-0123-4567-89AB-CDEF-AAAA",
   receiptUrl: "https://example.com/pay/pay_x",
+  recovery: "agpay1." + "Ab0_-".repeat(320),
 };
 
 describe("receiptPdfSections", () => {
@@ -76,6 +79,12 @@ describe("receiptPdfSections", () => {
     const flat = rows("Receipt code").flat();
     expect(flat).toContain(data.code);
     expect(flat).toContain("Private receipt code: keep it secret, it controls this payment");
+  });
+
+  it("prints the recovery data only when there is some", () => {
+    expect(rows("Recovery data").flat()).toContain(data.recovery);
+    const without = receiptPdfSections({ ...data, recovery: null });
+    expect(without.some((s) => s.title === "Recovery data")).toBe(false);
   });
 
   it("is WinAnsi-safe", () => {
@@ -136,6 +145,7 @@ describe("receiptPdfData", () => {
     const text = JSON.stringify(body);
     const bodySha256 = bodySha256Hex(new TextEncoder().encode(text));
     const envelope = {
+      audience: currentAudience(),
       method: "PUT",
       path: MERCHANT_SETTINGS_PATH,
       ts: 1_700_000_000_000,
@@ -174,6 +184,10 @@ describe("receiptPdfData", () => {
     description: "Two espressos",
     reference: "order-42",
     network: "mutinynet",
+    accessToken: "ab".repeat(16),
+    items: [],
+    successUrl: null,
+    cancelUrl: null,
     merchant: { pubkey: "02" + "f".repeat(64), displayName: "Evil", payoutAction: action },
     contract: { address: "tark1evil", claimAt: "2000-01-01T00:00:00Z" },
   } as unknown as CheckoutView;
@@ -196,8 +210,13 @@ describe("receiptPdfData", () => {
       contractAddress: "tark1verifiedaddress",
       network: "mutinynet",
       code: "0123-AAAA",
-      receiptUrl: "https://pay.example/pay/pay_x",
     });
+    // The printed page carries the check of the order this browser verified.
+    const order = { ...view, merchantPubkey: merchant.pubkey, amount: 100_000 };
+    expect(isLinkOf(data.receiptUrl, "https://pay.example", order)).toBe(true);
+    expect(
+      isLinkOf(data.receiptUrl, "https://pay.example", { ...order, amount: view.amount })
+    ).toBe(false);
     expect(data.claimAt).toEqual(new Date(1_800_604_800_000));
     expect(data.arbitrateBy).toEqual(new Date(1_800_864_000_000));
   });

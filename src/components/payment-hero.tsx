@@ -16,6 +16,7 @@ import {
   Scale,
   ShieldCheck,
   Undo2,
+  Unlink,
   Wallet,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
@@ -42,23 +43,75 @@ export function PaymentHero({
   verified,
   terms,
   coin,
+  stranded,
   checkoutUrl,
 }: {
   payment: MerchantPaymentDetail;
   verified: VerifiedPayment | null;
   terms: { amount: number; fee: number; claimAt: string | null };
   coin: string | null;
+  /** The payment's coin was put on-chain: nothing here can move it any more. Null: not known. */
+  stranded: boolean | null;
   checkoutUrl: string;
 }) {
   const net = formatPrice(terms.amount - terms.fee);
   const gross = formatPrice(terms.amount);
   const arrives = day(terms.claimAt);
 
-  // A short coin leaves the payment unpaid, before and after the pay window ends.
+  if (stranded) {
+    return (
+      <StatusHero
+        tone="warning"
+        icon={<Unlink />}
+        title="Funds forced off the network"
+        description={`Someone moved this payment onto the Bitcoin blockchain, so it can't be paid out, refunded or reviewed from here. Only you and the customer can move it, together: contact support, and don't ship if you haven't yet.${coin ? " Another transfer to this payment is still here." : ""}`}
+        amount={gross}
+      />
+    );
+  }
+
+  // The watcher's flag alone (no unlocked key, or the network not read yet) does not tell whether it is
+  // this payment's coin or another transfer: promise nothing.
+  if (
+    stranded === null &&
+    payment.flags.includes("unrolled") &&
+    ["awaiting_payment", "expired", "paid", "disputed"].includes(payment.status)
+  ) {
+    return (
+      <StatusHero
+        tone="warning"
+        icon={<Unlink />}
+        title="Check these funds first"
+        description="Funds of this payment were moved onto the Bitcoin blockchain, where they can't be paid out from here. Unlock your account so this page can check whether they are the payment itself. Don't ship until then."
+        amount={gross}
+      />
+    );
+  }
+
+  // Funds arrived but the payment is unpaid, before and after the pay window ends: the whole amount
+  // in a form that does not count (with a token, or expired or about to), or less than it.
   if (
     payment.paidAmount !== null &&
     (payment.status === "awaiting_payment" || payment.status === "expired")
   ) {
+    const arrived = formatPrice(payment.paidAmount);
+    if (payment.paidAmount >= terms.amount) {
+      return (
+        <StatusHero
+          tone="warning"
+          icon={<Hourglass />}
+          title="Arrived, but not paid yet"
+          description={
+            payment.flags.includes("carries_asset")
+              ? `${arrived} arrived with a token attached, so it can't be paid out or refunded from here. Don't ship: contact support.`
+              : payment.flags.includes("swept")
+                ? `${arrived} arrived, but had already expired on the network. Don't ship: contact support to recover it.`
+                : `${arrived} arrived about to expire on the network. Once renewed, usually by itself, it counts as paid. Don't ship until this says Paid.`
+          }
+          amount={gross}
+        />
+      );
+    }
     return (
       <StatusHero
         tone="warning"

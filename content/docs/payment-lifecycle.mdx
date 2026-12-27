@@ -19,7 +19,8 @@ description: Every status, every path from created to a terminal state, and what
 The gateway never signs anything to move a status. A **watcher** reads the coins at the payment's
 contract addresses from the Arkade indexer and records what it sees: the 15-minute **tick**, the
 renewal job, and `POST /api/pay/{id}/sync` (called every 10 seconds by an open checkout page) all
-run it. Status changes are compare-and-set and write their webhook event in the same database
+run it. The tick reads payments with money on every run; an expired, unpaid one on every run for 2 hours
+after its deadline, then every 6 hours until `arbitrateBy`. Status changes are compare-and-set and write their webhook event in the same database
 transaction.
 
 ```mermaid
@@ -34,6 +35,8 @@ stateDiagram-v2
   awaiting_payment --> refunded: underpaid coin refunded or bounced
   expired --> released: underpaid coin claimed
   expired --> refunded: underpaid coin refunded or bounced
+  awaiting_payment --> disputed: underpaid coin disputed (buyer)
+  expired --> disputed: underpaid coin disputed (buyer)
   paid --> released: release (buyer) or claim (after claimAt)
   paid --> refunded: refund (you) or partial refund (you + buyer)
   paid --> disputed: dispute (buyer, before claimAt)
@@ -92,7 +95,8 @@ three moments, each with one obvious thing to do:
   wallet instead (they pay the Lightning provider's fee on top); for you it is the same payment.
 - **Paid.** When the payment arrives the page prints a receipt with your name,
   the items, the total and the date, and offers **Download receipt** (a PDF) and, if you set a `successUrl`, **Return to
-  \{your shop\}**. Without the PDF, or this browser, the receipt cannot be recovered.
+  \{your shop\}**. Without the PDF, or this browser, the receipt cannot be recovered. The PDF also carries
+  the contract's recovery data, so the buyer can act on the payment even if the gateway disappears.
 - **Receipt.** The same page afterwards. It reads, by status: `paid` until when a problem can be
   reported, `released` "Completed, you have been paid", `disputed` "Under review, an independent
   reviewer decides by \{date\}", `refunded` the amount that is back with the buyer, `resolved` the
@@ -122,8 +126,10 @@ sequenceDiagram
 ## Path 3: dispute
 
 Before `claimAt`, the buyer can click **Report a problem** on the payment page: the whole coin moves
-into the dispute contract (this cannot be undone) and the buyer sends a reason. All three parties
-can then talk in an end-to-end encrypted chat. Exactly one of three things ends it:
+into the dispute contract (this cannot be undone) and the buyer sends a reason. This also works for an
+underpaid coin the contract still accepts. All three parties
+can then talk in an end-to-end encrypted chat: every message is signed by its author and readable by
+all three, up to 100 messages each (10 until the network confirms the dispute). Exactly one of three things ends it:
 
 ```mermaid
 flowchart TD
@@ -151,6 +157,11 @@ the watcher keeps reading an expired payment's address until its `arbitrateBy`, 
 moves it to `paid` (a second `payment.*` event follows). Treat `payment.expired` as "probably
 abandoned", not as "will never be paid".
 
+A payment whose coin was created after the pay deadline carries the flag **`late`**, in the API and in
+the `payment.paid` event and every later one of the payment (`data.flags`); one that arrived in time and was only seen later does not.
+The amount is in sats and was fixed when you created the payment, so if your prices are in another
+currency **review late orders before you ship**: accept the price, or refund the buyer.
+
 ## Underpaid, overpaid, extra coins, bounces
 
 The contract accepts a coin as **funded** when it is short of `amount` by at most 4 ×
@@ -162,8 +173,21 @@ judges each coin at the contract address:
 - **Underpaid coin** (funded but short): the status stays `awaiting_payment` / `expired` with the
   flag `underpaid` and `paidAmount` below `amount`. The checkout tells the buyer not to pay again.
   You may **refund** it; otherwise after `claimAt` it is claimed for you like a full payment (you
-  receive less). It never becomes `paid`.
+  receive less). It never makes the payment `paid`; a full coin sent later does (see **Extra
+  coins**). The buyer can also dispute it before `claimAt`: you then
+  get `payment.disputed` without a `payment.paid` before it.
+- **Full, but not a coin to count on**: the status stays `awaiting_payment` / `expired`, so you get
+  no `payment.paid`, and a flag says why. `coin_at_risk`: the coin arrived swept, or less
+  than 12 hours from its batch expiry; the gateway renews it if it still can, and the payment then
+  becomes `paid`. `carries_asset`: the coin carries an Arkade asset (a token), which the gateway's
+  payout and refund cannot move; it never makes the payment `paid`. `unrolled`: the coin was forced
+  on-chain, and never makes the payment `paid` either. Do not ship on any of these flags: wait for
+  `paid`.
 - **Too small** (not funded): the tick **bounces** it back to the buyer, keyless.
+- **A good coin after a bad one**: when the recorded coin is underpaid or not one to count on, a full,
+  sound coin sent later takes its place and the payment becomes `paid`; the first one becomes an
+  extra coin. Its flags stay, so `payment.paid` can carry `underpaid`, `coin_at_risk`, `unrolled` or
+  `carries_asset`: trust `status` and `paidAmount`.
 - **Extra coins**: a second funded coin at the same address (the buyer paid twice) is listed in
   `extraCoins` with the flag `extra_coin`. You may refund it before `claimAt`; otherwise it is
   claimed for you with the payment. Its spends never change the payment's status.
@@ -172,20 +196,34 @@ judges each coin at the contract address:
 
 `flags` are alerts the watcher adds; they are never removed.
 
-| Flag                | Meaning                                                                                  |
-| ------------------- | ---------------------------------------------------------------------------------------- |
-| `underpaid`         | The payment's coin is funded for the contract but short of `amount`.                     |
-| `extra_coin`        | Other funded coins sit at the payment's address (`extraCoins`).                          |
-| `bounced`           | The payment's own coin was bounced back to the buyer.                                    |
-| `swept`             | The operator swept the coin's batch: recovering it needs a person (batch swap).          |
-| `unclassified`      | A spend of the coin did not match a function that moves its status.                      |
-| `no_watch_data`     | The payment has no stored watch data and cannot be followed.                             |
-| `ambiguous_renewal` | The coin was renewed together with another and the watcher cannot tell them apart.       |
-| `renew_fee`         | The operator charged for a renewal; the coin was **not** renewed.                        |
-| `renew_overdue`     | A coin is less than 12 h from its batch expiry and not renewed: it is about to be swept. |
-| `unspendable`       | A keyless spend of one of its coins is refused by the contract rules: ask a person.      |
+| Flag                | Meaning                                                                                                                                                                          |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `underpaid`         | The payment's coin is funded for the contract but short of `amount`.                                                                                                             |
+| `carries_asset`     | A coin of the payment carries an Arkade asset: it cannot be paid out or refunded from the gateway, and never makes the payment `paid`.                                           |
+| `unrolled`          | A coin of the payment was [forced on-chain](/docs/funds#who-can-move-the-money): only you and the buyer together can move it. See below.                                         |
+| `coin_at_risk`      | The coin arrived swept or less than 12 h from its batch expiry: `paid` only once renewed.                                                                                        |
+| `late`              | Paid by a coin created after the pay deadline: check the price before you ship.                                                                                                  |
+| `extra_coin`        | Other funded coins sit at the payment's address (`extraCoins`).                                                                                                                  |
+| `bounced`           | The payment's own coin was bounced back to the buyer.                                                                                                                            |
+| `swept`             | The operator swept a coin's batch: recovering it needs a person (batch swap).                                                                                                    |
+| `unclassified`      | A spend of the coin did not match a function that moves its status.                                                                                                              |
+| `no_watch_data`     | The payment has no stored watch data and cannot be followed.                                                                                                                     |
+| `ambiguous_renewal` | The coin was renewed together with another and the watcher cannot tell them apart.                                                                                               |
+| `renew_fee`         | The operator charged for a renewal; the coin was **not** renewed.                                                                                                                |
+| `renew_overdue`     | A coin is less than 12 h from its batch expiry and not renewed: it is about to be swept.                                                                                         |
+| `unspendable`       | A keyless spend of one of its coins can never go through: ask a person.                                                                                                          |
+| `spend_failing`     | An automatic claim, fallback or bounce failed 8 runs in a row; it is still retried.                                                                                              |
+| `unreadable`        | The payment's address could not be read in full for 8 runs in a row, usually because somebody sent it a great many tiny coins. Its status may lag.                               |
+| `altered`           | The order stored by the gateway is not the one you created: somebody changed its database. The status still follows the money, but no webhook is sent for it. Do not ship on it. |
 
-`swept`, `renew_fee`, `renew_overdue` and `unspendable` need attention: see
+**`unrolled` on a `paid` payment may be about the payment's own coin.** The flag does not say which coin it is, and a coin
+can be forced on-chain at any time before the payout, so `paid` is no proof against it. If you have not shipped, hold the
+goods and check: the payment page tells the coins apart, and so does
+[`verifyPaymentCoin`](/docs/webhooks#verifypaymentcoin) for the coin of a `payment.paid` event. No webhook is sent when it happens
+to a payment already `paid`, because its status does not change: read the payment again before you ship.
+
+`carries_asset`, `coin_at_risk`, `unrolled`, `swept`, `renew_fee`, `renew_overdue`, `unspendable` and
+`spend_failing` need attention: see
 [When is the money mine?](/docs/funds#what-can-go-wrong).
 
 ## Partial refund

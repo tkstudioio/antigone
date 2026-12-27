@@ -8,12 +8,38 @@ const eslintConfig = defineConfig([
   ...nextTs,
   prettier,
 
+  // The client without the column encryption (src/db/sealed-columns.ts) would store plaintext. By name, so that
+  // relative and dynamic imports are caught too.
+  {
+    files: ["src/**", "scripts/**"],
+    ignores: [
+      "**/*.test.ts",
+      "src/test/**",
+      "src/db/index.ts",
+      "src/db/canary.ts",
+      "scripts/reencrypt-secrets.ts",
+    ],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "Identifier[name='rawDb'], Literal[value='rawDb']",
+          message: "Use `db` (or `lenientDb` to show things): it encrypts and decrypts.",
+        },
+      ],
+    },
+  },
+
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
     // `pnpm e2e:happy`'s own build directory.
     ".next-e2e/**",
+    // `pnpm test:e2e`: its build directory and what it reports.
+    ".next-playwright/**",
+    "playwright-report/**",
+    "test-results/**",
     "out/**",
     "build/**",
     "next-env.d.ts",

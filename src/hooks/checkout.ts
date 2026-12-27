@@ -10,14 +10,24 @@ import { toast } from "@tkstudio/design-system";
 import { z } from "zod";
 import { checkArbiter, trustedArbiter, type ArbiterCheck } from "@/lib/arbiter-pin";
 import { getOperatorInfo, type OperatorInfo } from "@/lib/ark/operator";
-import { postSigned } from "@/lib/auth/signed-request";
+import { SignedRequestError, postSigned } from "@/lib/auth/signed-request";
+import {
+  PAYMENT_ACCESS_HEADER,
+  checkLinkPin,
+  linkOfHash,
+  type LinkPinState,
+  type PaymentLink,
+} from "@/lib/link-pin";
 import { registerFailure } from "@/lib/pay-page-stage";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { backend } from "@/lib/backend";
-import type { CheckoutView } from "@/lib/backend/query-checkout";
+import { syncPaymentNow } from "@/lib/sync-payment";
+import { sameId } from "@/lib/same-id";
+import type { CheckoutView, LimitedCheckoutView } from "@/lib/backend/query-checkout";
 import type { StoredRefundOffer } from "@/lib/backend/query-payments";
 import {
   addCheckoutAttempt,
+  saveContractBackup,
   checkoutStorageKey,
   defaultCheckoutStorage,
   findCheckoutKey,
@@ -27,7 +37,10 @@ import {
   recordPrivateKey,
   isStorageWritable,
   parseCheckoutKeys,
+  parseStoredLink,
   readCheckoutKeys,
+  readPaymentLink,
+  savePaymentLink,
   pickReceiptKey,
   type ReceiptKeySource,
   type CheckoutKeyRecord,
@@ -39,6 +52,15 @@ import {
   receiptKeyFromCode,
   type ReceiptCode,
 } from "@/lib/receipt-code";
+import { pickPaymentCoin, readPaymentCoins, receiptCoins } from "@/lib/contract/coins";
+import {
+  disputeTxidOf,
+  everFunded,
+  liveOf,
+  readContractHistory,
+  strandedOf,
+} from "@/lib/contract/history";
+import { contractBackup, restoreContract, type ContractBackup } from "@/lib/contract-backup";
 import { walletAddressForKey } from "@/lib/refund-wallet";
 import type { PaymentParams } from "@/lib/contract/params";
 import {
@@ -46,8 +68,6 @@ import {
   connectSpendClient,
   cosignPartialRefund,
   readContractCoin,
-  readOpenCoins,
-  receiptCoins,
   submitDispute,
   sameOutputs,
   type Payout,
@@ -61,7 +81,7 @@ import {
 
 import { disputeSchema } from "@/validators/payments";
 
-export type { CheckoutView };
+export type { CheckoutView, LimitedCheckoutView };
 
 type PublicConfig = {
   arbiterPubkey: string | null;
@@ -72,23 +92,58 @@ type PublicConfig = {
 
 export const viewKey = (id: string) => ["checkout", id] as const;
 
+/** Keys typed as a receipt code in this page, by payment id: in memory only, gone with the page. */
+const typedKeys = new Map<string, { privateKey: string; pubkey: string }>();
+
+/** The links this browser has of a payment: the page's own first, then the one it kept. */
+function linksOf(id: string): PaymentLink[] {
+  return [linkOfHash(window.location.hash), readPaymentLink(id)].filter((l) => l !== null);
+}
+
+/** The request headers of whoever has the link. */
+const accessHeaders = (token: string | undefined): Record<string, string> =>
+  token ? { [PAYMENT_ACCESS_HEADER]: token } : {};
+
+/** A signed read as the payment's buyer, with each key this browser has; null when none is the buyer's. */
+async function readAsBuyer<T>(id: string, path: string): Promise<T | null> {
+  const records = readCheckoutKeys(id).map((record) => recordPrivateKey(record, id));
+  const keys = [typedKeys.get(id)?.privateKey ?? null, ...records];
+  for (const key of new Set(keys)) {
+    if (!key) continue;
+    try {
+      return await postSigned<T>(path, {}, key);
+    } catch (error) {
+      if (!(error instanceof SignedRequestError) || ![401, 409].includes(error.status)) throw error;
+    }
+  }
+  return null;
+}
+
 /**
- * The public checkout view; polled while the payment waits for funds. `pastExpiry` is this
- * browser's clock at fetch time: a `created` checkout past `expiresAt` is shown as expired even
- * before the tick marks it (the server refuses the registration with 410 anyway).
+ * The checkout view: the full one with the token of the link (the page's or the one kept here), or signed
+ * with the payment's buyer key (kept here, or typed as a receipt code). With neither, what the gateway gives
+ * for the id alone.
  */
-export async function fetchView(id: string) {
-  const view = (await backend.get<CheckoutView>(`/pay/${id}`)).data;
-  return { ...view, pastExpiry: Date.parse(view.expiresAt) <= Date.now() };
+export async function fetchView(id: string): Promise<CheckoutView | LimitedCheckoutView> {
+  type View = CheckoutView | LimitedCheckoutView;
+  const get = async (token?: string) =>
+    sameId(id, (await backend.get<View>(`/pay/${id}`, { headers: accessHeaders(token) })).data);
+  const tokens = [...new Set(linksOf(id).map((link) => link.token))];
+  let view = await get(tokens[0]);
+  if (view.limited && tokens[1]) view = await get(tokens[1]);
+  if (!view.limited || view.status === "created") return view;
+  const own = await readAsBuyer<CheckoutView>(id, `/pay/${id}/read`);
+  return own ? sameId(id, own) : view;
 }
 
 /**
  * Whether a view still waits for funds: `awaiting_payment`, or `expired` with a contract (the
  * contract accepts a late payment, `expired → paid`).
  */
-function watchesFunds(view: CheckoutView | undefined): boolean {
+function watchesFunds(view: CheckoutView | LimitedCheckoutView | undefined): boolean {
+  if (!view || view.limited) return false;
   return (
-    view?.status === "awaiting_payment" || (view?.status === "expired" && view.contract !== null)
+    view.status === "awaiting_payment" || (view.status === "expired" && view.contract !== null)
   );
 }
 
@@ -99,11 +154,15 @@ export function useCheckoutView(id: string) {
     queryFn: async () => {
       // While it waits for funds, ask the server to read the indexer now (rate-limited, errors
       // ignored) so the buyer sees "paid" without waiting for the tick.
-      const cached = queryClient.getQueryData<CheckoutView>(viewKey(id));
+      const cached = queryClient.getQueryData<CheckoutView | LimitedCheckoutView>(viewKey(id));
       if (watchesFunds(cached)) {
         await backend.post(`/pay/${id}/sync`).catch(() => null);
       }
-      return fetchView(id);
+      const view = await fetchView(id);
+      // An order this page has shown does not go away because the gateway stops giving it.
+      if (view.limited && cached && !cached.limited)
+        throw new Error("The order is not given again");
+      return view;
     },
     refetchInterval: (query) => (watchesFunds(query.state.data) ? 10_000 : false),
   });
@@ -158,6 +217,46 @@ function readRaw(id: string): string | null {
   }
 }
 
+function subscribeHash(listener: () => void) {
+  window.addEventListener("hashchange", listener);
+  return () => window.removeEventListener("hashchange", listener);
+}
+
+/**
+ * What the links this browser has (the page's address, the one kept) say about the order the gateway shows.
+ * A link whose pin matches is kept, with the token as the gateway gives it now.
+ */
+export function useLinkPin(id: string, view: CheckoutView | undefined): LinkPinState {
+  const hash = useSyncExternalStore(
+    subscribeHash,
+    () => window.location.hash,
+    () => ""
+  );
+  const raw = useSyncExternalStore(
+    subscribe,
+    () => readRaw(id),
+    () => null
+  );
+  const own = useMemo(() => linkOfHash(hash), [hash]);
+  const state = useMemo(
+    () =>
+      view
+        ? checkLinkPin([own, parseStoredLink(raw)], {
+            ...view,
+            merchantPubkey: view.merchant.pubkey,
+          })
+        : "none",
+    [own, raw, view]
+  );
+  const link = own ?? parseStoredLink(raw);
+  const pin = state === "ok" ? link?.pin : undefined;
+  const token = view?.accessToken;
+  useEffect(() => {
+    if (pin && token && savePaymentLink(id, { pin, token })) notify();
+  }, [id, pin, token]);
+  return state;
+}
+
 let writable: boolean | undefined;
 const storageWritable = () => (writable ??= isStorageWritable());
 
@@ -184,6 +283,45 @@ export function useCheckoutKeys(id: string): {
     [raw, canWrite, id]
   );
 }
+
+/**
+ * Keep, next to this browser's key, everything needed to rebuild the contract without the gateway
+ * (`contractBackup`). Written only from a VERIFIED contract, once: afterwards it is the reference
+ * any other contract the gateway shows is compared with (`isSwapped`).
+ */
+export function useSaveContractBackup(input: {
+  view: CheckoutView | undefined;
+  verified: VerifiedPayment | null;
+  operator: OperatorInfo | undefined;
+}) {
+  const { view, verified, operator } = input;
+  useEffect(() => {
+    if (!view || !verified || !operator) return;
+    const backup = contractBackup(view, verified, operator);
+    if (saveContractBackup(view.id, verified.params.buyerPk, backup)) notify();
+  }, [view, verified, operator]);
+}
+
+/**
+ * The contract this browser kept, rebuilt from its own record alone (`restoreContract`): what the page
+ * acts on when the gateway shows another one, fails the check, or answers nothing.
+ */
+export function useStoredContract(
+  pinned: { pubkey: string; contract: ContractBackup } | null
+): VerifiedPayment | null {
+  const stored = useQuery({
+    queryKey: ["stored-contract", pinned?.contract.address, pinned?.pubkey],
+    enabled: pinned !== null,
+    queryFn: () => restoreContract(pinned!.contract, pinned!.pubkey),
+    staleTime: Infinity,
+    retry: false,
+  });
+  return pinned ? (stored.data ?? null) : null;
+}
+
+/** What a view says about the contract; null for a limited one, which says nothing. */
+const contractOf = (view: CheckoutView | LimitedCheckoutView | null) =>
+  view && !view.limited ? view : null;
 
 type RegisterResponse = { params: PaymentParams; address: string; nonce: string };
 
@@ -216,8 +354,11 @@ function useRegisterBuyer(id: string) {
         const view = await queryClient
           .fetchQuery({ queryKey: viewKey(id), queryFn: () => fetchView(id), staleTime: 0 })
           .catch(() => null);
-        const action = retryAction(view, readCheckoutKeys(id));
+        const action = retryAction(contractOf(view), readCheckoutKeys(id));
         if (action === "resolve") return;
+        if (action === "refuse") {
+          throw new Error("This browser already started this payment: it is not started again");
+        }
         // Never accepted: the server sets claimAt at this retry, so the record's time moves with it.
         if (action === "touch") {
           touchAttempt(id, pending.pubkey, Math.floor(Date.now() / 1000));
@@ -250,13 +391,15 @@ function useRegisterBuyer(id: string) {
         await postSigned<RegisterResponse>(
           `/pay/${id}/contract`,
           { pubkey, buyerRefundAddress: refundAddress },
-          privateKey
+          privateKey,
+          accessHeaders(linksOf(id)[0]?.token)
         );
       } catch (error) {
         const view = await queryClient
           .fetchQuery({ queryKey: viewKey(id), queryFn: () => fetchView(id), staleTime: 0 })
           .catch(() => null);
-        if (!findCheckoutKey(readCheckoutKeys(id), view?.contract?.buyerPubkey)) throw error;
+        const buyer = contractOf(view)?.contract?.buyerPubkey;
+        if (!findCheckoutKey(readCheckoutKeys(id), buyer)) throw error;
       }
     },
     onSettled: () => {
@@ -384,9 +527,12 @@ export function useReceiptUnlock(
   source: ReceiptKeySource | null;
   /** The code the buyer typed (source `code` only), so this page can build the PDF receipt. */
   typedCode: ReceiptCode | null;
+  /** The buyer typed a well-formed code, whether or not it is this payment's. */
+  codeTried: boolean;
   unlockWithCode(input: string): "ok" | "format" | "typo";
   lock(): void;
 } {
+  const queryClient = useQueryClient();
   const local = useCheckoutKeys(id);
   const [typed, setTyped] = useState<(ReceiptKey & { code: ReceiptCode }) | null>(null);
 
@@ -394,12 +540,22 @@ export function useReceiptUnlock(
     (input: string): "ok" | "format" | "typo" => {
       const parsed = parseReceiptCode(input);
       if (!parsed.ok) return parsed.error;
-      setTyped({ ...receiptKeyFromCode(parsed.code, id), code: parsed.code });
+      const key = receiptKeyFromCode(parsed.code, id);
+      setTyped({ ...key, code: parsed.code });
+      // Without the link, it is this key that opens the order.
+      typedKeys.set(id, key);
+      void queryClient.invalidateQueries({ queryKey: viewKey(id), exact: true });
       return "ok";
     },
-    [id]
+    [id, queryClient]
   );
-  const lock = useCallback(() => setTyped(null), []);
+  const lock = useCallback(() => {
+    setTyped(null);
+    typedKeys.delete(id);
+    void queryClient.resetQueries({ queryKey: viewKey(id), exact: true });
+  }, [id, queryClient]);
+  // The code is forgotten with the page, wherever the buyer goes next.
+  useEffect(() => () => void typedKeys.delete(id), [id]);
 
   const picked = useMemo(
     () => pickReceiptKey({ paymentId: id, records: local.records, buyerPubkey, typed }),
@@ -408,24 +564,57 @@ export function useReceiptUnlock(
   const key = picked?.key ?? null;
   const source = picked?.source ?? null;
   const typedCode = source === "code" ? (typed?.code ?? null) : null;
-  return { loaded: local.loaded, key, source, typedCode, unlockWithCode, lock };
+  const codeTried = typed !== null;
+  return { loaded: local.loaded, key, source, typedCode, codeTried, unlockWithCode, lock };
 }
 
 /**
  * The payment's coins as the Arkade operator's indexer reports them (never the gateway's word), at
- * the VERIFIED open script (`receiptCoins`): `coin`, the one to act on (the coin the watcher
- * follows when it is among them, else the only funded one; null when none or several could be
- * it), and `funded`, every funded coin (more than one: the buyer paid more than once).
+ * the VERIFIED scripts. At the open one (`receiptCoins`): `coin`, the one to act on, and `funded`,
+ * every funded coin (more than one: the buyer paid more than once). `disputed` is the coin at the
+ * disputed one, null when there is none. What the buyer can do depends on these, the verified dates
+ * and this browser's clock, never on the status the gateway reports.
  */
-export function useReceiptCoin(verified: VerifiedPayment | null, coinOutpoint: string | null) {
+export type ReceiptCoins = {
+  coin: VirtualCoin | null;
+  funded: VirtualCoin[];
+  disputed: VirtualCoin | null;
+  /** The transaction that put `disputed` on hold, null when it cannot be read. */
+  disputeTxid: string | null;
+  /** A funded coin was there at some time: the buyer is never asked to pay again. */
+  everFunded: boolean;
+  /**
+   * The buyer's money put on-chain (`isStranded`): the operator refuses every spend of it, so no
+   * action is offered on it. Null when there is none.
+   */
+  stranded: VirtualCoin | null;
+};
+
+/** `waiting`: the page is asking for the money right now, so look for it every few seconds. */
+export function useReceiptCoin(
+  verified: VerifiedPayment | null,
+  coinOutpoint: string | null,
+  { waiting = false }: { waiting?: boolean } = {}
+) {
   return useQuery({
     queryKey: ["receipt-coin", verified?.derived.script, coinOutpoint],
     enabled: Boolean(verified),
-    queryFn: async (): Promise<{ coin: VirtualCoin | null; funded: VirtualCoin[] }> => {
-      const vtxos = await readOpenCoins(verified!.derived.script);
-      return receiptCoins(vtxos, verified!.params, coinOutpoint);
+    queryFn: async (): Promise<ReceiptCoins> => {
+      const { params } = verified!;
+      const history = await readContractHistory(await connectSpendClient(), verified!);
+      const live = liveOf(history);
+      const at = (where: "open" | "disputed") =>
+        live.filter((c) => c.at === where).map((c) => c.coin);
+      const disputed = receiptCoins(at("disputed"), params, coinOutpoint).coin;
+      return {
+        ...receiptCoins(at("open"), params, coinOutpoint),
+        disputed,
+        disputeTxid: disputed ? disputeTxidOf(history, disputed) : null,
+        everFunded: everFunded(history),
+        stranded: strandedOf(history),
+      };
     },
-    refetchInterval: 60_000,
+    refetchInterval: (query) => (waiting && !query.state.data?.everFunded ? COIN_POLL_MS : 60_000),
   });
 }
 
@@ -438,23 +627,33 @@ export function useRefundOffer(id: string, enabled: boolean) {
   return useQuery({
     queryKey: ["checkout", id, "refund-offer"],
     enabled,
-    queryFn: async () => (await backend.get<StoredRefundOffer>(`/pay/${id}/refund-offer`)).data,
+    queryFn: async (): Promise<StoredRefundOffer> => {
+      const token = linksOf(id)[0]?.token;
+      const path = `/pay/${id}/refund-offer`;
+      if (token) {
+        const headers = accessHeaders(token);
+        return (await backend.get<StoredRefundOffer>(path, { headers })).data;
+      }
+      const offer = await readAsBuyer<StoredRefundOffer>(id, `${path}/read`);
+      if (!offer) throw new Error("Open the payment with its full link or your receipt code");
+      return offer;
+    },
     retry: false,
   });
 }
 
 /**
- * The coin the offer acts on, read from the operator's indexer by the outpoint the watcher follows
- * (never the gateway's word about its value), with the contract it is at: the offer applies to a
- * paid coin (open contract) and to a disputed one.
+ * The coin the offer acts on, found at the verified scripts on the operator's indexer (the
+ * gateway's outpoint only chooses among several), with the contract it is at: the offer applies to
+ * a paid coin (open contract) and to a disputed one.
  */
 export function useOfferCoin(verified: VerifiedPayment | null, coinOutpoint: string | null) {
   return useQuery({
     queryKey: ["refund-offer-coin", verified?.derived.script, coinOutpoint],
-    enabled: Boolean(verified && coinOutpoint),
+    enabled: Boolean(verified),
     queryFn: async () => {
-      const client = await connectSpendClient();
-      return readContractCoin(client, verified!.derived, coinOutpoint!);
+      const coins = await readPaymentCoins(await connectSpendClient(), verified!.derived);
+      return pickPaymentCoin({ coins, params: verified!.params, hint: coinOutpoint });
     },
     retry: false,
     refetchInterval: 60_000,
@@ -504,7 +703,7 @@ export function useAcceptPartialRefund(id: string) {
         verified.params.merchantPk,
         { artifacts: verified.version }
       );
-      await backend.post(`/pay/${id}/sync`).catch(() => null);
+      await syncPaymentNow(id);
     },
     onSuccess: () => toast.success("Refund accepted: it is on its way to you"),
     onSettled: () => {
@@ -537,7 +736,8 @@ export class DisputeReasonNotSentError extends Error {
  * signs it with the receipt key and submits it; then the reason is posted (`POST
  * /api/pay/<id>/dispute`, signed by that key). With `txid` set (a retry after
  * `DisputeReasonNotSentError`) only the reason is posted. The status moves when the watcher sees
- * the transaction: `/sync` is asked to read it now.
+ * the transaction: `/sync` is asked to read it now. `reasonStored`: the gateway already holds a
+ * reason (a second coin is being reported), so its refusal of another one is not a failure.
  */
 export function useOpenDispute(id: string) {
   const queryClient = useQueryClient();
@@ -549,12 +749,14 @@ export function useOpenDispute(id: string) {
       privateKey,
       reason,
       txid: known,
+      reasonStored = false,
     }: {
       verified: VerifiedPayment;
       outpoint: string;
       privateKey: string;
       reason: string;
       txid?: string;
+      reasonStored?: boolean;
     }) => {
       let txid = known;
       if (!txid) {
@@ -580,9 +782,11 @@ export function useOpenDispute(id: string) {
           : error instanceof Error
             ? error.message
             : "unknown error";
-        throw new DisputeReasonNotSentError(txid, detail);
+        if (!(reasonStored && error instanceof SignedRequestError && error.status === 409)) {
+          throw new DisputeReasonNotSentError(txid, detail);
+        }
       }
-      await backend.post(`/pay/${id}/sync`).catch(() => null);
+      await syncPaymentNow(id);
     },
     onSuccess: () => toast.success("Problem reported: an independent reviewer will look into it"),
     onSettled: () => {
@@ -603,6 +807,9 @@ export function useDisputeForm() {
     resolver: zodResolver(disputeFormSchema),
   });
 }
+
+/** How often the pay page looks for the money while it asks for it. */
+const COIN_POLL_MS = 5_000;
 
 /** What the buyer just did in this page, from the mutations of this payment (inline confirmation). */
 export type BuyerActionNotice = "reported" | "refund-accepted";

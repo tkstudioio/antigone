@@ -27,9 +27,10 @@ export type FeeAddressVerification =
  */
 export function verifyFeeAddress(
   action: SignedActionRecord | null | undefined,
-  arbiterPubkey: string
+  arbiterPubkey: string,
+  audience?: string
 ): FeeAddressVerification {
-  const settings = verifyFeeSettings(action, arbiterPubkey);
+  const settings = verifyFeeSettings(action, arbiterPubkey, audience);
   if (!settings.ok) return settings;
   try {
     return {
@@ -42,14 +43,18 @@ export function verifyFeeAddress(
   }
 }
 
-/** Same verification, returning the whole signed body (fee in basis points and address). */
+/**
+ * Same verification, returning the whole signed body (fee in basis points and address). `audience`:
+ * the gateway origin it must be signed for (default: this one).
+ */
 export function verifyFeeSettings(
   action: SignedActionRecord | null | undefined,
-  arbiterPubkey: string
+  arbiterPubkey: string,
+  audience?: string
 ): Verified<AdminSettings> {
   const result = verifySignedAction(
     action,
-    { pubkey: arbiterPubkey, method: "PUT", path: FEE_SETTINGS_PATH },
+    { pubkey: arbiterPubkey, method: "PUT", path: FEE_SETTINGS_PATH, audience },
     adminSettingsSchema
   );
   return result.ok ? { ok: true, body: result.body } : { ok: false, reason: result.message };

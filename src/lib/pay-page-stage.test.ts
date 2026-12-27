@@ -4,14 +4,21 @@ import { expiryProgress, payPageStage, registerFailure } from "@/lib/pay-page-st
 
 const nowMs = 1_800_000_000_000;
 const nowSec = nowMs / 1000;
-const DISPUTE_WINDOW = 7 * 24 * 3600;
 
 const base: Parameters<typeof payPageStage>[0] = {
   viewError: null,
   depsError: false,
   loaded: true,
   status: "awaiting_payment",
+  amount: 5000,
   paidAmount: null,
+  coin: null,
+  coinRead: "ok",
+  everFunded: false,
+  stranded: false,
+  swapped: false,
+  limited: null,
+  linkPin: "ok",
   expiresAtMs: nowMs + 600_000,
   nowMs,
   hasContract: true,
@@ -22,8 +29,7 @@ const base: Parameters<typeof payPageStage>[0] = {
   key: { source: "local", ours: true },
   hasLocalRecord: true,
   verification: { kind: "ok" },
-  claimAtSec: nowSec + DISPUTE_WINDOW,
-  disputeWindowSec: DISPUTE_WINDOW,
+  registeredAtSec: nowSec - 60,
   payWindowSec: 900,
   lightning: "none",
 };
@@ -34,6 +40,37 @@ const fresh = { status: "created", hasContract: false, key: null } as const;
 describe("payPageStage", () => {
   it("404", () => {
     expect(stage({ viewError: "not-found" })).toEqual({ kind: "error", reason: "not-found" });
+  });
+  it("a link made for another order: nothing to register, nothing to pay, whatever the status", () => {
+    expect(stage({ ...fresh, linkPin: "mismatch" })).toEqual({ kind: "altered" });
+    expect(stage({ ...fresh, linkPin: "mismatch", registerStarted: true })).toEqual({
+      kind: "altered",
+    });
+    for (const status of ["awaiting_payment", "paid", "expired"] as const) {
+      expect(stage({ status, linkPin: "mismatch" })).toEqual({ kind: "altered" });
+    }
+  });
+  it("the gateway refuses a changed record", () => {
+    expect(stage({ viewError: "altered", loaded: false })).toEqual({ kind: "altered" });
+  });
+  it("without the pin nothing is started or paid; a receipt opened with its code still works", () => {
+    expect(stage({ ...fresh, linkPin: "none" })).toEqual({ kind: "incomplete" });
+    expect(stage({ ...fresh, linkPin: "none", registerStarted: true })).toEqual({
+      kind: "incomplete",
+    });
+    expect(stage({ linkPin: "none" })).toEqual({ kind: "incomplete" });
+    expect(stage({ status: "paid", linkPin: "none" })).toEqual({ kind: "manage" });
+    expect(stage({ status: "disputed", linkPin: "none" })).toEqual({ kind: "manage" });
+  });
+  it("the limited view never leads to paying, whatever else is at hand", () => {
+    const limited = { codeTried: false };
+    expect(stage({ ...fresh, limited })).toEqual({ kind: "incomplete" });
+    expect(stage({ limited })).toEqual({ kind: "locked", unpaid: true });
+    for (const status of ["paid", "disputed", "refunded", "expired"] as const) {
+      expect(stage({ limited, status })).toEqual({ kind: "locked", unpaid: false });
+    }
+    expect(stage({ limited: { codeTried: true }, status: "paid" })).toEqual({ kind: "wrong-key" });
+    expect(stage({ limited, loaded: false }).kind).toBe("locked");
   });
   it("deps down", () => {
     expect(stage({ depsError: true })).toEqual({ kind: "error", reason: "cannot-verify" });
@@ -77,6 +114,15 @@ describe("payPageStage", () => {
   it("lost response, reload (RF2)", () => {
     expect(stage({})).toMatchObject({ kind: "pay" });
   });
+  it("money put on-chain: neither wait, nor already paid, nor pay", () => {
+    const gone = { stranded: true, everFunded: true };
+    for (const status of ["awaiting_payment", "expired"] as const) {
+      expect(stage({ ...gone, status })).toEqual({ kind: "stranded" });
+      expect(stage({ ...gone, status, paidAmount: 5000 })).toEqual({ kind: "stranded" });
+      expect(stage({ ...gone, status, paidAmount: 4990 })).toEqual({ kind: "stranded" });
+    }
+    expect(stage({ ...gone, status: "paid", paidAmount: 5000 })).toEqual({ kind: "manage" });
+  });
   it("started elsewhere", () => {
     expect(stage({ key: null, hasLocalRecord: false })).toEqual({ kind: "locked", unpaid: true });
   });
@@ -113,15 +159,61 @@ describe("payPageStage", () => {
   it("underpaid", () => {
     expect(stage({ paidAmount: 4990 })).toEqual({ kind: "underpaid" });
   });
+  it("a coin this browser found overrules a gateway that says unpaid: no QR", () => {
+    for (const status of ["awaiting_payment", "expired"] as const) {
+      expect(stage({ status, coin: { at: "open", value: 5000 } })).toEqual({ kind: "unconfirmed" });
+      expect(stage({ status, coin: { at: "open", value: 4990 } })).toEqual({ kind: "underpaid" });
+      expect(stage({ status, coin: { at: "disputed", value: 5000 } })).toEqual({ kind: "manage" });
+    }
+  });
+  it("a coin only this browser sees is arriving at first, unconfirmed later", () => {
+    const seen = (sinceMs: number) => stage({ coin: { at: "open", value: 5000, sinceMs } });
+    expect(seen(nowMs - 1_000)).toEqual({ kind: "arriving" });
+    expect(seen(nowMs - 5 * 60_000)).toEqual({ kind: "unconfirmed" });
+    // The gateway saw it and does not count it: never "just a moment".
+    expect(stage({ paidAmount: 5000, coin: { at: "open", value: 5000, sinceMs: nowMs } })).toEqual({
+      kind: "unconfirmed",
+    });
+  });
+  it("money that came and went suppresses the QR", () => {
+    for (const status of ["awaiting_payment", "expired"] as const) {
+      expect(stage({ status, everFunded: true })).toEqual({ kind: "already-paid" });
+    }
+  });
+  it("no QR until the coins were read, nor when the last read failed", () => {
+    expect(stage({ coinRead: "pending" })).toEqual({ kind: "verifying" });
+    expect(stage({ coinRead: "failed" })).toEqual({ kind: "unverifiable" });
+  });
+  it("no QR long after registering, even for the browser that did", () => {
+    // Pay window 900 s and 600 s of tolerance; the gateway keeps moving expiresAt.
+    expect(stage({ registeredAtSec: nowSec - 1_500 })).toMatchObject({ kind: "pay" });
+    expect(stage({ registeredAtSec: nowSec - 1_501 })).toEqual({ kind: "expired" });
+    expect(stage({ registeredAtSec: null })).toEqual({ kind: "expired" });
+    // A late coin is still found.
+    expect(stage({ registeredAtSec: nowSec - 9_999, coin: { at: "open", value: 5000 } })).toEqual({
+      kind: "unconfirmed",
+    });
+  });
+  it("another contract than the one kept here blocks everything", () => {
+    for (const status of ["created", "awaiting_payment", "paid", "expired"] as const) {
+      expect(stage({ status, swapped: true })).toEqual({ kind: "swapped" });
+      expect(stage({ ...fresh, status, swapped: true })).toEqual({ kind: "swapped" });
+    }
+  });
   it("underpaid after expiry", () => {
     expect(stage({ status: "expired", paidAmount: 4990 })).toEqual({ kind: "underpaid" });
+  });
+  it("the whole amount arrived but does not count as paid: not underpaid", () => {
+    for (const status of ["awaiting_payment", "expired"] as const) {
+      expect(stage({ status, paidAmount: 5000 })).toEqual({ kind: "unconfirmed" });
+    }
   });
   it("typed code, stale claimAt", () => {
     expect(
       stage({
         key: { source: "code", ours: true },
         hasLocalRecord: false,
-        claimAtSec: nowSec - 7200 + DISPUTE_WINDOW,
+        registeredAtSec: nowSec - 7200,
       })
     ).toEqual({ kind: "pay-blocked" });
   });
@@ -141,7 +233,7 @@ describe("payPageStage", () => {
   });
   it("typed code, unknown claimAt", () => {
     expect(
-      stage({ key: { source: "code", ours: true }, hasLocalRecord: false, claimAtSec: null })
+      stage({ key: { source: "code", ours: true }, hasLocalRecord: false, registeredAtSec: null })
     ).toEqual({ kind: "pay-blocked" });
   });
   it("paid", () => {

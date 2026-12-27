@@ -9,7 +9,8 @@ import { chatMessageSchema } from "@/validators/chat";
 export const POST = signedRoute({
   schema: chatMessageSchema,
   signer: "chat-party",
-  maxBytes: 16 * 1024,
+  // A 2,000-character message at 3 bytes per character, three wrapped keys and the hashes.
+  maxBytes: 10 * 1024,
   rateLimit: { name: "chat-send", limit: 20, windowMs: 60_000 },
   handler: async ({ params, pubkey, payload, action }) => {
     try {

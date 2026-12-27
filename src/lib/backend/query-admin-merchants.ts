@@ -1,6 +1,6 @@
 import "server-only";
 
-import { db } from "@/db";
+import { db, lenientDb } from "@/db";
 
 export const ADMIN_MERCHANTS_PAGE_SIZE = 20;
 
@@ -19,7 +19,7 @@ export async function listAdminMerchants(
   pageSize = ADMIN_MERCHANTS_PAGE_SIZE
 ): Promise<{ data: AdminMerchantRow[]; total: number; pageSize: number }> {
   const [rows, total] = await Promise.all([
-    db.merchant.findMany({
+    lenientDb.merchant.findMany({
       orderBy: [{ createdAt: "desc" }, { pubkey: "desc" }],
       skip: (page - 1) * pageSize,
       take: pageSize,

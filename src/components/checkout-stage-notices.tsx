@@ -238,8 +238,89 @@ export function CheckoutUnderpaid({
         We received {formatPrice(paid)} of {formatPrice(amount)}
       </AlertTitle>
       <AlertDescription>
-        Do not pay again: a second payment would not complete this one. Contact {merchant}, who can
-        refund it. Keep your receipt.
+        Do not send the difference: it would not complete this payment. Contact {merchant}, who can
+        refund it. Keep your receipt. If you did not send this, ask {merchant} for a new payment
+        link.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/** This browser sees the money; the gateway has not counted it yet (its first minutes). */
+export function CheckoutArriving({ paid }: { paid: number }) {
+  return (
+    <Alert action="muted" icon={<Spinner />}>
+      <AlertTitle>{formatPrice(paid)} received, confirming…</AlertTitle>
+      <AlertDescription>
+        Your payment reached the network. This page updates by itself in a moment; do not pay again.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/** Reported unpaid, but the money was there and moved on. */
+export function CheckoutAlreadyPaid({ merchant }: { merchant: string }) {
+  return (
+    <Alert action="warning" icon={<TriangleAlert />}>
+      <AlertTitle>This payment was already paid</AlertTitle>
+      <AlertDescription>
+        Do not pay again. The network shows that your money arrived and has moved on since: it was
+        paid out, or sent back to you. If this page does not catch up, contact {merchant}.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/** The gateway shows another contract than the one this browser verified, or none. */
+export function CheckoutSwapped({ merchant }: { merchant: string }) {
+  return (
+    <Alert action="negative" icon={<ShieldAlert />}>
+      <AlertTitle>Don&apos;t pay: these are not the payment details you started with</AlertTitle>
+      <AlertDescription>
+        This browser keeps the payment it checked when you started, and what Antigone Pay shows now
+        is different. If you already paid, your money is in the first one: what you can do with it
+        is below. If you did not, ask {merchant} for a new payment link.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/** The gateway shows another order than the one the link was made for, or a record that was changed. */
+export function CheckoutAltered({ merchant }: { merchant: string }) {
+  return (
+    <Alert action="negative" icon={<ShieldAlert />}>
+      <AlertTitle>Don&apos;t pay: this is not the order your link was made for</AlertTitle>
+      <AlertDescription>
+        The merchant, the amount or the order changed after the link was created, or part of the
+        link is missing. Open the full link again as you received it. If you still see this, ask{" "}
+        {merchant} for a new payment link, over a channel you already know.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/** The link lost its last part, which opens the order and says what it must be: nothing can be paid. */
+export function CheckoutIncomplete({ merchant }: { merchant: string }) {
+  return (
+    <Alert action="warning" icon={<ShieldAlert />}>
+      <AlertTitle>This link is incomplete</AlertTitle>
+      <AlertDescription>
+        Its last part is missing, so the order cannot be checked and nothing can be paid here. Ask{" "}
+        {merchant} for the full payment link, or open the original one again.
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/** The whole amount arrived, but in a form that does not count as paid (yet). */
+export function CheckoutUnconfirmed({ paid, merchant }: { paid: number; merchant: string }) {
+  return (
+    <Alert action="warning" icon={<Clock />}>
+      <AlertTitle>{formatPrice(paid)} arrived, but we can&apos;t confirm it yet</AlertTitle>
+      <AlertDescription>
+        Do not pay again. This can take up to a day, and this page updates by itself. If nothing
+        changes, contact {merchant}. Keep your receipt. If you did not send this, ask {merchant} for
+        a new payment link.
       </AlertDescription>
     </Alert>
   );

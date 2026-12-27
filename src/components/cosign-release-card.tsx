@@ -34,8 +34,7 @@ export function CosignReleaseCard({
           <AlertTitle>The customer must confirm again</AlertTitle>
           <AlertDescription>
             The payment was renewed after they confirmed, so their confirmation no longer applies.
-            Nothing was paid out. They can confirm again from their receipt; otherwise you are paid
-            automatically when the review period ends.
+            Nothing was paid out. You are paid automatically when the review period ends.
           </AlertDescription>
         </Alert>
       )}

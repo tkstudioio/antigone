@@ -6,11 +6,14 @@
 
 # testing
 /coverage
+/test-results/
+/playwright-report/
 
 # next.js
 /.next/
 /.next-e2e/
 /.next-e2e-dispute/
+/.next-playwright/
 /out/
 
 # production

@@ -30,8 +30,8 @@ export type ReceiptHeroText = {
 };
 
 /**
- * What the top of the receipt says, by state, in the buyer's words; null while the payment is `paid`
- * (the receipt itself says it). Pure: dates and the clock are inputs.
+ * What the top of the receipt says, by state, in the buyer's words; null while the payment is simply
+ * `paid` (the receipt itself says it). Pure: dates and the clock are inputs.
  */
 export function receiptHeroText(input: {
   status: string;
@@ -39,9 +39,18 @@ export function receiptHeroText(input: {
   merchant: string;
   arbitrateByMs: number | null;
   refundedAmount: number | null;
+  /** The payment's only coin was put on-chain: no date or reviewer applies to it any more. */
+  stranded?: boolean;
   nowMs: number;
 }): ReceiptHeroText | null {
   const { status, merchant, nowMs } = input;
+  if (input.stranded && (status === "paid" || status === "disputed")) {
+    return {
+      title: "Needs you and the merchant",
+      line: `This payment left the network it was made on: contact ${merchant}`,
+      hint: null,
+    };
+  }
   switch (status) {
     case "paid":
       return null;
@@ -82,9 +91,37 @@ export function receiptHeroText(input: {
   }
 }
 
-/** The buyer can report a problem only while the payment is protected. */
-export function canActOnOrder(status: string, claimAtMs: number | null, nowMs: number): boolean {
-  return status === "paid" && claimAtMs !== null && claimAtMs > nowMs;
+/**
+ * The buyer can report a problem while a funded coin sits in the open contract
+ * and the protection period runs. Decided from what this browser knows (the coin it read from the
+ * network, the VERIFIED `claimAt`, its clock), never from the status the gateway reports: a gateway
+ * that says "released" or "unpaid" must not hide "Report a problem".
+ */
+export function canActOnOrder(
+  openCoin: { value: number } | null,
+  claimAtMs: number,
+  nowMs: number
+): boolean {
+  return openCoin !== null && claimAtMs > nowMs;
+}
+
+/** What "Advanced" offers: the keyless spends whose time has come (contract terms, not status). */
+export function advancedActions(input: {
+  openCoin: { value: number; expiresAt?: Date } | null;
+  disputedCoin: { value: number; expiresAt?: Date } | null;
+  claimAtMs: number;
+  arbitrateByMs: number;
+  renewalWindowMs: number;
+  nowMs: number;
+}): { settle: boolean; fallback: boolean; renew: "open" | "disputed" | null } {
+  const { openCoin, disputedCoin, nowMs } = input;
+  const renewable = (coin: { expiresAt?: Date } | null) =>
+    Boolean(coin?.expiresAt && coin.expiresAt.getTime() - input.renewalWindowMs <= nowMs);
+  return {
+    settle: openCoin !== null && input.claimAtMs <= nowMs,
+    fallback: disputedCoin !== null && input.arbitrateByMs <= nowMs,
+    renew: renewable(openCoin) ? "open" : renewable(disputedCoin) ? "disputed" : null,
+  };
 }
 
 /** The status in the buyer's words (the merchant's labels are about payouts, not orders). */

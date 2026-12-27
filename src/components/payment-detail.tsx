@@ -14,7 +14,7 @@ import {
   Skeleton,
 } from "@tkstudio/design-system";
 import { isAxiosError } from "axios";
-import { Scale } from "lucide-react";
+import { Scale, SearchX } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { match } from "ts-pattern";
 
@@ -25,7 +25,8 @@ import { PaymentItemsList } from "@/components/payment-items-list";
 import { refundBreakdown } from "@/lib/payment-items";
 import { PageHeader } from "@/components/page-header";
 import { PaymentHero } from "@/components/payment-hero";
-import { FLAG_TEXT, PaymentFlags, actionableFlags } from "@/components/payment-status-badge";
+import { PaymentFlags } from "@/components/payment-status-badge";
+import { actionableFlags } from "@/lib/payment-flag-text";
 import { PaymentTechnicalDetails } from "@/components/payment-technical-details";
 import { PaymentTimeline } from "@/components/payment-timeline";
 import {
@@ -37,9 +38,11 @@ import { useMerchantKey } from "@/hooks/accounts";
 import {
   useMerchantPayment,
   useMerchantVerification,
+  usePaymentCoin,
   type MerchantPaymentDetail,
   type MerchantVerification,
 } from "@/hooks/payments";
+import { anchorVerification } from "@/lib/merchant/verification";
 import { cn, formatPrice } from "@/lib/utils";
 
 /** Statuses in which the payment's own funds are still in a contract (refundable, renewable). */
@@ -59,7 +62,13 @@ const BACK = { href: "/dashboard", label: "Payments" };
 export function PaymentDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const payment = useMerchantPayment(id);
-  const verification = useMerchantVerification(payment.data);
+  const checked = useMerchantVerification(payment.data);
+  // Once the network has told when its money arrived, the contract's dates are held against that.
+  const network = usePaymentCoin(
+    checked.status === "verified" ? checked.verified : null,
+    payment.data?.coinOutpoint ?? null
+  );
+  const verification = anchorVerification(checked, network.data?.firstSeenMs ?? null);
 
   return match(payment)
     .with({ isPending: true }, () => (
@@ -75,19 +84,28 @@ export function PaymentDetail({ params }: { params: Promise<{ id: string }> }) {
       </>
     ))
     .with({ isError: true }, ({ error, refetch, isRefetching }) => {
-      const notFound = isAxiosError(error) && error.response?.status === 404;
+      const status = isAxiosError(error) ? error.response?.status : undefined;
+      const notFound = status === 404;
+      // The gateway refuses the record: somebody changed it in its database.
+      const altered = status === 409;
       return (
         <>
           <PageHeader title="Payment" back={BACK} />
           <Alert action="negative">
             <AlertTitle>
-              {notFound ? "Payment not found" : "Could not load this payment"}
+              {notFound
+                ? "Payment not found"
+                : altered
+                  ? "This payment's record was changed"
+                  : "Could not load this payment"}
             </AlertTitle>
             <AlertDescription className="flex flex-wrap items-center gap-3">
               {notFound
                 ? "It does not exist, or it belongs to another merchant."
-                : "Check your connection and try again."}
-              {!notFound && (
+                : altered
+                  ? "It is not the one you created, so it is not shown. Don't hand over the goods for it, and tell whoever runs the gateway."
+                  : "Check your connection and try again."}
+              {!notFound && !altered && (
                 <Button
                   variant="outline"
                   action="muted"
@@ -104,7 +122,7 @@ export function PaymentDetail({ params }: { params: Promise<{ id: string }> }) {
       );
     })
     .with({ isSuccess: true }, ({ data }) => (
-      <PaymentView payment={data} verification={verification} />
+      <PaymentView payment={data} verification={verification} network={network} />
     ))
     .otherwise(() => null);
 }
@@ -112,14 +130,33 @@ export function PaymentDetail({ params }: { params: Promise<{ id: string }> }) {
 function PaymentView({
   payment,
   verification,
+  network,
 }: {
   payment: MerchantPaymentDetail;
   verification: MerchantVerification;
+  network: ReturnType<typeof usePaymentCoin>;
 }) {
   const verified = verification.status === "verified" ? verification.verified : null;
   const key = useMerchantKey();
-  const coin =
-    payment.coinOutpoint && COIN_LIVE.includes(payment.status) ? payment.coinOutpoint : null;
+  const live = COIN_LIVE.includes(payment.status);
+  // The payment's funds as the network shows them at the verified contract. The gateway's own
+  // outpoint is used only until that read answers, and its value never for a refund.
+  const found = network.data?.coin ?? null;
+  const coin = live ? (network.data ? network.data.outpoint : payment.coinOutpoint) : null;
+  const disputedNow = found ? found.at === "disputed" : payment.status === "disputed";
+  // The payment's own coin put on-chain; null until the network was read. No action is offered on it:
+  // `coin` is then null, or another transfer that can still be moved.
+  const stranded = live && network.data ? network.data.stranded : null;
+  // Only the very coin the watcher follows proves that a flag speaks of another one.
+  const flagged = {
+    ...payment,
+    ownCoinLive: found !== null && network.data?.outpoint === payment.coinOutpoint,
+  };
+  const fundsMissing =
+    network.isSuccess &&
+    !found &&
+    !stranded &&
+    (payment.status === "paid" || payment.status === "disputed");
   const unix = (seconds: number) => new Date(seconds * 1000).toISOString();
   // The contract's terms come from the verified parameters once verified, never from the row.
   const terms = verified
@@ -137,9 +174,9 @@ function PaymentView({
         arbitrateBy: payment.arbitrateBy,
         address: payment.contractAddress,
       };
-  const checkoutUrl = `${typeof window === "undefined" ? "" : window.location.origin}/pay/${payment.id}`;
-  const urgent = actionableFlags(payment.flags);
-  const quietFlags = payment.flags.filter((flag) => !FLAG_TEXT[flag].actionable);
+  const { checkoutUrl } = payment;
+  const urgent = actionableFlags(flagged);
+  const quietFlags = payment.flags.filter((flag) => !urgent.includes(flag));
   const partialRefund =
     payment.partialRefundSupported && (payment.status === "paid" || payment.status === "disputed");
   const showReceipt = payment.status !== "created" && payment.status !== "expired";
@@ -197,10 +234,10 @@ function PaymentView({
               paymentId={payment.id}
               verified={verified}
               outpoint={coin}
-              lastSeenValue={payment.paidAmount}
+              lastSeenValue={found?.coin.value ?? null}
               refundAddress={payment.buyerRefundAddress}
               allowPartial={partialRefund}
-              disputed={payment.status === "disputed"}
+              disputed={disputedNow}
               items={payment.items}
             />
           )
@@ -214,11 +251,22 @@ function PaymentView({
             verified={verified}
             terms={terms}
             coin={coin}
+            stranded={stranded}
             checkoutUrl={checkoutUrl}
           />
 
           <PaymentVerificationBadge verification={verification} />
-          <PaymentFlags flags={urgent} only="actionable" />
+          {fundsMissing && (
+            <Alert action="warning" icon={<SearchX />}>
+              <AlertTitle>We can&apos;t find this payment&apos;s funds on the network</AlertTitle>
+              <AlertDescription>
+                The gateway reports it as paid, but the network shows no such funds at its contract
+                right now. If it was just paid out or refunded this page catches up by itself;
+                otherwise don&apos;t ship yet.
+              </AlertDescription>
+            </Alert>
+          )}
+          <PaymentFlags payment={flagged} only="actionable" />
 
           {payment.extraCoins.map((extra) => (
             <div
@@ -227,7 +275,7 @@ function PaymentView({
             >
               <div className="flex min-w-0 flex-col">
                 <span className="text-sm font-sans-medium text-foreground">
-                  Extra payment · {formatPrice(extra.value)}
+                  Extra payment · {formatPrice(network.data?.values[extra.outpoint] ?? extra.value)}
                 </span>
                 <span className="text-xs text-muted-foreground">
                   Refund it before the review period ends, or it pays out to you.
@@ -237,9 +285,10 @@ function PaymentView({
                 paymentId={payment.id}
                 verified={verified}
                 outpoint={extra.outpoint}
-                lastSeenValue={extra.value}
+                lastSeenValue={network.data?.values[extra.outpoint] ?? null}
                 refundAddress={payment.buyerRefundAddress}
                 label="Refund extra"
+                extra
               />
             </div>
           ))}
@@ -268,6 +317,7 @@ function PaymentView({
                 privateKey={key?.privateKey ?? null}
                 merchant={verified.params.merchantPk}
                 buyer={verified.params.buyerPk}
+                arbiter={verified.params.arbiterPk}
               />
             ) : (
               <Alert action="muted">

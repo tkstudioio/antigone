@@ -7,13 +7,19 @@ import { match } from "ts-pattern";
 
 import { CheckoutPayStep } from "@/components/checkout-pay-step";
 import {
+  CheckoutAlreadyPaid,
+  CheckoutAltered,
+  CheckoutArriving,
   CheckoutBlocked,
   CheckoutExpired,
+  CheckoutIncomplete,
   CheckoutLightningLate,
   CheckoutLoadError,
   CheckoutLocked,
   CheckoutRegisterFailed,
   CheckoutStorageError,
+  CheckoutSwapped,
+  CheckoutUnconfirmed,
   CheckoutUnderpaid,
   CheckoutWorking,
   MismatchList,
@@ -26,7 +32,11 @@ import { ReceiptCodeCard } from "@/components/receipt-code-card";
 import { formatWhen, receiptHeroText } from "@/components/receipt-presentation";
 import { ReceiptRefundOfferCard } from "@/components/receipt-refund-offer-card";
 import { ReceiptRefundWalletCard, RefundWalletBody } from "@/components/receipt-refund-wallet-card";
-import { ReceiptOrderSection, ReceiptReleaseCard } from "@/components/receipt-release-card";
+import {
+  ReceiptOrderSection,
+  ReceiptReleaseCard,
+  type ReceiptView,
+} from "@/components/receipt-release-card";
 import { ReceiptCheckedNote, ReceiptTicket } from "@/components/receipt-ticket";
 import { Button, Skeleton } from "@tkstudio/design-system";
 import { refundBreakdown } from "@/lib/payment-items";
@@ -37,8 +47,12 @@ import {
   useCheckoutView,
   useContractVerification,
   useGatewayConfig,
+  useLinkPin,
   useOperatorInfo,
+  useReceiptCoin,
   useReceiptUnlock,
+  useSaveContractBackup,
+  useStoredContract,
   type BuyerActionNotice,
   type CheckoutView,
 } from "@/hooks/checkout";
@@ -46,14 +60,21 @@ import { useLightningPayment } from "@/hooks/lightning";
 import { useRefundWallet } from "@/hooks/refund-wallet";
 import type { OperatorInfo } from "@/lib/ark/operator";
 import { samePubkey } from "@/lib/auth/verify-signed-action";
-import { findCheckoutKey, type CheckoutKeyRecord } from "@/lib/checkout-key";
+import {
+  findCheckoutKey,
+  pinnedAttempt,
+  recordPrivateKey,
+  type CheckoutKeyRecord,
+} from "@/lib/checkout-key";
+import { contractBackup } from "@/lib/contract-backup";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import { LIGHTNING_ENABLED } from "@/lib/lightning/config";
 import { lightningOffered } from "@/lib/lightning/guards";
 import { payPageStage, type PayPageStage, type VerificationState } from "@/lib/pay-page-stage";
 import { linkTtlLabel } from "@/lib/payment-link";
-import { receiptActsOnCoin, type PaymentStatus } from "@/lib/payment-status";
+import { shownStatus, type PaymentStatus, type SeenCoin } from "@/lib/payment-status";
 import { codeHex } from "@/lib/receipt-code";
+import { receiptContract, showsDisputeChat } from "@/lib/receipt-contract";
 import { receiptCodeCardData } from "@/lib/receipt-pdf";
 import { refundsToBuyerKey } from "@/lib/refund-wallet";
 import { formatPrice } from "@/lib/utils";
@@ -67,6 +88,21 @@ function withPaymentId(url: string, id: string): string {
     return url;
   }
 }
+
+/** Why the payment could not be loaded: 409 is a record the gateway itself refuses. */
+function loadFailure(error: unknown): "not-found" | "altered" | "unreachable" {
+  const status = isAxiosError(error) ? error.response?.status : undefined;
+  return status === 404 ? "not-found" : status === 409 ? "altered" : "unreachable";
+}
+
+/** Stages that show the actions on the coin themselves; every other one gets them underneath. */
+const SHOWS_ACTIONS: PayPageStage["kind"][] = [
+  "manage",
+  "underpaid",
+  "unconfirmed",
+  "arriving",
+  "stranded",
+];
 
 const NOTICE_TEXT: Record<BuyerActionNotice, string> = {
   reported: "You reported a problem. An independent reviewer will look into it.",
@@ -85,7 +121,10 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   const view = useCheckoutView(id);
   const gateway = useGatewayConfig();
   const operator = useOperatorInfo();
-  const unlock = useReceiptUnlock(id, view.data?.contract?.buyerPubkey);
+  // The order as the gateway gives it to whoever has the link or the receipt code; else `limited`.
+  const v = view.data && !view.data.limited ? view.data : undefined;
+  const limited = view.data?.limited ? view.data : null;
+  const unlock = useReceiptUnlock(id, v?.contract?.buyerPubkey);
   const local = useCheckoutKeys(id);
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
@@ -93,7 +132,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     return () => clearInterval(timer);
   }, []);
 
-  const contract = view.data?.contract ?? null;
+  const contract = v?.contract ?? null;
   const key = unlock.key;
   const ours = Boolean(key && contract && samePubkey(key.pubkey, contract.buyerPubkey));
   const stored = key ? findCheckoutKey(local.records, key.pubkey) : null;
@@ -111,14 +150,50 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   }, [ours, key, contract, gateway.data, stored]);
 
   const verification = useContractVerification({
-    view: view.data,
+    view: v,
     gateway: gateway.data,
     operator: operator.data,
     record,
     // A code-derived key's refund address is its own wallet (`verifyPaymentContract` checks it).
     refundToBuyerKey: unlock.source === "code" || stored?.kind === "code",
   });
-  const verified: VerifiedPayment | null = ours && verification.data?.ok ? verification.data : null;
+  // The contract this browser verified and kept is THE contract here, whatever the gateway shows now.
+  const pinned = useMemo(() => pinnedAttempt(local.records), [local.records]);
+  const rebuilt = useStoredContract(pinned);
+  // The link says which order this must be: another one is never payable, Lightning included.
+  const linkPin = useLinkPin(id, v);
+  const shownVerified =
+    ours && linkPin !== "mismatch" && verification.data?.ok ? verification.data : null;
+  const {
+    swapped,
+    payable: verified,
+    active,
+  } = useMemo(
+    () =>
+      receiptContract({
+        pinned,
+        stored: rebuilt,
+        shown: v ? v.contract : undefined,
+        verified: shownVerified,
+      }),
+    [pinned, rebuilt, v, shownVerified]
+  );
+  const activeKey = pinned ? recordPrivateKey(pinned, id) : (key?.privateKey ?? null);
+
+  useSaveContractBackup({ view: v, verified, operator: operator.data });
+  // What the network shows at that contract: it overrules the gateway's status below.
+  const coinQuery = useReceiptCoin(active, v?.coinOutpoint ?? null, {
+    waiting: v?.status === "awaiting_payment",
+  });
+  const coins = coinQuery.data;
+  const seen: SeenCoin | null = coins?.disputed
+    ? { at: "disputed", value: coins.disputed.value, sinceMs: coins.disputed.createdAt.getTime() }
+    : coins?.coin
+      ? { at: "open", value: coins.coin.value, sinceMs: coins.coin.createdAt.getTime() }
+      : null;
+
+  // The money was put on-chain and none of it is left where the buyer can act on it.
+  const stranded = Boolean(coins?.stranded) && seen === null;
 
   const verificationState: VerificationState =
     verification.fetchStatus === "idle" && verification.isPending
@@ -134,7 +209,6 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
               : { kind: "error" };
 
   const timing = gateway.data?.config.timing;
-  const v = view.data;
   const startPayment = useStartPayment(id, { operator: operator.data });
 
   // Lightning lives at page level: the swap client must survive `pay` -> `lightning-late`. Its wallet
@@ -142,7 +216,9 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   const unpaid =
     Boolean(contract) &&
     (v?.status === "awaiting_payment" || v?.status === "expired") &&
-    v.paidAmount === null;
+    v.paidAmount === null &&
+    seen === null &&
+    !coins?.everFunded;
   const lnKey =
     LIGHTNING_ENABLED &&
     key &&
@@ -162,15 +238,23 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     nowMs,
   });
   const stage: PayPageStage = payPageStage({
-    viewError: view.isError
-      ? isAxiosError(view.error) && view.error.response?.status === 404
-        ? "not-found"
-        : "unreachable"
-      : null,
-    depsError: gateway.isError || operator.isError,
+    // A refetch that fails keeps the last view: a gateway that goes silent does not take the page
+    // (and its actions, which talk to the operator) away.
+    viewError: view.isError && !view.data ? loadFailure(view.error) : null,
+    // A code just typed is being tried: not a wrong one yet.
+    limited:
+      limited && !(unlock.codeTried && view.isFetching) ? { codeTried: unlock.codeTried } : null,
+    depsError: (gateway.isError && !gateway.data) || (operator.isError && !operator.data),
     loaded: Boolean(v && gateway.data && operator.data && unlock.loaded && local.loaded),
-    status: (v?.status ?? "created") as PaymentStatus,
+    status: (view.data?.status ?? "created") as PaymentStatus,
+    amount: verified?.params.amount ?? v?.amount ?? 0,
     paidAmount: v?.paidAmount ?? null,
+    coin: seen,
+    coinRead: coinQuery.isError ? "failed" : coinQuery.isPending ? "pending" : "ok",
+    everFunded: coins?.everFunded ?? false,
+    stranded,
+    swapped,
+    linkPin,
     expiresAtMs: v ? Date.parse(v.expiresAt) : Number.NaN,
     nowMs,
     hasContract: Boolean(contract),
@@ -181,12 +265,11 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     key: key && unlock.source ? { source: unlock.source, ours } : null,
     hasLocalRecord: stored !== null,
     verification: verificationState,
-    claimAtSec: verified
-      ? verified.params.claimAt
-      : contract?.claimAt
-        ? Math.floor(Date.parse(contract.claimAt) / 1000)
+    registeredAtSec: stored
+      ? stored.registeredAt
+      : verified && timing
+        ? verified.params.claimAt - timing.disputeWindowSec
         : null,
-    disputeWindowSec: timing?.disputeWindowSec ?? 0,
     payWindowSec: timing?.payWindowSec ?? 0,
     lightning: lightning.activity,
   });
@@ -205,9 +288,15 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   const codeCard = useMemo(
     () =>
       v && verified && pdfRecord
-        ? receiptCodeCardData(v, verified, pdfRecord, window.location.origin)
+        ? receiptCodeCardData(
+            v,
+            verified,
+            pdfRecord,
+            window.location.origin,
+            pinned?.contract ?? (operator.data ? contractBackup(v, verified, operator.data) : null)
+          )
         : null,
-    [v, verified, pdfRecord]
+    [v, verified, pdfRecord, operator.data, pinned]
   );
 
   const lnFunds = lightning.activity === "funds-waiting" && verified && (
@@ -223,22 +312,44 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     />
   );
 
+  // Under review once the coin is there, even if the gateway has not said so (yet).
+  const status = shownStatus((v?.status ?? "created") as PaymentStatus, seen);
   const notice = useBuyerActionNotice(id);
-  const merchantName = verified?.displayName ?? v?.merchant.displayName ?? "the merchant";
+  const merchantName = active?.displayName || view.data?.merchant.displayName || "the merchant";
+  // With money in the contract this browser kept, the buyer can act on it in every stage that does
+  // not show the receipt: these spends need the operator and the key, not the gateway.
+  const ownFunds = active && activeKey && operator.data && seen && (
+    <ReceiptSections
+      reportHere
+      view={v ?? { id, status: "awaiting_payment", coinOutpoint: null, disputeOpened: false }}
+      verified={active}
+      privateKey={activeKey}
+      operator={operator.data}
+      merchant={merchantName}
+      nowMs={nowMs}
+    />
+  );
   const showBack =
     stage.kind === "start" ||
     stage.kind === "registering" ||
     stage.kind === "pay" ||
     stage.kind === "expired" ||
     (stage.kind === "locked" && stage.unpaid);
-  // `manage` prints its own receipt; `loading` and `error` have no order to print.
-  const onTicket = stage.kind !== "manage" && stage.kind !== "loading" && stage.kind !== "error";
+  // `manage` prints its own receipt; `loading` and `error` have no order to print. An altered order is
+  // not shown at all: its merchant and amount are not to be believed.
+  const onTicket = !["manage", "loading", "error", "altered"].includes(stage.kind);
   // A saved code that cannot be read back blocks the pay step (below): no payment details.
   const codeUnreadable = Boolean(stored?.code) && !codeCard;
 
   const content = match(stage)
     .with({ kind: "loading" }, () => <Skeleton className="h-64 w-full" />)
     .with({ kind: "error" }, ({ reason }) => <CheckoutLoadError reason={reason} />)
+    .with({ kind: "incomplete" }, () => <CheckoutIncomplete merchant={merchantName} />)
+    .with({ kind: "altered" }, () => (
+      <CheckoutAltered merchant={active?.displayName ?? "the merchant"} />
+    ))
+    .with({ kind: "swapped" }, () => <CheckoutSwapped merchant={merchantName} />)
+    .with({ kind: "already-paid" }, () => <CheckoutAlreadyPaid merchant={merchantName} />)
     .with({ kind: "storage" }, () => <CheckoutStorageError />)
     .with({ kind: "arbiter" }, () => (
       <CheckoutBlocked
@@ -382,9 +493,15 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
         }
       />
     ))
+    // What happened and what to do is the first card under the paper.
+    .with({ kind: "stranded" }, () => null)
+    .with({ kind: "arriving" }, () => <CheckoutArriving paid={seen?.value ?? 0} />)
+    .with({ kind: "unconfirmed" }, () => (
+      <CheckoutUnconfirmed paid={v?.paidAmount ?? seen?.value ?? 0} merchant={merchantName} />
+    ))
     .with({ kind: "underpaid" }, () => (
       <CheckoutUnderpaid
-        paid={v?.paidAmount ?? 0}
+        paid={v?.paidAmount ?? seen?.value ?? 0}
         amount={verified?.params.amount ?? v?.amount ?? 0}
         merchant={merchantName}
       />
@@ -392,7 +509,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     .with({ kind: "manage" }, () =>
       v && verified && contract && key && operator.data ? (
         <div className="space-y-4">
-          {v.refundOffer && (v.status === "paid" || v.status === "disputed") && (
+          {v.refundOffer && !stranded && (v.status === "paid" || v.status === "disputed") && (
             <ReceiptRefundOfferCard
               view={v}
               verified={verified}
@@ -402,11 +519,12 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           )}
           <ReceiptTicket
             hero={receiptHeroText({
-              status: v.status,
+              status,
               amount: verified.params.amount,
               merchant: merchantName,
               arbitrateByMs: verified.params.arbitrateBy * 1000,
               refundedAmount: v.refundedAmount,
+              stranded,
               nowMs,
             })}
             merchantPubkey={v.merchant.pubkey}
@@ -445,6 +563,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
             operator={operator.data}
             merchant={merchantName}
             nowMs={nowMs}
+            chat={showsDisputeChat({ disputeOpened: v.disputeOpened, status, coin: seen })}
             typedCode={unlock.source === "code"}
             onLock={unlock.lock}
           />
@@ -476,21 +595,42 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
         </>
       ) : null
     )
-    .with({ kind: "underpaid" }, () => (
+    .with({ kind: "already-paid" }, () => (
       <>
-        {v && verified && key && operator.data && (
-          <ReceiptSections
-            view={v}
+        {verified && key && operator.data && (
+          <ReceiptRefundWalletCard
+            paymentId={id}
             verified={verified}
-            privateKey={key.privateKey}
             operator={operator.data}
-            merchant={merchantName}
-            nowMs={nowMs}
+            privateKey={key.privateKey}
+            status="refunded"
           />
         )}
         {codeCard && <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />}
       </>
     ))
+    .with(
+      { kind: "underpaid" },
+      { kind: "unconfirmed" },
+      { kind: "arriving" },
+      { kind: "stranded" },
+      () => (
+        <>
+          {v && verified && key && operator.data && (
+            <ReceiptSections
+              reportHere
+              view={v}
+              verified={verified}
+              privateKey={key.privateKey}
+              operator={operator.data}
+              merchant={merchantName}
+              nowMs={nowMs}
+            />
+          )}
+          {codeCard && <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />}
+        </>
+      )
+    )
     .otherwise(() => null);
 
   return (
@@ -511,6 +651,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
         content
       )}
       {below}
+      {!SHOWS_ACTIONS.includes(stage.kind) && ownFunds}
       {v?.cancelUrl && showBack && (
         <Button variant="ghost" action="muted" size="sm" asChild>
           <a href={v.cancelUrl}>Back to {merchantName}</a>
@@ -528,8 +669,11 @@ function ReceiptSections({
   operator,
   merchant,
   nowMs,
+  reportHere = false,
 }: {
-  view: CheckoutView;
+  /** "Report a problem" goes here: there is no paper receipt above to offer it. */
+  reportHere?: boolean;
+  view: ReceiptView;
   verified: VerifiedPayment;
   privateKey: string;
   operator: OperatorInfo;
@@ -538,9 +682,14 @@ function ReceiptSections({
 }) {
   return (
     <>
-      {receiptActsOnCoin(view.status as PaymentStatus, view.paidAmount) && (
-        <ReceiptReleaseCard view={view} verified={verified} merchant={merchant} nowMs={nowMs} />
-      )}
+      <ReceiptReleaseCard
+        view={view}
+        verified={verified}
+        privateKey={privateKey}
+        merchant={merchant}
+        nowMs={nowMs}
+        reportHere={reportHere}
+      />
       <ReceiptRefundWalletCard
         paymentId={view.id}
         verified={verified}
@@ -563,6 +712,7 @@ function ReceiptBody({
   operator,
   merchant,
   nowMs,
+  chat,
   typedCode,
   onLock,
 }: {
@@ -572,20 +722,24 @@ function ReceiptBody({
   operator: OperatorInfo;
   merchant: string;
   nowMs: number;
+  /** The payment is under review (`showsDisputeChat`). */
+  chat: boolean;
   typedCode: boolean;
   onLock: () => void;
 }) {
   return (
     <>
-      {view.disputeOpened && (
+      {chat && (
         <DisputeChatThread
           paymentId={view.id}
           privateKey={privateKey}
           merchant={verified.params.merchantPk}
           buyer={verified.params.buyerPk}
+          arbiter={verified.params.arbiterPk}
         />
       )}
       <ReceiptSections
+        reportHere={false}
         view={view}
         verified={verified}
         privateKey={privateKey}

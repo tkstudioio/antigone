@@ -31,8 +31,8 @@ account exists, `AccountCreatedScene` completes the coin over the full screen an
 
 `(auth)/layout.tsx` also redirects signed-in users to `/dashboard`. After login the user lands on
 `/dashboard` (`(merchant)/dashboard`: `PaymentsHome`: the account setup (`MerchantSetup`) until it is done, then the summary and the merchant's `PaymentsTable`, see [merchant.md](./merchant.md); sign out
-lives in the user menu of the `AppShell`). `UnlockDialog` (global, in `AppProviders`) restores the in-memory key after a
-reload; see [auth/keys-vault.md](./auth/keys-vault.md).
+lives in the user menu of the `AppShell`). `UnlockDialog` (in `AppProviders`, shown on the merchant and admin pages only) restores the in-memory key after a
+reload or after 15 minutes without activity (the key is only ever in memory); see [auth/keys-vault.md](./auth/keys-vault.md).
 
 ### Client to API
 
@@ -44,25 +44,35 @@ reload; see [auth/keys-vault.md](./auth/keys-vault.md).
 | Sign out        | `AppShell` user menu (`clear()` + `signOut`) | NextAuth `signout`                                                           |
 
 Local accounts (`useAccountsList`, `useRemoveAccount`) only touch `localStorage`. Login signs
-`loginChallengeMessage(nonce, pubkey)` (domain-tagged). A sign-in NextAuth drops for a stale CSRF cookie (HTTP 200,
+`loginChallengeMessage(audience, nonce, pubkey)` (domain-tagged, bound to the page's origin). A sign-in NextAuth drops for a stale CSRF cookie (HTTP 200,
 `csrf=true` in the URL, no session) is sent once more with the same unused challenge (`signInWithKey`).
 
 ## Server pieces
 
-| Piece            | Path                                                                                                       |
-| ---------------- | ---------------------------------------------------------------------------------------------------------- |
-| Challenge        | `src/app/api/auth/challenge/route.ts`                                                                      |
-| Register         | `src/app/api/auth/register/route.ts` (`signedRoute`, signer `body-pubkey`)                                 |
-| Login (NextAuth) | `src/app/api/auth/[...nextauth]/route.ts` + `src/lib/auth-options.ts`                                      |
-| Session guards   | `src/lib/auth/session.ts` (`requireSessionRoute`, `requireAdminRoute`)                                     |
-| Signed mutations | `src/lib/auth/signed-route.ts` (`signedRoute`), evidence in `src/lib/backend/signed-action-record.ts`      |
-| Input formats    | `src/validators/index.ts`: `pubkeySchema`, `usernameSchema` (2..32, trimmed)                               |
-| Rate limit       | `src/lib/auth/rate-limit.ts` (`rateLimit`, `clientIp`; in-memory, best effort, per client IP)              |
-| Page/API gate    | `src/proxy.ts`                                                                                             |
-| Admin key        | `src/lib/backend/admin-key.ts` (`getAdminPubkey()`), `pnpm derive:pubkey` (`src/scripts/derive-pubkey.ts`) |
-| Entities         | `Account`, `Challenge`, `SignedAction` (`prisma/schema.prisma`)                                            |
+| Piece            | Path                                                                                                                                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Challenge        | `src/app/api/auth/challenge/route.ts`                                                                                                                                                 |
+| Register         | `src/app/api/auth/register/route.ts` (`signedRoute`, signer `body-pubkey`)                                                                                                            |
+| Login (NextAuth) | `src/app/api/auth/[...nextauth]/route.ts` + `src/lib/auth-options.ts`                                                                                                                 |
+| Session guards   | `src/lib/auth/session.ts` (`requireSessionRoute`, `requireAdminRoute`)                                                                                                                |
+| Signed mutations | `src/lib/auth/signed-route.ts` (`signedRoute`), evidence in `src/lib/backend/signed-action-record.ts`                                                                                 |
+| Audience         | `src/lib/auth/audience.ts` (`currentAudience`: the origin requests are signed for, `APP_URL` on the server; `evidenceAudiences`: also the previous origins, for stored evidence only) |
+| Input formats    | `src/validators/index.ts`: `pubkeySchema`, `usernameSchema` ([rule](#usernames))                                                                                                      |
+| Rate limit       | `src/lib/auth/rate-limit.ts` (`consumeRateLimit`: per instance and shared in Postgres, fails open; `clientIp`), [ddos.md](./ddos.md)                                                  |
+| Page/API gate    | `src/proxy.ts`                                                                                                                                                                        |
+| Admin key        | `src/lib/backend/admin-key.ts` (`getAdminPubkey()`), `pnpm derive:pubkey` (`src/scripts/derive-pubkey.ts`)                                                                            |
+| Entities         | `Account`, `Challenge`, `SignedAction`, `SignedNonce` (`prisma/schema.prisma`)                                                                                                        |
 
 Session shape: `{ pubkey, username, isAdmin }` (`session.user`).
+
+### Usernames
+
+`usernameSchema` NFKC-normalizes, trims and collapses inner whitespace, then requires 2..32 characters out of
+ASCII and accented Latin letters (up to U+017F), digits, space, `.`, `_` and `-`: other alphabets and invisible
+characters are refused, so a name cannot imitate another one with look-alikes. The role and brand names in
+`RESERVED_USERNAMES` are refused too, ignoring case, spaces and punctuation. The rule applies at registration
+only: accounts created before it keep their name. The merchant's display name (`merchantSettingsSchema`) only
+loses control and invisible format characters.
 
 ## Page gate (`src/proxy.ts`)
 
@@ -77,14 +87,14 @@ Session shape: `{ pubkey, username, isAdmin }` (`session.user`).
 - `/api/*` is not session-gated here: each route does its own auth. The proxy only requires the three
   signature headers on every mutating `/api/*` request, fail-closed, except the login endpoints and
   the public API `/api/v1/*` (Bearer API-key auth in each route, Phase 2).
-  `signedRoute` then enforces the nonce format, a 32 KiB default JSON body cap, the pubkey format and
+  `signedRoute` then enforces the audience (the request must be signed for this gateway's origin), the nonce format, a 32 KiB default JSON body cap, the pubkey format and
   (public `body-pubkey` routes) a per-IP rate limit
   before anything is stored (see [auth/flows.md](./auth/flows.md)).
 
 ## Sub-flows (L3)
 
 - **[auth/flows.md](./auth/flows.md)** — register, challenge, login, session, signed requests.
-- **[auth/keys-vault.md](./auth/keys-vault.md)**: passphrase, local vault, unlock after reload.
+- **[auth/keys-vault.md](./auth/keys-vault.md)**: passphrase, local vault, lock (idle, reload) and unlock.
 
 ## Independence from Arkade
 
@@ -99,7 +109,8 @@ missing or invalid value logs an error and **disables admin** (nobody gets `isAd
 
 The **server never holds the admin's mnemonic, passphrase or private key**. The admin logs in like any
 user with the identity whose pubkey is `ADMIN_PUBKEY`; `isAdmin` is "session pubkey equals
-`ADMIN_PUBKEY`".
+`ADMIN_PUBKEY`". That key, in either parity (`02…` / `03…`), can never be a merchant
+([auth/flows.md](./auth/flows.md)).
 
 **Deriving `ADMIN_PUBKEY`.** Instance operators derive it locally, without putting the mnemonic on the
 server: `DERIVE_MNEMONIC="…" DERIVE_PASSPHRASE="…" pnpm derive:pubkey`. The secrets are read only from

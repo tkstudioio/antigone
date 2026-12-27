@@ -36,8 +36,8 @@ import { formatPrice } from "@/lib/utils";
 /**
  * "Report a problem" from the receipt: the buyer's browser moves the whole coin into the
  * arbiter's contract (signed with the receipt key) and sends the reason to the gateway. Offered
- * only for a verified contract, a `paid` payment and before `claimAt` (the caller checks all
- * three).
+ * only for a verified contract, a funded coin this browser found in it and before `claimAt` (the
+ * caller checks all three).
  */
 export function ReceiptDisputeDialog({
   paymentId,
@@ -46,7 +46,16 @@ export function ReceiptDisputeDialog({
   outpoint,
   privateKey,
   merchant,
+  reasonStored,
+  onHoldTxid = null,
 }: {
+  /**
+   * The payment is already on hold (this browser found its coin in the disputed contract) but the
+   * gateway has no message: the transaction that put it there. Only the message is sent.
+   */
+  onHoldTxid?: string | null;
+  /** The gateway already holds a reason for this payment (another of its coins was reported). */
+  reasonStored: boolean;
   merchant: string;
   paymentId: string;
   verified: VerifiedPayment;
@@ -59,10 +68,18 @@ export function ReceiptDisputeDialog({
   const dispute = useOpenDispute(paymentId);
   // The dispute is on the operator but the reason was not sent: only the reason is retried.
   const unsent = dispute.error instanceof DisputeReasonNotSentError ? dispute.error : null;
+  const heldTxid = unsent?.txid ?? onHoldTxid;
 
   async function onSubmit({ reason }: DisputeFormValues) {
     const ok = await dispute
-      .mutateAsync({ verified, outpoint, privateKey, reason, txid: unsent?.txid })
+      .mutateAsync({
+        verified,
+        outpoint,
+        privateKey,
+        reason,
+        txid: heldTxid ?? undefined,
+        reasonStored,
+      })
       .then(() => true)
       .catch(() => false);
     if (ok) {
@@ -76,7 +93,7 @@ export function ReceiptDisputeDialog({
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button action="negative" variant="link">
-          Report a problem
+          {onHoldTxid ? "Tell the reviewer what happened" : "Report a problem"}
         </Button>
       </DialogTrigger>
       <DialogContent>
@@ -87,15 +104,19 @@ export function ReceiptDisputeDialog({
               Tell an independent reviewer what went wrong with your order.
             </DialogDescription>
           </DialogHeader>
-          <Alert action="negative" icon={<TriangleAlert />}>
-            <AlertTitle>This cannot be undone</AlertTitle>
-            <AlertDescription>
-              The whole payment ({formatPrice(coin.value)}) is put on hold: neither you nor{" "}
-              {merchant} can touch it until the reviewer decides. If nobody decides in time, it
-              comes back to you minus the service fee.
-            </AlertDescription>
-          </Alert>
-          <DisputeOutputs verified={verified} coin={coin} />
+          {!heldTxid && (
+            <>
+              <Alert action="negative" icon={<TriangleAlert />}>
+                <AlertTitle>This cannot be undone</AlertTitle>
+                <AlertDescription>
+                  The whole payment ({formatPrice(coin.value)}) is put on hold: neither you nor{" "}
+                  {merchant} can touch it until the reviewer decides. If nobody decides in time, it
+                  comes back to you minus the service fee.
+                </AlertDescription>
+              </Alert>
+              <DisputeOutputs verified={verified} coin={coin} />
+            </>
+          )}
           {unsent && (
             <Alert action="negative">
               <AlertTitle>Your report is in</AlertTitle>
@@ -127,7 +148,11 @@ export function ReceiptDisputeDialog({
           />
           <DialogFooter>
             <Button type="submit" action="negative" loading={dispute.isPending}>
-              {unsent ? "Send the message again" : "Report the problem"}
+              {unsent
+                ? "Send the message again"
+                : onHoldTxid
+                  ? "Send the message"
+                  : "Report the problem"}
             </Button>
           </DialogFooter>
         </form>

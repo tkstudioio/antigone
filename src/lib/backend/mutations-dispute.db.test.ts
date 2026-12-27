@@ -2,9 +2,11 @@ import { ArkAddress } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { hex } from "@scure/base";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { currentAudience } from "@/lib/auth/audience";
 import { signMessage } from "@/lib/auth/signature";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
 import { OPERATOR } from "@/lib/contract/fixtures";
+import { verifyDisputeReason } from "@/lib/dispute-evidence";
 import { FEE_SETTINGS_PATH } from "@/lib/fee-address";
 import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
 import { signedRequest, testKey } from "@/test/sign-request";
@@ -58,7 +60,13 @@ beforeEach(async () => {
 async function signedPut(key: ReturnType<typeof testKey>, path: string, body: object) {
   const text = JSON.stringify(body);
   const bodySha256 = bodySha256Hex(new TextEncoder().encode(text));
-  const envelope = { method: "PUT", path, ts: Date.now(), nonce: crypto.randomUUID() };
+  const envelope = {
+    audience: currentAudience(),
+    method: "PUT",
+    path,
+    ts: Date.now(),
+    nonce: crypto.randomUUID(),
+  };
   const row = await db.signedAction.create({
     data: {
       pubkey: key.pubkey,
@@ -159,6 +167,16 @@ describe("POST /api/pay/[id]/dispute (storeDispute)", () => {
     expect((await dispute(id, buyer)).status).toBe(409);
   });
 
+  it("accepts an unpaid payment only when it has a coin (underpaid)", async () => {
+    for (const status of ["awaiting_payment", "expired"] as const) {
+      const { id, buyer } = await paidPayment();
+      await db.payment.update({ where: { id }, data: { status } });
+      expect((await dispute(id, buyer)).status).toBe(409);
+      await db.payment.update({ where: { id }, data: { coinOutpoint: `${TXID}:0` } });
+      expect((await dispute(id, buyer)).status).toBe(200);
+    }
+  });
+
   it("answers 422 for a bad body and 404 for an unknown payment", async () => {
     const { id, buyer } = await paidPayment();
     expect((await dispute(id, buyer, { reason: "   ", txid: TXID })).status).toBe(422);
@@ -174,6 +192,12 @@ describe("POST /api/pay/[id]/dispute (storeDispute)", () => {
     const detail = await adminDispute.getAdminDispute(id);
     expect(detail?.disputeReason).toBe("Never arrived");
     expect(detail?.disputeAction?.pubkey).toBe(buyer.pubkey);
+    // The arbiter's browser accepts the stored record as this buyer's reason for this payment.
+    expect(verifyDisputeReason(detail?.disputeAction, buyer.pubkey, id)).toEqual({
+      ok: true,
+      body: { reason: "Never arrived", txid: TXID },
+    });
+    expect(detail?.nonce).toMatch(/^[0-9a-f]{64}$/);
   });
 });
 

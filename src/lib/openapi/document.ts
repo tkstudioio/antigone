@@ -7,6 +7,7 @@ import {
 } from "@/validators/payments";
 import {
   checkoutViewSchema,
+  limitedCheckoutViewSchema,
   errorSchema,
   extraCoinSchema,
   itemRefundOpenApiSchema,
@@ -42,6 +43,7 @@ const COMPONENTS = [
   paymentParamsSchema,
   signedActionSchema,
   checkoutViewSchema,
+  limitedCheckoutViewSchema,
   syncResultSchema,
   publicConfigSchema,
 ];
@@ -155,7 +157,7 @@ const WEBHOOK_WHEN: Record<(typeof PAYMENT_EVENT_TYPES)[number], string> = {
   "payment.expired":
     "The checkout expired unpaid (`created`/`awaiting_payment` past `expiresAt`). A late payment can still move it to `paid`.",
   "payment.release_signed":
-    "Legacy, only for payments created before `release` became buyer-only (never sent for a current payment, whose release pays you with no action). Not a status change (`data.status` stays `paid`): the buyer clicked **Confirm the order** on the receipt. Open the payment in the dashboard and click **Get paid now** to collect now; otherwise the coin is claimed for you after `claimAt`. Sent again if the buyer re-signs (e.g. after a renewal).",
+    "Legacy, only for payments created before `release` became buyer-only (never sent for a current payment, whose release pays you with no action). Not a status change (`data.status` stays `paid`): the buyer signed a release (the payment page no longer offers it). Open the payment in the dashboard and click **Get paid now** to collect now; otherwise the coin is claimed for you after `claimAt`.",
 };
 
 function webhooks(): Json {
@@ -254,11 +256,19 @@ export function buildOpenApiDocument(): Json {
           responses: {
             "201": json(ref("Payment"), "Payment created."),
             "200": json(ref("Payment"), "Idempotent replay: the existing payment, as it is now."),
+            "409": error(
+              "Idempotent replay of a payment that is no longer the one you created (its merchant, amount or order was changed): do not use it."
+            ),
             "400": error("The body is not valid JSON."),
             "401": error("Missing, malformed, unknown or revoked API key."),
-            "403": error("The merchant is suspended, or has no settings (no payout address) yet."),
+            "403": error(
+              "The merchant is suspended, is the arbiter's account, or has no settings (no payout address) yet."
+            ),
             "422": error(
               "Invalid fields (`issues`); bad `Idempotency-Key`; the key reused with another body; amount too small (`minimum`)."
+            ),
+            "429": error(
+              "More than 60 calls per minute for the merchant, or 1,000 open (`created`) payments (defaults; the gateway may set others)."
             ),
             "503": error(
               "Gateway not configured: no valid arbiter-signed fee settings, no `ADMIN_PUBKEY`, or (production) no `APP_URL`."
@@ -282,22 +292,40 @@ export function buildOpenApiDocument(): Json {
           responses: {
             "200": json(ref("Payment"), "The payment."),
             "401": error("Missing, malformed, unknown or revoked API key."),
-            "403": error("The merchant is suspended."),
+            "403": error("The merchant is suspended, or is the arbiter's account."),
             "404": error("Unknown id, or another merchant's payment."),
+            "409": error(
+              "The stored payment is not the one you created (its merchant, amount or order was changed): do not use it."
+            ),
+            "429": error("More than 600 `/api/v1` calls per minute from one IP address."),
           },
         },
       },
       "/api/pay/{id}": {
         get: {
           operationId: "getCheckoutView",
-          summary: "Public checkout view",
+          summary: "Checkout view",
           description:
-            "What the hosted checkout shows and verifies. Public: anyone with the payment link can read it. Never contains the webhook URL, metadata or idempotency key.",
+            "What the hosted checkout shows and verifies, for whoever has the payment link: send the token of its fragment (`#c=<pin>.<token>`) in the `x-payment-access` header. With the id alone the answer is the limited view: status, amount, expiry and the merchant's name. Never contains the webhook URL, metadata or idempotency key.",
           tags: ["Public"],
-          parameters: [paymentIdParam],
+          parameters: [
+            paymentIdParam,
+            {
+              name: "x-payment-access",
+              in: "header",
+              required: false,
+              description: "The token of the payment link: the 32 hex characters after the dot.",
+              schema: { type: "string", pattern: "^[0-9a-f]{32}$" },
+            },
+          ],
           responses: {
-            "200": json(ref("CheckoutView"), "The checkout view."),
+            "200": json(
+              { oneOf: [ref("CheckoutView"), ref("LimitedCheckoutView")] },
+              "The checkout view, limited without a valid token (`limited: true`)."
+            ),
             "404": error("Unknown or malformed id."),
+            "409": error("The payment's record was changed after its creation: it cannot be paid."),
+            "429": error("More than 240 calls per minute from one IP address."),
           },
         },
       },
@@ -306,7 +334,7 @@ export function buildOpenApiDocument(): Json {
           operationId: "syncPayment",
           summary: "Sync a payment now",
           description:
-            "Reads this payment's coins from the Arkade indexer now (the same logic as the 15-minute tick) and answers its status. Writes status changes and their webhook events; never submits a spend. Also available as GET. Rate limit: 30 calls per minute per client IP.",
+            "Reads this payment's coins from the Arkade indexer now (the same logic as the 15-minute tick) and answers its status. Writes status changes and their webhook events; never submits a spend. The indexer is read at most once every 3 seconds per payment: a call within them, or whose read failed, answers the stored status with `read: false` and `retryAfterMs`. Also available as GET. Rate limit: 30 calls per minute per client IP.",
           tags: ["Public"],
           parameters: [paymentIdParam],
           responses: {
@@ -335,7 +363,10 @@ export function buildOpenApiDocument(): Json {
           description:
             "The arbiter key (pin it once: `verifyPaymentEvent` needs it), the arbiter-signed fee settings, the network and the contract timing in seconds.",
           tags: ["Public"],
-          responses: { "200": json(ref("PublicConfig"), "The public configuration.") },
+          responses: {
+            "200": json(ref("PublicConfig"), "The public configuration."),
+            "429": error("Rate limit."),
+          },
         },
       },
     },

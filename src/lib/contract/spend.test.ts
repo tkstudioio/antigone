@@ -5,6 +5,7 @@ import { deriveContract, offlineClient, type DerivedContract } from "./derive";
 import { OPERATOR, PAYMENT_PARAMS } from "./fixtures";
 import {
   CONTRACT_DUST,
+  CoinBusyError,
   KEYLESS,
   TWO_PARTY,
   ReleaseMismatchError,
@@ -20,14 +21,16 @@ import {
   sameOutputs,
   finalizeCosigned,
   isCoinSpent,
+  isCoinBusyError,
   isDuplicateSpendError,
   readContractCoin,
-  receiptCoins,
   renewFeeOf,
   submitCosigned,
   submitArbitrate,
   submitDispute,
+  submitRefund,
   submitRelease,
+  submitUnsigned,
   type FunctionName,
   type SpendCoin,
 } from "./spend";
@@ -380,33 +383,6 @@ describe("readContractCoin", () => {
       );
     }
   );
-});
-
-describe("receiptCoins", () => {
-  const at = (txid: string, value: number) => ({ txid: txid.repeat(64), vout: 0, value });
-  const tracked = at("a", A);
-  const second = at("b", A);
-  const dust = at("c", 500);
-
-  it("acts on the coin the watcher follows, and lists every funded coin", () => {
-    expect(receiptCoins([dust, second, tracked], P, `${tracked.txid}:0`)).toEqual({
-      coin: tracked,
-      funded: [second, tracked],
-    });
-  });
-
-  it("acts on the tracked coin even when underpaid (it can still be renewed)", () => {
-    const short = at("d", A - 500);
-    expect(receiptCoins([short], P, `${short.txid}:0`).coin).toBe(short);
-  });
-
-  it("without the tracked coin, acts on the only funded coin, and on none of several", () => {
-    expect(receiptCoins([dust, second], P, null)).toEqual({ coin: second, funded: [second] });
-    expect(receiptCoins([tracked, second], P, `${"e".repeat(64)}:0`)).toEqual({
-      coin: null,
-      funded: [tracked, second],
-    });
-  });
 });
 
 describe("buildUnsignedTx (SDK assembly)", () => {
@@ -950,5 +926,130 @@ describe("submitArbitrate guards", () => {
       split: { merchantShare: 60_000 },
     });
     await expect(submitArbitrate(client, spend)).rejects.toThrow(/needs the arbiter's key/);
+  });
+});
+
+describe("a coin registered in a renewal", () => {
+  const registered = new ArkError(7, "vtxo already registered", "VTXO_ALREADY_REGISTERED");
+  let derived: DerivedContract;
+  beforeAll(async () => {
+    derived = await deriveContract(P, OPERATOR);
+  });
+
+  /** A client whose operator refuses every submission with `error` (key: the signer's seed). */
+  const refusing = async (error: Error, key?: number): Promise<Arkade> => {
+    const offline = async () => {
+      throw new Error("offline");
+    };
+    const client = await offlineClient(OPERATOR, {
+      indexer: { getVtxos: offline, getVirtualTxs: offline } as never,
+    });
+    const identity = key ? SingleKey.fromPrivateKey(new Uint8Array(32).fill(key)) : undefined;
+    return Object.assign(client, {
+      identity,
+      userKey: await identity?.xOnlyPublicKey(),
+      arkProvider: {
+        ...client.arkProvider,
+        submitTx: async () => {
+          throw error;
+        },
+        finalizeTx: async () => {},
+      },
+    });
+  };
+  const at = (script: string): SpendCoin => ({
+    ...coin(A, script),
+    sourceTx: new Uint8Array([2, 0, 0, 0]),
+  });
+
+  it("is busy, not spent", () => {
+    expect(isCoinBusyError(registered)).toBe(true);
+    expect(isDuplicateSpendError(registered)).toBe(false);
+    expect(isCoinBusyError(new Error("vtxo aa:0 already registered"))).toBe(true);
+    // A second registration of a held coin, and the asset parser's own "duplicated input".
+    expect(isCoinBusyError(new ArkError(0, "duplicated input: aa:0", "INTERNAL_ERROR"))).toBe(true);
+    expect(isCoinBusyError(new Error("duplicated input vin 1"))).toBe(false);
+    expect(isCoinBusyError(new Error("vtxo already spent"))).toBe(false);
+    expect(isCoinBusyError("nope")).toBe(false);
+  });
+
+  it("fails a claim, a release and a dispute instead of calling them done", async () => {
+    const open = at(derived.script);
+    const claim = buildSpend("claim", { params: P, vtxo: open });
+    await expect(submitUnsigned(claim, { client: await refusing(registered) })).rejects.toThrow(
+      CoinBusyError
+    );
+    const buyerClient = await refusing(registered, 2);
+    const release = buildSpend("release", { params: P, vtxo: open });
+    await expect(submitRelease(buyerClient, release)).rejects.toThrow(CoinBusyError);
+    const dispute = buildSpend("dispute", {
+      params: P,
+      vtxo: open,
+      disputeScript: derived.disputeScript,
+    });
+    await expect(submitDispute(buyerClient, dispute)).rejects.toThrow(CoinBusyError);
+  });
+
+  it("is not renewed either: a refused registration is no duplicate", async () => {
+    // The SDK's own renewal up to the operator, which answers what it documents for a held coin.
+    const client = await refusing(registered);
+    const calls: string[] = [];
+    const method = (name: string, result?: Error) => async () => {
+      calls.push(name);
+      if (result) throw result;
+    };
+    Object.assign(client.arkProvider, {
+      getInfo: async () => ({ fees: { intentFee: {} } }),
+      getEventStream: async function* () {},
+      registerIntent: method("register", new ArkError(0, "duplicated input", "INTERNAL_ERROR")),
+      deleteIntent: method("delete"),
+      confirmRegistration: method("confirm"),
+      submitTreeNonces: method("nonces"),
+      submitTreeSignatures: method("signatures"),
+      submitSignedForfeitTxs: method("forfeits"),
+    });
+    const vtxo = {
+      ...at(derived.script),
+      createdAt: new Date(),
+      status: { confirmed: true },
+      prevTx: new Uint8Array([2, 0, 0, 0]), // spares the SDK the indexer
+    } as SpendCoin;
+    const renew = buildSpend("renew", { params: P, vtxo });
+    await expect(submitUnsigned(renew, { client })).rejects.toThrow(CoinBusyError);
+    expect(calls).toEqual(["register", "delete"]);
+  });
+
+  it("says so for a refund and for both halves of a two-party spend", async () => {
+    const vtxo = at(derived.script);
+    await expect(
+      submitRefund(await refusing(registered, 1), buildSpend("refund", { params: P, vtxo }))
+    ).rejects.toThrow(CoinBusyError);
+    const client = await refusing(registered);
+    const [merchantKey, buyerKey] = [1, 2].map((n) =>
+      SingleKey.fromPrivateKey(new Uint8Array(32).fill(n))
+    );
+    const partial = buildSpend("partialRefund", {
+      params: P,
+      vtxo,
+      split: { merchantShare: 60_000 },
+    });
+    const offer = await presignPartialRefund(client, partial, merchantKey);
+    await expect(
+      cosignPartialRefund(client, partial, offer, buyerKey, P.merchantPk)
+    ).rejects.toThrow(CoinBusyError);
+    const v1 = await deriveContract(P, OPERATOR, V1);
+    const release = buildSpend("release", { params: P, vtxo: at(v1.script) });
+    const signed = await presignRelease(client, release, buyerKey, V1);
+    await expect(
+      cosignRelease(client, release, signed, merchantKey, P.buyerPk, { artifacts: V1 })
+    ).rejects.toThrow(CoinBusyError);
+  });
+
+  it("still reports a spent coin as a duplicate", async () => {
+    const spent = new ArkError(9, "vtxo already spent", "VTXO_ALREADY_SPENT");
+    const claim = buildSpend("claim", { params: P, vtxo: at(derived.script) });
+    expect(await submitUnsigned(claim, { client: await refusing(spent) })).toMatchObject({
+      kind: "duplicate",
+    });
   });
 });

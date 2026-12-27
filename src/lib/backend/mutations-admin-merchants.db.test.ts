@@ -5,13 +5,15 @@ vi.mock("@/lib/ark/operator", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/ark/operator")>()),
   getOperatorInfo: vi.fn(async () => ({ dust: 330 })),
 }));
+// The id of a real signed action row (the FK target), set in beforeAll.
+const feeAction = vi.hoisted(() => ({ id: 0 }));
 vi.mock("@/lib/backend/query-settings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/backend/query-settings")>()),
   getFeeConfig: vi.fn(async () => ({
     feeBps: 250,
     feeAddress: "tark1fee",
     feeScript: "5120" + "ab".repeat(32),
-    feeAddressActionId: 1,
+    feeAddressActionId: feeAction.id,
   })),
 }));
 
@@ -38,6 +40,20 @@ beforeAll(async () => {
   list = await import("@/app/api/admin/merchants/route");
   payments = await import("@/app/api/v1/payments/route");
   ({ createApiKey } = await import("@/lib/backend/mutations-api-keys"));
+  feeAction.id = (
+    await db.signedAction.create({
+      data: {
+        pubkey: testKey().pubkey,
+        method: "PUT",
+        path: "/api/admin/settings",
+        ts: BigInt(Date.now()),
+        nonce: crypto.randomUUID(),
+        bodySha256: "00",
+        body: "{}",
+        signature: "00",
+      },
+    })
+  ).id;
 });
 
 async function merchant() {

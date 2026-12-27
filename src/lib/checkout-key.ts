@@ -1,11 +1,15 @@
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
+import { contractBackupSchema, type ContractBackup } from "@/lib/contract-backup";
+import { samePubkey } from "@/lib/auth/verify-signed-action";
+import { formatPaymentLink, parsePaymentLink, type PaymentLink } from "@/lib/link-pin";
 import { codeFromHex, receiptKeyFromCode } from "@/lib/receipt-code";
 import { derivePubkey } from "@/lib/utils";
 
 /**
  * The buyer's checkout key (spec 5: a random secp256k1 key generated at checkout), kept in
- * `localStorage` under `pay:<paymentId>` as `{ keys: [...] }`, one entry per registration attempt.
+ * `localStorage` under `pay:<paymentId>` as `{ keys: [...], link }`, one entry per registration attempt.
+ * `link` is the pin and token of the payment's link (`link-pin.ts`), so a reload without the fragment works.
  *
  * Every attempt uses a FRESH key and its entry records exactly what was sent with that key (refund
  * address, registration time) before the request leaves the browser, and is never rewritten. When
@@ -36,6 +40,12 @@ export type CheckoutKeyRecord = {
    * buyer saved the code. Absent on legacy records (random key, typed refund address).
    */
   kind?: "code";
+  /**
+   * The contract as this browser VERIFIED it: with the key above, all that is needed to dispute or
+   * recover the payment when the gateway is gone. Absent until the verification succeeded, then
+   * never replaced: a gateway that later shows another contract is caught by the difference.
+   */
+  contract?: ContractBackup;
 };
 
 /** Attempts kept per payment (the oldest are dropped). */
@@ -103,6 +113,15 @@ function parseRecord(value: unknown, paymentId: string): CheckoutKeyRecord | nul
   }
   // A code record written before `kind` existed is still code-born.
   if (v.kind === "code" || record.code) record.kind = "code";
+  // A damaged backup, or one of another payment or key, drops only itself: the key still works.
+  const backup = contractBackupSchema.safeParse(v.contract);
+  if (
+    backup.success &&
+    backup.data.paymentId === paymentId &&
+    samePubkey(backup.data.params.buyerPk, record.pubkey)
+  ) {
+    record.contract = backup.data;
+  }
   return record;
 }
 
@@ -137,6 +156,51 @@ export function readCheckoutKeys(
   }
 }
 
+const stored = (keys: CheckoutKeyRecord[], link: PaymentLink | null) =>
+  JSON.stringify({ keys, ...(link ? { link: formatPaymentLink(link) } : {}) });
+
+/** The link in the stored text, or null. */
+export function parseStoredLink(raw: string | null): PaymentLink | null {
+  if (!raw) return null;
+  try {
+    const link = (JSON.parse(raw) as { link?: unknown } | null)?.link;
+    return typeof link === "string" ? parsePaymentLink(link) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function readPaymentLink(
+  paymentId: string,
+  storage: CheckoutStorage | null = defaultCheckoutStorage()
+): PaymentLink | null {
+  try {
+    return parseStoredLink(storage?.getItem(checkoutStorageKey(paymentId)) ?? null);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Keep the link this browser opened, once its pin matched the order. The pin never changes afterwards (it is
+ * what the browser holds the gateway to); the token may, with the gateway's key. True when it wrote.
+ */
+export function savePaymentLink(
+  paymentId: string,
+  link: PaymentLink,
+  storage: CheckoutStorage | null = defaultCheckoutStorage()
+): boolean {
+  try {
+    const known = readPaymentLink(paymentId, storage);
+    if (!storage || (known && known.pin !== link.pin) || known?.token === link.token) return false;
+    const keys = readCheckoutKeys(paymentId, storage);
+    storage.setItem(checkoutStorageKey(paymentId), stored(keys, link));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function writeKeys(
   paymentId: string,
   keys: CheckoutKeyRecord[],
@@ -144,7 +208,8 @@ function writeKeys(
 ): boolean {
   try {
     if (!storage) return false;
-    storage.setItem(checkoutStorageKey(paymentId), JSON.stringify({ keys }));
+    const link = readPaymentLink(paymentId, storage);
+    storage.setItem(checkoutStorageKey(paymentId), stored(keys, link));
     return true;
   } catch {
     return false;
@@ -173,10 +238,51 @@ export function touchAttempt(
   storage: CheckoutStorage | null = defaultCheckoutStorage()
 ): boolean {
   const keys = readCheckoutKeys(paymentId, storage);
-  if (!findCheckoutKey(keys, pubkey)) return false;
+  // An attempt with a contract was accepted: its time is evidence and stays.
+  if (!findCheckoutKey(keys, pubkey) || pinnedAttempt(keys)) return false;
   return writeKeys(
     paymentId,
     keys.map((record) => (record.pubkey === pubkey ? { ...record, registeredAt } : record)),
+    storage
+  );
+}
+
+/**
+ * The attempt whose contract this browser verified and kept, or null. From then on this is THE
+ * contract of the payment here: any other the gateway shows is a swap (`isSwapped`).
+ */
+export function pinnedAttempt(
+  records: CheckoutKeyRecord[]
+): (CheckoutKeyRecord & { contract: ContractBackup }) | null {
+  const found = records.find((r) => r.contract);
+  return found?.contract ? { ...found, contract: found.contract } : null;
+}
+
+/** True when the gateway shows another contract than the pinned one, or none at all. */
+export function isSwapped(
+  pinned: { contract: ContractBackup } | null,
+  shown: { address: string } | null
+): boolean {
+  return pinned !== null && shown?.address !== pinned.contract.address;
+}
+
+/**
+ * Store the verified contract next to the attempt whose key it names. Write-once per payment: once
+ * any attempt has a contract nothing is written again. Returns true only when something was.
+ */
+export function saveContractBackup(
+  paymentId: string,
+  pubkey: string,
+  contract: ContractBackup,
+  storage: CheckoutStorage | null = defaultCheckoutStorage()
+): boolean {
+  const keys = readCheckoutKeys(paymentId, storage);
+  const record = findCheckoutKey(keys, pubkey);
+  const backup = contractBackupSchema.safeParse(contract);
+  if (!record || !backup.success || pinnedAttempt(keys)) return false;
+  return writeKeys(
+    paymentId,
+    keys.map((k) => (k === record ? { ...k, contract: backup.data } : k)),
     storage
   );
 }
@@ -186,11 +292,14 @@ export function touchAttempt(
  * `resolve`: the view's contract names one of our keys, the earlier request committed.
  * `touch`: the view was fetched and has no contract, so the attempt was never accepted.
  * `post`: anything else (fetch failed, or a contract naming another key): send as is.
+ * `refuse`: this browser already verified a contract of the payment, so there is nothing to register
+ * again, whatever the gateway shows now.
  */
 export function retryAction(
   view: { contract: { buyerPubkey: string } | null } | null,
   records: CheckoutKeyRecord[]
-): "resolve" | "touch" | "post" {
+): "resolve" | "touch" | "post" | "refuse" {
+  if (pinnedAttempt(records)) return "refuse";
   if (!view) return "post";
   if (!view.contract) return "touch";
   return findCheckoutKey(records, view.contract.buyerPubkey) ? "resolve" : "post";
@@ -209,11 +318,6 @@ export function recordPrivateKey(record: CheckoutKeyRecord, paymentId: string): 
   if (record.privateKey) return record.privateKey;
   const code = record.code ? codeFromHex(record.code) : null;
   return code ? receiptKeyFromCode(code, paymentId).privateKey : null;
-}
-
-/** `<origin>/pay/<id>`: the payment page, with no secret in it. */
-export function receiptUrl(origin: string, paymentId: string): string {
-  return `${origin.replace(/\/+$/, "")}/pay/${paymentId}`;
 }
 
 /**

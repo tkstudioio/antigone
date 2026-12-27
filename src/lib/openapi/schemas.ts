@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
-import type { CheckoutView } from "@/lib/backend/query-checkout";
+import type { CheckoutView, LimitedCheckoutView } from "@/lib/backend/query-checkout";
 import type { PaymentDto } from "@/lib/backend/query-payments";
 import type { PaymentParams } from "@/lib/contract/params";
 import { PAYMENT_FLAGS } from "@/lib/payment-flags";
@@ -81,14 +81,18 @@ export const itemRefundOpenApiSchema = itemRefundSchema.meta({
 export const paymentSchema = z
   .object({
     id: z.string().meta({ description: "`pay_` + 32 hex characters." }),
+    merchantPubkey: pubkey.meta({
+      description: "The merchant the payment pays. Compare it with your own public key.",
+    }),
     reference: z
       .string()
       .nullable()
       .meta({ description: "Your own reference (e.g. the order id), as sent at creation." }),
     status: paymentStatusSchema,
-    checkoutUrl: z
-      .string()
-      .meta({ description: "Hosted checkout page to send the buyer to: `${APP_URL}/pay/<id>`." }),
+    checkoutUrl: z.string().meta({
+      description:
+        "Hosted checkout page to send the buyer to: `${APP_URL}/pay/<id>#c=<pin>.<token>`. Use it exactly as returned: without the part after `#` the page cannot open the order and does not take the payment. Whoever has the whole link can read the order.",
+    }),
     amount: sats.meta({ description: "Amount the buyer pays, integer sats." }),
     fee: sats.meta({
       description: "Gateway fee, sats, taken out of `amount` when the payment settles.",
@@ -170,6 +174,10 @@ export const paymentEventSchema = z
     createdAt: isoDate.meta({ description: "When the status changed." }),
     data: z.object({
       paymentId: z.string(),
+      sequence: z.number().int().optional().meta({
+        description:
+          "1, 2, 3, … per payment, in the order the changes happened. Events can arrive out of order: ignore one whose `sequence` is not above the highest you processed for the payment. Absent in events written before it existed.",
+      }),
       reference: z.string().nullable(),
       nonce: hex64.meta({ description: "32-byte hex, an input of `paymentRef`." }),
       status: z
@@ -178,7 +186,10 @@ export const paymentEventSchema = z
       amount: sats,
       fee: sats,
       paidAmount: sats.nullable(),
-      flags: z.array(z.string()),
+      flags: z.array(z.string()).meta({
+        description:
+          "The watcher's flags (`PaymentFlag`) as of the change. `late`: paid by a coin created after the pay deadline, so check the price before you ship; it is on `payment.paid` and on every later event of the payment.",
+      }),
       contractVersion: hex64,
       contractAddress: z.string().nullable(),
       params: paymentParamsSchema.nullable(),
@@ -202,6 +213,10 @@ export const signedActionSchema = z
   .object({
     id: z.number().int(),
     pubkey,
+    audience: z.string().meta({
+      description:
+        "Origin of the gateway the request was signed for. Part of the signed message: compare it with the origin you trust.",
+    }),
     method: z.string(),
     path: z.string(),
     ts: z.number().int(),
@@ -217,8 +232,25 @@ export const signedActionSchema = z
   });
 assertSame<Same<z.infer<typeof signedActionSchema>, SignedActionRecord>>();
 
+export const limitedCheckoutViewSchema = z
+  .object({
+    limited: z.literal(true),
+    id: z.string(),
+    status: z.string(),
+    amount: sats,
+    expiresAt: z.string(),
+    merchant: z.object({ displayName: z.string() }),
+  })
+  .meta({
+    id: "LimitedCheckoutView",
+    description: "What the payment id alone gives: nothing of the order.",
+  });
+assertSame<Same<z.infer<typeof limitedCheckoutViewSchema>, LimitedCheckoutView>>();
+
 export const checkoutViewSchema = z
   .object({
+    limited: z.literal(false),
+    accessToken: z.string().meta({ description: "The token of the payment's link." }),
     id: z.string(),
     status: z.string(),
     amount: sats,
@@ -288,7 +320,18 @@ export const checkoutViewSchema = z
 assertSame<Same<z.infer<typeof checkoutViewSchema>, CheckoutView>>();
 
 export const syncResultSchema = z
-  .object({ id: z.string(), status: paymentStatusSchema })
+  .object({
+    id: z.string(),
+    status: paymentStatusSchema,
+    read: z.boolean().meta({
+      description:
+        "Whether the coins were read from the indexer for this answer. False: the status is the stored one.",
+    }),
+    retryAfterMs: z.number().int().optional().meta({
+      description:
+        "Only when `read` is false and the payment can still move: ask again after this many milliseconds.",
+    }),
+  })
   .meta({ id: "SyncResult" });
 
 export const publicConfigSchema = z

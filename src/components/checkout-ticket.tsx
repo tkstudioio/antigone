@@ -33,6 +33,7 @@ export function CheckoutTicket({
   status: string;
   /** The contract passed verification in this browser. */
   checked: boolean;
+  /** The stage; null when it has nothing to add on the paper. */
   children: React.ReactNode;
 }) {
   const showStatus = status !== "created" && status !== "awaiting_payment";
@@ -56,7 +57,7 @@ export function CheckoutTicket({
           </div>
         )}
       </TicketSection>
-      <TicketSection>{children}</TicketSection>
+      {children && <TicketSection>{children}</TicketSection>}
     </Ticket>
   );
 }

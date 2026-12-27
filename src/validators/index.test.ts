@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   challengeSchema,
   loginSchema,
+  merchantSettingsSchema,
   pubkeySchema,
   registerSchema,
   usernameSchema,
@@ -41,7 +42,41 @@ describe("usernameSchema", () => {
     expect(usernameSchema.safeParse("a".repeat(33)).success).toBe(false);
   });
 
+  it("normalizes to NFKC and collapses inner whitespace", () => {
+    expect(usernameSchema.parse("\uFF53\uFF48\uFF4F\uFF50")).toBe("shop");
+    expect(usernameSchema.parse("Caff\u00E8 \t  Roma")).toBe("Caff\u00E8 Roma");
+    expect(usernameSchema.parse("Caffe\u0300")).toBe("Caff\u00E8");
+    expect(usernameSchema.parse("j.doe_2-b")).toBe("j.doe_2-b");
+  });
+
+  it("rejects look-alike alphabets, invisible characters and symbols", () => {
+    for (const bad of ["sh\u043Ep", "sh\u200Bop", "sh\u202Eop", "shop!", "a@b", "a\u00D7b"]) {
+      expect(usernameSchema.safeParse(bad).success, bad).toBe(false);
+    }
+  });
+
+  it("reserves role and brand names, however they are spelled", () => {
+    for (const bad of ["admin", "ADMIN", "Ad-min", "Antigone Pay", "arbiter", "support"]) {
+      expect(usernameSchema.safeParse(bad).error?.issues[0]?.message, bad).toBe(
+        "This username is reserved"
+      );
+    }
+    expect(usernameSchema.safeParse("admiral").success).toBe(true);
+  });
+
   it("is enforced by the register schema", () => {
     expect(registerSchema.safeParse({ pubkey: `02${X}`, username: "a" }).success).toBe(false);
+  });
+});
+
+describe("merchantSettingsSchema display name", () => {
+  const { displayName } = merchantSettingsSchema.shape;
+
+  it("strips zero-width and control characters", () => {
+    expect(displayName.parse("\u200BCaff\u00E8\u202E Roma\u0007")).toBe("Caff\u00E8 Roma");
+  });
+
+  it("rejects a name made only of invisible characters", () => {
+    expect(displayName.safeParse("\u200B\uFEFF").success).toBe(false);
   });
 });

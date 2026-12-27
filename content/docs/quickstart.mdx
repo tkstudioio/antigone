@@ -30,9 +30,10 @@ curl -s -X POST "$GATEWAY/api/v1/payments" \
 ```json
 {
   "id": "pay_6f1c…",
+  "merchantPubkey": "02a4…",
   "reference": "order-1042",
   "status": "created",
-  "checkoutUrl": "http://localhost:3000/pay/pay_6f1c…",
+  "checkoutUrl": "http://localhost:3000/pay/pay_6f1c…#c=9b2e….41d0…",
   "amount": 25000,
   "fee": 330,
   "expiresAt": "2026-12-12T10:30:00.000Z",
@@ -56,7 +57,7 @@ same payment with `200`, never a second one.
 
 ## 2. Pay it as the buyer
 
-Open `checkoutUrl` in a browser (a private window is closest to a real buyer):
+Open the whole `checkoutUrl` (the part after `#` included) in a browser (a private window is closest to a real buyer):
 
 1. The page shows the payment and **Pay \{amount\}**; nothing is registered until that click (a link
    scanner that only opens the page cannot use the link up). There is no refund address to enter:

@@ -1,4 +1,4 @@
-import { apiError } from "@/lib/api-route";
+import { paymentResponse } from "@/lib/api-route";
 import { signedRoute } from "@/lib/auth/signed-route";
 import { getMerchantPaymentDetail } from "@/lib/backend/query-payments";
 import { merchantPaymentReadSchema } from "@/validators/payments";
@@ -10,12 +10,9 @@ import { merchantPaymentReadSchema } from "@/validators/payments";
 export const POST = signedRoute({
   schema: merchantPaymentReadSchema,
   signer: "merchant",
-  storeBody: false,
+  evidence: false,
   maxBytes: 1024,
   rateLimit: { name: "merchant-read", limit: 120, windowMs: 60_000 },
-  handler: async ({ pubkey, params }) => {
-    const payment = await getMerchantPaymentDetail(pubkey, params.id ?? "");
-    if (!payment) return apiError(404, "Payment not found");
-    return Response.json(payment, { headers: { "Cache-Control": "no-store" } });
-  },
+  handler: ({ pubkey, params }) =>
+    paymentResponse(getMerchantPaymentDetail(pubkey, params.id ?? "")),
 });

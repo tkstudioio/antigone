@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { isLinkOf, paymentLink, requestedTerms } from "@/lib/link-pin";
 import { createPaymentBody, createPaymentFormSchema, EMPTY_PAYMENT_FORM } from "./payments";
+
+const NO_URLS = { successUrl: null, cancelUrl: null };
 
 const total = { ...EMPTY_PAYMENT_FORM, amount: "1200", description: "Haircut" };
 const items = {
@@ -28,8 +31,25 @@ describe("the new payment form", () => {
 });
 
 describe("createPaymentBody", () => {
-  it("sends a fixed total with its reason, and leaves the merchant's defaults to the server", () => {
-    expect(createPaymentBody(total)).toEqual({ amount: 1200, description: "Haircut" });
+  it("sends a fixed total with its reason and the return URLs, null for none", () => {
+    expect(createPaymentBody(total, NO_URLS)).toEqual({
+      amount: 1200,
+      description: "Haircut",
+      ...NO_URLS,
+    });
+  });
+
+  it("signs the return URLs, so a link that leads elsewhere is not the requested one", () => {
+    const body = createPaymentBody(total, {
+      successUrl: "https://shop.example/thanks",
+      cancelUrl: null,
+    });
+    const terms = requestedTerms("pay_1", "02ab", body);
+    const origin = "https://pay.example";
+    const token = "0".repeat(32);
+    expect(isLinkOf(paymentLink(origin, terms, token), origin, terms)).toBe(true);
+    const other = { ...terms, successUrl: "https://evil.example" };
+    expect(isLinkOf(paymentLink(origin, other, token), origin, terms)).toBe(false);
   });
 
   it("sends the items with their total, and a title only when there is one", () => {
@@ -37,8 +57,9 @@ describe("createPaymentBody", () => {
       { name: "Coffee", unitPrice: 300, quantity: 2 },
       { name: "Croissant", unitPrice: 400, quantity: 1 },
     ];
-    expect(createPaymentBody(items)).toEqual({ amount: 1000, items: lines });
-    expect(createPaymentBody({ ...items, description: "Breakfast" })).toEqual({
+    expect(createPaymentBody(items, NO_URLS)).toEqual({ amount: 1000, items: lines, ...NO_URLS });
+    expect(createPaymentBody({ ...items, description: "Breakfast" }, NO_URLS)).toEqual({
+      ...NO_URLS,
       amount: 1000,
       items: lines,
       description: "Breakfast",

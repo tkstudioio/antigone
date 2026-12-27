@@ -1,5 +1,6 @@
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  previewFeatures = ["partialIndexes"]
 }
 
 datasource db {
@@ -8,6 +9,7 @@ datasource db {
 
 model Account {
   pubkey    String   @id @map("pubkey")
+  // Encrypted.
   username  String   @map("username")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamp(6)
 
@@ -25,18 +27,25 @@ model Challenge {
   expiry DateTime @map("expiry") @db.Timestamp(6)
 
   @@index([pubkey], name: "idx_challenge_pubkey")
+  // The bounded prune of expired challenges.
+  @@index([expiry], name: "idx_challenge_expiry")
   @@map("challenge")
 }
 
-// Evidence of every signed mutation. The unique nonce is the anti-replay store.
+// Evidence of every signed mutation. The unique nonce is the anti-replay store. `audience` is the origin
+// the request was signed for; rows from before envelope v3 have none and no longer verify.
+// Evidence of every signed mutation. The unique nonce is the anti-replay store. Rows nothing refers
+// to, on the paths that are no evidence, are pruned after the retention period (docs/data.md).
 model SignedAction {
   id         Int      @id @default(autoincrement()) @map("id")
   pubkey     String   @map("pubkey")
+  audience   String   @default("") @map("audience")
   method     String   @map("method")
   path       String   @map("path")
   ts         BigInt   @map("ts")
   nonce      String   @unique @map("nonce")
   bodySha256 String   @map("body_sha256")
+  // Encrypted (bound to `nonce`), byte for byte the signed text.
   body       String?  @map("body")
   signature  String   @map("signature")
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamp(6)
@@ -53,7 +62,18 @@ model SignedAction {
   chatMessage      Message?
 
   @@index([pubkey], name: "idx_signed_action_pubkey")
+  @@index([createdAt], name: "idx_signed_action_created")
   @@map("signed_action")
+}
+
+// Nonces of signed reads (`evidence: false`), which keep no SignedAction: only what refuses a replay while
+// the request is still fresh. Pruned by later reads.
+model SignedNonce {
+  nonce     String   @id @map("nonce")
+  expiresAt DateTime @map("expires_at") @db.Timestamp(6)
+
+  @@index([expiresAt], name: "idx_signed_nonce_expires_at")
+  @@map("signed_nonce")
 }
 
 // One row per merchant account. `settingsActionId` points at the signed PUT that produced the
@@ -62,11 +82,18 @@ model SignedAction {
 // and compare (spec 7.1).
 model Merchant {
   pubkey                 String    @id @map("pubkey")
+  // Encrypted, like `webhookUrl` and the default return URLs.
   displayName            String    @map("display_name")
   payoutAddress          String    @map("payout_address")
   webhookUrl             String?   @map("webhook_url")
-  // AES-256-GCM (AT_REST_KEY), base64. Created with the first webhookUrl, kept when it is cleared.
+  // AES-256-GCM (AT_REST_KEY), base64, bound to this row (src/lib/crypto/symmetric.ts). Created with
+  // the first webhookUrl, kept when it is cleared.
   webhookSecretEnc       String?   @map("webhook_secret_enc")
+  // What the last deliveries said about the endpoint (src/lib/webhooks/deliver.ts): runs in a row in
+  // which it was down, until when its retries are paused, and whether its last answer came quickly.
+  webhookFailures        Int       @default(0) @map("webhook_failures")
+  webhookPausedUntil     DateTime? @map("webhook_paused_until") @db.Timestamp(6)
+  webhookResponsive      Boolean   @default(false) @map("webhook_responsive")
   settingsActionId       Int       @map("settings_action_id")
   webhookActionId        Int?      @map("webhook_action_id")
   // Default lifetime of a new payment link, minutes (null = the gateway default), and the signed
@@ -95,6 +122,7 @@ model ApiKey {
   id             Int       @id @default(autoincrement()) @map("id")
   merchantPubkey String    @map("merchant_pubkey")
   prefix         String    @unique @map("prefix")
+  // Encrypted. Commits to the merchant and the secret (src/lib/api-keys.ts).
   hash           String    @map("hash")
   name           String    @map("name")
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
@@ -134,6 +162,7 @@ enum PaymentStatus {
   @@map("payment_status")
 }
 
+// Columns commented as encrypted are written and read through src/db/sealed-columns.ts (docs/data.md).
 // One row per payment. Created by `POST /api/v1/payments` (status `created`, no contract yet); the
 // buyer's checkout fills the contract columns. `amount`, `fee` and `feeBps` are frozen at creation.
 // `metadata`, `contractParams` and `txids` are JSON TEXT (never jsonb): anything hashed or verified
@@ -142,7 +171,14 @@ enum PaymentStatus {
 model Payment {
   id                  String        @id @map("id")
   merchantPubkey      String        @map("merchant_pubkey")
+  // Encrypted, like `nonce`, `description`, `metadata`, `items`, the return URLs, `requestHash` and
+  // `disputeReason`.
   reference           String?       @map("reference")
+  // Blind index of `reference` (a keyed hash per merchant): what the search matches.
+  referenceIndex      String?       @map("reference_index")
+  // Keyed hash of everything frozen at creation (src/lib/crypto/payment-seal.ts): a row changed by
+  // somebody who only has the database no longer matches it.
+  termsMac            String?       @map("terms_mac")
   nonce               String        @map("nonce")
   amount              Int           @map("amount")
   fee                 Int           @map("fee")
@@ -164,6 +200,8 @@ model Payment {
   cancelUrl           String?       @map("cancel_url")
   status              PaymentStatus @default(created) @map("status")
   buyerPubkey         String?       @map("buyer_pubkey")
+  // Keyed hash of the id and `buyerPubkey`, written with it: only the key that registered reads the order.
+  buyerMac            String?       @map("buyer_mac")
   buyerRefundAddress  String?       @map("buyer_refund_address")
   contractAddress     String?       @map("contract_address")
   contractParams      String?       @map("contract_params")
@@ -189,6 +227,20 @@ model Payment {
   verdict             String?       @map("verdict")
   vtxoExpiresAt       DateTime?     @map("vtxo_expires_at") @db.Timestamp(6)
   lastRenewedAt       DateTime?     @map("last_renewed_at") @db.Timestamp(6)
+  // The jobs' bookkeeping (docs/lifecycle.md, "Which payments a run takes"). Written with raw SQL,
+  // so none of it moves `updatedAt`.
+  // The last sync, of any kind, that read this payment's coins from the indexer.
+  lastSyncedAt        DateTime?     @map("last_synced_at") @db.Timestamp(6)
+  // The last time the tick took this payment, read or not: its place in the tick's queue. Only the
+  // tick writes it, so nobody can push a payment back by calling the public sync.
+  watchedAt           DateTime?     @map("watched_at") @db.Timestamp(6)
+  // The last public sync allowed to read the indexer for this payment (its minimum interval).
+  syncClaimedAt       DateTime?     @map("sync_claimed_at") @db.Timestamp(6)
+  // Ticks in a row that could not read all the coins at its scripts: from 1 it is read on its own.
+  readFailures        Int           @default(0) @map("read_failures")
+  // When the first of its coins to renew enters its renewal window; on a payment with no coin of
+  // its own, when a coin to bounce was seen. Null when no coin waits for a job.
+  coinDueAt           DateTime?     @map("coin_due_at") @db.Timestamp(6)
   buyerReleasePsbt    String?       @map("buyer_release_psbt")
   // The merchant's one-round half of a partial refund (JSON { merchantShare, psbt, checkpoints }):
   // the Arkade transaction and checkpoints signed by the merchant, for the buyer to co-sign.
@@ -208,7 +260,7 @@ model Payment {
   verdictActionId     Int?          @map("verdict_action_id")
   // Watcher flags, a comma-separated sorted set (docs/lifecycle.md): swept, underpaid, bounced,
   // extra_coin, unclassified, no_watch_data, ambiguous_renewal, renew_fee,
-  // renew_overdue, unspendable. Null when none.
+  // renew_overdue, unspendable, spend_failing, unreadable. Null when none.
   flags               String?       @map("flag")
   idempotencyKey      String?       @map("idempotency_key")
   requestHash         String?       @map("request_hash")
@@ -222,12 +274,46 @@ model Payment {
   feeAction     SignedAction?  @relation("PaymentFeeAction", fields: [feeActionId], references: [id])
   payoutAction  SignedAction?  @relation("PaymentPayoutAction", fields: [payoutActionId], references: [id])
   webhookEvents WebhookEvent[]
+  spendAttempts SpendAttempt[]
   chat          Chat?
 
   @@unique([merchantPubkey, idempotencyKey])
   @@index([merchantPubkey, createdAt], name: "idx_payment_merchant")
   @@index([status], name: "idx_payment_status")
+  // The dashboard's search by reference.
+  @@index([merchantPubkey, referenceIndex], name: "idx_payment_merchant_reference")
+  // A merchant's open links, counted at every creation (the cap).
+  @@index([merchantPubkey, status], name: "idx_payment_merchant_status")
+  // The tick's expiry pass: unpaid payments, oldest deadline first.
+  @@index([status, expiresAt], name: "idx_payment_status_expires")
+  // The jobs' selections (src/lib/backend/watch-list.ts), one index per branch.
+  @@index([coinDueAt], name: "idx_payment_coin_due", where: raw("(coin_due_at IS NOT NULL)"))
+  @@index([arbitrateBy], name: "idx_payment_expired_until", where: raw("(status = 'expired'::payment_status)"))
+  @@index([id], name: "idx_payment_expired_coin", where: raw("((status = 'expired'::payment_status) AND (coin_outpoint IS NOT NULL))"))
+  @@index([id], name: "idx_payment_extra_coins", where: raw("(extra_coins IS NOT NULL)"))
+  @@index([vtxoExpiresAt], name: "idx_payment_coin_expiry", where: raw("(coin_outpoint IS NOT NULL)"))
   @@map("payment")
+}
+
+// The jobs' bookkeeping of the keyless spends they attempt (tick and renewal job), one row per
+// spend: when it was last attempted (the least recent is retried first, so a spend that cannot
+// succeed never holds the head of the queue) and how many attempts failed in a row (flag
+// `spend_failing`). Rows untouched for 30 days are pruned. Losing a row only resets its turn.
+model SpendAttempt {
+  // claim | bounce | fallback | renew
+  action        String   @map("action")
+  // "txid:vout" of the coin to spend.
+  coin          String   @map("coin")
+  paymentId     String   @map("payment_id")
+  failures      Int      @default(0) @map("failures")
+  lastAttemptAt DateTime @map("last_attempt_at") @db.Timestamp(6)
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@id([action, coin])
+  @@index([paymentId], name: "idx_spend_attempt_payment")
+  @@index([lastAttemptAt], name: "idx_spend_attempt_last")
+  @@map("spend_attempt")
 }
 
 enum WebhookEventStatus {
@@ -261,7 +347,14 @@ model WebhookEvent {
   id            String             @id @map("id")
   paymentId     String             @map("payment_id")
   type          String             @map("type")
-  payload       String             @map("payload")
+  // 1, 2, 3, ... per payment, in the order of the changes (also `data.sequence` of the payload). Null
+  // only for an event written by a version of the app from before the column.
+  sequence      Int?               @map("sequence")
+  // Encrypted. Null while the event is held: the order could not be read, or was changed, when the status
+  // changed (src/lib/webhooks/events.ts).
+  payload       String?            @map("payload")
+  // Of a held event, what the payload says besides the order, as of the change (JSON, nothing encrypted).
+  facts         String?            @map("facts")
   status        WebhookEventStatus @default(pending) @map("status")
   attempts      Int                @default(0) @map("attempts")
   nextAttemptAt DateTime?          @map("next_attempt_at") @db.Timestamp(6)
@@ -270,6 +363,7 @@ model WebhookEvent {
   payment    Payment           @relation(fields: [paymentId], references: [id], onDelete: Cascade)
   deliveries WebhookDelivery[]
 
+  @@unique([paymentId, sequence], map: "uq_webhook_event_sequence")
   @@index([paymentId, createdAt], name: "idx_webhook_event_payment")
   @@index([status, nextAttemptAt], name: "idx_webhook_event_due")
   @@map("webhook_event")
@@ -307,36 +401,32 @@ model Chat {
 }
 
 // One signed, end-to-end encrypted message. `senderPubkey` is plain text, not an Account FK (the
-// buyer has no account). `ciphertext` is the ECIES envelope content (`v1:...`, TEXT); `prevHash` is
-// the hash of the previous message's signed action (the chat genesis for the first), unique per chat
-// so the chain stays linear.
+// buyer has no account). The envelope (ciphertext, key commitment, wrapped keys) lives only in the
+// signed action's body, which is what clients verify and read; `prevHash` is the hash of the previous
+// message's signed action (the chat genesis for the first), unique per chat so the chain stays linear.
 model Message {
   id             Int      @id @default(autoincrement()) @map("id")
   chatId         Int      @map("chat_id")
   senderPubkey   String   @map("sender_pubkey")
-  ciphertext     String   @map("ciphertext")
   prevHash       String   @map("prev_hash")
   signedActionId Int      @unique @map("signed_action_id")
   sentAt         DateTime @default(now()) @map("sent_at") @db.Timestamp(6)
 
   chat         Chat         @relation(fields: [chatId], references: [id], onDelete: Cascade)
   signedAction SignedAction @relation(fields: [signedActionId], references: [id])
-  keys         MessageKey[]
 
   @@unique([chatId, prevHash], name: "uq_message_chain")
   @@map("message")
 }
 
-// The content key of one message wrapped for one party (ECDH with the wrapper's key).
-model MessageKey {
-  id              Int    @id @default(autoincrement()) @map("id")
-  messageId       Int    @map("message_id")
-  recipientPubkey String @map("recipient_pubkey")
-  wrapperPubkey   String @map("wrapper_pubkey")
-  wrappedCek      String @map("wrapped_cek")
+// A request budget shared by every instance (src/lib/auth/rate-limit.ts): `key` is the sha256 of the
+// bucket's name and client, `count` the requests of the window that ends at `resetAt`. Pruned once
+// ended; losing a row only resets its window.
+model RateLimit {
+  key     String   @id @map("key")
+  count   Int      @map("count")
+  resetAt DateTime @map("reset_at") @db.Timestamp(6)
 
-  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
-
-  @@unique([messageId, recipientPubkey], name: "uq_message_recipient")
-  @@map("message_key")
+  @@index([resetAt], name: "idx_rate_limit_reset")
+  @@map("rate_limit")
 }

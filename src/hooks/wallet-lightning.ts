@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@tkstudio/design-system";
 
+import { holdIdleLock } from "@/lib/auth/idle-lock";
 import type { SwapClient } from "@/lib/lightning/client";
 import { LIGHTNING_ENABLED } from "@/lib/lightning/config";
 import { invoiceSats } from "@/lib/lightning/guards";
@@ -18,11 +19,13 @@ import {
 } from "@/lib/lightning/wallet-swaps";
 import { appendSendLog, browserStorage } from "@/lib/wallet/send-log";
 import { useLightningStore } from "@/stores/lightning";
-import { useWalletStore } from "@/stores/wallet";
+import { onWalletTeardown, trackWalletWork, useWalletStore } from "@/stores/wallet";
 
 const loadClient = () => import("@/lib/lightning/client");
 /** Held while a swap is created or funded, and while a client opens. */
 const writeLock = (pubkey: string) => `${walletLightningName(pubkey)}-write`;
+/** Past its expiry an invoice paid at the last moment is still being claimed. */
+const CLAIM_MARGIN_MS = 2 * 60_000;
 const swapsKey = (pubkey: string | undefined) => ["wallet", pubkey, "lightning"] as const;
 
 /**
@@ -57,8 +60,11 @@ export function useLightningRuntime() {
       },
     });
     useLightningStore.setState({ session, pubkey, client: undefined, error: undefined });
+    // A dropped wallet waits for this, a claim in flight included, before it is disposed.
+    const forget = onWalletTeardown(() => session.stop());
     return () => {
       ended = true;
+      forget();
       useLightningStore.setState({
         session: undefined,
         pubkey: undefined,
@@ -138,7 +144,7 @@ export function usePayLightning() {
         if (conflict) throw new LightningSendError(conflict);
         let id: string;
         try {
-          id = await lib.acceptSend(client, plan.quote);
+          id = await trackWalletWork(lib.acceptSend(client, plan.quote));
         } catch (error) {
           // The sats may have left before the failure. A new client reads the record and finds out
           // (it opens once this lock is free); until then the payment counts as on its way, so that
@@ -182,6 +188,8 @@ export function useCreateLightningInvoice() {
       if (Number(swap.take.amount) !== sats || invoiceSats(bolt11) !== payerSats) {
         throw new Error("The invoice does not match the quote. Create a new one.");
       }
+      // The payment is claimed only while the key is unlocked, whether or not the dialog stays open.
+      holdIdleLock(swap.expiresAt * 1000 + CLAIM_MARGIN_MS);
       return {
         id: swap.id as string,
         bolt11,
@@ -203,7 +211,7 @@ export function useRecoverSwap() {
     mutationFn: async (swap: WalletSwap) => {
       const { session } = requireSession();
       const client = await session.client();
-      return client.recover(swap.id as Parameters<SwapClient["recover"]>[0]);
+      return trackWalletWork(client.recover(swap.id as Parameters<SwapClient["recover"]>[0]));
     },
     onSuccess: async ({ recovered }) => {
       if (recovered) toast.success("The sats are back in your wallet");

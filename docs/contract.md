@@ -7,6 +7,8 @@ and a `PaymentDisputed` address a `dispute` moves it to (`arbitrate`, `partialRe
 it needs the merchant's and the buyer's signatures; `release` needs the buyer's alone (see [Release](#release-buyer-and-operator-only)). The sources, functions, output layouts and transaction pictures are in
 [`contracts/README.md`](../contracts/README.md); what the mutinynet spike measured (dust, exit delay,
 batch lifetime, fees, renewal) is in [contract/spike-findings.md](contract/spike-findings.md).
+The script is enforced by the **operator**, which runs it before it co-signs; Bitcoin checks only the
+signatures ([below](#what-the-contract-cannot-enforce)).
 
 ## Code
 
@@ -70,9 +72,13 @@ returns the unsigned Arkade transaction and its checkpoints for the signed paths
 `claim`, `bounce`, `fallback` and `renew`, from a client with no identity (`connectSpendClient`,
 `Arkade.connect` against the operator). Arkade transactions go through `.send()`; `renew` registers
 one intent for this coin alone (`arkade.renewProgramContractOutputs`). Returns `{ kind: "submitted",
-txid }` or `{ kind: "duplicate", reason }` when the operator says the coin is already spent, gone,
-registered, or the same transaction was already submitted (`isDuplicateSpendError`; mutinynet
-answers a resubmission with `INVALID_ARK_PSBT … duplicated offchain tx <txid>`). A renewal the
+txid }` or `{ kind: "duplicate", reason }` when the operator says the coin is already spent or gone,
+or the same transaction was already submitted (`isDuplicateSpendError`; mutinynet
+answers a resubmission with `INVALID_ARK_PSBT … duplicated offchain tx <txid>`). A coin the operator
+says is **registered** (a renewal under way or abandoned) is not spent: every submitter that returns an
+outcome (`submitUnsigned`, `submitRelease`, `submitDispute`, `submitArbitrate`), and `submitRefund`,
+`cosignRelease` and `cosignPartialRefund`, throws `CoinBusyError` ("try again in a few minutes; if this lasts,
+contact support"). `renew` too: such a coin is registered, not renewed. A renewal the
 operator charges for throws `RenewFeeError` (nothing spent); anything else throws. The jobs' use (tick and renewal job) is
 in [lifecycle.md](lifecycle.md#keyless-spends-srclibbackendmutations-spendsts).
 
@@ -150,6 +156,44 @@ Live on mutinynet (Task 2.9, amount 700, fee 330): `claim` `3255542a…45b0` (4 
 extension, anchor), its resubmission a `duplicate`; `bounce` of 400 `470a8d95…d30b` (3 outputs),
 its resubmission a `duplicate`; `renew` of a fresh coin (more than ~6 days left, 0.2 % charged)
 refused with `RenewFeeError(2)`, nothing spent.
+
+## What the contract cannot enforce
+
+Which keys Bitcoin asks for, leaf by leaf (pinned by `src/lib/contract/leaves.test.ts` for every version).
+Outputs, times and values are Arkade Script: the operator checks them, Bitcoin does not. The analysis, the
+options and the live tests still to run are in the design note
+[contract/next-version-design.md](contract/next-version-design.md).
+
+| Leaf                                   | Signatures Bitcoin checks                                                  |
+| -------------------------------------- | -------------------------------------------------------------------------- |
+| `claim`, `bounce`, `fallback`, `renew` | the operator **alone**                                                     |
+| `release`, `dispute`                   | buyer + operator (`release` of `v1`: merchant too)                         |
+| `refund`                               | merchant + operator                                                        |
+| `arbitrate`                            | arbiter + operator                                                         |
+| `partialRefund`                        | merchant + buyer + operator                                                |
+| `exit`                                 | merchant + buyer, `operatorExitDelay` after the coin is confirmed on-chain |
+
+- **The operator is trusted with the funds**, not only with staying online. Whoever holds its signer key
+  can spend any payment's coin through a keyless leaf, to any address, at any time. The exit leaf does not
+  protect from it: it has a delay and the keyless leaves have none. The gateway's server has no
+  such key. Settlement and renewal must work with nobody online, so the only contract change that would end this
+  is a gateway co-signer on those leaves, at the cost of the rule that the server holds no key.
+- **A coin can be put on-chain by anyone** who pays the fees (a unilateral exit): the transactions
+  behind it are published, fully signed, by the operator's indexer. From then on the app and the operator's
+  off-chain service cannot spend it, and only `exit` is left: **merchant and buyer together**. No `claim`, no `dispute`, no
+  `arbitrate`, no `fallback`; the arbiter has no say, and either party can hold the other's money.
+  (The operator's key could still take it through a keyless leaf, as above.)
+  The app has no tool for `exit`: it takes both keys and a hand-made transaction. On a small payment
+  the on-chain fees exceed the coin.
+- **A registered renewal cannot be withdrawn.** `renew` accepts only `register` proofs, so the `delete`
+  the SDK sends after a failed renewal should be refused. How long the coin then stays registered is unknown: the SDK
+  says that "arkd never expires a queued intent on its own", our renewals carry no expiry (`expire_at: 0`) and the
+  script pins no time. Since anyone can register a renewal in the last `renewalWindow` and abandon it, a coin is
+  **possibly blocked until its batch is swept**, the buyer's `dispute` included. Not observed live: it is the first
+  live test of the design note. Accepting `delete` with no key would be worse (anyone could cancel every renewal
+  until the sweep); a `delete` signed by the buyer would free a blocked coin but let that party do the same.
+- **Assets.** The script allows a spend that routes a coin's asset to one of its outputs, but the app's
+  builders route none, so the SDK refuses to send it (flag `carries_asset`).
 
 ## Contract versions
 
@@ -231,6 +275,7 @@ source the server cannot forge. Any mismatch blocks the QR ([checkout.md](checko
 | `merchantPk`        | = the merchant this checkout shows (name, identicon)                                                                                                                                       | the page's merchant identity                                    |
 | `merchantScript`    | payout action signed by `params.merchantPk` (`PUT /api/merchant/settings`), body exactly `{ displayName, payoutAddress }`, address on the operator's key, script = `params.merchantScript` | the merchant's Schnorr signature; the operator's `signerPubkey` |
 | `arbiterPk`         | = the arbiter key **pinned in this browser** (`trustedArbiter`)                                                                                                                            | TOFU pin (`src/lib/arbiter-pin.ts`), set before the key is used |
+| `arbiterParty`      | neither `merchantPk` nor `buyerPk` is the pinned arbiter key, in either parity: who judges must not be a party                                                                             | the pin                                                         |
 | `feeScript`         | fee action signed by the **pinned** key (`PUT /api/admin/settings`), address on the operator's key, script = `params.feeScript`                                                            | the arbiter's signature; the pin; the operator's key            |
 | `fee`               | = `computeFee(amount, feeBps, dust)`, `feeBps` from the signed fee body, dust from the operator                                                                                            | arbiter signature; operator info                                |
 | `maxRenewFee`       | = `computeMaxRenewFee(amount)`                                                                                                                                                             | arithmetic                                                      |
@@ -240,7 +285,47 @@ source the server cannot forge. Any mismatch blocks the QR ([checkout.md](checko
 | `paymentRef`        | recomputed from `(merchantPk, paymentId, reference, nonce)`                                                                                                                                | hashing                                                         |
 | `operator`          | the server's address decodes on the operator's network with the operator's `signerPubkey`                                                                                                  | the operator's own info                                         |
 | `contractVersion`   | the payment's `contractVersion` is a version in this app's bundled registry ([above](#contract-versions))                                                                                  | the registry (the server sends a label, never artifacts)        |
+| `timing`            | dispute window, arbitration, renewal and pay window inside `TIMING_BOUNDS` ([below](#timing-bounds)), whatever the gateway publishes                                                       | constants bundled in this app                                   |
 | `address`           | `deriveContract(params, operator, version)` (the payment's version's bundled artifacts, browser's operator info) = the server's address                                                    | re-derivation in the browser                                    |
+
+<a id="timing-bounds"></a>
+
+**Timing bounds** (`src/lib/contract/timing.ts`). The published timing is the gateway's own word: one
+that lies in `GET /api/public/config` **and** in the contract is consistent. So the bounds are
+constants of the app: dispute window 1..14 days, arbitration 1..14 days, renewal window 12..72 hours,
+pay window 2..60 minutes. A contract or a published value outside them is the `timing` mismatch for
+the buyer and the merchant, and `verifyPaymentEvent` refuses it (arbitration and renewal window). The
+server moves its environment values to the nearest bound and logs an error (`src/lib/config.ts`).
+`NEXT_PUBLIC_ALLOW_TEST_TIMING=true` lifts them for the end-to-end scripts and local tests; a
+production build (`NODE_ENV=production`) ignores it. The arbiter is not bound by them: money that is
+already in a disputed contract must stay decidable. The merchant's check also bounds the contract's own
+`claimAt` (`claimAtWithinBound`): at most the longest dispute window (plus 10 minutes) after now, and,
+once the page has read when the money first reached the contract, after that moment
+(`anchorVerification`); the value the gateway displays is no evidence of it.
+
+A deployment that ran with windows outside these bounds finds the contracts registered then **blocked**
+(`timing`) in the buyer's and the merchant's browsers and refused by `verifyPaymentEvent`: let them
+settle before upgrading. The tick still claims, returns and renews them.
+
+**Which coin** (`src/lib/contract/coins.ts`). The gateway's `coinOutpoint` can be stale or false, so
+every browser reads the unspent coins at the scripts it derived (`readPaymentCoins`: not swept, not
+past their expiry, no foreign asset) and uses the outpoint only as a hint (`pickPaymentCoin`): one
+funded coin is taken whatever the hint says; among several the hint chooses, a false one is refused,
+and with none the watcher's rule decides (`defaultCoin`: the oldest coin with the whole amount and at
+least 12 h of life, else the oldest funded one, ties by outpoint). A coin that is not **funded** (short
+of the amount by more than `4 × maxRenewFee`) is never taken, in either contract: anyone can send a few
+hundred sats there. The same rule holds for a disputed coin, because `dispute` moves only a funded one
+and renewals cost nothing today; should they ever take more than that budget from a coin already in
+dispute, the arbiter's page would say that only smaller sums are there. The buyer's page falls back to
+the watcher's rule instead of refusing (`receiptCoins`), so no hint can hide "Report a problem".
+
+**What became of the coins** (`src/lib/contract/history.ts`). `readContractHistory` reads every coin
+ever at the two scripts and the transactions that spent the funded ones, and names each one's fate with
+the watcher's own code (`classifySpend`, `renewalOf`). A spend that cannot be read is `unknown` and
+proves nothing. On it rest: `receivedState` (did the customer pay, and since when: a renewed coin counts
+from its first one), `everFunded` (never ask for money again), `provesDispute` (is a dispute's contract
+a real one), `pickExtraCoin` (a second coin is an extra only next to the payment's, or after one that
+was released, claimed, refunded or decided) and `disputeTxidOf`.
 
 Notes:
 
@@ -265,14 +350,17 @@ Notes:
 - **Trust limit (merchant identity):** the merchant's identity (`merchantPk`) reaches the buyer through the gateway.
   The browser checks that the payout address is signed by that key and that the page shows that
   key, but it cannot know by itself that the key is the shop's: a gateway serving a fake merchant
-  with its own signed payout would pass. The merchant detects it (its dashboard and webhooks verify
-  every contract against its own key); pinning the merchant key from the merchant's own site is a
-  possible later step.
-- **The amount is server-sourced too.** `expected.amount` is the amount the view reports
+  with its own signed payout would pass this check. Two others cover it: the **link's pin**
+  ([checkout.md](checkout.md#the-payment-link)) commits to the merchant key, the amount and the order when the link
+  is made, and the **seal** of the row ([data.md](data.md#sealed-payments)) lets the server refuse a payment
+  rewritten in its database. Without the pin the page does not take the payment. What is left: a server
+  that was already compromised when it made the link. The merchant detects both (its dashboard and
+  webhooks verify every contract against its own key).
+- **The amount is server-sourced too**, with the same two checks. `expected.amount` is the amount the view reports
   (`view.amount`): the browser checks that the contract asks for exactly what the page shows the
   buyer, not that it is the merchant's price. A server could show and contract a different amount;
-  the buyer sees it before paying, and the merchant detects it (its own payment record and
-  webhooks), but the buyer's browser cannot.
+  the buyer sees it before paying, the merchant detects it (its own payment record and webhooks), and
+  so does the buyer's browser, by the link's pin.
 - **Rollback limit** (same as the merchant dashboard, [merchant.md](merchant.md)): a server can
   publish an **older** payout or fee action that was validly signed at the time. The funds still go
   to an address the merchant (or the arbiter) signed, but not necessarily the current one. (The fee

@@ -264,7 +264,7 @@ const ORDER_STATUS: Record<PaymentStatus, string> = {
   resolved: "resolved", // dispute ended: see the payment page for the split
 };
 
-export async function syncOrderFromPayment(paymentId: string) {
+export async function syncOrderFromPayment(paymentId: string, eventAmount?: number) {
   const payment: Payment = await getPayment(paymentId);
   const order = payment.reference
     ? await prisma.order.findUnique({ where: { id: payment.reference } })
@@ -280,8 +280,18 @@ export async function syncOrderFromPayment(paymentId: string) {
   }
 
   let status = ORDER_STATUS[payment.status];
+  // Never fulfil a payment for another amount than the order's: a person has to look at it.
+  const wrongAmount = [payment.amount, eventAmount ?? payment.amount].some(
+    (amount) => amount !== order.amountSats
+  );
+  if (wrongAmount && (status === "paid" || status === "settled")) status = "needs_review";
   // Funded but short of the amount: never "paid". Refund it or let it be claimed (you get less).
   if (payment.flags.includes("underpaid") && status === "pending_payment") status = "needs_review";
+  // Paid after the pay deadline: check that the price still holds, then set the order to "paid" by
+  // hand and start its fulfilment (an order already "paid" is not sent back to review).
+  if (payment.flags.includes("late") && status === "paid" && order.status !== "paid") {
+    status = "needs_review";
+  }
   if (status === order.status) return order;
 
   const updated = await prisma.order.update({ where: { id: order.id }, data: { status } });
@@ -319,7 +329,7 @@ import { syncOrderFromPayment } from "@/lib/antigone/sync-order";
 import { prisma } from "@/lib/db";
 import { notifyOperations } from "@/lib/notify"; // your own: e-mail, Slack, ...
 
-type PaymentEvent = { id: string; type: string; data: { paymentId: string } };
+type PaymentEvent = { id: string; type: string; data: { paymentId: string; amount: number } };
 
 export async function POST(request: Request) {
   // 1. The raw body: the signature covers these exact bytes. Never parse and re-serialize first.
@@ -353,7 +363,7 @@ export async function POST(request: Request) {
       // claimed after claimAt). Your own alert code. Current payments never send this event.
       await notifyOperations(`Co-sign the release of payment ${event.data.paymentId}`);
     }
-    await syncOrderFromPayment(event.data.paymentId);
+    await syncOrderFromPayment(event.data.paymentId, event.data.amount);
   } catch (error) {
     // Forget the id so the gateway's retry runs this again.
     await prisma.processedWebhookEvent.delete({ where: { id: event.id } }).catch(() => {});
@@ -386,13 +396,16 @@ const indexer = new RestIndexerProvider("https://mutinynet.arkade.sh");
 export async function isFundedOnIndexer(contractAddress: string, amount: number) {
   const script = hex.encode(ArkAddress.decode(contractAddress).pkScript);
   const { vtxos } = await indexer.getVtxos({ scripts: [script], spendableOnly: true });
-  return vtxos.some((coin) => !coin.isSwept && coin.value >= amount);
+  return vtxos.some(
+    (coin) =>
+      coin.script === script && !coin.isSwept && !coin.assets?.length && coin.value >= amount
+  );
 }
 ```
 
 Call it in `syncOrderFromPayment` before `startFulfilment` when the status is `paid`. For the full
 check (that the contract pays **your** payout address under the arbiter key you pinned), use
-`verifyPaymentEvent`: see [Webhooks](/docs/webhooks#verifypaymentevent).
+`verifyPaymentEvent` and `verifyPaymentCoin`: see [Webhooks](/docs/webhooks#verifypaymentevent).
 
 ## 7. The success and cancel pages
 
@@ -450,6 +463,7 @@ webhook (or the polling job) still updates the order.
 - [ ] Webhook route verifies the HMAC on the raw body, with a timestamp tolerance, in constant time.
 - [ ] Webhook events deduplicated by `id`; handler answers 2xx in under 10 seconds.
 - [ ] Order state taken from `GET /api/v1/payments/{id}`, not from event order.
+- [ ] Amount of the event and of the payment equal to the order's before fulfilling.
 - [ ] Polling job (`reconcileOpenOrders`) as a fallback for missed webhooks.
 - [ ] `payment.released` treated as money collected; disputes and refunds handled.
 - [ ] The gateway's scheduled jobs run (otherwise no webhooks and no automatic claim; **Claim now**

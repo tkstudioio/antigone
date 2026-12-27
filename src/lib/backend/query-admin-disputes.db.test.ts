@@ -82,13 +82,14 @@ beforeAll(async () => {
 });
 
 describe("admin disputes", () => {
-  it("lists only disputed payments by arbitrateBy; attention lists swept ones", async () => {
+  it("lists only disputed payments by arbitrateBy; attention lists swept and unrolled ones", async () => {
     asAdmin();
     const m = await merchant("Shop");
     const late = await payment(m, "disputed", 300);
     const soon = await payment(m, "disputed", 10);
     const plain = await payment(m, "paid", 5);
     const swept = await payment(m, "paid", 1, "swept");
+    const unrolled = await payment(m, "paid", 2, "extra_coin,unrolled");
 
     const ids = (json: { data: { id: string }[] }) => json.data.map((r) => r.id);
     const def = await get();
@@ -100,6 +101,7 @@ describe("admin disputes", () => {
     expect(ids(attention)).not.toContain(plain);
     expect(ids(attention)).not.toContain(soon);
     expect(attention.data.find((r: { id: string }) => r.id === swept).flag).toBe("swept");
+    expect(attention.data.find((r: { id: string }) => r.id === unrolled).flag).toBe("unrolled");
   });
 
   it("detail: 404 for an unknown or unflagged non-disputed payment, 200 otherwise", async () => {

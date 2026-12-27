@@ -20,7 +20,7 @@ import {
 import type { DestinationContext, ResolvedDestination } from "@/lib/wallet/destination";
 import { appendSendLog, browserStorage, readSendLog } from "@/lib/wallet/send-log";
 import { WALLET_LOOKUP_MAX_TXIDS } from "@/validators/wallet";
-import { useWalletStore } from "@/stores/wallet";
+import { trackWalletWork, useWalletStore } from "@/stores/wallet";
 
 const walletKey = (pubkey: string | undefined, part: string) => ["wallet", pubkey, part] as const;
 
@@ -124,9 +124,11 @@ export function useRenewWalletCoins() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async () =>
-      (await wallet!.getVtxoManager()).renewVtxos(undefined, {
-        thresholdSeconds: WALLET_EXPIRY_WARNING_MS / 1000,
-      }),
+      trackWalletWork(
+        (await wallet!.getVtxoManager()).renewVtxos(undefined, {
+          thresholdSeconds: WALLET_EXPIRY_WARNING_MS / 1000,
+        })
+      ),
     onSuccess: async () => {
       toast.success("Coins renewed into a fresh batch");
       await queryClient.invalidateQueries({ queryKey: ["wallet"] });
@@ -272,10 +274,12 @@ export function useSendPayment() {
     }): Promise<SendResult> => {
       if (!wallet || !key) throw new Error("The wallet is not ready yet");
       const { destination } = input;
-      const txid = await sendFromWallet(wallet, {
-        destination: destination.address,
-        amount: input.amount,
-      });
+      const txid = await trackWalletWork(
+        sendFromWallet(wallet, {
+          destination: destination.address,
+          amount: input.amount,
+        })
+      );
       const storage = browserStorage();
       const createdAt = Date.now();
       appendSendLog(storage, key.pubkey, {

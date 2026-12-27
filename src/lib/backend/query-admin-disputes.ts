@@ -1,11 +1,15 @@
 import "server-only";
 
 import type { Prisma } from "@prisma/client";
-import { db } from "@/db";
+import { db, lenientDb } from "@/db";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
-import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
+import {
+  SIGNED_ACTION_SELECT,
+  actionOf,
+  toSignedActionRecord,
+} from "@/lib/backend/signed-action-record";
 import { contractVersionOf } from "@/lib/contract/versions";
-import { parseFlags } from "@/lib/payment-flags";
+import { parseFlags, type PaymentFlag } from "@/lib/payment-flags";
 
 export const ADMIN_DISPUTES_PAGE_SIZE = 20;
 
@@ -17,16 +21,19 @@ export type AdminDisputeRow = {
   /** ponytail: no dedicated column yet; the watcher's last write to the row (the transition). */
   disputedAt: string;
   arbitrateBy: string | null;
-  /** "swept" when the operator swept the coin's batch, else null. */
-  flag: "swept" | null;
+  /** Why the payment's funds need a person: put on-chain, or their batch swept. Else null. */
+  flag: "unrolled" | "swept" | null;
 };
+
+const flagOf = (flags: readonly PaymentFlag[]): AdminDisputeRow["flag"] =>
+  flags.includes("unrolled") ? "unrolled" : flags.includes("swept") ? "swept" : null;
 
 export type AdminDisputeFilter = "disputed" | "attention";
 
-// The default view is disputed payments; "attention" is swept ones (any status, they need a person).
+// The default view is disputed payments; "attention" is swept or unrolled ones (any status, they need a person).
 const WHERE: Record<AdminDisputeFilter, Prisma.PaymentWhereInput> = {
   disputed: { status: "disputed" },
-  attention: { flags: { contains: "swept" } },
+  attention: { OR: [{ flags: { contains: "swept" } }, { flags: { contains: "unrolled" } }] },
 };
 // What the detail accepts: either view.
 const DETAIL_WHERE: Prisma.PaymentWhereInput = { OR: [WHERE.disputed, WHERE.attention] };
@@ -38,7 +45,7 @@ export async function listAdminDisputes(
   pageSize = ADMIN_DISPUTES_PAGE_SIZE
 ): Promise<{ data: AdminDisputeRow[]; total: number; pageSize: number }> {
   const [rows, total] = await Promise.all([
-    db.payment.findMany({
+    lenientDb.payment.findMany({
       where: WHERE[filter],
       orderBy: [{ arbitrateBy: { sort: "asc", nulls: "last" } }, { id: "asc" }],
       skip: (page - 1) * pageSize,
@@ -55,7 +62,7 @@ export async function listAdminDisputes(
       fee: p.fee,
       disputedAt: p.updatedAt.toISOString(),
       arbitrateBy: p.arbitrateBy?.toISOString() ?? null,
-      flag: parseFlags(p.flags).includes("swept") ? "swept" : null,
+      flag: flagOf(parseFlags(p.flags)),
     })),
     total,
     pageSize,
@@ -72,6 +79,9 @@ export type AdminDisputeDetail = AdminDisputeRow & {
   /** The contract version the payment pinned (`contractVersionOf`, 64 hex): a label for the registry. */
   contractVersion: string;
   contractParams: unknown;
+  /** With the id and the merchant key, the inputs of the contract's `paymentRef`. */
+  reference: string | null;
+  nonce: string;
   /** The payment's coin as the watcher stores it (at the dispute script once disputed). */
   coinOutpoint: string | null;
   coinValue: number | null;
@@ -82,9 +92,9 @@ export type AdminDisputeDetail = AdminDisputeRow & {
   verdictAction: SignedActionRecord | null;
 };
 
-/** One disputed or swept payment, or null (404). */
+/** One disputed, swept or unrolled payment, or null (404). */
 export async function getAdminDispute(id: string): Promise<AdminDisputeDetail | null> {
-  const p = await db.payment.findFirst({
+  const p = await lenientDb.payment.findFirst({
     where: { id, ...DETAIL_WHERE },
     include: {
       merchant: { select: { displayName: true } },
@@ -101,7 +111,7 @@ export async function getAdminDispute(id: string): Promise<AdminDisputeDetail | 
     fee: p.fee,
     disputedAt: p.updatedAt.toISOString(),
     arbitrateBy: p.arbitrateBy?.toISOString() ?? null,
-    flag: flags.includes("swept") ? "swept" : null,
+    flag: flagOf(flags),
     status: p.status,
     flags,
     merchantPubkey: p.merchantPubkey,
@@ -110,10 +120,18 @@ export async function getAdminDispute(id: string): Promise<AdminDisputeDetail | 
     contractAddress: p.contractAddress,
     contractVersion: contractVersionOf(p.artifact, p.disputedArtifact),
     contractParams: p.contractParams ? (JSON.parse(p.contractParams) as unknown) : null,
+    reference: p.reference,
+    nonce: p.nonce,
     coinOutpoint: p.coinOutpoint,
     coinValue: p.paidAmount === null ? null : Number(p.paidAmount),
     disputeReason: p.disputeReason,
-    disputeAction: toSignedActionRecord(p.disputeAction),
-    verdictAction: toSignedActionRecord(p.verdictAction),
+    disputeAction: actionOf(toSignedActionRecord(p.disputeAction), {
+      method: "POST",
+      path: `/api/pay/${p.id}/dispute`,
+    }),
+    verdictAction: actionOf(toSignedActionRecord(p.verdictAction), {
+      method: "POST",
+      path: `/api/admin/disputes/${p.id}/verdict`,
+    }),
   };
 }

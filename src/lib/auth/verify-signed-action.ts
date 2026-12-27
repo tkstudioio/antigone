@@ -3,6 +3,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { hex } from "@scure/base";
 import type { z } from "zod";
+import { evidenceAudiences } from "@/lib/auth/audience";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
 
 /**
@@ -13,9 +14,11 @@ import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelop
  *
  * A record is accepted only when ALL of these hold:
  *   1. its author is one of the EXPECTED pubkeys (never "whoever the record claims to be");
- *   2. its method and path match the EXPECTED endpoint (a signature for another endpoint is useless);
- *   3. the stored body hashes to the signed `bodySha256`;
- *   4. the Schnorr signature over the rebuilt envelope v2 verifies against the author's key.
+ *   2. it was signed for the EXPECTED gateway (`audience`): evidence made on a preview or on another
+ *      gateway proves nothing here;
+ *   3. its method and path match the EXPECTED endpoint (a signature for another endpoint is useless);
+ *   4. the stored body hashes to the signed `bodySha256`;
+ *   5. the Schnorr signature over the rebuilt envelope v3 verifies against the author's key.
  * The caller then reads values from the returned PARSED BODY — never from parallel server fields.
  */
 
@@ -24,6 +27,8 @@ export type SignedActionRecord = {
   id: number;
   /** Signer, 33-byte compressed hex. */
   pubkey: string;
+  /** Origin of the gateway it was signed for; empty for records from before envelope v3. */
+  audience: string;
   method: string;
   /** Pathname + query string, exactly as signed (e.g. `/api/orders/12/confirm`). */
   path: string;
@@ -40,6 +45,12 @@ export type PathExpectation = string | RegExp;
 export type ExpectedAction = {
   /** Allowed author(s), 33-byte compressed hex (case-insensitive). */
   pubkey: string | readonly string[];
+  /**
+   * Origin of the gateway the record must have been signed for. Defaults to this gateway
+   * (`evidenceAudiences`: the page's origin in a browser, `APP_URL` on the server, and the origins
+   * it had before).
+   */
+  audience?: string;
   /** Defaults to `POST`. */
   method?: string;
   /** Exact `pathname + search`, or a pattern for it. */
@@ -49,6 +60,7 @@ export type ExpectedAction = {
 export type VerifyFailureReason =
   | "missing-action"
   | "wrong-author"
+  | "wrong-audience"
   | "wrong-method"
   | "wrong-path"
   | "missing-body"
@@ -63,6 +75,7 @@ export type VerifyResult<T> =
 const FAILURE_MESSAGES: Record<VerifyFailureReason, string> = {
   "missing-action": "No signed action is attached to this record",
   "wrong-author": "The record was signed by an unexpected key",
+  "wrong-audience": "The signature was made for a different gateway address",
   "wrong-method": "The signature was made for a different HTTP method",
   "wrong-path": "The signature was made for a different endpoint",
   "missing-body": "The signed body is missing",
@@ -87,6 +100,16 @@ export function samePubkey(a: string | null | undefined, b: string | null | unde
 function xOnly(compressedHex: string): Uint8Array {
   const bytes = hex.decode(compressedHex.toLowerCase());
   return bytes.length === 33 ? bytes.slice(1) : bytes;
+}
+
+/** The accepted audiences: none when this deployment does not know its own (fails closed). */
+function expectedAudiences(audience: string | undefined): string[] {
+  if (audience !== undefined) return [audience];
+  try {
+    return evidenceAudiences();
+  } catch {
+    return [];
+  }
 }
 
 function pathMatches(path: string, expected: PathExpectation): boolean {
@@ -116,6 +139,11 @@ export function verifySignedAction(
   const allowed = typeof expected.pubkey === "string" ? [expected.pubkey] : expected.pubkey;
   if (!allowed.some((p) => samePubkey(p, record.pubkey))) return fail("wrong-author");
 
+  const { audience } = record;
+  if (!audience || !expectedAudiences(expected.audience).includes(audience)) {
+    return fail("wrong-audience");
+  }
+
   if (record.method.toUpperCase() !== (expected.method ?? "POST").toUpperCase()) {
     return fail("wrong-method");
   }
@@ -131,6 +159,7 @@ export function verifySignedAction(
   try {
     const message = new TextEncoder().encode(
       canonicalSignedMessage({
+        audience,
         method: record.method.toUpperCase(),
         path: record.path,
         ts: record.ts,
@@ -164,9 +193,13 @@ export function verifySignedAction(
  * record with a given hash, so a server cannot mint or alter a link in the chain.
  */
 export function signedActionHash(
-  record: Pick<SignedActionRecord, "method" | "path" | "ts" | "nonce" | "bodySha256" | "signature">
+  record: Pick<
+    SignedActionRecord,
+    "audience" | "method" | "path" | "ts" | "nonce" | "bodySha256" | "signature"
+  >
 ): string {
   const envelope = canonicalSignedMessage({
+    audience: record.audience,
     method: record.method.toUpperCase(),
     path: record.path,
     ts: record.ts,

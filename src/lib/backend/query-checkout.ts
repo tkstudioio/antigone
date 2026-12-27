@@ -1,6 +1,6 @@
 import "server-only";
 
-import { db } from "@/db";
+import { db, lenientDb } from "@/db";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { isPaymentId } from "@/lib/contract/payment-ref";
 import { contractVersionOf } from "@/lib/contract/versions";
@@ -16,18 +16,41 @@ import {
   type ItemRefund,
   type PaymentItem,
 } from "@/lib/payment-items";
-import { getSettingsRow } from "@/lib/backend/query-settings";
+import { getSettingsRow, publicFeeAction } from "@/lib/backend/query-settings";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
 import { config } from "@/lib/config";
-import { isPayoutOnlyAction } from "@/lib/merchant/settings";
+import {
+  PAYMENT_TERMS_SELECT,
+  assertPaymentTerms,
+  paymentAccessToken,
+} from "@/lib/crypto/payment-seal";
+import { UNREADABLE } from "@/lib/crypto/symmetric";
+import { verifyPayoutAction } from "@/lib/merchant/settings";
 
 /**
- * What the public `GET /api/pay/[id]` returns: everything the buyer's checkout shows and verifies,
+ * What `GET /api/pay/[id]` returns to whoever has only the payment id: enough to say what the link is about,
+ * nothing of the order. Every id is in a copy of the database.
+ */
+export type LimitedCheckoutView = {
+  limited: true;
+  id: string;
+  status: string;
+  amount: number;
+  expiresAt: string;
+  merchant: { displayName: string };
+};
+
+/**
+ * What `GET /api/pay/[id]` returns with the link's access token, and `POST /api/pay/[id]/read` to the
+ * payment's buyer: everything the buyer's checkout shows and verifies,
  * nothing private (no webhook, metadata, idempotency key or artifacts). The buyer's browser trusts
  * none of it for funds: it verifies the contract against the signed actions, its own arbiter pin,
  * its own key and the operator's info.
  */
 export type CheckoutView = {
+  limited: false;
+  /** The token of the payment's link (`paymentAccessToken`), for the page to keep and to print. */
+  accessToken: string;
   id: string;
   status: string;
   amount: number;
@@ -51,7 +74,8 @@ export type CheckoutView = {
     /**
      * The merchant's signed payout settings the contract was built from (frozen at registration;
      * the current ones before it), published only when the signed body is exactly
-     * `{ displayName, payoutAddress }` (older bodies also carried the webhook URL); else null.
+     * `{ displayName, payoutAddress }` (older bodies also carried the webhook URL) and really signed by
+     * this merchant; else null.
      */
     payoutAction: SignedActionRecord | null;
   };
@@ -106,26 +130,45 @@ export type CheckoutView = {
   } | null;
 };
 
-/** The public view of a payment, or null for an unknown id. */
-export async function getCheckoutView(id: string): Promise<CheckoutView | null> {
+/** The limited view, or null for an unknown id. Throws like {@link getCheckoutView}. */
+export async function getLimitedCheckoutView(id: string): Promise<LimitedCheckoutView | null> {
   if (!isPaymentId(id)) return null;
-  const row = await db.payment.findUnique({
+  const row = await lenientDb.payment.findUnique({
     where: { id },
     select: {
-      id: true,
+      ...PAYMENT_TERMS_SELECT,
       status: true,
-      amount: true,
-      fee: true,
-      feeBps: true,
-      description: true,
-      items: true,
-      reference: true,
-      nonce: true,
+      expiresAt: true,
+      merchant: { select: { displayName: true } },
+    },
+  });
+  if (!row) return null;
+  assertPaymentTerms(row);
+  const { displayName } = row.merchant;
+  return {
+    limited: true,
+    id: row.id,
+    status: row.status,
+    amount: row.amount,
+    expiresAt: row.expiresAt.toISOString(),
+    merchant: { displayName: displayName === UNREADABLE ? "" : displayName },
+  };
+}
+
+/**
+ * The full view of a payment, or null for an unknown id. Throws `PaymentAlteredError` when the row is not
+ * the one the merchant created: the buyer must not see another merchant's or another amount's.
+ */
+export async function getCheckoutView(id: string): Promise<CheckoutView | null> {
+  if (!isPaymentId(id)) return null;
+  const row = await lenientDb.payment.findUnique({
+    where: { id },
+    select: {
+      ...PAYMENT_TERMS_SELECT,
+      status: true,
       artifact: true,
       disputedArtifact: true,
       expiresAt: true,
-      successUrl: true,
-      cancelUrl: true,
       buyerPubkey: true,
       buyerRefundAddress: true,
       contractAddress: true,
@@ -152,16 +195,21 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
     },
   });
   if (!row) return null;
+  assertPaymentTerms(row);
 
   // Frozen at registration; before it (or for rows from before the column) the current one.
   const payoutAction =
     toSignedActionRecord(row.payoutAction) ?? toSignedActionRecord(row.merchant.settingsAction);
-  const feeAddressAction =
-    toSignedActionRecord(row.feeAction) ?? (await getSettingsRow()).feeAddressAction;
+  const feeAddressAction = publicFeeAction(
+    toSignedActionRecord(row.feeAction) ?? (await getSettingsRow()).feeAddressAction
+  );
   const registered =
     row.contractParams && row.contractAddress && row.buyerPubkey && row.buyerRefundAddress;
 
+  const { displayName } = row.merchant;
   return {
+    limited: false,
+    accessToken: paymentAccessToken(row.id),
     id: row.id,
     status: row.status,
     amount: row.amount,
@@ -177,8 +225,8 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
     network: config.network,
     merchant: {
       pubkey: row.merchant.pubkey,
-      displayName: row.merchant.displayName,
-      payoutAction: isPayoutOnlyAction(payoutAction) ? payoutAction : null,
+      displayName: displayName === UNREADABLE ? "" : displayName,
+      payoutAction: verifyPayoutAction(payoutAction, row.merchant.pubkey).ok ? payoutAction : null,
     },
     feeAddressAction,
     paidAmount: row.paidAmount === null ? null : Number(row.paidAmount),

@@ -18,16 +18,8 @@
 // The windows are shortened through DISPUTE_WINDOW_DAYS / ARBITRATION_DAYS. Needs the mutinynet
 // test keys as JSON `{ funder, merchant, buyer, arbiter, owner }` (E2E_KEYS, default
 // spike/.keys.json, gitignored). Spends about 6,000 sats plus fees.
-import { spawn, execSync, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import {
-  createWriteStream,
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -44,20 +36,22 @@ import {
 } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { base64, hex } from "@scure/base";
-import EmbeddedPostgres from "embedded-postgres";
 import { addressToScript } from "@/lib/ark/address";
 import { getOperatorInfo, OPERATOR_URL, type OperatorInfo } from "@/lib/ark/operator";
 import { signMessage } from "@/lib/auth/signature";
+import { PAYMENT_ACCESS_HEADER, linkOfHash } from "@/lib/link-pin";
 import {
   NONCE_HEADER,
   SIGNATURE_HEADER,
   TIMESTAMP_HEADER,
+  AUDIENCE_HEADER,
   bodySha256Hex,
   canonicalSignedMessage,
   loginChallengeMessage,
 } from "@/lib/auth/signed-envelope";
-import { assertChatParties, composeChatMessage, openChatMessage } from "@/lib/dispute-chat";
-import { verifyChatMessages, type ChatParties } from "@/lib/chat-chain";
+import { composeChatMessage } from "@/lib/dispute-chat";
+import type { ChatParties } from "@/lib/chat-chain";
+import { EMPTY_CHAT, extendChat } from "@/lib/chat-view";
 import { newBuyerKey } from "@/lib/checkout-key";
 import {
   CONTRACT_DUST,
@@ -79,11 +73,14 @@ import {
 import { computeVerdictSplit } from "@/lib/verdict";
 import { derivePubkey } from "@/lib/utils";
 import { verifyPaymentEvent } from "@/lib/webhooks/sign";
+import { appEnv, migrate, startNextDev, startPostgres } from "./lib/app-stack";
 
 const PG_PORT = 5438;
 const APP_PORT = 3202;
 const HOOK_PORT = 3203;
 const APP = `http://localhost:${APP_PORT}`;
+// This script signs for, and verifies evidence as, the gateway it starts (`currentAudience`).
+process.env.APP_URL = APP;
 const AMOUNT = 2_000;
 // D3: the buyer gets 700 back; the merchant keeps 970 after the 330-sat gateway fee (dust floor).
 const PARTIAL_BUYER_AMOUNT = 700;
@@ -103,6 +100,8 @@ function assert(condition: unknown, message: string): asserts condition {
 // --- Keys ------------------------------------------------------------------------------------------
 
 type Key = { privateKey: string; pubkey: string };
+// This process runs the browser's and the merchant's checks itself, on the shortened windows.
+process.env.NEXT_PUBLIC_ALLOW_TEST_TIMING = "true";
 const keysFile = process.env.E2E_KEYS ?? "spike/.keys.json";
 if (!existsSync(keysFile)) {
   throw new Error(
@@ -167,49 +166,13 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 
-/** Stops `child` and its process tree, and waits (up to 15 s) until it has exited. */
-async function kill(child: ChildProcess) {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
-  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
-  try {
-    if (process.platform === "win32") {
-      execSync(`taskkill /pid ${child.pid} /T /F`, { stdio: "ignore" });
-    } else {
-      process.kill(-child.pid, "SIGTERM");
-    }
-  } catch {
-    // already gone
-  }
-  await Promise.race([exited, sleep(15_000)]);
-}
-
-/** The only variables of this shell the app's processes inherit (see e2e-happy-path.ts). */
-const INHERITED_ENV =
-  /^(PATH|PATHEXT|HOME|USERPROFILE|SYSTEMROOT|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|APPDATA|LOCALAPPDATA|XDG_[A-Z_]+|PNPM_HOME|COREPACK_[A-Z_]+|NODE[A-Z_]*)$/i;
-const inheritedEnv = (): NodeJS.ProcessEnv =>
-  Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => INHERITED_ENV.test(name))
-  ) as NodeJS.ProcessEnv;
-
-async function startPostgres(): Promise<string> {
-  const dir = mkdtempSync(join(tmpdir(), "antigone-pay-e2e-dispute-"));
-  const pg = new EmbeddedPostgres({
-    databaseDir: dir,
+async function startDatabase(): Promise<string> {
+  const { url, stop } = await startPostgres({
     port: PG_PORT,
-    user: "postgres",
-    password: "postgres",
-    persistent: false,
-    initdbFlags: ["--encoding=UTF8", "--locale=C"],
-    onLog: () => {},
+    database: "antigone_pay_e2e_dispute",
   });
-  await pg.initialise();
-  await pg.start();
-  cleanups.push(async () => {
-    await pg.stop();
-    rmSync(dir, { recursive: true, force: true });
-  });
-  await pg.createDatabase("antigone_pay_e2e_dispute");
-  return `postgresql://postgres:postgres@localhost:${PG_PORT}/antigone_pay_e2e_dispute`;
+  cleanups.push(stop);
+  return url;
 }
 
 const secrets = {
@@ -219,8 +182,7 @@ const secrets = {
 };
 
 async function startApp(databaseUrl: string) {
-  const env = {
-    ...inheritedEnv(),
+  const env = appEnv({
     DATABASE_URL: databaseUrl,
     NEXT_PUBLIC_ARK_OPERATOR_URL: OPERATOR_URL,
     APP_URL: APP,
@@ -234,39 +196,16 @@ async function startApp(databaseUrl: string) {
     DISPUTE_WINDOW_DAYS: String(DISPUTE_SEC / 86_400),
     ARBITRATION_DAYS: String(ARBITRATION_SEC / 86_400),
     RENEW_WINDOW_HOURS: "24",
+    // These windows are below the app's bounds: lifted in development builds only.
+    NEXT_PUBLIC_ALLOW_TEST_TIMING: "true",
     // Its own build directory: `next dev` allows one server per distDir (e2e:happy uses `.next-e2e`).
     NEXT_DIST_DIR: ".next-e2e-dispute",
-  };
-  execSync("pnpm exec prisma migrate deploy", { stdio: "ignore", env });
-  // `next dev` rewrites these two: put both back afterwards.
-  for (const file of ["tsconfig.json", "next-env.d.ts"]) {
-    if (!existsSync(file)) continue;
-    const text = readFileSync(file, "utf8");
-    cleanups.push(() => writeFileSync(file, text));
-  }
-  const logFile = join(tmpdir(), "antigone-pay-e2e-dispute-next.log");
-  const out = createWriteStream(logFile);
-  const child = spawn("pnpm", ["exec", "next", "dev", "-p", String(APP_PORT)], {
-    env,
-    shell: process.platform === "win32",
-    detached: process.platform !== "win32",
-    stdio: ["ignore", "pipe", "pipe"],
   });
-  child.stdout?.pipe(out);
-  child.stderr?.pipe(out);
-  cleanups.push(() => kill(child));
+  migrate(env);
+  const logFile = join(tmpdir(), "antigone-pay-e2e-dispute-next.log");
   log(`next dev -p ${APP_PORT} starting (log: ${logFile})`);
-  for (let i = 0; i < 90; i++) {
-    if (child.exitCode !== null)
-      throw new Error(`next dev exited (${child.exitCode}): see ${logFile}`);
-    try {
-      if ((await fetch(`${APP}/api/public/config`)).status < 500) return;
-    } catch {
-      // not up yet
-    }
-    await sleep(2_000);
-  }
-  throw new Error("next dev did not answer in 3 minutes");
+  const { stop } = await startNextDev({ port: APP_PORT, env, logFile });
+  cleanups.push(stop);
 }
 
 /** The merchant's webhook endpoint: keeps every delivery (raw body + signature header). */
@@ -292,13 +231,16 @@ type HttpOptions = {
   form?: Record<string, string>;
   jar?: Jar;
   bearer?: string;
-  /** Sign the request (the v2 envelope, as `requestSigned`) with this private key. */
+  /** Sign the request (the v3 envelope, as `requestSigned`) with this private key. */
   sign?: string;
 };
 
 /** The app's JSON, read loosely: the script checks what it needs with its own assertions. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
+
+/** The access token of each payment's link, sent with every call to `/api/pay/<id>` as the page does. */
+const linkTokens = new Map<string, string>();
 
 async function http(
   method: string,
@@ -320,12 +262,15 @@ async function http(
     const nonce = randomUUID();
     const bodySha256 = bodySha256Hex(new TextEncoder().encode(body ?? ""));
     headers[SIGNATURE_HEADER] = signMessage(
-      canonicalSignedMessage({ method, path, ts, nonce, bodySha256 }),
+      canonicalSignedMessage({ audience: APP, method, path, ts, nonce, bodySha256 }),
       opts.sign
     );
     headers[TIMESTAMP_HEADER] = String(ts);
     headers[NONCE_HEADER] = nonce;
+    headers[AUDIENCE_HEADER] = APP;
   }
+  const token = linkTokens.get(/^\/api\/pay\/([^/]+)/.exec(path)?.[1] ?? "");
+  if (token) headers[PAYMENT_ACCESS_HEADER] = token;
   if (opts.bearer) headers.authorization = `Bearer ${opts.bearer}`;
   if (opts.jar?.size) headers.cookie = [...opts.jar].map(([k, v]) => `${k}=${v}`).join("; ");
   const res = await fetch(APP + path, { method, headers, body, redirect: "manual" });
@@ -363,7 +308,10 @@ async function signUpAndLogin(k: Key, username: string): Promise<Jar> {
     await http("POST", "/api/auth/challenge", { json: { pubkey: k.pubkey } }),
     "challenge"
   );
-  const signature = signMessage(loginChallengeMessage(challenge.nonce, k.pubkey), k.privateKey);
+  const signature = signMessage(
+    loginChallengeMessage(APP, challenge.nonce, k.pubkey),
+    k.privateKey
+  );
   const { csrfToken } = ok(await http("GET", "/api/auth/csrf", { jar }), "csrf");
   await http("POST", "/api/auth/callback/credentials", {
     jar,
@@ -456,6 +404,7 @@ async function newPayment(label: string): Promise<Payment> {
     }),
     "create payment"
   );
+  linkTokens.set(created.id, linkOfHash(new URL(created.checkoutUrl).hash)!.token);
   // The buyer's checkout: a fresh key, registered, the contract verified with the browser's code.
   const buyer = newBuyerKey();
   const registeredAt = nowSec();
@@ -601,33 +550,36 @@ const partiesOf = (p: Payment): ChatParties => ({
 
 /** Read, verify and decrypt the chat with `k`'s key (`useDisputeChat`). */
 async function readChat(p: Payment, k: Key) {
-  const dto = ok(
-    await http("POST", `/api/chat/${p.id}/read`, {
-      json: { pubkey: k.pubkey },
-      sign: k.privateKey,
-    }),
-    "chat read"
-  );
-  assertChatParties(dto.parties, partiesOf(p));
-  const verification = verifyChatMessages({
+  const view = await extendChat({
     paymentId: p.id,
+    privateKey: k.privateKey,
     parties: partiesOf(p),
-    messages: dto.messages,
+    view: EMPTY_CHAT,
+    readPage: async (after) =>
+      ok(
+        await http("POST", `/api/chat/${p.id}/read`, {
+          json: { pubkey: k.pubkey, after },
+          sign: k.privateKey,
+        }),
+        "chat read"
+      ),
   });
-  assert(!verification.hasGap, `${p.label}: the chat chain has no gap`);
-  const texts: (string | null)[] = [];
-  for (const m of dto.messages as { id: number }[]) {
-    const result = verification.results.get(m.id);
-    assert(result?.status === "verified", `${p.label}: message ${m.id} verifies`);
-    texts.push(await openChatMessage(k.privateKey, result.body));
+  assert(!view.hasGap, `${p.label}: the chat chain has no gap`);
+  for (const line of view.lines) {
+    assert(line.problem === null, `${p.label}: message ${line.id} verifies (${line.problem})`);
   }
-  return { texts, tail: verification.tailPrevHash, writable: dto.writable as boolean };
+  return {
+    texts: view.lines.map((line) => line.text),
+    tail: view.end.tailPrevHash,
+    writable: view.writable,
+  };
 }
 
 async function say(p: Payment, k: Key, text: string) {
   const { tail, writable } = await readChat(p, k);
   assert(writable, `${p.label}: the chat is writable`);
   const body = await composeChatMessage({
+    paymentId: p.id,
     privateKey: k.privateKey,
     parties: partiesOf(p),
     plaintext: text,
@@ -641,14 +593,14 @@ async function say(p: Payment, k: Key, text: string) {
 
 async function main() {
   await init();
-  const databaseUrl = await startPostgres();
+  const databaseUrl = await startDatabase();
   startWebhookReceiver();
   await startApp(databaseUrl);
   timing = ok(await http("GET", "/api/public/config"), "config").timing;
   log("gateway timing", JSON.stringify(timing));
 
   // Admin: fee settings signed by the arbiter key (ADMIN_PUBKEY).
-  const adminJar = await signUpAndLogin(arbiter, "arbiter");
+  const adminJar = await signUpAndLogin(arbiter, "e2e-arbiter");
   ok(
     await http("PUT", "/api/admin/settings", {
       jar: adminJar,
@@ -677,7 +629,11 @@ async function main() {
     "merchant webhook"
   );
   webhookSecret = ok(
-    await http("GET", "/api/merchant/webhook-secret", { jar: merchantJar }),
+    await http("POST", "/api/merchant/webhook-secret/reveal", {
+      jar: merchantJar,
+      json: {},
+      sign: merchant.privateKey,
+    }),
     "secret"
   ).secret;
   apiKey = ok(
@@ -737,6 +693,7 @@ async function main() {
   // D1: one message from each party, each readable by the other two, the chain clean.
   const stranger = newBuyerKey();
   const outsider = await composeChatMessage({
+    paymentId: d1.id,
     privateKey: d1.buyer.privateKey,
     parties: partiesOf(d1),
     plaintext: "not mine to send",
@@ -773,6 +730,9 @@ async function main() {
     params: detail.contractParams,
     address: detail.contractAddress,
     contractVersion: detail.contractVersion,
+    paymentId: detail.id,
+    reference: detail.reference,
+    nonce: detail.nonce,
     arbiterPubkey: arbiter.pubkey,
     operator,
     expected: { amount: detail.amount, fee: detail.fee },
