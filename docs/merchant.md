@@ -263,10 +263,10 @@ when less than was paid); `disputed` says "Under review" with the chat right und
 verification alert if needed, the flags the merchant can act on (`PaymentFlags only="actionable"`: underpaid, paid
 twice, renewal overdue, recovery needed; `FLAG_TEXT`, [lifecycle.md](lifecycle.md#flags)), the pending refund offer,
 an **Extra payment** row with its own refund for each extra coin, the dispute chat and one **Summary** (the line items,
-amount, service fee and, while it is certain, what you receive). Beside them (`lg` and up; under them on smaller
-screens): **Progress** (`PaymentTimeline`: the payment's steps with their dates, the current one marked) and
-**Customer's receipt** (QR + copy link of the buyer's page; not a click-through, the merchant's own browser must not
-open it). **Refund…** is the page header's action, shown while the coin is live. Last, a collapsed **Technical details** (`PaymentTechnicalDetails`: the payment's coin and extra coins
+amount, service fee and, while it is certain, what you receive). On their left (`lg` and up; under them on smaller
+screens) one card: **Customer's receipt** on top once the customer started paying (QR + copy link of the buyer's page;
+not a click-through, the merchant's own browser must not open it), then **Progress** (`PaymentTimeline`: the payment's
+steps with their dates, the current one marked). **Refund…** is the page header's action, shown while the coin is live. Last, a collapsed **Technical details** (`PaymentTechnicalDetails`: the payment's coin and extra coins
 with outpoints, **Claim now** and **Renew now**, the contract's deadlines and address, the customer's refund address,
 transactions with explorer links, and the flags nobody can act on). Claim now is disabled with its date until the
 review period ends; Renew now is disabled with the date its window opens. Both show an inline "done" line after a

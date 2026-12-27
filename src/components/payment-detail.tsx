@@ -40,14 +40,19 @@ import {
   type MerchantPaymentDetail,
   type MerchantVerification,
 } from "@/hooks/payments";
-import { formatPrice } from "@/lib/utils";
+import { cn, formatPrice } from "@/lib/utils";
 
 /** Statuses in which the payment's own funds are still in a contract (refundable, renewable). */
 const COIN_LIVE = ["awaiting_payment", "expired", "paid", "disputed"];
 
-/** Main column and a narrow aside from `lg`; below it the technical details come last. */
+/**
+ * A narrow aside on the left and the main column from `lg`; below it one column: main, aside, then the
+ * technical details.
+ */
 const LAYOUT =
-  "grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[auto_1fr] lg:items-start";
+  "grid min-w-0 gap-6 lg:grid-cols-[20rem_minmax(0,1fr)] lg:grid-rows-[auto_1fr] lg:items-start";
+const MAIN = "min-w-0 lg:col-start-2";
+const ASIDE = "min-w-0 lg:col-start-1 lg:row-span-2 lg:row-start-1";
 
 const BACK = { href: "/dashboard", label: "Payments" };
 
@@ -61,11 +66,11 @@ export function PaymentDetail({ params }: { params: Promise<{ id: string }> }) {
       <>
         <PageHeader title="Payment" back={BACK} />
         <div className={LAYOUT} aria-hidden>
-          <div className="flex flex-col gap-6">
+          <div className={cn(MAIN, "flex flex-col gap-6")}>
             <Skeleton className="h-28 w-full" />
             <Skeleton className="h-44 w-full" />
           </div>
-          <Skeleton className="h-64 w-full" />
+          <Skeleton className={cn(ASIDE, "h-64 w-full")} />
         </div>
       </>
     ))
@@ -203,7 +208,7 @@ function PaymentView({
       />
 
       <div className={LAYOUT}>
-        <div className="flex min-w-0 flex-col gap-6">
+        <div className={cn(MAIN, "flex flex-col gap-6")}>
           <PaymentHero
             payment={payment}
             verified={verified}
@@ -320,54 +325,55 @@ function PaymentView({
           </Card>
         </div>
 
-        <aside className="flex min-w-0 flex-col gap-6 lg:row-span-2">
+        <aside className={ASIDE}>
           <Card>
-            <CardHeader>
+            {showReceipt && (
+              <>
+                <CardHeader>
+                  <CardTitle>Customer&apos;s receipt</CardTitle>
+                  <CardDescription>
+                    Let the customer scan it or send them the link. Don&apos;t open it yourself: it
+                    is their page.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="flex flex-col items-center gap-3">
+                  {/* Black on white with a quiet zone, so it scans in both themes. */}
+                  <div className="rounded-md bg-white p-3">
+                    <QRCodeSVG
+                      value={checkoutUrl}
+                      size={160}
+                      marginSize={0}
+                      title="QR code of the customer's receipt"
+                    />
+                  </div>
+                  <CopyButton
+                    value={checkoutUrl}
+                    label="Copy the customer's receipt link"
+                    text="Copy link"
+                    showLabel
+                  />
+                </CardContent>
+              </>
+            )}
+            <CardHeader className={cn(showReceipt && "border-t border-border pt-6")}>
               <CardTitle>Progress</CardTitle>
             </CardHeader>
             <CardContent>
               <PaymentTimeline payment={payment} terms={terms} />
             </CardContent>
           </Card>
-
-          {showReceipt && (
-            <Card>
-              <CardHeader>
-                <CardTitle>Customer&apos;s receipt</CardTitle>
-                <CardDescription>
-                  Let the customer scan it or send them the link. Don&apos;t open it yourself: it is
-                  their page.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="flex items-center gap-4">
-                {/* Black on white with a quiet zone, so it scans in both themes. */}
-                <div className="shrink-0 rounded-md bg-white p-2.5">
-                  <QRCodeSVG
-                    value={checkoutUrl}
-                    size={112}
-                    marginSize={0}
-                    title="QR code of the customer's receipt"
-                  />
-                </div>
-                <CopyButton
-                  value={checkoutUrl}
-                  label="Copy the customer's receipt link"
-                  text="Copy link"
-                  showLabel
-                />
-              </CardContent>
-            </Card>
-          )}
         </aside>
 
-        <PaymentTechnicalDetails
-          payment={payment}
-          verified={verified}
-          terms={terms}
-          coin={coin}
-          hiddenFlags={quietFlags}
-          defaultOpen={payment.flags.includes("renew_overdue")}
-        />
+        <div className={MAIN}>
+          <PaymentTechnicalDetails
+            payment={payment}
+            verified={verified}
+            terms={terms}
+            coin={coin}
+            hiddenFlags={quietFlags}
+            defaultOpen={payment.flags.includes("renew_overdue")}
+          />
+        </div>
       </div>
     </>
   );
