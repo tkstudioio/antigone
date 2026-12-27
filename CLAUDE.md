@@ -102,6 +102,7 @@ pnpm dev              # Next dev server
 pnpm build            # prisma generate + migrate deploy + next build (needs DATABASE_URL)
 pnpm test             # vitest unit project (*.test.ts, excluding *.db.test.ts)
 pnpm test:db          # vitest db project (*.db.test.ts); boots a throwaway embedded Postgres on :5434 (TEST_DB_PORT overrides)
+pnpm test:e2e         # Playwright browser tests (e2e/*.spec.ts): own Postgres :5440 + next dev :3300; once before: pnpm test:e2e:install (docs/testing.md)
 pnpm db:start         # local dev Postgres (embedded, no Docker): data in .pgdata/, port 5433, foreground
 pnpm db:migrate:dev   # prisma migrate dev (create/apply a migration locally)
 pnpm db:generate      # prisma generate
