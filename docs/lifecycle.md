@@ -188,11 +188,18 @@ put on-chain is flagged and let go.
 - **Remembered in `disputedExtras`** (JSON `["txid:vout"]`, null when none), which keeps the payment on the watch list and
   gives `storedSpends` its coins. Not in `extraCoins`: that is a public field, of coins at the open script, which
   the merchant is told will be claimed.
-- **Written** by compare-and-set and without moving `updatedAt`, except when the payment settles: then in the
-  transition's own write, so no crash in between loses the coin.
+- **Written** by compare-and-set and without moving `updatedAt`, except when the payment settles: then what that run
+  knows of goes in the transition's own write, so a crash in between does not lose it.
+- **An empty list** (`[]`) means "read the coins again": it is written when a payment settles on a
+  [partial read](#crowded-addresses) that showed no such coin, and by the migration. It goes once the coins are read. Only
+  an address with more than 5,000 unspent coins keeps it for longer than an indexer's bad moment: the tick bounces them
+  a few at a time, so holding that one place takes keeping over 1.6 million sats locked there and sending them again.
 - **Dropped** only when seen spent by an Arkade transaction, renewed into a coin that is here, put on-chain or swept.
-  One the indexer does not show, or whose renewal is not indexed yet, stays for the next run. When a settled payment's
-  extra coin was just disputed and its new coin is not indexed yet, that coin is remembered from the transaction.
+  One the indexer does not show, or whose renewal is not indexed, stays: if that never changes it costs one place
+  on the list, and no money.
+- **An extra coin just disputed**, whose new coin is not indexed yet, is remembered from its transaction. While the indexer
+  does not return that transaction either, the coin stays in `extraCoins`. If it never does, and shows no coin
+  it made at the payment's scripts, the payment keeps one place and one more read a run, and `extraCoins` still lists it.
 
 ## Following the coin
 
@@ -384,7 +391,7 @@ payment with `extraCoins` or [`disputedExtras`](#disputed-extras). Its kinds, in
   checkouts and nothing else are read once in 75 minutes. A small gateway reads all its money every run.
 - **`watched_at` is the tick's alone**, written as a chunk starts, read or not: a payment that fails, or
   kills the run, goes to the back; and nobody can push a payment back through the public sync or the
-  renewal job. `last_synced_at` is any sync that did read the coins.
+  renewal job. (One migration set it, [data.md](data.md#migrations).) `last_synced_at` is any sync that did read the coins.
 - **A late coin is still found.** The open pay page calls the public sync, so its buyer does not wait. A
   coin sent with the page closed is found by the `tail` looks: at the next tick in the first 2 h, within
   6 h (plus any backlog) afterwards. A coin needs 12 h of life to count as `paid`, so it is found in time
@@ -473,8 +480,10 @@ submitted from a browser (**Claim now** on the merchant's payment page, **Pay th
   `FAILING_AFTER` (8, about two hours of ticks) the payment is flagged **`spend_failing`**; the spend
   keeps its turn among the retries. An outage counts against no spend: an unreachable operator (5xx,
   429, network), indexer or database never does, nor does a run in which the operator refused
-  three payments or more and accepted none. Flags are never removed, so the dashboard shows
-  `spend_failing` only while the payment has not settled (`liveFlags`, `src/lib/payment-flags.ts`).
+  three payments or more and accepted none. Flags are never removed, so the pages show
+  `spend_failing` and `unreadable` on a settled payment only while they find another coin of it: the merchant's payment
+  page an extra coin, disputed or not (`flagText`), the arbiter's one still in dispute. The merchant's list knows only
+  `extraCoins`, so it does not show them for a disputed one.
 - **Renewal fee (R-P2-7).** Renewals happen only inside `renewalWindow` (default 24 h), where
   mutinynet charges no intent fee. The pinned SDK (0.5.20) refuses any renewal the operator
   charges for; the renewal is then not made: outcome `renew_fee`, flag `renew_fee` on the payment

@@ -249,8 +249,10 @@ migrations (`20261227600000`, `20261228300000`) must be applied first. The parti
 `schema.prisma` knows them.
 
 **`20261228300200`** marks the settled payments that may have a second disputed coin (flag `extra_coin`, or a stored
-reason) with an empty `disputed_extras`: the next runs read each once, then record its coin or clear the mark. It reads the
-whole `payment` table once and locks only the rows it marks.
+reason) with an empty `disputed_extras`, at the back of the tick's queue: the next runs read each once, then record its
+coin or clear the mark. It reads the whole `payment` table once and locks only the rows it marks. A payment the
+previous version settles between this migration and the end of the deploy is not marked: **run the same `UPDATE` once
+more when only the new version runs**. It is safe to repeat: a payment already cleared is only read again.
 
 Created with `prisma migrate diff --from-schema <previous schema> --to-schema prisma/schema.prisma
 --script` and proven by `pnpm test:db` (a throwaway embedded Postgres on :5434 applies every

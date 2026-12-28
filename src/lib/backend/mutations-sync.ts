@@ -617,6 +617,7 @@ async function advance(
    * Those to remember (`disputed_extras`), plus the recorded ones not proven gone: spent by an Arkade
    * transaction, put on-chain, swept, or renewed into a coin that is here. Nothing else keeps a
    * settled payment on the watch list, so a coin the indexer does not show (yet) is not dropped.
+   * Never the payment's own coin, which another run may have recorded before it knew it was that.
    */
   const disputedToKeep = (alsoKnown: string[] = []): string | null => {
     const isGone = (ref: string) => {
@@ -628,7 +629,9 @@ async function advance(
     };
     const refs = new Set([
       ...otherDisputed().map(outpoint),
-      ...[...disputedExtrasOf(row.disputedExtras), ...alsoKnown].filter((ref) => !isGone(ref)),
+      ...[...disputedExtrasOf(row.disputedExtras), ...alsoKnown].filter(
+        (ref) => ref !== coinRef && !isGone(ref)
+      ),
     ]);
     return refs.size > 0 ? JSON.stringify([...refs]) : null;
   };
@@ -787,8 +790,9 @@ async function advance(
         // Settled: no offer can apply any more.
         patch.merchantRefundOffer = null;
         // With the status that takes the payment off the watch list, what must keep it there. Only
-        // ever added here: this write does not compare what another run may have recorded.
-        const left = disputedToKeep();
+        // ever added here: this write does not compare what another run may have recorded. After a
+        // partial read nothing seen proves nothing: an empty list has the coins read again.
+        const left = disputedToKeep() ?? (view.partial ? "[]" : null);
         if (left) patch.disputedExtras = disputedExtras = left;
       }
       if (to === "refunded") {
@@ -891,7 +895,6 @@ async function advance(
         continue;
       }
       extras.push({ outpoint: ref, value: coin.value });
-      if (coin.isSwept) flags.add("swept");
       if (carriesAsset(coin)) flags.add("carries_asset");
       if (claimDue && submittable) others.push({ paymentId: row.id, action: "claim", coin: ref });
       if (renewDue(coin)) others.push({ paymentId: row.id, action: "renew", coin: ref });
@@ -909,17 +912,20 @@ async function advance(
       if (renewDue(coin)) others.push({ paymentId: row.id, action: "renew", coin: ref });
     }
     if (all.some((c) => c.isSwept && !spent(c) && isFunded(params, c.value))) flags.add("swept");
-    // Written before `extraCoins`: a coin that moved from one to the other is never in neither.
-    const known = OPEN.includes(status) ? [] : await disputedNotIndexed(row, contract, all, signal);
-    const keep = disputedToKeep(known);
+    const moved = await movedExtras(row, contract, all, signal);
+    // Written before `extraCoins`: a coin that moved from one to the other is never in neither. The
+    // empty list (coins to be read again) goes only once they were read.
+    const keep = disputedToKeep(moved.disputed) ?? (view.partial ? disputedExtras : null);
     if (keep !== disputedExtras) {
       const seen = { status, coinOutpoint: coinRef, extraCoins, disputedExtras };
       if (!(await setDisputedExtras(row.id, seen, keep))) return await lost();
       disputedExtras = keep;
     }
 
-    // Known extra coins a partial view does not show are not gone.
-    if (!view.partial) extraCoins = extras.length > 0 ? JSON.stringify(extras) : null;
+    // Known extra coins a partial view does not show are not gone, nor is one whose spend cannot be
+    // read yet: it may have been disputed, and then its new coin is still to be recorded.
+    const listed = [...extras, ...moved.unread];
+    if (!view.partial) extraCoins = listed.length > 0 ? JSON.stringify(listed) : null;
     if (extraCoins !== row.extraCoins) {
       const { count } = await db.payment.updateMany({
         where: { id: row.id, status, coinOutpoint: coinRef, extraCoins: row.extraCoins },
@@ -979,21 +985,35 @@ async function advance(
 }
 
 /**
- * The disputed coins of a settled payment's extra coins that the indexer does not show yet: the buyer
- * has just disputed them. With the extra coin gone, nothing else says that the payment has a coin left.
+ * The recorded extra coins spent by a transaction whose outputs the indexer does not show at the
+ * payment's scripts: `disputed`, the coins of those the buyer has just disputed, which nothing else
+ * tells of; `unread`, those whose transaction it does not return (yet), which may be the same.
  */
-async function disputedNotIndexed(
+async function movedExtras(
   row: WatchRow,
   contract: WatchedContract,
   coins: IndexedCoin[],
   signal: AbortSignal
-): Promise<string[]> {
+): Promise<{ disputed: string[]; unread: ExtraCoin[] }> {
   const recorded = new Set(extrasOf(row.extraCoins).map((extra) => extra.outpoint));
   const moved = coins.filter(
     (c) => c.arkTxId && recorded.has(outpoint(c)) && !coins.some((n) => n.txid === c.arkTxId)
   );
-  const spends = await Promise.all(moved.map((c) => classifyArkadeTx(contract, c, signal)));
-  return moved.flatMap((c, i) => (spends[i]?.fn === "dispute" ? [`${c.arkTxId}:0`] : []));
+  const spends = await Promise.all(
+    moved.map((c) =>
+      classifyArkadeTx(contract, c, signal).catch((error) => {
+        if (signal.aborted) throw error;
+        console.error(`[sync] cannot read the spend of an extra coin of ${row.id}`, error);
+        return null;
+      })
+    )
+  );
+  return {
+    disputed: moved.flatMap((c, i) => (spends[i]?.fn === "dispute" ? [`${c.arkTxId}:0`] : [])),
+    unread: moved.flatMap((c, i) =>
+      spends[i] === null ? [{ outpoint: outpoint(c), value: c.value }] : []
+    ),
+  };
 }
 
 /**

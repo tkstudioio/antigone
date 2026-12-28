@@ -38,6 +38,7 @@ const chain = vi.hoisted(() => ({
   failOutpoints: false,
   /** How long each `getVirtualTxs` call takes (Infinity: it never answers). */
   txDelayMs: 0,
+  failTxs: false,
   /** Scripts whose `getVtxos` batch throws. */
   failScripts: new Set<string>(),
   /** Scripts whose `getVtxos` batch never answers. */
@@ -92,6 +93,7 @@ vi.mock("@/lib/ark/indexer", () => ({
       };
     },
     async getVirtualTxs(txids: string[]) {
+      if (chain.failTxs) throw new Error("not found");
       if (chain.txDelayMs === Infinity) await new Promise(() => {});
       if (chain.txDelayMs > 0) await new Promise((r) => setTimeout(r, chain.txDelayMs));
       return { txs: txids.flatMap((id) => (chain.txs.has(id) ? [chain.txs.get(id)!] : [])) };
@@ -165,6 +167,7 @@ beforeEach(async () => {
   chain.failOutpoints = false;
   renewHook.run = null;
   chain.txDelayMs = 0;
+  chain.failTxs = false;
   spendCalls.length = 0;
   renewCalls.length = 0;
   merchantPubkey = await merchant();
@@ -1198,6 +1201,7 @@ describe("syncPayment: extra coins (R-P2-27)", () => {
     extra.isSpent = true;
     extra.spentBy = "cd".repeat(32);
     extra.arkTxId = "ef".repeat(32);
+    chain.txs.set(extra.arkTxId, fixture("open.refund").psbt);
     const result = await sync.syncPayment(id);
     expect(result.transitions).toEqual([]);
     expect(await row(id)).toMatchObject({ status: "paid", extraCoins: null });
@@ -1493,6 +1497,79 @@ describe("syncPayment: a second coin the buyer also disputed", () => {
     expect(await remembered(id)).toEqual([refOf(other)]);
   });
 
+  it("keeps the migration's mark until the coins are read, not only a part of them", async () => {
+    const { id, other, disputeScript } = await settled("released");
+    chain.failScripts.add(disputeScript);
+    await sync.syncPayment(id);
+    expect(await remembered(id)).toEqual([]);
+    expect(await listed()).toMatchObject({ tick: [id] });
+    chain.failScripts.clear();
+    await sync.syncPayment(id);
+    expect(await remembered(id)).toEqual([refOf(other)]);
+  });
+
+  it("marks a payment that settles on a partial read, so that it is read again", async () => {
+    const f = fixture("disputed.fallback");
+    const id = await fromFixture(f, "disputed");
+    onChain(f);
+    const other = coin(f.coin.script, f.params.amount);
+    chain.failScripts.add(f.coin.script);
+    await sync.syncPayment(id);
+    expect((await row(id)).status).toBe("resolved");
+    expect(await remembered(id)).toEqual([]);
+    chain.failScripts.clear();
+    await sync.syncPayment(id);
+    expect(await remembered(id)).toEqual([refOf(other)]);
+  });
+
+  it.each(["released", "paid"] as const)(
+    "an extra coin just disputed (payment %s): kept until its transaction is returned, then followed",
+    async (status) => {
+      const f = fixture("open.dispute");
+      const id = await fromFixture(f, status);
+      const own =
+        status === "paid" ? refOf(coin(f.coin.script, f.params.amount)) : `${"aa".repeat(32)}:0`;
+      const extraCoins = JSON.stringify([{ outpoint: refOf(f.coin), value: f.coin.value }]);
+      await db.payment.update({
+        where: { id },
+        data: { ...before, coinOutpoint: own, extraCoins },
+      });
+      onChain(f);
+      const psbt = chain.txs.get(f.txid)!;
+      chain.txs.clear();
+      // However many runs it takes, whether the indexer answers nothing or an error.
+      for (let run = 0; run < 3; run++) {
+        chain.failTxs = run === 2;
+        expect((await sync.syncPayment(id)).skipped).toEqual([]);
+        expect(await row(id)).toMatchObject({ extraCoins, disputedExtras: null });
+      }
+      chain.failTxs = false;
+      chain.txs.set(f.txid, psbt);
+      await sync.syncPayment(id);
+      expect(await row(id)).toMatchObject({ status, coinOutpoint: own, extraCoins: null });
+      expect(await remembered(id)).toEqual([`${f.txid}:0`]);
+    }
+  );
+
+  it("does not take the payment's own disputed coin, shown before its spend, for another", async () => {
+    const f = fixture("open.dispute");
+    const id = await fromFixture(f, "paid");
+    onChain(f);
+    const own = chain.coins[0] as FakeCoin;
+    const { isSpent, spentBy, arkTxId } = own;
+    Object.assign(own, { isSpent: false, spentBy: undefined, arkTxId: undefined });
+    const { disputeScript } = await row(id);
+    coin(disputeScript!, f.coin.value, { txid: f.txid });
+    await sync.syncPayment(id);
+    Object.assign(own, { isSpent, spentBy, arkTxId });
+    await sync.syncPayment(id);
+    expect(await row(id)).toMatchObject({
+      status: "disputed",
+      coinOutpoint: `${f.txid}:0`,
+      disputedExtras: null,
+    });
+  });
+
   it("a run with a stale view overwrites nothing", async () => {
     const { id, other } = await settled("released");
     const stale = (await sync.loadRows([id]))[0];
@@ -1520,8 +1597,16 @@ describe("syncPayment: a second coin the buyer also disputed", () => {
     const plain = await registered("released");
     const open = await registered("paid", { flags: "extra_coin" });
     const blind = await registered("released", { flags: "extra_coin", disputeScript: null });
-    await db.payment.updateMany({ data: { disputedExtras: null } });
+    const long = new Date(Date.now() - 30 * DAY);
+    await db.payment.updateMany({ data: { disputedExtras: null, watchedAt: long } });
+    const live = await registered("paid", { ...afterT, watchedAt: new Date(Date.now() - MINUTE) });
     await db.$executeRawUnsafe(sql);
+    // Behind the money that was already waiting.
+    const { items } = await lists.watchPage(new Date(Date.now() + MINUTE));
+    const queue = items.map((item) => item.id);
+    expect(queue.indexOf(live.id)).toBeLessThan(
+      Math.min(queue.indexOf(twice.id), queue.indexOf(once.id))
+    );
     const marked = await db.payment.findMany({ where: { disputedExtras: "[]" } });
     expect(marked.map((p) => p.id).sort()).toEqual([twice.id, once.id].sort());
     expect([plain.id, open.id, blind.id]).not.toContain(marked[0].id);
