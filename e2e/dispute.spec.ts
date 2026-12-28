@@ -6,6 +6,7 @@ import {
   expectRefundWallet,
   hasFaucetToken,
   paymentIdOf,
+  paymentStatus,
   settles,
 } from "./payment";
 import { expect, test } from "./test";
@@ -107,9 +108,7 @@ test.fixme("the reviewer still sees the verdict they signed", async ({
   await openDispute(adminPage, payment);
   await splitInHalf(adminPage);
 
-  await expect(page.getByRole("status").getByText("Review closed", { exact: true })).toBeVisible(
-    settles
-  );
+  await expect(paymentStatus(page, "Review closed")).toBeVisible(settles);
   await expect(adminPage.getByText("Verdict signed", { exact: true })).toBeVisible();
   await expect(adminPage.getByText("Dispute not found")).toBeHidden();
 });

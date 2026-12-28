@@ -11,6 +11,7 @@ import {
   hasFaucetToken,
   offerRefund,
   openRefundOffer,
+  paymentStatus,
   refundEverything,
   settles,
 } from "./payment";
@@ -26,9 +27,7 @@ test.skip(!hasFaucetToken(), "needs test sats: run `pnpm faucet login` once");
 
 /** The merchant's page, open since the payment, learns of the report by itself. */
 async function expectUnderReview(page: Page) {
-  await expect(page.getByRole("status").getByText("Under review", { exact: true })).toBeVisible(
-    settles
-  );
+  await expect(paymentStatus(page, "Under review")).toBeVisible(settles);
 }
 
 /** This merchant's row of the admin's "Disputed" list, once the list is there: others have their own. */

@@ -13,6 +13,7 @@ import {
   openSoldPayment,
   paymentIdOf,
   paymentQr,
+  paymentStatus,
   PAYING_TIMEOUT_MS,
   refundEverything,
   sendRefund,
@@ -29,10 +30,6 @@ const SHORT = 1_990;
 
 test.use({ mutinynet: true });
 test.skip(!hasFaucetToken(), "needs test sats: run `pnpm faucet login` once");
-
-/** The title of the payment's page or of the sale dialog. */
-const status = (page: Page, title: string) =>
-  page.getByRole("status").getByText(title, { exact: true });
 
 /** The merchant's page, polling the payment, is told what the customer paid. */
 const learnsOf = (page: Page, paymentId: string, paidAmount: number) =>
@@ -91,7 +88,7 @@ test("a customer pays too little", async ({ page, customerPage, wallet }) => {
 
   await sale.getByRole("button", { name: "Done" }).click();
   await page.getByRole("link", { name: PAYMENT.reason }).click();
-  await expect(status(page, "Paid less than asked")).toBeVisible(settles);
+  await expect(paymentStatus(page, "Paid less than asked")).toBeVisible(settles);
   await expect(page.getByText("1,990 sats of 2,000 sats arrived.")).toBeVisible();
 
   await refundEverything(page, SHORT);
@@ -112,7 +109,7 @@ test("a customer pays twice", async ({ page, customerPage, wallet }) => {
 
   // Only the extra one went back: the payment itself stands, on both pages.
   await expect(page.getByRole("button", { name: "Refund extra" })).toBeHidden(settles);
-  await expect(status(page, "Paid")).toBeVisible();
+  await expect(paymentStatus(page, "Paid")).toBeVisible();
   await customerPage.reload();
   await expectRefundWallet(customerPage, "2,000 sats");
   await expect(customerPage.getByRole("button", { name: "Report a problem" })).toBeVisible(settles);
@@ -157,7 +154,7 @@ test("a customer pays too late", async ({ page, customerPage, wallet }) => {
   await expectReceipt(customerPage);
 
   await openSoldPayment(page, link);
-  await expect(status(page, "Paid")).toBeVisible();
+  await expect(paymentStatus(page, "Paid")).toBeVisible();
   await expect(page.getByRole("listitem").filter({ hasText: "Paid late:" })).toContainText(
     "The customer paid after the time to pay had ended."
   );

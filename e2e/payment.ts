@@ -96,6 +96,10 @@ export const paymentQr = (page: Page) =>
 
 export const openInWallet = (page: Page) => page.getByRole("link", { name: "Open in wallet" });
 
+/** The title of the payment's page or of the sale dialog, on the merchant's side. */
+export const paymentStatus = (page: Page, title: string) =>
+  page.getByRole("status").getByText(title, { exact: true });
+
 /** On the pay page, already open: starts the payment; returns the request it shows, and its address. */
 export async function startPayment(customerPage: Page, sats: number) {
   await customerPage.getByRole("button", { name: `Pay ${price(sats)}` }).click();
