@@ -16,7 +16,7 @@ import { ClaimNowButton } from "@/components/claim-now-button";
 import { CopyButton } from "@/components/common/copy-button";
 import { DetailList, DetailRow } from "@/components/common/detail-row";
 import { formatDateTime } from "@/components/common/format";
-import { flagText } from "@/lib/payment-flag-text";
+import { flagText, type FlagContext } from "@/lib/payment-flag-text";
 import { RenewNowButton } from "@/components/renew-now-button";
 import type { MerchantPaymentDetail } from "@/hooks/payments";
 import type { VerifiedPayment } from "@/lib/contract/verify";
@@ -75,7 +75,7 @@ export function PaymentTechnicalDetails({
   hiddenFlags,
   defaultOpen = false,
 }: {
-  payment: MerchantPaymentDetail;
+  payment: MerchantPaymentDetail & Pick<FlagContext, "ownCoinLive">;
   verified: VerifiedPayment | null;
   terms: { claimAt: string | null; arbitrateBy: string | null; address: string | null };
   /** The payment's own coin (`txid:vout`) while it is still in a contract. */

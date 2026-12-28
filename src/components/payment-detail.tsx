@@ -148,9 +148,14 @@ function PaymentView({
   // The payment's own coin put on-chain; null until the network was read. No action is offered on it:
   // `coin` is then null, or another transfer that can still be moved.
   const stranded = live && network.data ? network.data.stranded : null;
+  // The gateway may not have seen yet that an extra payment went back or was paid out.
+  const extraCoins = payment.extraCoins.filter(
+    (extra) => !network.data?.ended.includes(extra.outpoint)
+  );
   // Only the very coin the watcher follows proves that a flag speaks of another one.
   const flagged = {
     ...payment,
+    extraCoins,
     ownCoinLive: found !== null && network.data?.outpoint === payment.coinOutpoint,
   };
   const fundsMissing =
@@ -270,7 +275,7 @@ function PaymentView({
           )}
           <PaymentFlags payment={flagged} only="actionable" />
 
-          {payment.extraCoins.map((extra) => (
+          {extraCoins.map((extra) => (
             <div
               key={extra.outpoint}
               className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-4"
@@ -418,7 +423,7 @@ function PaymentView({
 
         <div className={MAIN}>
           <PaymentTechnicalDetails
-            payment={payment}
+            payment={flagged}
             verified={verified}
             terms={terms}
             coin={coin}

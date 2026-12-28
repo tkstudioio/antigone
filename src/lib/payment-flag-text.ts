@@ -19,8 +19,10 @@ export type FlagContext = {
   amount: number;
   /** Sats of the payment's own coin, or null before one. */
   paidAmount: number | null;
-  /** Left out where it is not known (a list row). */
+  /** The extra payments still there. Left out where it is not known (the admin's page). */
   extraCoins?: readonly unknown[];
+  /** Everything raised on the payment: one flag can explain another. */
+  flags?: readonly PaymentFlag[];
   /** This browser found the payment's own coin, spendable, on the network. Left out where unknown. */
   ownCoinLive?: boolean;
   /** Who reads it (default: the merchant). */
@@ -173,6 +175,22 @@ export function flagText(flag: PaymentFlag, payment: FlagContext): FlagText {
     return {
       label: "Another transfer off the network",
       text: "Another transfer to this payment was moved onto the Bitcoin blockchain and cannot be paid out or refunded from here. This payment is not affected.",
+      actionable: false,
+    };
+  }
+  // The flag outlives the extra payment. Asking for its refund then would get the payment itself refunded.
+  if (flag === "extra_coin" && extraCoins?.length === 0) {
+    // One put on-chain is not listed any more either, and its money is still there.
+    if (payment.flags?.includes("unrolled") && !SETTLED.includes(status)) {
+      return {
+        label: "Check the extra payment",
+        text: "More than one payment arrived for this link, and no extra one can be refunded from here any more. If you did not refund it, it may have been moved onto the Bitcoin blockchain: then only you and the customer can move it, together. Don't refund this payment in its place.",
+        actionable: true,
+      };
+    }
+    return {
+      label: "Extra payment gone",
+      text: "More than one payment arrived for this link. There is no extra one left to refund, and this payment is not affected.",
       actionable: false,
     };
   }

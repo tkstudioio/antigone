@@ -452,6 +452,20 @@ describe("listMerchantPayments", () => {
     expect(await ids({ search: coffee.id.slice(4, 14) })).toEqual([coffee.id]);
   });
 
+  it("says which extra payments are still there, as their flag is never cleared", async () => {
+    const owner = await merchant();
+    const { payment } = await mutations.createPayment(owner, INPUT);
+    const listed = async () => (await queries.listMerchantPayments(owner, all)).data[0];
+    const extra = { outpoint: `${"ee".repeat(32)}:0`, value: 100_000 };
+    await db.payment.update({
+      where: { id: payment.id },
+      data: { flags: "extra_coin", extraCoins: JSON.stringify([extra]) },
+    });
+    expect(await listed()).toMatchObject({ flags: ["extra_coin"], extraCoins: [extra] });
+    await db.payment.update({ where: { id: payment.id }, data: { extraCoins: null } });
+    expect(await listed()).toMatchObject({ flags: ["extra_coin"], extraCoins: [] });
+  });
+
   it("flags a signed release only when it parses, as the detail does", async () => {
     const owner = await merchant();
     const { payment } = await mutations.createPayment(owner, INPUT);

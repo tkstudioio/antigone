@@ -216,6 +216,11 @@ const ENDS: readonly CoinFate[] = [
   "fallback",
 ];
 
+/** The coins the network shows were paid out or given back, whatever the gateway still lists. */
+export function endedOf<C extends HistoryCoin>(history: PastCoin<C>[]): string[] {
+  return history.filter((c) => ENDS.includes(c.fate)).map((c) => outpointOf(c.coin));
+}
+
 /**
  * An EXTRA coin (a second payment) the gateway lists. It is one only if the network shows another
  * funded coin that is the payment: still live, or ended by a spend of the contract. A lone funded

@@ -28,6 +28,7 @@ import {
   type PaymentCoin,
 } from "@/lib/contract/coins";
 import {
+  endedOf,
   isOwnCoinStranded,
   liveOf,
   pickExtraCoin,
@@ -221,7 +222,8 @@ const freshCoin = async (
  * the gateway's hint leaves it undecided). `isSuccess` with no coin means the funds are not there.
  * `stranded`: the coin the gateway follows was put on-chain (`isStranded`), whatever else is there, or
  * nothing is left because the money was.
- * `values`: every live coin's value by outpoint (the extra ones too); `firstSeenMs`: when money first
+ * `values`: every live coin's value by outpoint (the extra ones too); `ended`: the coins already paid
+ * out or given back, which the gateway may not know yet; `firstSeenMs`: when money first
  * reached this contract.
  */
 export function usePaymentCoin(verified: VerifiedPayment | null, hint: string | null) {
@@ -233,6 +235,7 @@ export function usePaymentCoin(verified: VerifiedPayment | null, hint: string | 
       outpoint: string | null;
       stranded: boolean;
       values: Record<string, number>;
+      ended: string[];
       firstSeenMs: number | null;
     }> => {
       const history = await readContractHistory(await connectSpendClient(), verified!);
@@ -240,6 +243,7 @@ export function usePaymentCoin(verified: VerifiedPayment | null, hint: string | 
       const funded = history.filter((c) => c.funded).map((c) => c.firstSeenMs);
       const facts = {
         values: Object.fromEntries(coins.map(({ coin }) => [outpointOf(coin), coin.value])),
+        ended: endedOf(history),
         firstSeenMs: funded.length > 0 ? Math.min(...funded) : null,
         stranded: isOwnCoinStranded(history, hint),
       };

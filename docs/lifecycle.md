@@ -225,6 +225,8 @@ reports `isSpent`, `spentBy`, `arkTxId`, `settledBy` or `isUnrolled` (`isCoinSpe
 exposed as an array in the merchant API. The merchant dashboard shows each one with an explanation that
 depends on the payment's status (`flagText`, `src/lib/payment-flag-text.ts`)
 ([merchant.md](merchant.md#payments-dashboard)); nothing alerts anyone today.
+Because a flag stays, `extra_coin` alone does not say that an extra coin is **still** there: `extraCoins` does. It is empty
+once each was refunded, claimed, disputed or put on-chain (which also raises `unrolled`).
 
 | Flag                | Set when                                                                                                                                                           |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

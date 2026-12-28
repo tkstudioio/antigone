@@ -67,6 +67,9 @@ const linkTermsOf = ({
   cancelUrl,
 }: Payment) => ({ id, merchantPubkey, amount, description, reference, successUrl, cancelUrl });
 
+const extraCoinsOf = (row: Pick<Payment, "extraCoins">) =>
+  row.extraCoins ? (JSON.parse(row.extraCoins) as ExtraCoin[]) : [];
+
 const iso = (date: Date | null) => (date ? date.toISOString() : null);
 
 /** Throws `PaymentAlteredError` for a row that is not the one created: no link is made from it. */
@@ -86,7 +89,7 @@ export function toPaymentDto(row: Payment): PaymentDto {
     paidAt: iso(row.paidAt),
     paidAmount: row.paidAmount === null ? null : Number(row.paidAmount),
     flags: parseFlags(row.flags),
-    extraCoins: row.extraCoins ? (JSON.parse(row.extraCoins) as ExtraCoin[]) : [],
+    extraCoins: extraCoinsOf(row),
     refundedAmount: row.refundedAmount === null ? null : Number(row.refundedAmount),
     items,
     refundedItems: parseItemRefunds(row.refundedItems),
@@ -118,6 +121,7 @@ export type MerchantPaymentRow = Pick<
   | "paidAmount"
   | "refundedAmount"
   | "flags"
+  | "extraCoins"
   | "paidAt"
   | "settledAt"
 > & {
@@ -138,6 +142,7 @@ const ROW_SELECT = {
   paidAmount: true,
   refundedAmount: true,
   flags: true,
+  extraCoins: true,
   paidAt: true,
   settledAt: true,
   createdAt: true,
@@ -188,6 +193,7 @@ export async function listMerchantPayments(
         paidAmount: row.paidAmount === null ? null : Number(row.paidAmount),
         refundedAmount: row.refundedAmount === null ? null : Number(row.refundedAmount),
         flags: parseFlags(row.flags),
+        extraCoins: extraCoinsOf(row),
         paidAt: iso(row.paidAt),
         settledAt: iso(row.settledAt),
         description: altered ? UNREADABLE : row.description,
