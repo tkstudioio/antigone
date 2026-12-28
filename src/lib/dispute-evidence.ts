@@ -1,6 +1,7 @@
 import { verifySignedAction, type SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import type { Verified } from "@/lib/merchant/settings";
-import { SETTLED } from "@/lib/payment-status";
+import type { DisputeEnd } from "@/lib/contract/history";
+import { SETTLED, type PaymentStatus } from "@/lib/payment-status";
 import {
   disputeSchema,
   verdictSchema,
@@ -42,6 +43,13 @@ export function verifyVerdictRecord(
   return result.ok ? { ok: true, body: result.body } : { ok: false, reason: result.message };
 }
 
+const STATUS_OF_END: Record<DisputeEnd, PaymentStatus> = {
+  arbitrate: "resolved",
+  fallback: "resolved",
+  refund: "refunded",
+  partialRefund: "refunded",
+};
+
 /**
  * What the arbiter's page may show and offer. A contract that only checks out is one the gateway could
  * have invented whole, buyer and merchant keys included: until a funded coin is, or was, in its
@@ -51,32 +59,36 @@ export function disputeAccess(input: {
   /** The contract passed `verifyDisputeForArbiter`. */
   verified: boolean;
   proven: boolean;
-  /** A funded coin sits in the disputed contract now. */
-  coinLive: boolean;
+  /** Whether a funded coin sits in the disputed contract now; null while the network was not read. */
+  held: boolean | null;
   /** The disputed coin was put on-chain: no verdict can move it. */
   stranded: boolean;
-  /** The network shows the spend that ended the dispute (`disputeEndOf`). */
-  ended: boolean;
+  /** The spend that ended the dispute, as the network shows it (`disputeEndOf`). */
+  ended: DisputeEnd | null;
   /** A verdict record signed by this arbiter for this payment. */
   verdictSigned: boolean;
-  status: string;
+  /** The gateway's word. */
+  status: PaymentStatus;
 }): {
   trust: "claimed" | "consistent" | "proven";
   chat: boolean;
-  /** A live coin always leaves the verdict open: a record without its spend decided nothing. */
+  /** Funds still there always leave the verdict open: a record without its spend decided nothing. */
   verdictForm: boolean;
-  /** Over, so no deadline runs: by the network or, with no coin found, by the gateway's status. */
+  /** Over, so no deadline runs. Never before the network was read and holds no disputed funds. */
   closed: boolean;
+  /** The status to show: the gateway's, unless the network shows funds in dispute or how it ended. */
+  status: PaymentStatus;
 } {
-  const { verified, coinLive } = input;
+  const { verified, held, ended } = input;
   const proven = verified && input.proven;
   return {
     trust: proven ? "proven" : verified ? "consistent" : "claimed",
     chat: proven,
     verdictForm:
       verified &&
-      (coinLive ||
-        (!input.stranded && !input.ended && input.status === "disputed" && !input.verdictSigned)),
-    closed: !coinLive && (input.ended || (SETTLED as readonly string[]).includes(input.status)),
+      (held === true ||
+        (!input.stranded && !ended && input.status === "disputed" && !input.verdictSigned)),
+    closed: held === false && (ended !== null || SETTLED.includes(input.status)),
+    status: held ? "disputed" : ended ? STATUS_OF_END[ended] : input.status,
   };
 }

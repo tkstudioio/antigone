@@ -82,40 +82,74 @@ describe("disputeAccess", () => {
   const base = {
     verified: true,
     proven: true,
-    coinLive: true,
+    held: true,
     stranded: false,
-    ended: false,
+    ended: null,
     verdictSigned: false,
     status: "disputed",
-  };
+  } as const;
+
+  it("the gateway's word closes nothing before the network was read", () => {
+    const unread = { ...base, proven: false, held: null };
+    for (const status of ["resolved", "refunded", "released"] as const) {
+      expect(disputeAccess({ ...unread, status }).closed).toBe(false);
+    }
+    expect(disputeAccess({ ...unread, verified: false, status: "resolved" }).closed).toBe(false);
+  });
+
+  it("nor while disputed funds are there that cannot be told apart", () => {
+    // The page then has no coin to show, but `held` still says that some are live.
+    expect(disputeAccess({ ...base, held: true, status: "resolved" })).toMatchObject({
+      verdictForm: true,
+      closed: false,
+      status: "disputed",
+    });
+  });
+
+  it("names the status from the network when it shows more than the gateway", () => {
+    const gone = { ...base, held: false };
+    expect(disputeAccess({ ...gone, ended: "fallback" }).status).toBe("resolved");
+    expect(disputeAccess({ ...gone, ended: "partialRefund" }).status).toBe("refunded");
+    expect(disputeAccess(gone).status).toBe("disputed");
+    expect(disputeAccess({ ...gone, held: null, status: "resolved" }).status).toBe("resolved");
+  });
 
   it("a contract that only checks out proves nothing: no buyer, no chat", () => {
-    expect(disputeAccess({ ...base, proven: false, coinLive: false })).toEqual({
+    expect(disputeAccess({ ...base, proven: false, held: false })).toEqual({
       trust: "consistent",
       chat: false,
       verdictForm: true, // offered, but with no coin nothing can be signed
       closed: false,
+      status: "disputed",
     });
     expect(disputeAccess({ ...base, verified: false })).toEqual({
       trust: "claimed",
       chat: false,
       verdictForm: false,
       closed: false,
+      status: "disputed",
     });
   });
 
   it("a closed dispute stays proven, with nothing left to decide", () => {
     expect(
-      disputeAccess({ ...base, coinLive: false, verdictSigned: true, status: "resolved" })
-    ).toEqual({ trust: "proven", chat: true, verdictForm: false, closed: true });
-  });
-
-  it("closes as soon as the network shows how it ended, before the gateway's status moves", () => {
-    expect(disputeAccess({ ...base, coinLive: false, ended: true })).toEqual({
+      disputeAccess({ ...base, held: false, verdictSigned: true, status: "resolved" })
+    ).toEqual({
       trust: "proven",
       chat: true,
       verdictForm: false,
       closed: true,
+      status: "resolved",
+    });
+  });
+
+  it("closes as soon as the network shows how it ended, before the gateway's status moves", () => {
+    expect(disputeAccess({ ...base, held: false, ended: "arbitrate" })).toEqual({
+      trust: "proven",
+      chat: true,
+      verdictForm: false,
+      closed: true,
+      status: "resolved",
     });
   });
 
@@ -124,18 +158,19 @@ describe("disputeAccess", () => {
       verdictForm: true,
       closed: false,
     });
-    expect(disputeAccess({ ...base, coinLive: false, status: "refunded" }).closed).toBe(true);
+    expect(disputeAccess({ ...base, held: false, status: "refunded" }).closed).toBe(true);
   });
 
   it("offers no verdict on a coin put on-chain, but keeps the chat; another live coin is decided", () => {
-    const gone = { ...base, coinLive: false, stranded: true };
+    const gone = { ...base, held: false, stranded: true };
     expect(disputeAccess(gone)).toEqual({
       trust: "proven",
       chat: true,
       verdictForm: false,
       closed: false,
+      status: "disputed",
     });
-    expect(disputeAccess({ ...gone, coinLive: true }).verdictForm).toBe(true);
+    expect(disputeAccess({ ...gone, held: true }).verdictForm).toBe(true);
   });
 
   it("a verdict record never hides the form while the funds are there", () => {

@@ -1,12 +1,13 @@
 import { Transaction, type Arkade } from "@arkade-os/sdk";
 import { base64 } from "@scure/base";
 import { beforeAll, describe, expect, it } from "vitest";
-import { outpointOf } from "./coins";
+import { outpointOf, pickPaymentCoin } from "./coins";
 import { deriveContract, offlineClient, type DerivedContract } from "./derive";
 import { OPERATOR, PAYMENT_PARAMS } from "./fixtures";
 import {
   buildHistory,
   disputeEndOf,
+  disputeHeld,
   disputeTxidOf,
   everFunded,
   isOwnCoinStranded,
@@ -301,6 +302,29 @@ describe("disputeEndOf", () => {
     // A second one still there: not over, whatever outpoint the gateway names.
     const half = history([ended("1", "fallback"), atDisputed("2")]);
     expect(disputeEndOf(half, at("1"))).toBeNull();
+  });
+});
+
+describe("disputeHeld", () => {
+  it("is true also when it cannot be told which of the live coins is the payment", () => {
+    const two = history([atDisputed("1"), atDisputed("2")]);
+    const pick = () =>
+      pickPaymentCoin({
+        coins: liveOf(two),
+        params: P,
+        hint: `${"3".repeat(64)}:0`,
+        at: "disputed",
+      });
+    expect(pick).toThrow(expect.objectContaining({ reason: "ambiguous" }));
+    expect(disputeHeld(two)).toBe(true);
+  });
+
+  it("is false for an open coin, dust, and a coin that is spent or on-chain", () => {
+    const spent = atDisputed("2", spentBy("fallback", "disputed"));
+    const unrolled = atDisputed("4", { isUnrolled: true });
+    expect(
+      disputeHeld(history([coin("1"), spent, atDisputed("3", { value: 400 }), unrolled]))
+    ).toBe(false);
   });
 });
 

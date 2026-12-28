@@ -25,6 +25,7 @@ import { syncPaymentNow } from "@/lib/sync-payment";
 import { PaymentCoinError, pickPaymentCoin, readPaymentCoins } from "@/lib/contract/coins";
 import {
   disputeEndOf,
+  disputeHeld,
   liveOf,
   provesDispute,
   readContractHistory,
@@ -241,11 +242,15 @@ export function useFeeForm(current: AdminSettings | null) {
 
 /** The verdict is on the operator but the gateway did not get its record: only the POST is retried. */
 export class VerdictNotRecordedError extends Error {
+  /** When the spend was surely with the operator (ms), as in the mutation's result. */
+  readonly sentAt = Date.now();
   constructor(
     readonly txid: string,
     /** What the submitted verdict gave the buyer: the record must say the same. */
     readonly buyerAmount: number,
-    detail: string
+    detail: string,
+    /** Refused for good (409: settled already, or past the deadline): sending it again cannot help. */
+    readonly final: boolean
   ) {
     super(
       `The verdict is on the operator (transaction ${txid}) but could not be recorded: ${detail}`
@@ -292,8 +297,17 @@ export type DisputeCheck =
       /** How the dispute ended, as the network shows it: null while it is open, or not known. */
       ended: DisputeEnd | null;
       proven: boolean;
-      /** Why there is no coin; null while it is still being read, or when there is one. */
+      /**
+       * Whether a funded coin is live in the disputed contract: also true with no `coin`, when there
+       * are several and it cannot be told which one is the payment. Null until the network was read.
+       */
+      held: boolean | null;
+      /** Why there is no coin, once read. */
       coinError: string | null;
+      /** The last read failed: what is here, if anything, is from an earlier one. */
+      readFailed: boolean;
+      /** When the network was last read (ms). */
+      readAt: number;
     };
 
 /** Verify the dispute shown on the page, and find its coin, before anything in it is believed. */
@@ -330,20 +344,22 @@ export function useDisputeCheck(d: AdminDisputeDetail): DisputeCheck {
       stranded: VirtualCoin | null;
       ended: DisputeEnd | null;
       proven: boolean;
+      held: boolean;
       error: string | null;
     }> => {
       const history = await readContractHistory(await connectSpendClient(), verified!);
       const proven = provesDispute(history);
+      const held = disputeHeld(history);
       try {
         const { params } = verified!;
         const coins = liveOf(history);
         const found = pickPaymentCoin({ coins, params, hint: d.coinOutpoint, at: "disputed" });
-        return { coin: found.coin, stranded: null, ended: null, proven, error: null };
+        return { coin: found.coin, stranded: null, ended: null, proven, held, error: null };
       } catch (error) {
         if (error instanceof PaymentCoinError) {
           const stranded = strandedOf(history.filter((c) => c.at === "disputed"));
           const ended = disputeEndOf(history, d.coinOutpoint);
-          return { coin: null, stranded, ended, proven, error: error.message };
+          return { coin: null, stranded, ended, proven, held, error: error.message };
         }
         throw error;
       }
@@ -369,9 +385,10 @@ export function useDisputeCheck(d: AdminDisputeDetail): DisputeCheck {
     stranded: coin.data?.stranded ?? null,
     ended: coin.data?.ended ?? null,
     proven: coin.data?.proven ?? false,
-    coinError: coin.isError
-      ? "The Arkade operator could not be reached to read the disputed funds"
-      : (coin.data?.error ?? null),
+    held: coin.data?.held ?? null,
+    coinError: coin.data?.error ?? null,
+    readFailed: coin.isError,
+    readAt: coin.dataUpdatedAt,
   };
 }
 
@@ -523,16 +540,16 @@ export function useSubmitVerdict(id: string) {
           : error instanceof Error
             ? error.message
             : "unknown error";
-        throw new VerdictNotRecordedError(txid, buyerAmount, detail);
+        const final = isAxiosError(error) && error.response?.status === 409;
+        throw new VerdictNotRecordedError(txid, buyerAmount, detail, final);
       }
       await syncPaymentNow(id);
+      return { sentAt: Date.now() };
     },
     onSuccess: () => toast.success("Verdict signed and sent"),
     onSettled: () => {
-      // The coin first: with the record but the old coin the page would say that the verdict failed.
-      void queryClient
-        .invalidateQueries({ queryKey: ["admin", "dispute-coin"] })
-        .then(() => queryClient.invalidateQueries({ queryKey: ["admin", "dispute", id] }));
+      void queryClient.invalidateQueries({ queryKey: ["admin", "dispute", id] });
+      void queryClient.invalidateQueries({ queryKey: ["admin", "dispute-coin"] });
       // A closed dispute's chat takes no more messages.
       void queryClient.invalidateQueries({ queryKey: ["chat", id] });
     },

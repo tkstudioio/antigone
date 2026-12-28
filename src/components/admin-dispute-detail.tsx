@@ -44,37 +44,6 @@ import { disputeAccess, verifyDisputeReason, verifyVerdictRecord } from "@/lib/d
 import type { PaymentStatus } from "@/lib/payment-status";
 import { formatPrice } from "@/lib/utils";
 
-/** The gateway's view, for the header link only: the page itself decides from what it verified. */
-function awaitingVerdict(d: Dispute): boolean {
-  return d.status === "disputed" && !d.verdictAction;
-}
-
-/** Not for a coin put on-chain or already gone: there is no verdict to go to. */
-function GoToVerdict({ dispute }: { dispute: Dispute }) {
-  const check = useDisputeCheck(dispute);
-  if (check.status === "verified" && (check.stranded || check.ended)) return null;
-  return (
-    <Button asChild variant="outline" action="muted">
-      <a href="#verdict">
-        <Gavel />
-        Go to verdict
-      </a>
-    </Button>
-  );
-}
-
-/** The gateway's status, except for a dispute this browser found ended: the watcher learns of it later. */
-function DisputeStatus({ dispute }: { dispute: Dispute }) {
-  const check = useDisputeCheck(dispute);
-  const ended = check.status === "verified" ? check.ended : null;
-  const status = match(ended)
-    .with(null, () => dispute.status as PaymentStatus)
-    .with("arbitrate", "fallback", () => "resolved" as const)
-    .with("refund", "partialRefund", () => "refunded" as const)
-    .exhaustive();
-  return <PaymentStatusBadge status={status} />;
-}
-
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-0.5">
@@ -84,38 +53,34 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
+function DisputeHeader({
+  title = "Dispute",
+  ...props
+}: Partial<Pick<React.ComponentProps<typeof PageHeader>, "title" | "actions" | "description">>) {
+  return (
+    <PageHeader back={{ href: "/admin/disputes", label: "Disputes" }} title={title} {...props} />
+  );
+}
+
 export function AdminDisputeDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const dispute = useAdminDispute(id);
 
   return (
-    <>
-      <PageHeader
-        back={{ href: "/admin/disputes", label: "Disputes" }}
-        title={
-          dispute.data
-            ? `Dispute · ${dispute.data.merchantName} · ${formatPrice(dispute.data.amount)}`
-            : "Dispute"
-        }
-        actions={
-          dispute.data && awaitingVerdict(dispute.data) ? (
-            <GoToVerdict dispute={dispute.data} />
-          ) : undefined
-        }
-        description={
-          dispute.data ? (
-            <span className="flex flex-wrap items-center gap-2">
-              <DisputeStatus dispute={dispute.data} />
-              <span>{dispute.data.description}</span>
-            </span>
-          ) : undefined
-        }
-      />
-      {match(dispute)
-        // First: a refresh that failed does not take the page away.
-        .with({ data: P.nonNullable }, ({ data }) => <DisputeView dispute={data} />)
-        .with({ isPending: true }, () => <Skeleton className="h-96 w-full" />)
-        .with({ isError: true }, ({ error }) => (
+    match(dispute)
+      // First: a refresh that failed does not take the page away.
+      .with({ data: P.nonNullable }, ({ data }) => (
+        <DisputeView dispute={data} refreshFailed={dispute.isError} />
+      ))
+      .with({ isPending: true }, () => (
+        <>
+          <DisputeHeader />
+          <Skeleton className="h-96 w-full" />
+        </>
+      ))
+      .with({ isError: true }, ({ error }) => (
+        <>
+          <DisputeHeader />
           <Alert action="negative">
             <AlertTitle>
               {isAxiosError(error) && error.response?.status === 404
@@ -128,9 +93,9 @@ export function AdminDisputeDetail({ params }: { params: Promise<{ id: string }>
                 : "Reload the page to try again."}
             </AlertDescription>
           </Alert>
-        ))
-        .otherwise(() => null)}
-    </>
+        </>
+      ))
+      .otherwise(() => null)
   );
 }
 
@@ -146,7 +111,10 @@ function VerdictSigned({ body }: { body: { buyerAmount: number; txid: string } }
   );
 }
 
-/** The verdict was sent but its record did not reach the gateway: only the record is sent again. */
+/**
+ * The verdict was sent but its record did not reach the gateway: only the record is sent again, as long
+ * as the gateway may take it (while the payment is `disputed`).
+ */
 function VerdictNotRecorded({
   dispute,
   submit,
@@ -157,20 +125,31 @@ function VerdictNotRecorded({
   const { error } = submit;
   if (!(error instanceof VerdictNotRecordedError)) return null;
   const { txid, buyerAmount, message } = error;
+  const lost = error.final || dispute.status !== "disputed";
   return (
-    <Alert action="negative">
-      <AlertTitle>The verdict is on the operator but not recorded</AlertTitle>
+    <Alert action={lost ? "warning" : "negative"}>
+      <AlertTitle>
+        {lost
+          ? "The verdict was carried out, but its record could not be stored"
+          : "The verdict is on the operator but not recorded"}
+      </AlertTitle>
       <AlertDescription>
         <div className="flex flex-col gap-2">
           <p className="font-mono text-xs break-all">{txid}</p>
-          <p>{message}</p>
-          <Button
-            size="sm"
-            className="self-start"
-            onClick={() => submit.mutate({ dispute, buyerAmount, txid })}
-          >
-            Retry recording
-          </Button>
+          <p>
+            {lost
+              ? `The buyer's share is ${formatPrice(buyerAmount)}. The gateway takes no record for this dispute any more: keep the transaction id above.`
+              : message}
+          </p>
+          {!lost && (
+            <Button
+              size="sm"
+              className="self-start"
+              onClick={() => submit.mutate({ dispute, buyerAmount, txid })}
+            >
+              Retry recording
+            </Button>
+          )}
         </div>
       </AlertDescription>
     </Alert>
@@ -189,53 +168,75 @@ const ENDED_TEXT: Record<DisputeEnd, string> = {
 /** What this browser established about the dispute, and what is still only the gateway's word. */
 function CheckBanner({ check }: { check: DisputeCheck }) {
   return match(check)
-    .with({ status: "verified" }, ({ coin, stranded, ended, coinError, proven }) =>
-      coin ? (
-        <Alert action="positive" icon={<ShieldCheck />}>
-          <AlertTitle>Checked in this browser</AlertTitle>
-          <AlertDescription>
-            The contract names your key and this payment, and {formatPrice(coin.value)} are held in
-            it on the network. Names and the description are the gateway&apos;s words.
-          </AlertDescription>
-        </Alert>
-      ) : ended ? (
-        <Alert action="muted" icon={<ShieldCheck />}>
-          <AlertTitle>This dispute is closed</AlertTitle>
-          <AlertDescription>
-            {ENDED_TEXT[ended]} This browser read it from the network: there is nothing left to
-            decide. Names and the description are the gateway&apos;s words.
-          </AlertDescription>
-        </Alert>
-      ) : stranded ? (
-        <Alert action="warning" icon={<ShieldAlert />}>
-          <AlertTitle>The disputed funds were put on-chain: no verdict can move them</AlertTitle>
-          <AlertDescription>
-            {formatPrice(stranded.value)} left Arkade for the Bitcoin blockchain, which anybody can
-            force. Only the merchant and the buyer can move them now, by signing together: use the
-            conversation below to help them agree.
-          </AlertDescription>
-        </Alert>
-      ) : proven ? (
-        <Alert action="muted" icon={<ShieldCheck />}>
-          <AlertTitle>The disputed funds have moved on</AlertTitle>
-          <AlertDescription>
-            They were in this contract on the network, so its keys are those of a real payment, but
-            there is nothing left to decide on.
-          </AlertDescription>
-        </Alert>
-      ) : coinError ? (
-        <Alert action="warning" icon={<ShieldAlert />}>
-          <AlertTitle>The contract is consistent, but no disputed funds were found</AlertTitle>
-          <AlertDescription>
-            {coinError}. Without them nothing proves that the buyer and the merchant shown here are
-            real: the gateway could have made them up. There is nothing to decide on.
-          </AlertDescription>
-        </Alert>
-      ) : (
-        <Alert action="muted">
-          <AlertTitle>Reading the disputed funds from the network…</AlertTitle>
-        </Alert>
-      )
+    .with(
+      { status: "verified" },
+      ({ coin, held, stranded, ended, coinError, proven, readFailed }) =>
+        held === null ? (
+          readFailed ? (
+            <Alert action="warning" icon={<ShieldAlert />}>
+              <AlertTitle>The disputed funds could not be read</AlertTitle>
+              <AlertDescription>
+                The contract is consistent, but the Arkade operator did not answer: whether this
+                dispute is still open, and whether the buyer and the merchant shown here are real,
+                is not known yet. This browser tries again every minute.
+              </AlertDescription>
+            </Alert>
+          ) : (
+            <Alert action="muted">
+              <AlertTitle>Reading the disputed funds from the network…</AlertTitle>
+            </Alert>
+          )
+        ) : coin ? (
+          <Alert action="positive" icon={<ShieldCheck />}>
+            <AlertTitle>Checked in this browser</AlertTitle>
+            <AlertDescription>
+              The contract names your key and this payment, and {formatPrice(coin.value)} are held
+              in it on the network. Names and the description are the gateway&apos;s words.
+            </AlertDescription>
+          </Alert>
+        ) : held ? (
+          <Alert action="warning" icon={<ShieldAlert />}>
+            <AlertTitle>Several payments are in dispute here</AlertTitle>
+            <AlertDescription>
+              The network shows more than one in this contract, and none is the one the gateway
+              names: no verdict can be signed until it is clear which one to decide on. Reload the
+              page to try again.
+            </AlertDescription>
+          </Alert>
+        ) : ended ? (
+          <Alert action="muted" icon={<ShieldCheck />}>
+            <AlertTitle>This dispute is closed</AlertTitle>
+            <AlertDescription>
+              {ENDED_TEXT[ended]} This browser read it from the network: there is nothing left to
+              decide. Names and the description are the gateway&apos;s words.
+            </AlertDescription>
+          </Alert>
+        ) : stranded ? (
+          <Alert action="warning" icon={<ShieldAlert />}>
+            <AlertTitle>The disputed funds were put on-chain: no verdict can move them</AlertTitle>
+            <AlertDescription>
+              {formatPrice(stranded.value)} left Arkade for the Bitcoin blockchain, which anybody
+              can force. Only the merchant and the buyer can move them now, by signing together: use
+              the conversation below to help them agree.
+            </AlertDescription>
+          </Alert>
+        ) : proven ? (
+          <Alert action="muted" icon={<ShieldCheck />}>
+            <AlertTitle>The disputed funds have moved on</AlertTitle>
+            <AlertDescription>
+              They were in this contract on the network, so its keys are those of a real payment,
+              but there is nothing left to decide on.
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <Alert action="warning" icon={<ShieldAlert />}>
+            <AlertTitle>The contract is consistent, but no disputed funds were found</AlertTitle>
+            <AlertDescription>
+              {coinError}. Without them nothing proves that the buyer and the merchant shown here
+              are real: the gateway could have made them up. There is nothing to decide on.
+            </AlertDescription>
+          </Alert>
+        )
     )
     .with({ status: "blocked" }, ({ mismatches }) => (
       <Alert action="negative" icon={<ShieldAlert />}>
@@ -352,7 +353,7 @@ function ReasonCard({
   );
 }
 
-function DisputeView({ dispute: d }: { dispute: Dispute }) {
+function DisputeView({ dispute: d, refreshFailed }: { dispute: Dispute; refreshFailed: boolean }) {
   const key = useMerchantKey();
   const check = useDisputeCheck(d);
   const submit = useSubmitVerdict(d.id);
@@ -366,12 +367,19 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
   const access = disputeAccess({
     verified: params !== null,
     proven: check.status === "verified" && check.proven,
-    coinLive: coin !== null,
+    held: check.status === "verified" ? check.held : null,
     stranded: check.status === "verified" && check.stranded !== null,
-    ended: check.status === "verified" && check.ended !== null,
+    ended: check.status === "verified" ? check.ended : null,
     verdictSigned: verdict?.ok ?? false,
-    status: d.status,
+    status: d.status as PaymentStatus,
   });
+  const stale =
+    refreshFailed || (check.status === "verified" && check.held !== null && check.readFailed);
+  // Right after a verdict the coin shown is from before it: nothing to conclude until it is read again.
+  const sentAt =
+    submit.error instanceof VerdictNotRecordedError ? submit.error.sentAt : submit.data?.sentAt;
+  const coinIsCurrent =
+    !submit.isPending && check.status === "verified" && check.readAt > (sentAt ?? 0);
   // From the contract once verified; until then the gateway's values, marked as such.
   const facts = {
     merchantPk: params?.merchantPk ?? d.merchantPubkey,
@@ -383,184 +391,214 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
     coinValue: coin ? coin.value : verified ? null : d.coinValue,
   };
   return (
-    <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
-      <div className="flex min-w-0 flex-col gap-6">
-        <PaymentFlags
-          payment={{
-            ...d,
-            status: d.status as PaymentStatus,
-            paidAmount: d.coinValue,
-            audience: "admin",
-          }}
-        />
-
-        <CheckBanner check={check} />
-
-        <ReasonCard
-          dispute={d}
-          buyerPk={params?.buyerPk ?? null}
-          proven={access.trust === "proven"}
-        />
-
-        {verdict?.ok ? (
-          <VerdictSigned body={verdict.body} />
-        ) : (
-          <VerdictNotRecorded dispute={d} submit={submit} />
-        )}
-        {d.verdictAction && verdict && !verdict.ok ? (
-          <Alert action="negative" icon={<ShieldAlert />}>
-            <AlertTitle>The gateway shows a verdict you did not sign</AlertTitle>
-            <AlertDescription>{verdict.reason}. It is ignored.</AlertDescription>
-          </Alert>
-        ) : null}
-
-        {verdict?.ok && coin ? (
-          <Alert action="warning" icon={<ShieldAlert />}>
-            <AlertTitle>The disputed funds are still there</AlertTitle>
-            <AlertDescription>
-              A verdict of yours is recorded, but the network still shows {formatPrice(coin.value)}{" "}
-              in the disputed contract: it did not settle this. Decide before the deadline, or it
-              goes back to the buyer.
-            </AlertDescription>
-          </Alert>
-        ) : null}
-
-        {params && access.chat ? (
-          // Both keys from the verified contract; the arbiter side is this browser's pinned key.
-          <DisputeChatThread
-            paymentId={d.id}
-            privateKey={key?.privateKey ?? null}
-            merchant={params.merchantPk}
-            buyer={params.buyerPk}
-            arbiter={key?.pubkey ?? ""}
+    <>
+      <DisputeHeader
+        title={`Dispute · ${d.merchantName} · ${formatPrice(d.amount)}`}
+        actions={
+          access.verdictForm ? (
+            <Button asChild variant="outline" action="muted">
+              <a href="#verdict">
+                <Gavel />
+                Go to verdict
+              </a>
+            </Button>
+          ) : undefined
+        }
+        description={
+          <span className="flex flex-wrap items-center gap-2">
+            <PaymentStatusBadge status={access.status} />
+            <span>{d.description}</span>
+          </span>
+        }
+      />
+      {stale && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Could not refresh: what this page shows may be out of date.
+        </p>
+      )}
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="flex min-w-0 flex-col gap-6">
+          <PaymentFlags
+            payment={{
+              ...d,
+              status: d.status as PaymentStatus,
+              paidAmount: d.coinValue,
+              audience: "admin",
+            }}
           />
-        ) : (
-          <Alert action="muted">
-            <AlertTitle>Messages with the buyer and the merchant</AlertTitle>
-            <AlertDescription>
-              The conversation opens once this browser has found the disputed funds on the network:
-              until then the keys it would be encrypted to are not proven to be theirs.
-            </AlertDescription>
-          </Alert>
-        )}
 
-        {/* The evidence (reason, chat) comes first; the decision follows it. */}
-        {params && access.verdictForm && (
-          <AdminVerdictForm
+          <CheckBanner check={check} />
+
+          <ReasonCard
             dispute={d}
-            params={params}
-            coinValue={coin?.value ?? null}
-            submit={submit}
+            buyerPk={params?.buyerPk ?? null}
+            proven={access.trust === "proven"}
           />
-        )}
-      </div>
 
-      <div className="flex min-w-0 flex-col gap-6">
-        <Card size="sm">
-          <CardHeader>
-            <CardTitle className="flex flex-wrap items-center gap-2">
-              Payment
-              <Badge variant="soft" action={access.trust === "proven" ? "positive" : "warning"}>
-                {match(access.trust)
-                  .with("proven", () => "From the checked contract")
-                  .with("consistent", () => "Consistent, not proven")
-                  .with("claimed", () => "As the gateway says")
-                  .exhaustive()}
-              </Badge>
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <dl className="flex flex-col gap-4">
-              <Fact label="Merchant">
-                <Link
-                  href={`/admin/merchants?search=${encodeURIComponent(facts.merchantPk)}`}
-                  className="font-sans-medium underline-offset-4 hover:underline"
-                >
-                  {d.merchantName}
-                </Link>
-                <CopyText value={facts.merchantPk} label="merchant key" className="flex" />
-              </Fact>
-              <Fact label="Buyer">
-                {facts.buyerPk ? (
-                  <CopyText value={facts.buyerPk} label="buyer key" className="flex" />
-                ) : (
-                  "—"
-                )}
-              </Fact>
-              <div className="grid grid-cols-3 gap-3">
-                <Fact label="Amount">
-                  <span className="tabular-nums">{formatPrice(facts.amount)}</span>
+          {verdict?.ok ? (
+            <VerdictSigned body={verdict.body} />
+          ) : (
+            <VerdictNotRecorded dispute={d} submit={submit} />
+          )}
+          {d.verdictAction && verdict && !verdict.ok ? (
+            <Alert action="negative" icon={<ShieldAlert />}>
+              <AlertTitle>The gateway shows a verdict you did not sign</AlertTitle>
+              <AlertDescription>{verdict.reason}. It is ignored.</AlertDescription>
+            </Alert>
+          ) : null}
+
+          {verdict?.ok && coin && coinIsCurrent ? (
+            <Alert action="warning" icon={<ShieldAlert />}>
+              <AlertTitle>Disputed funds are still there</AlertTitle>
+              <AlertDescription>
+                A verdict of yours is recorded, but the network still shows{" "}
+                {formatPrice(coin.value)} in the disputed contract. Decide on them before the
+                deadline, or they go back to the buyer.
+              </AlertDescription>
+            </Alert>
+          ) : null}
+
+          {params && access.chat ? (
+            // Both keys from the verified contract; the arbiter side is this browser's pinned key.
+            <DisputeChatThread
+              paymentId={d.id}
+              privateKey={key?.privateKey ?? null}
+              merchant={params.merchantPk}
+              buyer={params.buyerPk}
+              arbiter={key?.pubkey ?? ""}
+            />
+          ) : (
+            <Alert action="muted">
+              <AlertTitle>Messages with the buyer and the merchant</AlertTitle>
+              <AlertDescription>
+                The conversation opens once this browser has found the disputed funds on the
+                network: until then the keys it would be encrypted to are not proven to be theirs.
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {/* The evidence (reason, chat) comes first; the decision follows it. */}
+          {params && access.verdictForm && (
+            <AdminVerdictForm
+              dispute={d}
+              params={params}
+              coinValue={coin?.value ?? null}
+              submit={submit}
+            />
+          )}
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-6">
+          <Card size="sm">
+            <CardHeader>
+              <CardTitle className="flex flex-wrap items-center gap-2">
+                Payment
+                <Badge variant="soft" action={access.trust === "proven" ? "positive" : "warning"}>
+                  {match(access.trust)
+                    .with("proven", () => "From the checked contract")
+                    .with("consistent", () => "Consistent, not proven")
+                    .with("claimed", () => "As the gateway says")
+                    .exhaustive()}
+                </Badge>
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <dl className="flex flex-col gap-4">
+                <Fact label="Merchant">
+                  <Link
+                    href={`/admin/merchants?search=${encodeURIComponent(facts.merchantPk)}`}
+                    className="font-sans-medium underline-offset-4 hover:underline"
+                  >
+                    {d.merchantName}
+                  </Link>
+                  <CopyText value={facts.merchantPk} label="merchant key" className="flex" />
                 </Fact>
-                <Fact label="Fee">
-                  <span className="tabular-nums">{formatPrice(facts.fee)}</span>
+                <Fact label="Buyer">
+                  {facts.buyerPk ? (
+                    <CopyText value={facts.buyerPk} label="buyer key" className="flex" />
+                  ) : (
+                    "—"
+                  )}
                 </Fact>
-                <Fact label="Coin">
-                  <span className="tabular-nums">
-                    {facts.coinValue === null ? "—" : formatPrice(facts.coinValue)}
+                <div className="grid grid-cols-3 gap-3">
+                  <Fact label="Amount">
+                    <span className="tabular-nums">{formatPrice(facts.amount)}</span>
+                  </Fact>
+                  <Fact label="Fee">
+                    <span className="tabular-nums">{formatPrice(facts.fee)}</span>
+                  </Fact>
+                  <Fact label="Coin">
+                    <span className="tabular-nums">
+                      {facts.coinValue === null ? "—" : formatPrice(facts.coinValue)}
+                    </span>
+                  </Fact>
+                </div>
+                <Fact label="Coin outpoint">
+                  {facts.coin ? (
+                    <CopyText value={facts.coin} label="coin outpoint" className="flex" />
+                  ) : (
+                    "—"
+                  )}
+                </Fact>
+                <Fact label="Arbitration deadline">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span>{formatDateTime(facts.arbitrateBy)}</span>
+                    {!access.closed && (
+                      <Badge variant="soft" action={timeLeftAction(facts.arbitrateBy)}>
+                        {timeLeft(facts.arbitrateBy)}
+                      </Badge>
+                    )}
                   </span>
                 </Fact>
-              </div>
-              <Fact label="Coin outpoint">
-                {facts.coin ? (
-                  <CopyText value={facts.coin} label="coin outpoint" className="flex" />
-                ) : (
-                  "—"
-                )}
-              </Fact>
-              <Fact label="Arbitration deadline">
-                <span className="flex flex-wrap items-center gap-2">
-                  <span>{formatDateTime(facts.arbitrateBy)}</span>
-                  {!access.closed && (
-                    <Badge variant="soft" action={timeLeftAction(facts.arbitrateBy)}>
-                      {timeLeft(facts.arbitrateBy)}
-                    </Badge>
-                  )}
-                </span>
-              </Fact>
-              <Fact label="Last updated">{formatDateTime(d.disputedAt)}</Fact>
-            </dl>
-          </CardContent>
-        </Card>
+                <Fact label="Last updated">{formatDateTime(d.disputedAt)}</Fact>
+              </dl>
+            </CardContent>
+          </Card>
 
-        <Card size="sm">
-          <Collapsible>
-            <CardHeader>
-              <CollapsibleTrigger asChild>
-                <Button
-                  variant="ghost"
-                  action="muted"
-                  size="sm"
-                  className="-ml-3 justify-between self-stretch"
-                >
-                  Technical details
-                  <ChevronDown />
-                </Button>
-              </CollapsibleTrigger>
-            </CardHeader>
-            <CollapsibleContent>
-              <CardContent className="flex flex-col gap-4 pt-4">
-                {!params && (
-                  <Alert action="muted">
-                    <AlertTitle>Stored by the gateway</AlertTitle>
-                    <AlertDescription>Not checked in this browser.</AlertDescription>
-                  </Alert>
-                )}
-                {d.contractAddress && (
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-xs text-muted-foreground">Contract address</span>
-                    <CopyText value={d.contractAddress} label="contract address" className="flex" />
-                  </div>
-                )}
-                <pre className="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs">
-                  {d.contractParams
-                    ? JSON.stringify(d.contractParams, null, 2)
-                    : "No contract yet."}
-                </pre>
-              </CardContent>
-            </CollapsibleContent>
-          </Collapsible>
-        </Card>
+          <Card size="sm">
+            <Collapsible>
+              <CardHeader>
+                <CollapsibleTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    action="muted"
+                    size="sm"
+                    className="-ml-3 justify-between self-stretch"
+                  >
+                    Technical details
+                    <ChevronDown />
+                  </Button>
+                </CollapsibleTrigger>
+              </CardHeader>
+              <CollapsibleContent>
+                <CardContent className="flex flex-col gap-4 pt-4">
+                  {!params && (
+                    <Alert action="muted">
+                      <AlertTitle>Stored by the gateway</AlertTitle>
+                      <AlertDescription>Not checked in this browser.</AlertDescription>
+                    </Alert>
+                  )}
+                  {d.contractAddress && (
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-xs text-muted-foreground">Contract address</span>
+                      <CopyText
+                        value={d.contractAddress}
+                        label="contract address"
+                        className="flex"
+                      />
+                    </div>
+                  )}
+                  <pre className="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs">
+                    {d.contractParams
+                      ? JSON.stringify(d.contractParams, null, 2)
+                      : "No contract yet."}
+                  </pre>
+                </CardContent>
+              </CollapsibleContent>
+            </Collapsible>
+          </Card>
+        </div>
       </div>
-    </div>
+    </>
   );
 }

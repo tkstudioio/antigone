@@ -263,6 +263,10 @@ export type DisputeEnd = Extract<
 const isDisputeEnd = (fate: CoinFate): fate is DisputeEnd =>
   fate === "arbitrate" || fate === "fallback" || fate === "refund" || fate === "partialRefund";
 
+/** Whether a funded coin sits in the disputed contract now, also when there are several. */
+export const disputeHeld = (history: Pick<PastCoin, "at" | "funded" | "fate">[]): boolean =>
+  history.some((c) => c.at === "disputed" && c.funded && c.fate === "live");
+
 /**
  * How the dispute ended: the spend that took the funded coin out of the disputed contract. With
  * several coins, the end of the one the gateway follows (`followed`), else the one they all share.
@@ -272,8 +276,8 @@ export function disputeEndOf<C extends HistoryCoin>(
   history: PastCoin<C>[],
   followed: string | null
 ): DisputeEnd | null {
+  if (disputeHeld(history)) return null;
   const disputed = history.filter((c) => c.at === "disputed" && c.funded && c.fate !== "renew");
-  if (disputed.some((c) => c.fate === "live")) return null;
   const own = disputed.find((c) => outpointOf(c.coin) === followed);
   const fates = new Set((own ? [own] : disputed).map((c) => c.fate));
   const [fate] = fates;

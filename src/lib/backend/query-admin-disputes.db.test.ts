@@ -139,8 +139,6 @@ describe("admin disputes", () => {
       const open = await get();
       expect(open.total).toBe(before - 1);
       expect(open.data.map((r: { id: string }) => r.id)).not.toContain(id);
-      const attention = await get("?filter=attention");
-      expect(attention.data.map((r: { id: string }) => r.id)).not.toContain(id);
     }
   );
 

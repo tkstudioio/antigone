@@ -68,19 +68,23 @@ merchant ([crypto/chat.md](crypto/chat.md)) is mounted below it (`DisputeChatThr
 | Coin and its value                     | the network                                                                                                                                                |
 | Verdict signed                         | the record signed by this browser's own key for this payment (`verifyVerdictRecord`); any other is ignored, with a warning                                 |
 | How a closed dispute ended             | the spend of the disputed coin, read from the network (`disputeEndOf`)                                                                                     |
-| Merchant name, description, status     | the gateway's words, never checked (the status badge follows the network once that shows the end)                                                          |
+| Merchant name, description, status     | the gateway's words, never checked (the status badge follows the network: under review while funds are held there, closed once it shows the end)           |
 
 The verdict form shows for a checked contract as long as a disputed coin is there, even when a verdict of
 this arbiter is already recorded (the record moves no money, its spend does), and for a payment the
 gateway reports as disputed with no recorded verdict, unless the network shows that it ended. Its choices use
-the coin's value on the network; without a coin nothing can be signed.
+the coin's value on the network; without a coin nothing can be signed. "Go to verdict" shows exactly when the
+form does. Several funded coins there, none of them the one the gateway names, keep the dispute open and the page
+says so: nothing can be signed until it is clear which one to decide on.
 
-**A closed dispute.** The spent coin still proves the contract (`provesDispute`), so the buyer's reason, the
+**A closed dispute.** The gateway's status closes a dispute only once the network was read and holds no disputed
+funds. The spent coin still proves the contract (`provesDispute`), so the buyer's reason, the
 keys and the chat stay as they were. "This dispute is closed" says how it ended: the arbiter's verdict, nobody's
 decision (`fallback`), the merchant's refund or a split the parties agreed on; when the spend cannot be read,
 only that the funds have moved on. "Go to verdict", the form and the time left are gone (`disputeAccess`,
 `closed`), and the server takes no more messages ([crypto/chat.md](crypto/chat.md#who-when)). An open page
-follows by itself: it reads the coin, and an open dispute from the gateway, every minute.
+follows by itself: it reads the coin, and an open dispute from the gateway, every minute, and says "Could not
+refresh" when that fails over what it already shows.
 
 ## Dispute detail layout
 
@@ -103,8 +107,8 @@ The table has a search box (`?search`, name, public key or payout address). The 
 
 The whole dispute path (who signs what, the three outcomes, timing): [contract/dispute.md](contract/dispute.md).
 
-`AdminVerdictForm` (`src/components/admin-verdict-form.tsx`), shown on the dispute detail while the
-payment is `disputed`, has a coin value and no verdict is recorded yet (afterwards the page shows
+`AdminVerdictForm` (`src/components/admin-verdict-form.tsx`), shown on the dispute detail
+[as long as there is something to decide](#what-the-dispute-page-checks) (a recorded verdict shows as
 "Verdict signed: buyer X, transaction …"): four choices as a radio list, none selected at first (**no side is favoured**: "Review verdict" stays disabled until one is chosen): _Refund buyer in full_ (buyer gets coin − fee), _Pay merchant in full_ (buyer 0), _Split 50-50_ (buyer gets half of coin − fee, rounded down) and _Choose an amount_ (a number input in sats). The merchant, buyer and fee amounts are previewed once a choice exists, and a choice that breaks the split rules (dust, caps) shows the reason. "Review verdict" opens a confirmation
 `AlertDialog` ("Send this verdict?", confirm "Send verdict"). States: key locked ("Unlock your key to sign"), identity mismatch (the unlocked key
 is not the session's), verifying, not verified (each mismatch listed), could not be checked.
@@ -138,6 +142,9 @@ are hidden and the page says that only the merchant and the buyer can move it, t
 If the operator accepted the spend but the record could not be posted, the page says the verdict is
 on the operator with its txid and offers to retry only the record (`VerdictNotRecordedError`); the notice is the
 page's, not the form's, which goes away with the coin.
+**Known limit:** once the watcher has settled the payment (or the deadline has passed) the server refuses the
+record for good (409). The verdict was carried out, but the gateway keeps no record of it: the page stops
+offering the retry, says so and shows the transaction id, until it is closed or reloaded.
 
 `POST /api/admin/disputes/[id]/verdict` (`signedRoute`, signer `admin`; non-admin session 403, none
 401), body `{ buyerAmount, txid }` (`verdictSchema`: integer 0..2,000,000,000, 64-hex txid; 422
@@ -145,8 +152,8 @@ otherwise). `storeVerdict` (`mutations-dispute.ts`) is a compare-and-set on
 `verdictActionId = null`, status `disputed` and `arbitrateBy > now`, storing the request's
 `SignedAction` id in `verdict_action_id` (the signed body is the evidence). 404 unknown payment;
 409 for a second verdict, a deadline in the past, or a payment the watcher does not show as
-`disputed` (the dispute page shows the form only then, and the browser posts the verdict **before**
-it asks `/sync`, so the sync cannot have moved the status first). It never touches the status:
+`disputed` (the browser posts the verdict **before** it asks `/sync`, so its own sync does not move the status first;
+the tick can). It never touches the status:
 the watcher moves `disputed → resolved` (verdict `arbitrate`, webhook `payment.resolved`) when it
 sees the transaction. No per-IP rate limit (admin session). `GET /api/admin/disputes/[id]` also
 returns `status` and `verdictAction` (the signed record or null).
