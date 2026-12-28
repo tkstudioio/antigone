@@ -18,7 +18,8 @@ pnpm test:e2e:lightning
 ```
 
 A failed test leaves a screenshot and a trace (DOM snapshots, console, network, step by step) in
-`test-results/` and in the report; `pnpm exec playwright show-trace <trace.zip>` opens one alone. The app's own
+`test-results/` and in the report; `pnpm exec playwright show-trace <trace.zip>` opens one alone. **Do not share the
+report or the traces of a paid run**: they hold what was typed, seed phrases and receipt codes included. The app's own
 output is in `antigone-pay-playwright-next-<app port>.log` (`-next-windows-…`, `-next-lightning-…` for the other
 [profiles](#profiles)) in the system's temporary directory.
 
@@ -71,7 +72,9 @@ the first compile (`next/font`), so that one needs the internet.
 ## Profiles
 
 Some features need an app started differently. `E2E_PROFILE` chooses it, and with it which tests run; the two
-scripts set it (`scripts/e2e-profile.ts`). Each profile has its own build directory and log.
+scripts set it (`scripts/e2e-profile.ts`). Each profile has its own build directory, log, `test-results/` and
+`playwright-report/`, with the profile at the end of the name (`pnpm exec playwright show-report
+playwright-report-windows`).
 
 | Profile     | Tests            | The app also gets                                                                 |
 | ----------- | ---------------- | --------------------------------------------------------------------------------- |
@@ -79,7 +82,9 @@ scripts set it (`scripts/e2e-profile.ts`). Each profile has its own build direct
 | `windows`   | `e2e/windows/`   | test timing: dispute window 180 s, arbitration 120 s, renewal open from the start |
 | `lightning` | `e2e/lightning/` | `NEXT_PUBLIC_LIGHTNING_ENABLED=true`                                              |
 
-The default run skips the two directories. The ports are the same for every profile: move them to run two at once.
+The default run skips the two directories. Two profiles can run at once if you move the ports of one, which are the
+same for all; look at `git status` afterwards, as both runs put `next-env.d.ts` back. The same profile cannot run twice at
+once in a checkout.
 `playwright.config.ts` stops a run after 15 minutes in CI and after 60 elsewhere.
 
 ## Writing a test
@@ -87,7 +92,7 @@ The default run skips the two directories. The ports are the same for every prof
 Files are `e2e/<what>.spec.ts`. Import `test` and `expect` from `./test`, not from Playwright: that `test` also
 fails when the page throws, logs a console error or breaks the Content-Security-Policy
 ([security-headers.md](security-headers.md)). Find elements by role and accessible name. Tests share one
-database and run in parallel locally, so each creates the data it needs and counts on no empty table.
+database and can run in parallel, so each creates the data it needs and counts on no empty table.
 
 The fixture also hides the badge of `next dev`, which would cover the account menu, and gives each test its own
 client address (`x-real-ip`), so that tests do not use up each other's [rate limits](ddos.md).
@@ -121,7 +126,7 @@ checks). After a reload the key is gone: `unlock` answers the dialog, for a merc
 for the admin.
 
 **The admin** is the owner the setup saved the fees with (`e2e-owner`). `signInAsAdmin` (`e2e/admin.ts`) restores
-the account through `/restore` and ends on `/admin/disputes`. Outside the pages, `asAdmin` (`e2e/fee-settings.ts`)
+the account through `/restore` and ends on `/admin/disputes`. Outside the pages, `asAdmin` (`e2e/admin-session.ts`)
 signs requests as the admin, with the key `adminKey` gives: how a test puts back what it changed for the whole
 gateway.
 
@@ -134,7 +139,7 @@ that asks for one.
 
 The setup hands the tests what it drew for the run in `E2E_ADMIN_WORDS`, `E2E_ADMIN_PASSPHRASE`,
 `E2E_CRON_SECRET` and `E2E_DATABASE_URL`; the app gets none of them. They are worth nothing after the run, and are
-not to be printed all the same: type them with `fillSecret` (`e2e/account.ts`), whose failure says no value.
+not to be printed all the same: type them with `fillSecret` (`e2e/account.ts`), whose error says no value.
 
 **Wallet, docs, small screens.** `e2e/wallet.spec.ts` checks the Deposit and Withdraw dialogs (`e2e/wallet.ts`
 opens them): the wallet starts only with the real operator, so it needs mutinynet and is skipped without a faucet
@@ -147,7 +152,7 @@ checks that nothing is wider than a 360 px screen; `openFromMenu` opens the navi
 fixture: one per file, with 10,000 sats for all its tests, which run in turn and wait for the faucet once):
 
 - `e2e/pay-payment.spec.ts`: the merchant creates the payment, a customer without an account opens the link and pays the
-  request the page shows; then the receipt (also after a reload), its PDF, and "Paid" and "Verified" in the merchant's browser.
+  request the page shows; then the receipt (also after a reload), its PDF, its link back to the shop, and "Paid" and "Verified" in the merchant's browser.
 - `e2e/refund.spec.ts`: the merchant refunds everything, or offers a part (a plain amount, or one of the items) that the
   customer accepts on the receipt. The money is then in the wallet of the receipt, as the customer's browser reads it
   from the network, and the merchant sees the status on the payment and in the list.
@@ -218,12 +223,20 @@ the same way and save the browser state (none yet). The in-memory key is gone af
 "Token" is the faucet's: without it these files are skipped, also those that move no sats. The files that pay take
 most of a run's time.
 
+**What a run takes** (measured on 2026-12-28, a developer's machine): about 5 minutes for the default files that
+need no token, one at a time. With the token, 27 minutes for the default profile, 18 for `windows` and 6 for
+`lightning`, and about 92,000 sats in all, of the [1,000,000](#test-sats) the faucet gives in any 24 hours.
+Tests run one at a time when there is a faucet token, as the operator, the explorer and the solver limit an
+address, and two at a time without it (`playwright.config.ts`; `--workers` overrides it).
+
 **Not covered.** A renewal that succeeds and **Refresh balance**: the operator renews for free only a coin that is
 about a day old, and the wallet offers the refresh 3 days before the coin expires, while a test's coins are minutes
 old (`windows/deadlines` covers what **Renew now** answers then). The legacy co-signed release (**Get paid now**)
 needs contract version `v1`, which no new payment uses. The mobile app's signed reads have database tests of their own.
 Of Lightning: a failed send that comes back, `recover`, and paying a Lightning address
-([limits](checkout/lightning.md#known-limits)).
+([limits](checkout/lightning.md#known-limits)). The admin's wallet (`/admin/wallet`) signed in as the admin; the
+"attention" filter of the disputes; verdicts other than 50-50. Of the pay page, the stages `storage`, `swapped`,
+`already-paid`, `stranded` and `unconfirmed` ([checkout.md](checkout.md#page)).
 
 <a id="known-faults"></a>
 
