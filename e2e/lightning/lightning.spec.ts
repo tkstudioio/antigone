@@ -139,7 +139,9 @@ test("a customer closes the page, pays the invoice and comes back", async ({
       ({ vtxos }) => vtxos.length > 0,
       () => false
     );
-  await expect.poll(locked, settles).toBe(true);
+  // A refused payment ends the wait with the faucet's error.
+  const refused = paid.then(() => new Promise<never>(() => {}));
+  await Promise.race([expect.poll(locked, settles).toBe(true), refused]);
 
   await customerPage.goto(link);
   await expectReceipt(customerPage);
@@ -162,8 +164,13 @@ test("an invoice the page can no longer follow is never called unpaid", async ({
     if (!key) throw new Error("no covenant was stored");
     localStorage.removeItem(key);
   });
-  await customerPage.reload();
+  // The live invoice is on its own tab only: beside the Arkade QR it may have been paid.
   const notice = customerPage.getByText("Did you already pay a Lightning invoice?");
+  await expect(notice).toBeHidden();
+  await customerPage.getByRole("radio", { name: "Arkade" }).click();
+  await expect(notice).toBeVisible();
+
+  await customerPage.reload();
   await expect(customerPage.getByText("This invoice is no longer valid.")).toBeVisible();
   await expect(notice).toBeVisible();
   await customerPage.getByRole("radio", { name: "Arkade" }).click();
