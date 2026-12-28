@@ -67,10 +67,11 @@ to pay has ended" and the panel only, no Arkade QR and no new invoice.
 
 **"Did you already pay a Lightning invoice?"** (`MaybePaidNotice`). The page cannot know that an invoice was not
 paid: the solver may be about to lock the sats, the indexer may not answer, the swap may not resume. So while the
-browser holds a swap that was not collected, other than the invoice on screen, and its refund time (about 2 h after
-the invoice) has not passed (`maybePaidUntil`, read from `ln:<id>`, not from the client), this warning stands above
-both methods and every stage: do not pay again, and when the payer's wallet should have the money back. When the
-stored swaps could not be reopened, **Try again** reopens them and makes no invoice.
+browser holds a swap that was not collected, other than the live invoice while its own tab shows it (on the Arkade tab
+that one counts too), and its refund time (about 2 h after the invoice) has not passed (`maybePaidUntil`, read from
+`ln:<id>`, not from the client), this warning stands above both methods and every stage: keep the page open or
+reload it, do not pay again, and when the payer's wallet should have the money back. When the stored swaps could not
+be reopened, **Try again** reopens them and makes no invoice.
 
 ## Forward
 

@@ -45,8 +45,8 @@ export function useLightningPayment(input: {
 }): {
   stage: LightningStage;
   activity: "none" | "active" | "funds-waiting";
-  /** Until when an invoice may have been paid without this page knowing (`maybePaidUntil`). */
-  maybePaidUntil: number | null;
+  /** Until when an invoice may have been paid without this page knowing, on each tab. */
+  maybePaidUntil: ReturnType<typeof maybePaidUntil>;
   /** Opens the client and quotes the fee: call when the buyer opens the Lightning tab. */
   prepare(): void;
   createInvoice(): void;
@@ -147,7 +147,7 @@ export function useLightningPayment(input: {
   const paidUntil =
     LIGHTNING_ENABLED && verified
       ? maybePaidUntil(readSwapRecords(paymentId), live ? current!.id : null, nowMs)
-      : null;
+      : { arkade: null, lightning: null };
   const sent =
     forward.data?.kind === "sent" ? forward.data : enabled ? readForward(paymentId) : null;
   // A failed forward always shows; a failed quote or invoice only when no swap is running.
@@ -200,7 +200,7 @@ export function useLightningPayment(input: {
   if (!enabled) {
     return {
       stage,
-      activity: paidUntil === null ? "none" : "active",
+      activity: paidUntil.lightning === null ? "none" : "active",
       maybePaidUntil: paidUntil,
       prepare: noop,
       createInvoice: noop,
@@ -217,7 +217,7 @@ export function useLightningPayment(input: {
     activity:
       forwardProblem && (claimed || (walletSats ?? 0) >= amount)
         ? "funds-waiting"
-        : running === "none" && paidUntil !== null
+        : running === "none" && paidUntil.lightning !== null
           ? "active"
           : running,
     prepare: () => {

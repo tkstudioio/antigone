@@ -177,6 +177,7 @@ describe("lightningStage", () => {
 
 describe("maybePaidUntil", () => {
   const nowSec = nowMs / 1000;
+  const never = { arkade: null, lightning: null };
   const stored = (id: string, state = "pending", refundLocktime = nowSec + 60) => ({
     id,
     state,
@@ -194,20 +195,24 @@ describe("maybePaidUntil", () => {
     ];
     for (const [kind, input] of shown) {
       expect(stage(input).kind).toBe(kind);
-      expect(maybePaidUntil(records, null, nowMs)).toBe(nowMs + 60_000);
+      const until = nowMs + 60_000;
+      expect(maybePaidUntil(records, null, nowMs)).toEqual({ arkade: until, lightning: until });
     }
-    expect(maybePaidUntil(records, null, nowMs + 60_000)).toBeNull();
+    expect(maybePaidUntil(records, null, nowMs + 60_000)).toEqual(never);
   });
 
-  it("leaves out the invoice on screen and the swaps that were collected", () => {
-    expect(maybePaidUntil([], null, nowMs)).toBeNull();
-    expect(maybePaidUntil([stored("a")], "rfq:a", nowMs)).toBeNull();
-    expect(
-      maybePaidUntil([stored("a", "claimed"), stored("b", "settled")], null, nowMs)
-    ).toBeNull();
+  it("leaves out the live invoice on its own tab only, and the swaps that were collected", () => {
+    expect(maybePaidUntil([], null, nowMs)).toEqual(never);
+    expect(maybePaidUntil([stored("a")], "rfq:a", nowMs)).toEqual({
+      arkade: nowMs + 60_000,
+      lightning: null,
+    });
+    expect(maybePaidUntil([stored("a", "claimed"), stored("b", "settled")], null, nowMs)).toEqual(
+      never
+    );
     // An older one behind it still counts; the latest refund time wins.
     const records = [stored("a"), stored("b"), stored("c", "needs_counterparty", nowSec + 90)];
-    expect(maybePaidUntil(records, "rfq:b", nowMs)).toBe(nowMs + 90_000);
+    expect(maybePaidUntil(records, "rfq:b", nowMs).lightning).toBe(nowMs + 90_000);
   });
 });
 

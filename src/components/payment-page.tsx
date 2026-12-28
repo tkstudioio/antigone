@@ -393,14 +393,14 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     .with({ kind: "expired" }, () => <CheckoutExpired merchant={merchantName} />)
     .with({ kind: "lightning-late" }, () => (
       <div className="space-y-4">
-        <CheckoutLightningLate />
-        <MaybePaidNotice until={lightning.maybePaidUntil} />
+        <CheckoutLightningLate payable={lightning.stage.kind === "invoice"} />
+        <MaybePaidNotice until={lightning.maybePaidUntil.lightning} />
         <LightningPanel
           stage={lightning.stage}
           amount={verified?.params.amount ?? 0}
           nowMs={nowMs}
           late
-          maybePaid={lightning.maybePaidUntil !== null}
+          maybePaid={lightning.maybePaidUntil.lightning !== null}
           fundsWaiting={lightning.activity === "funds-waiting"}
           onCreate={lightning.createInvoice}
           onComplete={lightning.complete}

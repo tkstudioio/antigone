@@ -161,14 +161,17 @@ export function CheckoutExpired({ merchant }: { merchant: string }) {
   );
 }
 
-/** The window ended while a Lightning payment is under way: its panel follows this notice. */
-export function CheckoutLightningLate() {
+/**
+ * The window ended while a Lightning payment is under way: its panel follows this notice. `payable`: with
+ * an invoice that can still be paid, so no new link is needed.
+ */
+export function CheckoutLightningLate({ payable }: { payable: boolean }) {
   return (
     <Alert action="muted" icon={<Clock />}>
       <AlertTitle>The time to pay has ended</AlertTitle>
       <AlertDescription>
-        If you already paid the Lightning invoice, keep this page open and do not pay again. If you
-        did not, ask the merchant for a new payment link.
+        If you already paid the Lightning invoice, keep this page open and do not pay again.
+        {!payable && " If you did not, ask the merchant for a new payment link."}
       </AlertDescription>
     </Alert>
   );

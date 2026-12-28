@@ -1,3 +1,4 @@
+import { LockupRegistrationFailed } from "@arkade-os/swap";
 import { describe, expect, it } from "vitest";
 
 import { createInvoice, type SwapClient } from "@/lib/lightning/client";
@@ -14,10 +15,13 @@ describe("createInvoice", () => {
   it("names the browser's storage only when it is what failed", async () => {
     const storage = new SwapStorageError();
     // The package wraps a covenant's failure and passes a record's on.
-    const wrapped = new Error("failed to register the lockup contract", { cause: storage });
-    await expect(createInvoice(failing(wrapped), 700)).rejects.toBe(storage);
-    await expect(createInvoice(failing(storage), 700)).rejects.toBe(storage);
-    const operator = new Error("failed to register", { cause: new Error("operator offline") });
-    await expect(createInvoice(failing(operator), 700)).rejects.toBe(operator);
+    const lockup = (cause: unknown) => new LockupRegistrationFailed({} as never, "tark1x", cause);
+    const inBrowser = /^This browser could not .+, so nothing was started$/;
+    await expect(createInvoice(failing(lockup(storage)), 700)).rejects.toThrow(inBrowser);
+    await expect(createInvoice(failing(storage), 700)).rejects.toThrow(inBrowser);
+    const refused = createInvoice(failing(lockup(new Error("operator offline"))), 700);
+    await expect(refused).rejects.toThrow(/^The Lightning payment could not be set up, so nothing/);
+    const other = new Error("solver offline");
+    await expect(createInvoice(failing(other), 700)).rejects.toBe(other);
   });
 });

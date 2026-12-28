@@ -32,8 +32,8 @@ export function MaybePaidNotice({ until }: { until: number | null }) {
     <Alert action="warning">
       <AlertTitle>Did you already pay a Lightning invoice?</AlertTitle>
       <AlertDescription>
-        We have not seen a payment. If you paid, keep this page open and do not pay again: the
-        payment completes here, or your Lightning wallet should get the money back after{" "}
+        We have not seen a payment. If you paid, keep this page open, or reload it, and do not pay
+        again: the payment completes here, or your Lightning wallet should get the money back after{" "}
         {formatWhen(until)}.
       </AlertDescription>
     </Alert>
@@ -62,19 +62,19 @@ export function PaymentMethods({
   const forced = fundsWaiting || MONEY_MOVING.includes(stage.kind);
   // A started swap keeps its tab when a new one could no longer be offered.
   const available = offered || forced || !["idle", "quoting", "quoted"].includes(stage.kind);
-  const notice = <MaybePaidNotice until={maybePaidUntil} />;
   if (!available) {
     return (
       <div className="space-y-5">
-        {notice}
+        <MaybePaidNotice until={maybePaidUntil.arkade} />
         {arkade}
       </div>
     );
   }
+  const maybePaid = maybePaidUntil.lightning !== null;
   // Not chosen yet: an invoice that is live or may have been paid opens on its own tab.
   const shown: Method = forced
     ? "lightning"
-    : (method ?? (stage.kind === "invoice" || maybePaidUntil !== null ? "lightning" : "arkade"));
+    : (method ?? (stage.kind === "invoice" || maybePaid ? "lightning" : "arkade"));
 
   function select(next: Method) {
     setMethod(next);
@@ -85,7 +85,7 @@ export function PaymentMethods({
 
   return (
     <div className="space-y-5">
-      {notice}
+      <MaybePaidNotice until={maybePaidUntil[shown]} />
       <SegmentedControl
         aria-label="Payment method"
         value={shown}
@@ -101,7 +101,7 @@ export function PaymentMethods({
           stage={stage}
           amount={amount}
           nowMs={nowMs}
-          maybePaid={maybePaidUntil !== null}
+          maybePaid={maybePaid}
           fundsWaiting={fundsWaiting}
           onCreate={lightning.createInvoice}
           onComplete={lightning.complete}

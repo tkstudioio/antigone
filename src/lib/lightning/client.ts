@@ -5,6 +5,7 @@ import {
   DiscoverySnapshotUnavailable,
   IndexedDbAssetSwapRepository,
   InsufficientFunds,
+  LockupRegistrationFailed,
   MaxFeeExceeded,
   QuoteExpired,
   SolverRoutesUnavailable,
@@ -93,11 +94,22 @@ async function openClient(wallet: Wallet, repository: AssetSwapRepository): Prom
   return client;
 }
 
+/** For what fails before a swap exists: the package stores the covenant and the record first. */
 function refusalOf(error: unknown): unknown {
   if (error instanceof MaxFeeExceeded) return new LightningRefused("fee");
   // The package wraps what its stores throw.
   for (let cause = error; cause instanceof Error; cause = cause.cause) {
-    if (cause instanceof SwapStorageError) return cause;
+    if (cause instanceof SwapStorageError) {
+      return new Error(`${cause.message}, so nothing was started`, { cause });
+    }
+  }
+  if (error instanceof LockupRegistrationFailed) {
+    return new Error(
+      "The Lightning payment could not be set up, so nothing was started. Try again.",
+      {
+        cause: error,
+      }
+    );
   }
   const unavailable = [
     UnsupportedRoute,

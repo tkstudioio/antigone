@@ -49,19 +49,22 @@ export type LightningStage =
 export const notResumed = (outcome: string) => ["accepted", "funding"].includes(outcome);
 
 /**
- * Until when a stored receive other than `liveId` may have been paid without this page knowing: after
- * that the payer should have the money back. Null when there is none.
+ * Until when a stored receive may have been paid without this page knowing, for each tab: after that the
+ * payer should have the money back. Null when there is none. The Lightning tab shows the live one
+ * (`liveId`) itself; beside the Arkade QR it counts too.
  */
 export function maybePaidUntil(
   records: { id: string; state?: string; refundLocktime?: number }[],
   liveId: string | null,
   nowMs: number
-): number | null {
-  const until = records
-    .filter((r) => `rfq:${r.id}` !== liveId && r.state !== "claimed" && r.state !== "settled")
-    .map((r) => (r.refundLocktime ?? 0) * 1000)
-    .filter((refundAtMs) => refundAtMs > nowMs);
-  return until.length ? Math.max(...until) : null;
+): { arkade: number | null; lightning: number | null } {
+  const open = records
+    .filter((r) => r.state !== "claimed" && r.state !== "settled")
+    .map((r) => ({ id: `rfq:${r.id}`, untilMs: (r.refundLocktime ?? 0) * 1000 }))
+    .filter(({ untilMs }) => untilMs > nowMs);
+  const last = (swaps: typeof open) =>
+    swaps.length ? Math.max(...swaps.map(({ untilMs }) => untilMs)) : null;
+  return { arkade: last(open), lightning: last(open.filter(({ id }) => id !== liveId)) };
 }
 
 export function toLnSwap(swap: Swap): LnSwap {
