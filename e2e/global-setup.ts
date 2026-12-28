@@ -6,7 +6,8 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appEnv, migrate, startNextDev, startPostgres } from "../scripts/lib/app-stack";
-import { newAdminKey, saveFeeSettings } from "./fee-settings";
+import { newAdminKey } from "./admin-session";
+import { saveFeeSettings } from "./fee-settings";
 import { startOperator } from "./operator";
 import {
   APP_PORT,

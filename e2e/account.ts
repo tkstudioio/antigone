@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
 import { validateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
-import { ADMIN_USERNAME } from "./fee-settings";
+import { ADMIN_USERNAME } from "./admin-session";
 import { runValue } from "./ports";
 import { expect } from "./test";
 
@@ -14,7 +14,10 @@ export const step = (page: Page, title: string) =>
 
 export const newUsername = () => `e2e-${randomBytes(4).toString("hex")}`;
 
-/** `fill` for a secret of the run: a failure does not print what was being typed. */
+/**
+ * `fill` for a secret of the run: the message of a failure does not hold what was typed. The trace
+ * still does: do not share it.
+ */
 export async function fillSecret(field: Locator, value: string, what: string) {
   await expect(field).toBeEditable();
   await field.fill(value).catch(() => {

@@ -12,3 +12,10 @@ export async function sql<T>(query: string, params?: unknown[]): Promise<T[]> {
     await client.end();
   }
 }
+
+/** The time to open a payment's link, or to pay it, ended a minute ago. Stored as UTC, without a zone. */
+export const expirePayment = (id: string) =>
+  sql(
+    "UPDATE payment SET expires_at = (now() AT TIME ZONE 'utc') - interval '1 minute' WHERE id = $1",
+    [id]
+  );

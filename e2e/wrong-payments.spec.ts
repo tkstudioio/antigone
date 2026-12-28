@@ -2,7 +2,7 @@
 import type { Page } from "@playwright/test";
 import type { TestWallet } from "../scripts/lib/test-wallet";
 import { createMerchant, unlock } from "./account";
-import { sql } from "./database";
+import { expirePayment, sql } from "./database";
 import {
   createPaidPayment,
   createPaymentLink,
@@ -142,10 +142,7 @@ test("a customer pays too late", async ({ page, customerPage, wallet }) => {
   await customerPage.goto(link);
   const { address } = await startPayment(customerPage, PAYMENT.sats);
 
-  await sql(
-    "UPDATE payment SET expires_at = (now() AT TIME ZONE 'utc') - interval '1 minute' WHERE id = $1",
-    [paymentIdOf(link)]
-  );
+  await expirePayment(paymentIdOf(link));
   await expect(customerPage.getByText("This payment link has expired")).toBeVisible(settles);
   await expect(paymentQr(customerPage)).toBeHidden();
 

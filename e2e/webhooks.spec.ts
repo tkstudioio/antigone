@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import { createMerchant, openFromMenu, unlock } from "./account";
 import { runTick } from "./api";
 import { sql } from "./database";
-import { createPaymentLink, paymentIdOf } from "./payment";
+import { cancelLink, createPaymentLink, paymentIdOf } from "./payment";
 import { expect, test as base } from "./test";
 import { startReceiver } from "./webhook-receiver";
 
@@ -36,8 +36,7 @@ async function expireAPayment(page: Page) {
   await openFromMenu(page, "Payments");
   const link = await createPaymentLink(page, { sats: 25_000, reason: "Haircut and beard" });
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Cancel link" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Cancel link" }).click();
+  await cancelLink(page);
   await expect(dialog.getByText("Link cancelled")).toBeVisible();
   await dialog.getByRole("button", { name: "Done" }).click();
   await expect(dialog).toBeHidden();

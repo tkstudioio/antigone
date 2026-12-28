@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import { unlock } from "./account";
 import { signInAsAdmin } from "./admin";
 import { DISPUTE_TIMEOUT_MS, reportProblem } from "./dispute";
-import { ADMIN_USERNAME } from "./fee-settings";
+import { ADMIN_USERNAME } from "./admin-session";
 import {
   acceptRefund,
   createPaidPayment,

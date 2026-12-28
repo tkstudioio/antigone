@@ -1,7 +1,14 @@
 import type { Page } from "@playwright/test";
 import { createMerchant, openFromMenu, unlock } from "./account";
 import { createApiKey, createPaymentByApi } from "./api";
-import { createItemsPayment, createPaymentLink, expectItems, paymentIdOf, price } from "./payment";
+import {
+  cancelLink,
+  createItemsPayment,
+  createPaymentLink,
+  expectItems,
+  paymentIdOf,
+  price,
+} from "./payment";
 import { expect, test } from "./test";
 
 test.use({ operatorOffline: true });
@@ -24,8 +31,7 @@ test("a cancelled link cannot be paid", async ({ page, customerPage }) => {
   const link = await createPaymentLink(page, { sats: 2_000, reason: "Table for two" });
 
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Cancel link" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Cancel link" }).click();
+  await cancelLink(page);
   await expect(dialog.getByText("Link cancelled")).toBeVisible();
 
   await customerPage.goto(link);
@@ -78,8 +84,7 @@ test("finds a payment among many", async ({ page }) => {
   await table(page)
     .getByRole("link", { name: /order-12/ })
     .click();
-  await page.getByRole("button", { name: "Cancel link" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Cancel link" }).click();
+  await cancelLink(page);
   await expect(page.getByText("Link cancelled", { exact: true })).toHaveCount(2);
 
   await openFromMenu(page, "Payments");

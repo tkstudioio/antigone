@@ -76,6 +76,12 @@ async function confirmPaymentLink(dialog: Locator, sats: number) {
 /** For `test.skip`: a test that pays needs sats from the faucet (docs/testing.md#test-sats). */
 export { hasFaucetToken } from "../scripts/lib/faucet";
 
+/** On the merchant's page of a payment, or in the dialog of a new one: cancels its link. */
+export async function cancelLink(page: Page) {
+  await page.getByRole("button", { name: "Cancel link" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Cancel link" }).click();
+}
+
 /** The limit of a test that pays. */
 export const PAYING_TIMEOUT_MS = 180_000;
 

@@ -98,7 +98,8 @@ test("a customer pays with Lightning", async ({ page, customerPage }) => {
 });
 
 // The app cannot resume a swap after a reload: the wallet of the pay page forgets the swap's contract
-// ("could not restore rfq swap", LockupContractMissing), and the sats never arrive.
+// ("could not restore rfq swap", LockupContractMissing), and the sats never arrive. Once fixed, make it a `test`: it needs no `wallet`, the faucet
+// pays the invoice.
 test.fixme("a customer reloads the page before paying the invoice", async ({
   page,
   customerPage,

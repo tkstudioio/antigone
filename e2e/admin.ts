@@ -1,7 +1,7 @@
 // Signing in as the gateway's owner, whose seed phrase the setup drew for the run.
 import type { Page } from "@playwright/test";
 import { submitRestore } from "./account";
-import { adminKeyOf } from "./fee-settings";
+import { adminKeyOf } from "./admin-session";
 import { runValue } from "./ports";
 import { expect } from "./test";
 

@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { unlock } from "./account";
 import { signInAsAdmin } from "./admin";
 import { chatMessage, DISPUTE_TIMEOUT_MS, reportProblem, say } from "./dispute";
-import { ADMIN_USERNAME } from "./fee-settings";
+import { ADMIN_USERNAME } from "./admin-session";
 import {
   createPaidPayment,
   expectRefundWallet,
@@ -65,8 +65,7 @@ test("the reviewer splits a disputed payment", async ({
 
   await reportProblem(customerPage, REASON);
   await expect(customerPage.getByRole("button", { name: "Report a problem" })).toBeHidden();
-  const merchantStatus = page.getByRole("status");
-  await expect(merchantStatus.getByText("Under review", { exact: true })).toBeVisible(settles);
+  await expect(paymentStatus(page, "Under review")).toBeVisible(settles);
 
   const adminPage = await openBrowser();
   await openDispute(adminPage, payment);
@@ -93,10 +92,11 @@ test("the reviewer splits a disputed payment", async ({
 
   // The money itself, as the customer's browser finds it: not a status of the gateway.
   await expectRefundWallet(customerPage, "835 sats");
-  await expect(merchantStatus.getByText("Review closed", { exact: true })).toBeVisible(settles);
+  await expect(paymentStatus(page, "Review closed")).toBeVisible(settles);
 });
 
 // The app is wrong: once the verdict settles, the page says "Dispute not found" (its API answers 404).
+// Once fixed, fold this into the test above, whose `allowErrors` for that 404 then goes.
 test.fixme("the reviewer still sees the verdict they signed", async ({
   page,
   customerPage,
