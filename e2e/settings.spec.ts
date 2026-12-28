@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import { createMerchant, openFromMenu, unlock } from "./account";
 import { newArkadeAddress } from "./operator";
 import { createPaymentLink, paymentIdOf } from "./payment";
+import { expectSaved, save } from "./settings";
 import { expect, test } from "./test";
 
 test.use({ operatorOffline: true });
@@ -9,17 +10,6 @@ test.use({ operatorOffline: true });
 async function useAnotherAddress(page: Page, address: string) {
   await page.getByRole("radio", { name: /Another Arkade address/ }).check();
   await page.getByLabel("Arkade address", { exact: true }).fill(address);
-}
-
-async function save(page: Page) {
-  await page.getByRole("button", { name: "Save changes" }).click();
-}
-
-/** The link shows once every change is saved. */
-async function expectSaved(page: Page) {
-  await expect(page.getByRole("link", { name: "Back to payments" })).toBeVisible();
-  // The toast and the note under the form.
-  await expect(page.getByText("Settings saved").first()).toBeVisible();
 }
 
 test("a new payout address is saved, signed, and stays", async ({ page }) => {
@@ -79,8 +69,8 @@ test("the defaults reach the next payment", async ({ page, customerPage }) => {
   expect(expiresAt).toBeGreaterThan(before + lifetime - 60_000);
   expect(expiresAt).toBeLessThan(after + lifetime + 60_000);
 
-  // Read from the gateway's answer: the link to it shows only on the receipt of a paid payment, which would
-  // take sats.
+  // Read from the gateway's answer: the link to it shows only on the receipt of a paid payment
+  // (`pay-payment.spec.ts`).
   const view = customerPage.waitForResponse(
     (answer) => new URL(answer.url()).pathname === `/api/pay/${paymentIdOf(link)}`
   );

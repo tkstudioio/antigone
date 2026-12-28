@@ -1,16 +1,19 @@
-import { createMerchant } from "./account";
+import { createMerchant, openFromMenu } from "./account";
 import {
   createPaymentLink,
   hasFaucetToken,
   openSoldPayment,
   pay,
+  paymentIdOf,
   PAYING_TIMEOUT_MS,
 } from "./payment";
+import { expectSaved, save } from "./settings";
 import { expect, test } from "./test";
 
 // Real test sats, from the faucet (docs/testing.md#test-sats).
 const SATS = 2_000;
 const REASON = "Haircut and beard";
+const THANKS = "https://shop.example/thanks";
 
 test.use({ mutinynet: true });
 test.skip(!hasFaucetToken(), "needs test sats: run `pnpm faucet login` once");
@@ -22,6 +25,11 @@ test("a customer without an account pays a merchant's payment", async ({
 }) => {
   test.setTimeout(PAYING_TIMEOUT_MS);
   const business = await createMerchant(page);
+  await openFromMenu(page, "Settings");
+  await page.getByLabel("After a payment").fill(THANKS);
+  await save(page);
+  await expectSaved(page);
+  await openFromMenu(page, "Payments");
   const link = await createPaymentLink(page, { sats: SATS, reason: REASON });
 
   // The customer is signed in to nothing.
@@ -33,6 +41,10 @@ test("a customer without an account pays a merchant's payment", async ({
   await pay(customerPage, wallet, SATS);
 
   await expect(customerPage.getByRole("button", { name: "Report a problem" })).toBeVisible();
+  await expect(customerPage.getByRole("link", { name: `Return to ${business}` })).toHaveAttribute(
+    "href",
+    `${THANKS}?payment_id=${paymentIdOf(link)}`
+  );
   const receipt = customerPage.getByRole("button", { name: "Download receipt" });
   const download = customerPage.waitForEvent("download");
   await receipt.click();
