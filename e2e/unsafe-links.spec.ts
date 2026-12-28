@@ -1,5 +1,10 @@
 // The pay page against a link, or a gateway, that lies: it must say so and ask for no money.
 import type { Page } from "@playwright/test";
+import { addressToScript } from "@/lib/ark/address";
+import { getOperatorInfo } from "@/lib/ark/operator";
+import { deriveContract } from "@/lib/contract/derive";
+import type { PaymentParams } from "@/lib/contract/params";
+import { MISMATCH_LABELS } from "@/lib/contract/verify";
 import { createMerchant } from "./account";
 import { sql } from "./database";
 import { newArkadeAddress, newPubkey } from "./operator";
@@ -24,11 +29,16 @@ const payButton = (page: Page) => page.getByRole("button", { name: `Pay ${price(
 const openInWallet = (page: Page) => page.getByRole("link", { name: "Open in wallet" });
 const paymentQr = (page: Page) => page.getByRole("img", { name: "QR code of the payment request" });
 
+const copyButtons = (page: Page) =>
+  ["Copy payment request", "Copy address"].map((name) => page.getByRole("button", { name }));
+
 /** Only after the refusal is on the page: before it, nothing is there to pay either. */
 async function expectNothingToPay(page: Page) {
   await expect(page.getByRole("button", { name: /^Pay / })).toHaveCount(0);
-  await expect(paymentQr(page)).toHaveCount(0);
+  // Either QR: of the request or of the address alone.
+  await expect(page.getByRole("img", { name: /^QR code of the payment/ })).toHaveCount(0);
   await expect(openInWallet(page)).toHaveCount(0);
+  for (const button of copyButtons(page)) await expect(button).toHaveCount(0);
 }
 
 const safetyCheckFailed = (page: Page) =>
@@ -38,11 +48,11 @@ const notTheOrder = (page: Page) =>
   page.getByText("Don't pay: this is not the order your link was made for");
 
 /** The gateway's answers at `url`, changed on their way to this browser. */
-async function lie<T>(page: Page, url: string, change: (answer: T) => void) {
+async function lie<T>(page: Page, url: string, change: (answer: T) => void | Promise<void>) {
   await page.route(url, async (route) => {
     const response = await route.fetch();
     const answer = (await response.json()) as T;
-    change(answer);
+    await change(answer);
     await route.fulfill({ response, json: answer });
   });
 }
@@ -80,8 +90,14 @@ test("an order changed in the database", async ({ page, customerPage, allowError
 
   // The browser logs the refused read.
   allowErrors(/status of 409/);
-  await sql("update payment set amount = amount + 1 where id = $1", [paymentIdOf(link)]);
+  const id = paymentIdOf(link);
+  await sql("update payment set amount = amount + 1 where id = $1", [id]);
+  // The page says the same when the link's pin alone catches it: the gateway must refuse too.
+  const answer = customerPage.waitForResponse(
+    (response) => new URL(response.url()).pathname === `/api/pay/${id}`
+  );
   await customerPage.reload();
+  expect((await answer).status()).toBe(409);
   await expect(notTheOrder(customerPage)).toBeVisible(AFTER_RETRIES);
   await expect(customerPage.getByText(PAYMENT.reason)).toHaveCount(0);
   await expectNothingToPay(customerPage);
@@ -104,37 +120,74 @@ test("an expired link", async ({ page, customerPage }) => {
 
 test("an unknown payment", async ({ customerPage, allowErrors }) => {
   allowErrors(/status of 404/);
-  await customerPage.goto(`/pay/pay_${"0".repeat(32)}`);
+  const zeros = "0".repeat(32);
+  await customerPage.goto(`/pay/pay_${zeros}#c=${zeros}.${zeros}`);
   await expect(customerPage.getByText("Payment not found")).toBeVisible(AFTER_RETRIES);
   await expectNothingToPay(customerPage);
 });
 
-test("a contract that pays somebody else", async ({ page, customerPage }) => {
+type Contract = { address: string; params: PaymentParams };
+
+/**
+ * A customer starts to pay while the gateway tells their browser another contract: refused for
+ * `mismatch` alone, and the same contract, told as it is, is then paid.
+ */
+async function expectContractRefused(
+  page: Page,
+  customerPage: Page,
+  swap: (contract: Contract) => void | Promise<void>,
+  mismatch: string
+) {
   const link = await newLink(page);
   const view = `**/api/pay/${paymentIdOf(link)}`;
   // No coin at any address: the page looks before it asks for money, and there is no operator here.
   await customerPage.route(`${OPERATOR_URL}/v1/indexer/vtxos?*`, (route) =>
     route.fulfill({ json: { vtxos: [] }, headers: { "access-control-allow-origin": "*" } })
   );
-  const somebodyElse = newArkadeAddress();
-  await lie<{ contract: { address: string } | null }>(customerPage, view, (answer) => {
-    if (answer.contract) answer.contract.address = somebodyElse;
+  await lie<{ contract: Contract | null }>(customerPage, view, async (answer) => {
+    if (answer.contract) await swap(answer.contract);
   });
   await customerPage.goto(link);
   await payButton(customerPage).click();
 
   await expect(safetyCheckFailed(customerPage)).toBeVisible();
   await customerPage.getByRole("button", { name: "Technical details" }).click();
-  await expect(customerPage.getByRole("listitem")).toHaveText([
-    "The address does not match the contract parameters",
-  ]);
+  await expect(customerPage.getByRole("listitem")).toHaveText([MISMATCH_LABELS[mismatch]]);
   await expectNothingToPay(customerPage);
 
-  // The same contract, told as it is, is paid: the swapped address alone was refused.
+  // The swap alone was refused.
   await customerPage.unroute(view);
   await customerPage.reload();
   await expect(paymentQr(customerPage)).toBeVisible();
   await expect(openInWallet(customerPage)).toBeVisible();
+  for (const button of copyButtons(customerPage)) await expect(button).toBeVisible();
+}
+
+test("a contract that pays somebody else", async ({ page, customerPage }) => {
+  const payee = addressToScript(newArkadeAddress());
+  await expectContractRefused(
+    page,
+    customerPage,
+    // A contract that hangs together: its address is the one of its own parameters.
+    async (contract) => {
+      contract.params.merchantScript = payee;
+      const operator = await getOperatorInfo({ url: OPERATOR_URL });
+      contract.address = (await deriveContract(contract.params, operator)).address;
+    },
+    "merchantScript"
+  );
+});
+
+test("an address that is not the contract's", async ({ page, customerPage }) => {
+  const somebodyElse = newArkadeAddress();
+  await expectContractRefused(
+    page,
+    customerPage,
+    (contract) => {
+      contract.address = somebodyElse;
+    },
+    "address"
+  );
 });
 
 test("another reviewer than the one this browser knows", async ({ page, customerPage }) => {
