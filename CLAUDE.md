@@ -42,13 +42,15 @@ Domains are route groups under `src/app/`, each paired with its API routes and b
 - **`(merchant)`** — merchant dashboard: payments, payout address, webhook, API keys.
 - **`(admin)`** — owner area: disputes with E2E chat and verdict, fee percentage, merchants.
 
-The public landing page `/` (`src/app/page.tsx`, sections in `src/components/landing/`: header, hero,
-point of sale, Lightning, online payments, protection, FAQ with the closing call, footer) speaks to
-**merchants** and has one action, opening an account. Its screens (`Screenshot`, files in
-`public/landing/`) are real captures of the iOS app and of the pay page: retake them when those
-screens change. The Lightning section describes the pay page with `NEXT_PUBLIC_LIGHTNING_ENABLED=true`,
-so publish it only where that flag is on. The page started as the port of the TKStudio website's
-`/antigone` page (`../website`); keep the facts in step.
+The **public site** is the route group `(site)` (no session, no API; sections in `src/components/landing/`,
+navigation in `site-links.ts`). It speaks to **merchants**: the homepage `/` sums up the whole (`WaysToSell`:
+at the counter, with a link, on your website; then Lightning, protection and FAQ, explained only here) and sends
+each to the page of one product: `/products/dashboard`, `/products/api` (persuades; the manual is `/docs`) and
+`/products/app` (merchants first, then their customers; the app is in closed alpha, by our invitation only). Its
+screens (`Screenshot`, `WindowScreenshot`, files in `public/landing/`) are real captures of the iOS app, the pay
+page and the dashboard: retake them when those screens change (dashboard: `docs/testing.md#captures`). The
+Lightning texts describe the pay page with `NEXT_PUBLIC_LIGHTNING_ENABLED=true`, so publish them only where that
+flag is on.
 
 Request path (same as Antigone): thin server-component **page** → client **table/component**
 (`src/components/`) → **hook** (`src/hooks/`) using the `backend` axios client → **API route**

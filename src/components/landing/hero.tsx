@@ -50,7 +50,7 @@ export function Hero() {
           </div>
           <p className="mt-8 max-w-[56ch] border-l-2 border-primary pl-4 text-sm text-pretty text-muted-foreground">
             Antigone Pay is in preview. It runs on a test network with bitcoin of no value, and the
-            iPhone app is by invitation.
+            iPhone app is in closed alpha.
           </p>
         </div>
 

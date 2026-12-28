@@ -6,7 +6,7 @@ import { Eyebrow } from "./section";
 // The four ways a payment can end
 const outcomes = [
   {
-    when: "The customer confirms the order",
+    when: "The customer confirms the order in the app",
     then: "You are paid within seconds.",
   },
   {

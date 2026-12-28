@@ -41,3 +41,33 @@ export function Screenshot({ screen, alt, preload, className }: Props) {
     </div>
   );
 }
+
+/** Real captures of the dashboard, light theme (`docs/testing.md#captures`). */
+export const windows = {
+  "dashboard-payments": { width: 2560, height: 1600 },
+  "dashboard-link": { width: 1024, height: 914 },
+  "dashboard-refund": { width: 1024, height: 966 },
+} as const;
+
+type WindowProps = Omit<Props, "screen"> & { screen: keyof typeof windows };
+
+/** A screen of the dashboard in a plain frame, as wide as its column or its `className`. */
+export function WindowScreenshot({ screen, alt, preload, className }: WindowProps) {
+  return (
+    <div
+      className={cn(
+        "w-full overflow-hidden rounded-xl border-4 border-foreground/80 bg-background shadow-[0_24px_60px_-24px_var(--chart-1)]",
+        className
+      )}
+    >
+      <Image
+        src={`/landing/${screen}.png`}
+        alt={alt}
+        {...windows[screen]}
+        sizes="(min-width: 1024px) 560px, 100vw"
+        preload={preload}
+        className="h-auto w-full"
+      />
+    </div>
+  );
+}

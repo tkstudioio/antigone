@@ -1,13 +1,11 @@
-import Link from "next/link";
-
 import {
   Accordion,
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
-  Button,
   H2,
 } from "@tkstudio/design-system";
+import { ClosingCall } from "./closing-call";
 
 const questions = [
   {
@@ -54,14 +52,11 @@ export function Faq() {
           ))}
         </Accordion>
 
-        <div className="mt-16 rounded-xl border bg-card/60 p-8 text-center">
-          <H2 className="text-balance">Make your first test charge.</H2>
-          <p className="mx-auto mt-3 max-w-[44ch] text-pretty text-muted-foreground">
-            Open an account, create a payment link and see what your customer sees.
-          </p>
-          <Button size="lg" className="mt-6" asChild>
-            <Link href="/create">Create a merchant account</Link>
-          </Button>
+        <div className="mt-16">
+          <ClosingCall
+            title="Make your first test charge."
+            description="Open an account, create a payment link and see what your customer sees."
+          />
         </div>
       </div>
     </section>

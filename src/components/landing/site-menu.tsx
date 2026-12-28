@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { Menu } from "lucide-react";
 
 import {
@@ -14,14 +15,11 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@tkstudio/design-system";
+import { siteLinks } from "./site-links";
 
-export interface SiteLink {
-  label: string;
-  href: string;
-}
-
-/** Landing navigation below `lg`: the links of the top bar plus the account actions, in a sheet. */
-export function SiteMenu({ links }: { links: SiteLink[] }) {
+/** Site navigation below `lg`: the links of the top bar plus the account actions, in a sheet. */
+export function SiteMenu() {
+  const pathname = usePathname();
   return (
     <Sheet>
       <SheetTrigger asChild>
@@ -45,12 +43,13 @@ export function SiteMenu({ links }: { links: SiteLink[] }) {
 
         <nav aria-label="Menu">
           <ul className="border-t border-dashed">
-            {links.map((link) => (
+            {siteLinks.map((link) => (
               <li key={link.href} className="border-b border-dashed">
                 <SheetClose asChild>
                   <Link
                     href={link.href}
-                    className="block py-4 text-xl font-semibold text-heading transition-colors hover:text-primary-text"
+                    aria-current={pathname === link.href ? "page" : undefined}
+                    className="block py-4 text-xl font-semibold text-heading transition-colors hover:text-primary-text aria-[current=page]:text-primary-text"
                   >
                     {link.label}
                   </Link>

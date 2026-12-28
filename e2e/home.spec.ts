@@ -18,3 +18,31 @@ test("the home page renders and offers to open an account", async ({ page }) => 
   await page.getByRole("button", { name: "What does it cost?" }).click();
   await expect(page.getByText(/1% of each payment/)).toBeVisible();
 });
+
+test("the header leads to every product and the docs", async ({ page }) => {
+  await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "Main" });
+  for (const [name, href] of [
+    ["Dashboard", "/products/dashboard"],
+    ["API", "/products/api"],
+    ["Mobile app", "/products/app"],
+    ["Docs", "/docs"],
+  ])
+    await expect(nav.getByRole("link", { name, exact: true })).toHaveAttribute("href", href);
+});
+
+test("each way of selling leads to its product", async ({ page }) => {
+  await page.goto("/");
+  const ways = page.getByRole("region", { name: "How do you sell?" });
+  for (const [name, href, id] of [
+    ["At the counter", "/products/app", "pos"],
+    ["With a link", "/products/dashboard", "link"],
+    ["On your website", "/products/api", "integrate"],
+  ]) {
+    await expect(ways.getByRole("link", { name })).toHaveAttribute("href", href);
+    // `#pos` and `#integrate` were sections of this page.
+    await expect(ways.locator(`#${id}`)).toHaveCount(1);
+  }
+  await expect(page.getByText("The customer confirms the order in the app")).toBeVisible();
+  await expect(page.getByText(/closed alpha/).first()).toBeVisible();
+});
