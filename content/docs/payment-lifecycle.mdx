@@ -191,7 +191,7 @@ judges each coin at the contract address:
 - **Extra coins**: a second funded coin at the same address (the buyer paid twice) is listed in
   `extraCoins` with the flag `extra_coin`. You may refund it before `claimAt`; otherwise it is
   claimed for you with the payment. Its spends never change the payment's status. The flag stays
-  afterwards: only `extraCoins` says whether there is still one to refund.
+  afterwards: `extraCoins` lists the ones still at the address (not one the buyer disputed).
 
 ## Flags
 

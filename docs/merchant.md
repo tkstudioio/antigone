@@ -242,7 +242,7 @@ the API knows, so it filters the rows of the page on screen (`rowNeedsAttention`
 server-side. The whole row is clickable (and its description is a real link for the keyboard). Each row:
 description and reference, status badge (merchant labels, below), "Customer confirmed" when the buyer stored a release
 that parses (`parseBuyerRelease`; legacy contract versions only), the flags the merchant can act on (each row carries
-`extraCoins`, so "Paid twice" shows only while there is an extra payment to refund), amount (with
+`extraCoins`, null when what is stored cannot be read), amount (with
 "received X" under it only when `paidAmount` differs) and created. The list refreshes every 10 s while any row
 is `created` or `awaiting_payment`. A hand-edited `?page` is clamped to 1..10,000 before the request; a page past the
 last one shows "No payments on page N" with **Go to page 1**. `GET /api/merchant/payments`
@@ -289,11 +289,8 @@ verification alert if needed, the flags the merchant can act on (`PaymentFlags o
 twice, paid late, arrived with a token or close to expiry, renewal overdue, recovery needed, automatic step failing (until the payment settles); `flagText` in
 `src/lib/payment-flag-text.ts`, which depends on where the payment stands: a flag that speaks of another
 coin never tells the merchant of a `paid` payment not to ship, and once a payment settles only what an extra
-coin still needs stays actionable, [lifecycle.md](lifecycle.md#flags); "Paid twice" asks for a refund only while an extra
-coin is listed, because afterwards the only refund left is the payment's own: then it becomes "Extra payment gone" in the
-technical details, or, with the flag `unrolled` on a payment not settled yet, "Check the extra payment", as the coin may be stuck on-chain), the pending refund offer,
-an **Extra payment** row with its own refund for each extra coin (not for one this browser finds already paid out or
-given back on the network, `endedOf`, whatever the gateway still lists; the row stays while its refund dialog is open, for the result), the dispute chat and one **Summary** (the line items,
+coin still needs stays actionable, [lifecycle.md](lifecycle.md#flags)), the pending refund offer,
+an **Extra payment** row with its own refund for each extra coin (`extraPayments`, `src/lib/merchant/extra-payments.ts`), the dispute chat and one **Summary** (the line items,
 amount, service fee and, while it is certain, what you receive). On their left (`lg` and up; under them on smaller
 screens) one card: **Customer's receipt** on top once the customer started paying (QR + copy link of the buyer's page;
 not a click-through, the merchant's own browser must not open it), then **Progress** (`PaymentTimeline`: the payment's

@@ -9,7 +9,6 @@ import {
   disputeEndOf,
   disputeHeld,
   disputeTxidOf,
-  endedOf,
   everFunded,
   isOwnCoinStranded,
   liveOf,
@@ -223,22 +222,6 @@ describe("pickExtraCoin", () => {
     expect(() => pickExtraCoin(history([coin("1"), spent]), outpointOf(spent))).toThrow(
       /no longer/
     );
-  });
-});
-
-describe("endedOf", () => {
-  it("lists the coins whose end is known, and no other", () => {
-    const ended = [coin("1", spentBy("refund")), coin("2", spentBy("claim"))];
-    const others = [
-      coin("3"),
-      coin("4", { isUnrolled: true }),
-      coin("5", { isSwept: true }),
-      coin("6", { settledBy: COMMIT }),
-      coin("7", spentBy("dispute")),
-    ];
-    expect(endedOf(history([...ended, ...others]))).toEqual(ended.map(outpointOf));
-    // The transaction that spent it cannot be read: nothing is concluded.
-    expect(endedOf(history(ended, new Map()))).toEqual([]);
   });
 });
 

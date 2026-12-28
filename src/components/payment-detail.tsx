@@ -42,7 +42,7 @@ import {
   type MerchantPaymentDetail,
   type MerchantVerification,
 } from "@/hooks/payments";
-import type { ExtraCoin } from "@/lib/backend/mutations-sync";
+import { extraPayments, type ExtraPayment, type ExtraState } from "@/lib/merchant/extra-payments";
 import { anchorVerification } from "@/lib/merchant/verification";
 import { cn, formatPrice } from "@/lib/utils";
 
@@ -57,6 +57,14 @@ const LAYOUT =
   "grid min-w-0 gap-6 lg:grid-cols-[20rem_minmax(0,1fr)] lg:grid-rows-[auto_1fr] lg:items-start";
 const MAIN = "min-w-0 lg:col-start-2";
 const ASIDE = "min-w-0 lg:col-start-1 lg:row-span-2 lg:row-start-1";
+
+const EXTRA_TEXT: Record<ExtraState, string> = {
+  refundable: "Refund it before the review period ends, or it pays out to you.",
+  review: "The customer reported a problem with it, so it is on hold. You can refund it.",
+  stuck:
+    "It cannot be refunded from here: contact support. Don't refund this payment in its place.",
+  unchecked: "Not checked on the network yet.",
+};
 
 const BACK = { href: "/dashboard", label: "Payments" };
 
@@ -141,7 +149,7 @@ function PaymentView({
   const key = useMerchantKey();
   const live = COIN_LIVE.includes(payment.status);
   const [refunding, setRefunding] = useState(false);
-  const [refundingExtra, setRefundingExtra] = useState<ExtraCoin | null>(null);
+  const [refundingExtra, setRefundingExtra] = useState<ExtraPayment | null>(null);
   // The payment's funds as the network shows them at the verified contract. The gateway's own
   // outpoint is used only until that read answers, and its value never for a refund.
   const found = network.data?.coin ?? null;
@@ -150,19 +158,15 @@ function PaymentView({
   // The payment's own coin put on-chain; null until the network was read. No action is offered on it:
   // `coin` is then null, or another transfer that can still be moved.
   const stranded = live && network.data ? network.data.stranded : null;
-  // The gateway may not have seen yet that an extra payment went back or was paid out.
-  const extraCoins = payment.extraCoins.filter(
-    (extra) => !network.data?.ended.includes(extra.outpoint)
+  const { extras, rows: extraRows } = extraPayments(
+    payment.extraCoins,
+    network.data?.extras,
+    refundingExtra
   );
-  // The one whose refund dialog is open keeps its row, or the dialog would go before its result.
-  const extraRows =
-    refundingExtra && !extraCoins.some((extra) => extra.outpoint === refundingExtra.outpoint)
-      ? [...extraCoins, refundingExtra]
-      : extraCoins;
   // Only the very coin the watcher follows proves that a flag speaks of another one.
   const flagged = {
     ...payment,
-    extraCoins,
+    extraCoins: extras,
     ownCoinLive: found !== null && network.data?.outpoint === payment.coinOutpoint,
   };
   const fundsMissing =
@@ -291,9 +295,7 @@ function PaymentView({
                 <span className="text-sm font-sans-medium text-foreground">
                   Extra payment · {formatPrice(network.data?.values[extra.outpoint] ?? extra.value)}
                 </span>
-                <span className="text-xs text-muted-foreground">
-                  Refund it before the review period ends, or it pays out to you.
-                </span>
+                <span className="text-xs text-muted-foreground">{EXTRA_TEXT[extra.state]}</span>
               </div>
               <RefundDialog
                 paymentId={payment.id}

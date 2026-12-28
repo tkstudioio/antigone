@@ -207,7 +207,7 @@ export function receivedState<C extends HistoryCoin>(
 }
 
 /** The spends that end a payment: after one of them, another funded coin there is an extra. */
-const ENDS: readonly CoinFate[] = [
+export const ENDS: readonly CoinFate[] = [
   "release",
   "claim",
   "refund",
@@ -215,11 +215,6 @@ const ENDS: readonly CoinFate[] = [
   "arbitrate",
   "fallback",
 ];
-
-/** The coins the network shows were paid out or given back, whatever the gateway still lists. */
-export function endedOf<C extends HistoryCoin>(history: PastCoin<C>[]): string[] {
-  return history.filter((c) => ENDS.includes(c.fate)).map((c) => outpointOf(c.coin));
-}
 
 /**
  * An EXTRA coin (a second payment) the gateway lists. It is one only if the network shows another

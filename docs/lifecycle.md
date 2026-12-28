@@ -225,8 +225,22 @@ reports `isSpent`, `spentBy`, `arkTxId`, `settledBy` or `isUnrolled` (`isCoinSpe
 exposed as an array in the merchant API. The merchant dashboard shows each one with an explanation that
 depends on the payment's status (`flagText`, `src/lib/payment-flag-text.ts`)
 ([merchant.md](merchant.md#payments-dashboard)); nothing alerts anyone today.
-Because a flag stays, `extra_coin` alone does not say that an extra coin is **still** there: `extraCoins` does. It is empty
-once each was refunded, claimed, disputed or put on-chain (which also raises `unrolled`).
+
+**`extra_coin`** stays when the extra coin does not: `extraCoins` is empty once each was refunded, claimed, disputed or put
+on-chain (which also raises `unrolled`), and it still lists one that is swept or carries an asset, which the app cannot refund.
+The only refund that then works is the payment's own, so the merchant is asked for one ("Paid twice") only when an
+extra coin can go back. The payment's page holds each listed coin against the network (`extraPayments`,
+`src/lib/merchant/extra-payments.ts`):
+
+| The network shows it                                            | The page                                                                           |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| live at the open script                                         | asks for its refund                                                                |
+| live at the disputed script (`extrasUnderReview`; never listed) | "under review", with its refund                                                    |
+| swept, expired, with an asset, on-chain                         | "cannot be refunded from here", button disabled, not to refund the payment instead |
+| paid out or given back                                          | drops it, whatever the gateway still lists                                         |
+| not read yet, or its spend cannot be read                       | "not checked", button disabled                                                     |
+
+A list row has the flags only: beside `carries_asset` or `swept` it says "Check the extra payment".
 
 | Flag                | Set when                                                                                                                                                           |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

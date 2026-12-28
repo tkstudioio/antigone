@@ -464,6 +464,11 @@ describe("listMerchantPayments", () => {
     expect(await listed()).toMatchObject({ flags: ["extra_coin"], extraCoins: [extra] });
     await db.payment.update({ where: { id: payment.id }, data: { extraCoins: null } });
     expect(await listed()).toMatchObject({ flags: ["extra_coin"], extraCoins: [] });
+    // Unreadable is not "none", and takes no other row down.
+    for (const extraCoins of ["{", '"x"']) {
+      await db.payment.update({ where: { id: payment.id }, data: { extraCoins } });
+      expect(await listed()).toMatchObject({ extraCoins: null });
+    }
   });
 
   it("flags a signed release only when it parses, as the detail does", async () => {

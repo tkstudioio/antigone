@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { actionableFlags, flagText, rowNeedsAttention } from "@/lib/payment-flag-text";
+import type { ExtraState } from "@/lib/merchant/extra-payments";
 import { PAYMENT_FLAGS, type PaymentFlag } from "@/lib/payment-flags";
 
 const paid = { status: "paid", amount: 1000, paidAmount: 1000 } as const;
@@ -51,7 +52,7 @@ describe("a customer who paid twice", () => {
   const listed = { outpoint: `${"b".repeat(64)}:0`, value: 1000 };
 
   it("asks to refund the extra payment while there is one", () => {
-    for (const extraCoins of [[listed], undefined]) {
+    for (const extraCoins of [[listed], undefined, null]) {
       expect(flagText("extra_coin", { ...twice, extraCoins })).toMatchObject({
         text: expect.stringMatching(/Refund the extra one/),
         actionable: true,
@@ -60,29 +61,61 @@ describe("a customer who paid twice", () => {
     expect(rowNeedsAttention({ ...twice, extraCoins: [listed] })).toBe(true);
   });
 
+  const inPlace = /Don't refund this payment in its place/;
+  const seen = (...states: ExtraState[]) => states.map((state) => ({ ...listed, state }));
+
   it("asks for no refund once no extra payment is left: the only one to refund is the good one", () => {
     for (const status of ["awaiting_payment", "paid", "disputed", "released"] as const) {
-      const payment = { ...twice, status, extraCoins: [] };
-      const { label, text, actionable } = flagText("extra_coin", payment);
+      const { label, text, actionable } = flagText("extra_coin", {
+        ...twice,
+        status,
+        extraCoins: [],
+      });
       expect(label).not.toBe("Paid twice");
-      expect(text).not.toMatch(/Refund the extra one/);
-      expect(text).toMatch(/not affected/);
+      expect(text).toMatch(inPlace);
+      // It may be under review or stuck, unseen: nothing says that it went back.
+      expect(`${label} ${text}`).not.toMatch(/gone|not affected|Refund the extra one/);
       expect(actionable).toBe(false);
     }
     expect(rowNeedsAttention({ ...twice, extraCoins: [] })).toBe(false);
   });
 
-  it("goes on telling when the extra payment may be stuck on-chain, not gone", () => {
+  it("says that the extra payment may be stuck on-chain", () => {
     const stuck = { ...twice, flags: ["extra_coin", "unrolled"] as PaymentFlag[], extraCoins: [] };
-    // The list does not know where the payment's own coin is; the detail does. Both say it.
-    for (const ownCoinLive of [true, undefined]) {
-      const payment = { ...stuck, ownCoinLive };
-      expect(actionableFlags(payment)).toContain("extra_coin");
-      const { text } = flagText("extra_coin", payment);
-      expect(text).toMatch(/only you and the customer can move it, together/);
-      expect(text).toMatch(/Don't refund this payment/);
+    const { text, actionable } = flagText("extra_coin", stuck);
+    expect(text).toMatch(/only you and the customer can move it, together/);
+    expect(text).toMatch(inPlace);
+    expect(actionable).toBe(true);
+    const settled = flagText("extra_coin", { ...stuck, status: "released" });
+    expect(settled).toMatchObject({ text, actionable: false });
+  });
+
+  it("asks for a refund only of an extra payment that can go back", () => {
+    const say = (...states: ExtraState[]) =>
+      flagText("extra_coin", { ...twice, extraCoins: seen(...states) });
+    expect(say("refundable").label).toBe("Paid twice");
+    expect(say("stuck", "refundable").label).toBe("Paid twice");
+    expect(say("review").label).toBe("Extra payment under review");
+    expect(say("stuck").text).toMatch(/cannot be refunded from here: contact support/);
+    expect(say("unchecked").text).not.toMatch(/cannot be refunded/);
+    for (const state of ["stuck", "unchecked"] as const) {
+      expect(say(state)).toMatchObject({ text: expect.stringMatching(inPlace), actionable: true });
     }
-    expect(flagText("extra_coin", { ...stuck, status: "released" }).actionable).toBe(false);
+  });
+
+  it("is neutral in a list row whose extra payment may not be refundable", () => {
+    for (const flag of ["carries_asset", "swept"] as const) {
+      const row = { ...twice, flags: ["extra_coin", flag] as PaymentFlag[], extraCoins: [listed] };
+      expect(flagText("extra_coin", row).label).toBe("Check the extra payment");
+      expect(rowNeedsAttention(row)).toBe(true);
+    }
+  });
+
+  it("says that an extra payment is what remains after a refund", () => {
+    for (const extraCoins of [[listed], seen("refundable"), seen("review")]) {
+      const { text } = flagText("extra_coin", { ...twice, status: "refunded", extraCoins });
+      expect(text).toMatch(/already went back.*nothing would be left/);
+    }
   });
 });
 
@@ -99,7 +132,7 @@ describe("rowNeedsAttention", () => {
   it("keeps only what an extra coin can still need once the payment settled", () => {
     const settled = { ...row, status: "released", flags: [...PAYMENT_FLAGS] } as const;
     const flags = { ...settled, flags: [...PAYMENT_FLAGS] };
-    expect(actionableFlags({ ...flags, extraCoins: [{}] }).sort()).toEqual([
+    expect(actionableFlags({ ...flags, extraCoins: [{ value: 1000 }] }).sort()).toEqual([
       "extra_coin",
       "renew_overdue",
       "swept",

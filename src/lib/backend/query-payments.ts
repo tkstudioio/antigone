@@ -67,8 +67,16 @@ const linkTermsOf = ({
   cancelUrl,
 }: Payment) => ({ id, merchantPubkey, amount, description, reference, successUrl, cancelUrl });
 
-const extraCoinsOf = (row: Pick<Payment, "extraCoins">) =>
-  row.extraCoins ? (JSON.parse(row.extraCoins) as ExtraCoin[]) : [];
+/** Null when what is stored cannot be read: an extra coin may be there. */
+function parseExtraCoins(text: string | null): ExtraCoin[] | null {
+  if (!text) return [];
+  try {
+    const value: unknown = JSON.parse(text);
+    return Array.isArray(value) ? (value as ExtraCoin[]) : null;
+  } catch {
+    return null;
+  }
+}
 
 const iso = (date: Date | null) => (date ? date.toISOString() : null);
 
@@ -89,7 +97,7 @@ export function toPaymentDto(row: Payment): PaymentDto {
     paidAt: iso(row.paidAt),
     paidAmount: row.paidAmount === null ? null : Number(row.paidAmount),
     flags: parseFlags(row.flags),
-    extraCoins: extraCoinsOf(row),
+    extraCoins: row.extraCoins ? (JSON.parse(row.extraCoins) as ExtraCoin[]) : [],
     refundedAmount: row.refundedAmount === null ? null : Number(row.refundedAmount),
     items,
     refundedItems: parseItemRefunds(row.refundedItems),
@@ -121,13 +129,14 @@ export type MerchantPaymentRow = Pick<
   | "paidAmount"
   | "refundedAmount"
   | "flags"
-  | "extraCoins"
   | "paidAt"
   | "settledAt"
 > & {
   description: string;
   createdAt: string;
   buyerRelease: boolean;
+  /** The extra payments still there; null when not known. */
+  extraCoins: ExtraCoin[] | null;
   /**
    * The stored payment is not the one created, or cannot be read. Its description is a placeholder and its
    * amount and status are not to be believed.
@@ -193,7 +202,7 @@ export async function listMerchantPayments(
         paidAmount: row.paidAmount === null ? null : Number(row.paidAmount),
         refundedAmount: row.refundedAmount === null ? null : Number(row.refundedAmount),
         flags: parseFlags(row.flags),
-        extraCoins: extraCoinsOf(row),
+        extraCoins: parseExtraCoins(row.extraCoins),
         paidAt: iso(row.paidAt),
         settledAt: iso(row.settledAt),
         description: altered ? UNREADABLE : row.description,

@@ -1,3 +1,4 @@
+import type { ExtraState } from "@/lib/merchant/extra-payments";
 import type { PaymentFlag } from "@/lib/payment-flags";
 import type { PaymentStatus } from "@/lib/payment-status";
 
@@ -19,8 +20,11 @@ export type FlagContext = {
   amount: number;
   /** Sats of the payment's own coin, or null before one. */
   paidAmount: number | null;
-  /** The extra payments still there. Left out where it is not known (the admin's page). */
-  extraCoins?: readonly unknown[];
+  /**
+   * The extra payments still there, with what the network says of each where this browser read it (not in a
+   * list row). Null or left out where not known.
+   */
+  extraCoins?: readonly { value: number; state?: ExtraState }[] | null;
   /** Everything raised on the payment: one flag can explain another. */
   flags?: readonly PaymentFlag[];
   /** This browser found the payment's own coin, spendable, on the network. Left out where unknown. */
@@ -122,6 +126,56 @@ const SETTLED: readonly PaymentStatus[] = ["released", "refunded", "resolved"];
 /** Flags an extra coin can raise: they can outlive the payment's settlement, with that coin. */
 const FROM_EXTRA: readonly PaymentFlag[] = ["extra_coin", "swept", "renew_overdue"];
 
+/**
+ * The flag outlives the extra payment, and asking for a refund that only the payment itself can still give
+ * would get the good one refunded: so it is asked only for an extra coin that can go back.
+ */
+function extraCoinText(
+  { status, flags = [] }: FlagContext,
+  extras: readonly { value: number; state?: ExtraState }[]
+): FlagText {
+  const any = (state: ExtraState) => extras.some((extra) => extra.state === state);
+  const settled = SETTLED.includes(status);
+  const check = (text: string, actionable = true) => ({
+    label: "Check the extra payment",
+    text: `More than one payment arrived for this link${text} Don't refund this payment in its place.`,
+    actionable,
+  });
+  if (extras.length === 0) {
+    // One put on-chain is not listed either, and its money is still there.
+    return flags.includes("unrolled")
+      ? check(
+          ", and no extra one can be refunded from here any more. If you did not refund it, it may have been moved onto the Bitcoin blockchain: then only you and the customer can move it, together.",
+          !settled
+        )
+      : check(". There is no extra one to refund from here now.", false);
+  }
+  // A list row knows only the flags, which do not say whose coin they are about.
+  const suspect = flags.includes("carries_asset") || flags.includes("swept");
+  const refundable =
+    any("refundable") || any("review") || (extras.every((extra) => !extra.state) && !suspect);
+  if (!refundable) {
+    return any("stuck") && !any("unchecked")
+      ? check(", and the extra one cannot be refunded from here: contact support.")
+      : check(". The extra one, if it can still go back, has its own Refund extra button.");
+  }
+  if (status === "refunded") {
+    return {
+      label: "Another payment left",
+      text: "One payment already went back to the customer, and this extra one is what remains. Refund it only if you mean to give that back too: nothing would be left for you here.",
+      actionable: true,
+    };
+  }
+  if (any("review") && !any("refundable")) {
+    return {
+      label: "Extra payment under review",
+      text: "The customer paid twice and reported a problem with the extra payment, so it is on hold. Refund it with its own Refund extra button.",
+      actionable: true,
+    };
+  }
+  return BASE.extra_coin;
+}
+
 /** What `flag` tells the merchant about this payment, as it stands now. */
 export function flagText(flag: PaymentFlag, payment: FlagContext): FlagText {
   const { status, amount, paidAmount, extraCoins } = payment;
@@ -178,22 +232,7 @@ export function flagText(flag: PaymentFlag, payment: FlagContext): FlagText {
       actionable: false,
     };
   }
-  // The flag outlives the extra payment. Asking for its refund then would get the payment itself refunded.
-  if (flag === "extra_coin" && extraCoins?.length === 0) {
-    // One put on-chain is not listed any more either, and its money is still there.
-    if (payment.flags?.includes("unrolled") && !SETTLED.includes(status)) {
-      return {
-        label: "Check the extra payment",
-        text: "More than one payment arrived for this link, and no extra one can be refunded from here any more. If you did not refund it, it may have been moved onto the Bitcoin blockchain: then only you and the customer can move it, together. Don't refund this payment in its place.",
-        actionable: true,
-      };
-    }
-    return {
-      label: "Extra payment gone",
-      text: "More than one payment arrived for this link. There is no extra one left to refund, and this payment is not affected.",
-      actionable: false,
-    };
-  }
+  if (flag === "extra_coin" && extraCoins) return extraCoinText(payment, extraCoins);
   if (SETTLED.includes(status)) {
     const open = FROM_EXTRA.includes(flag) && (!extraCoins || extraCoins.length > 0);
     return { ...base, actionable: base.actionable && open };

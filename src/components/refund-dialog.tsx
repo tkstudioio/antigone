@@ -67,6 +67,8 @@ export function RefundDialog({
   const [mode, setMode] = useState<Mode>("full");
   const [step, setStep] = useState<Step>("choose");
   const refund = useRefundCoin(paymentId);
+  // Once confirmed, the amount reviewed: the network stops showing the funds as they move.
+  const amount = refund.isPending || refund.isSuccess ? refund.variables.reviewed : lastSeenValue;
 
   function onOpenChange(next: boolean) {
     if (refund.isPending) return;
@@ -75,13 +77,19 @@ export function RefundDialog({
     if (!next) {
       setMode("full");
       setStep("choose");
+      refund.reset();
     }
   }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger asChild>
-        <Button size="sm" variant="outline" action="muted" disabled={!verified}>
+        <Button
+          size="sm"
+          variant="outline"
+          action="muted"
+          disabled={!verified || (extra && lastSeenValue === null)}
+        >
           <Undo2 />
           {label}
         </Button>
@@ -96,9 +104,7 @@ export function RefundDialog({
               </DialogTitle>
               <DialogDescription>
                 {step === "sent-full"
-                  ? extra
-                    ? "The extra payment is on its way back to the customer. The payment itself is not affected."
-                    : `${lastSeenValue === null ? "The payment" : formatPrice(lastSeenValue)} is on its way back to the customer. The payment page shows it as refunded.`
+                  ? `${amount === null ? "The payment" : formatPrice(amount)} is on its way back to the customer. ${extra ? "Only the extra payment was refunded." : "The payment page shows it as refunded."}`
                   : "The customer can accept it from their receipt. The payment page shows the offer until they do, or until you replace it."}
               </DialogDescription>
             </DialogHeader>
@@ -160,7 +166,7 @@ export function RefundDialog({
               <DetailList className="divide-transparent">
                 <DetailRow label="Back to the customer">
                   <span className="font-mono tabular-nums">
-                    {lastSeenValue === null ? "—" : formatPrice(lastSeenValue)}
+                    {amount === null ? "—" : formatPrice(amount)}
                   </span>
                 </DetailRow>
                 <DetailRow label="Refund address" mono>
@@ -191,7 +197,7 @@ export function RefundDialog({
                   )
                 }
               >
-                Refund {lastSeenValue === null ? "everything" : formatPrice(lastSeenValue)}
+                Refund {amount === null ? "everything" : formatPrice(amount)}
               </Button>
             </DialogFooter>
           </>
