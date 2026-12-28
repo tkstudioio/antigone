@@ -423,7 +423,8 @@ function DisputeView({ dispute: d, refreshFailed }: { dispute: Dispute; refreshF
           <PaymentFlags
             payment={{
               ...d,
-              status: d.status as PaymentStatus,
+              // As the network shows it: a settled payment can have another coin still in dispute.
+              status: access.status,
               paidAmount: d.coinValue,
               audience: "admin",
             }}

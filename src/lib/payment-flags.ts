@@ -93,7 +93,9 @@ const WHILE_OPEN: readonly PaymentFlag[] = ["spend_failing", "unreadable"];
 
 /**
  * The flags still worth showing. Flags are never removed, but `spend_failing` is about a spend
- * being retried and `unreadable` about following the payment: once it settled, neither matters.
+ * being retried and `unreadable` about following the payment: once it settled, neither matters, unless
+ * another coin of the buyer's is left. Where the page knows of one it says so: the admin's passes
+ * "disputed" while funds are in dispute, the merchant's asks `flagText` with the extra coins it found.
  */
 export function liveFlags(flags: PaymentFlag[], status: PaymentStatus): PaymentFlag[] {
   return SETTLED.includes(status) ? flags.filter((flag) => !WHILE_OPEN.includes(flag)) : flags;

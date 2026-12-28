@@ -124,7 +124,13 @@ const BASE: Record<PaymentFlag, FlagText> = {
 
 const SETTLED: readonly PaymentStatus[] = ["released", "refunded", "resolved"];
 /** Flags an extra coin can raise: they can outlive the payment's settlement, with that coin. */
-const FROM_EXTRA: readonly PaymentFlag[] = ["extra_coin", "swept", "renew_overdue"];
+const FROM_EXTRA: readonly PaymentFlag[] = [
+  "extra_coin",
+  "swept",
+  "renew_overdue",
+  "spend_failing",
+  "unreadable",
+];
 
 /**
  * The flag outlives the extra payment, and asking for a refund that only the payment itself can still give

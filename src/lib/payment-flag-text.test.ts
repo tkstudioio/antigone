@@ -137,7 +137,9 @@ describe("rowNeedsAttention", () => {
     expect(actionableFlags({ ...flags, extraCoins: [{ value: 1000 }] }).sort()).toEqual([
       "extra_coin",
       "renew_overdue",
+      "spend_failing",
       "swept",
+      "unreadable",
     ]);
     expect(actionableFlags({ ...flags, extraCoins: [] })).toEqual([]);
   });
