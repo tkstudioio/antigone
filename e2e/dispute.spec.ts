@@ -53,12 +53,21 @@ async function splitInHalf(adminPage: Page) {
   await confirm.getByRole("button", { name: "Send verdict" }).click();
 }
 
+/** The dispute's page after the 50-50 verdict: the record, how the network says it ended, nothing to decide. */
+async function expectClosedByVerdict(adminPage: Page) {
+  await expect(adminPage.getByText("Verdict signed", { exact: true })).toBeVisible(settles);
+  await expect(adminPage.getByText("Buyer 835 sats, transaction")).toBeVisible();
+  await expect(adminPage.getByText("This dispute is closed", { exact: true })).toBeVisible(settles);
+  await expect(adminPage.getByText("split by a verdict signed with your key")).toBeVisible();
+  await expect(adminPage.getByRole("button", { name: "Review verdict" })).toBeHidden();
+  await expect(adminPage.getByText("Under review", { exact: true })).toBeHidden();
+}
+
 test("the reviewer splits a disputed payment", async ({
   page,
   customerPage,
   openBrowser,
   wallet,
-  allowErrors,
 }) => {
   test.setTimeout(DISPUTE_TIMEOUT_MS);
   const payment = await createPaidPayment(page, customerPage, wallet, PAYMENT);
@@ -85,35 +94,17 @@ test("the reviewer splits a disputed payment", async ({
     }
   }
 
-  // The admin's page asks again for a dispute that is over: the test below.
-  allowErrors(/status of 404/, /\/api\/admin\/disputes\//);
   await splitInHalf(adminPage);
   await expect(adminPage.getByText("Verdict signed and sent")).toBeVisible(settles);
+  await expectClosedByVerdict(adminPage);
 
   // The money itself, as the customer's browser finds it: not a status of the gateway.
   await expectRefundWallet(customerPage, "835 sats");
   await expect(paymentStatus(page, "Review closed")).toBeVisible(settles);
-});
 
-// The app is wrong: once the verdict settles, the page says "Dispute not found" (its API answers 404).
-// Once fixed, fold this into the test above, whose `allowErrors` for that 404 then goes.
-test.fixme("the reviewer still sees the verdict they signed", async ({
-  page,
-  customerPage,
-  openBrowser,
-  wallet,
-}) => {
-  test.setTimeout(DISPUTE_TIMEOUT_MS);
-  const payment = await createPaidPayment(page, customerPage, wallet, PAYMENT);
-  await reportProblem(customerPage, REASON);
-  const adminPage = await openBrowser();
-  await openDispute(adminPage, payment);
-  await splitInHalf(adminPage);
-
-  await expect(paymentStatus(page, "Review closed")).toBeVisible(settles);
-  // Loaded again: the open page may still show the dispute as it was before the verdict settled.
+  // Once the gateway knows it too, the admin still finds the verdict and the conversation.
   await adminPage.reload();
   await unlock(adminPage, ADMIN_USERNAME);
-  await expect(adminPage.getByText("Verdict signed", { exact: true })).toBeVisible();
-  await expect(adminPage.getByText("Dispute not found")).toBeHidden();
+  await expectClosedByVerdict(adminPage);
+  for (const { text } of messages) await expect(chatMessage(adminPage, text)).toBeVisible(settles);
 });

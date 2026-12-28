@@ -157,7 +157,8 @@ fixture: one per file, with 10,000 sats for all its tests, which run in turn and
   customer accepts on the receipt. The money is then in the wallet of the receipt, as the customer's browser reads it
   from the network, and the merchant sees the status on the payment and in the list.
 - `e2e/dispute.spec.ts`: the customer reports a problem, the three parties write in the chat (`reportProblem` and `say`,
-  `e2e/dispute.ts`), and the admin splits the payment in a third browser; the customer's half is then in the receipt's wallet.
+  `e2e/dispute.ts`), and the admin splits the payment in a third browser; the customer's half is then in the receipt's wallet,
+  and the admin's page, also loaded again, shows the verdict and the conversation of the closed dispute.
 - `e2e/dispute-settled.spec.ts`: during the review the merchant refunds everything, or both agree on a part, which takes
   the dispute off the admin's list.
 - `e2e/paid-receipt.spec.ts`: the receipt code opens the receipt in another browser, without the whole link, and from
@@ -248,7 +249,6 @@ then the docs of these pages describe the intended behaviour.
 
 | `test.fixme`                                                                 | Expected                                                  | Actual                                                                                                | Cause                                                                                                                                            |
 | ---------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `dispute`: the reviewer still sees the verdict they signed                   | "Verdict signed" on the dispute's page                    | "Dispute not found" once the payment is `resolved`                                                    | `DETAIL_WHERE` in `src/lib/backend/query-admin-disputes.ts` leaves out `resolved`                                                                |
 | `wrong-payments`: the merchant is told that the extra payment went back      | the dialog's "Refund sent", and no more "Paid twice"      | the dialog disappears, the page still says "Refund the extra one"                                     | the dialog lives in the row of the extra payment, which goes away; flags are never cleared                                                       |
 | `windows/deadlines`: the merchant's open page follows the payout             | **Claim now** opens at its date, then "Paid out just now" | disabled until a reload; the button goes away before the text shows (**Renew now** has the same code) | two: the button reads the clock once, as it is mounted; and the button is unmounted when the refetch removes the coin, and its text with it      |
 | `windows/deadlines`: the customer is told that nobody decided                | no mention of a decision, and "Sent just now"             | "The reviewer decided…", and the button goes away before the text shows                               | `src/components/payment-page.tsx` does not pass the view's `verdict` on, and `receiptHeroText` takes none; the missing text: as in the row above |
