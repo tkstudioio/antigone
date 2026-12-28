@@ -145,16 +145,16 @@ its coins and history and could be lost apart from the records.
 
 ## Failure and recovery
 
-| Case                                                       | What happens                                                                                                      | Page shows                                                                                |
-| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| Invoice not paid, expires                                  | nothing locked                                                                                                    | "Invoice expired", **New invoice** if the window allows, else the normal `expired` stage  |
-| Paid, solver never locks                                   | the held payment fails back to the payer at its timeout (**assumption**: hold invoice)                            | "Waiting for the Lightning payment to settle…", then "not completed, your wallet refunds" |
-| Paid, locked, tab closed, reopened before `refundLocktime` | the client resumes from `ln:<id>` and claims                                                                      | "Payment received, completing…"                                                           |
-| Paid, locked, never reopened in this browser before 2 h    | solver reclaims the lockup; the invoice was never settled, so the payer is refunded (**assumption**)              | (another device cannot help: the salt is only here)                                       |
-| Claimed, forward not done (closed tab, error)              | the coin sits in the buyer's wallet = refund wallet                                                               | **Complete payment** (this or any device with the receipt code), or Send to my wallet     |
-| Forward done, sync slow                                    | the watcher picks it up at the next poll/tick                                                                     | "Payment sent, confirming…" until `paid`                                                  |
-| Buyer also paid with the Arkade QR                         | an extra coin, as today                                                                                           | the existing "You paid more than once" card                                               |
-| Forward twice (two tabs)                                   | guarded: before sending, read the open script's coins from the indexer; a funded coin already there means no send | —                                                                                         |
+| Case                                                       | What happens                                                                                                      | Page shows                                                                                                                   |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Invoice not paid, expires                                  | nothing locked                                                                                                    | the [warning](checkout/lightning.md#maybe-paid) until the refund time, **I didn't pay it: new invoice** if the window allows |
+| Paid, solver never locks                                   | the held payment fails back to the payer at its timeout (**assumption**: hold invoice)                            | "Waiting for the Lightning payment to settle…", then "not completed, your wallet refunds"                                    |
+| Paid, locked, tab closed, reopened before `refundLocktime` | the client resumes from `ln:<id>` and claims                                                                      | "Payment received, completing…"                                                                                              |
+| Paid, locked, never reopened in this browser before 2 h    | solver reclaims the lockup; the invoice was never settled, so the payer is refunded (**assumption**)              | (another device cannot help: the salt is only here)                                                                          |
+| Claimed, forward not done (closed tab, error)              | the coin sits in the buyer's wallet = refund wallet                                                               | **Complete payment** (this or any device with the receipt code), or Send to my wallet                                        |
+| Forward done, sync slow                                    | the watcher picks it up at the next poll/tick                                                                     | "Payment sent, confirming…" until `paid`                                                                                     |
+| Buyer also paid with the Arkade QR                         | an extra coin, as today                                                                                           | the existing "You paid more than once" card                                                                                  |
+| Forward twice (two tabs)                                   | guarded: before sending, read the open script's coins from the indexer; a funded coin already there means no send | —                                                                                                                            |
 
 **Complete payment** (refund wallet card, receipt-code unlock): shown when the payment is unpaid, the
 contract is verified, the wallet holds at least `amount` and the forward guards pass. It is the
@@ -181,7 +181,7 @@ forwarded(txid)`, plus `invoice-expired`, `refused(reason)`, `failed(error)`.
 - The forward runs under a Web Lock.
 - Creating an invoice quotes first.
 - The Lightning tab is forced while a swap settles (and while its sats wait in the wallet).
-- `invoice-expired` is activity `none`; `forwarded` is `active`.
+- `invoice-expired` is activity `none`, but `active` until its refund time ([warning](checkout/lightning.md#maybe-paid)); `forwarded` is `active`.
 
 ## Phased plan
 

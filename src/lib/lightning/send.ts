@@ -199,7 +199,7 @@ export async function requestAddressInvoice(
 /** A Lightning send swap as the card needs it. */
 export type SendSwap = {
   id: string;
-  /** The package's `Outcome`, or `UNKNOWN` (`stage.ts`). */
+  /** The package's `Outcome`. */
   outcome: string;
   /** The invoice amount. */
   sats: number;
@@ -210,6 +210,8 @@ export type SendSwap = {
   refundAtSec: number | null;
   createdAtSec: number;
   failure: string | null;
+  /** This page cannot follow it (`notResumed`), nor say whether anything was sent. */
+  lost?: boolean;
 };
 
 /** Null for a swap that is not a send from this wallet (a receive of the same key). */

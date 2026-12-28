@@ -4,6 +4,7 @@ import {
   hasLightningRecords,
   LocalSwapRepository,
   readForward,
+  SwapStorageError,
   writeForward,
 } from "@/lib/lightning/store";
 
@@ -90,8 +91,8 @@ describe("LocalSwapRepository", () => {
       },
     };
     const repo = new LocalSwapRepository(ID, storage);
-    await expect(repo.saveSwapRecord(record("a"))).rejects.toThrow("quota");
-    await expect(repo.createSwapRecordIfAbsent(record("a"))).rejects.toThrow("quota");
+    await expect(repo.saveSwapRecord(record("a"))).rejects.toThrow(SwapStorageError);
+    await expect(repo.createSwapRecordIfAbsent(record("a"))).rejects.toThrow(SwapStorageError);
     expect(writeForward(ID, { txid: "t", at: 1 }, storage)).toBe(false);
     await expect(new LocalSwapRepository(ID, null).saveSwapRecord(record("a"))).rejects.toThrow();
   });

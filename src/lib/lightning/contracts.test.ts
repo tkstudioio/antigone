@@ -8,7 +8,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CheckoutStorage } from "@/lib/checkout-key";
-import { lostSwaps, SwapContractRepository } from "@/lib/lightning/contracts";
+import { SwapContractRepository } from "@/lib/lightning/contracts";
 import { LocalSwapRepository } from "@/lib/lightning/store";
 // A receive of 700 sats and a send, as the package wrote them on mutinynet (a throwaway key, never
 // paid; the preimage salt is blanked).
@@ -61,9 +61,14 @@ describe("SwapContractRepository", () => {
     expect(await scripts(repository)).toEqual(["5120aa"]);
 
     await repository.saveContract(lockups[0]);
+    const salt = "5a17".repeat(16);
+    const hashlock = { ...(receive.profile as object as { hashlock: object }).hashlock };
+    const secret = { ...receive, profile: { ...receive.profile, hashlock: { ...hashlock, preimageSaltHex: salt } } }; // prettier-ignore
+    await new LocalSwapRepository(ID, storage).saveSwapRecord(secret as typeof receive);
+    expect(storage.map.get(`ln:${ID}`)).toContain(salt);
     const stored = storage.map.get(KEY)!;
+    expect(stored).not.toContain(salt);
     expect(stored).not.toContain("5120aa");
-    expect(stored).not.toContain("11".repeat(32));
     // The two keys and scripts are public, the preimage only as its hash.
     const [{ params }] = JSON.parse(stored) as { params: { args: string } }[];
     expect(Object.keys(JSON.parse(params.args) as object)).toEqual([
@@ -92,6 +97,7 @@ describe("SwapContractRepository", () => {
     await two.saveContract(lockups[1]);
     await one.saveContract(lockups[0]);
     expect(await all(new SwapContractRepository(ID, storage))).toHaveLength(2);
+    expect(await all(one)).toHaveLength(2);
   });
 
   it("refuses a covenant it cannot store, and never overwrites what it cannot read", async () => {
@@ -106,6 +112,23 @@ describe("SwapContractRepository", () => {
       new SwapContractRepository(ID, storage).saveContract(lockups[0])
     ).rejects.toThrow();
     expect(storage.map.get(KEY)).toBe("{broken");
+  });
+
+  it("opens the wallet whatever is stored, and overwrites none of it", async () => {
+    for (const stored of ["null", "{}", '"x"', "[null]", "[{}]", "{broken"]) {
+      storage.map.set(KEY, stored);
+      const repository = new SwapContractRepository(ID, storage);
+      expect(await all(repository)).toEqual([]);
+      await repository.saveContract({ ...lockups[0], metadata: undefined });
+      expect(storage.map.get(KEY)).toBe(stored);
+    }
+    storage.map.set(KEY, "{}");
+    await expect(
+      new SwapContractRepository(ID, storage).saveContract(lockups[0])
+    ).rejects.toThrow();
+    storage.map.set(KEY, "[null]");
+    await new SwapContractRepository(ID, storage).saveContract(lockups[0]);
+    expect(JSON.parse(storage.map.get(KEY)!)).toEqual([null, lockups[0]]);
   });
 });
 
@@ -182,25 +205,5 @@ describe("a swap after a reload", () => {
     const page = await reopened(await kept(), after);
     expect(page.refundArkade).toHaveBeenCalledOnce();
     expect(page.saved[send.rfqId]).toBe("refunded");
-  });
-});
-
-describe("lostSwaps", () => {
-  it("names the unfinished swaps without a covenant", async () => {
-    const repository = new LocalSwapRepository(ID, storage);
-    await repository.saveSwapRecord(receive);
-    await repository.saveSwapRecord({ ...send, state: "settled" });
-    expect([...lostSwaps(ID, ID, storage)]).toEqual([`rfq:${receive.id}`]);
-    await new SwapContractRepository(ID, storage).saveContract(
-      lockups.find((lockup) => lockup.script === receive.lockupPkScript)!
-    );
-    expect(lostSwaps(ID, ID, storage).size).toBe(0);
-  });
-
-  it("finds the covenant of a send under the payment", async () => {
-    await new LocalSwapRepository(`${ID}:send`, storage).saveSwapRecord(send);
-    expect([...lostSwaps(`${ID}:send`, ID, storage)]).toEqual([`rfq:${send.id}`]);
-    for (const c of lockups) await new SwapContractRepository(ID, storage).saveContract(c);
-    expect(lostSwaps(`${ID}:send`, ID, storage).size).toBe(0);
   });
 });

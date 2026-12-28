@@ -26,16 +26,40 @@ type Stored = {
 
 const storageKey = (paymentId: string) => `ln:${paymentId}`;
 
-/** Throws when the storage is unavailable or unreadable: a write must never start from a guess. */
-function load(paymentId: string, storage: CheckoutStorage | null): Stored {
-  if (!storage) throw new Error("This browser has no storage for the Lightning swap");
-  const raw = storage.getItem(storageKey(paymentId));
-  return { records: [], rfqSwaps: [], swaps: [], ...(raw ? (JSON.parse(raw) as Stored) : {}) };
+/** The browser's storage failed. A swap that cannot be stored is not started. */
+export class SwapStorageError extends Error {
+  constructor(cause?: unknown) {
+    super("This browser could not save or read the Lightning payment", { cause });
+    this.name = "SwapStorageError";
+  }
 }
 
-function store(paymentId: string, storage: CheckoutStorage, value: Stored): void {
-  storage.setItem(storageKey(paymentId), JSON.stringify(value));
+/** Throws when the storage is unavailable or unreadable: a write must never start from a guess. */
+export function readJson(key: string, storage: CheckoutStorage | null): unknown {
+  if (!storage) throw new SwapStorageError();
+  try {
+    return JSON.parse(storage.getItem(key) ?? "null");
+  } catch (error) {
+    throw new SwapStorageError(error);
+  }
 }
+
+export function writeJson(key: string, storage: CheckoutStorage | null, value: unknown): void {
+  if (!storage) throw new SwapStorageError();
+  try {
+    storage.setItem(key, JSON.stringify(value));
+  } catch (error) {
+    throw new SwapStorageError(error);
+  }
+}
+
+function load(paymentId: string, storage: CheckoutStorage | null): Stored {
+  const stored = readJson(storageKey(paymentId), storage) as Stored | null;
+  return { records: [], rfqSwaps: [], swaps: [], ...stored };
+}
+
+const store = (paymentId: string, storage: CheckoutStorage | null, value: Stored) =>
+  writeJson(storageKey(paymentId), storage, value);
 
 const upsert = <T>(list: T[], item: T, id: (entry: T) => string): T[] => [
   ...list.filter((entry) => id(entry) !== id(item)),
@@ -72,7 +96,7 @@ export class LocalSwapRepository implements AssetSwapRepository {
   private update(change: (value: Stored) => void): void {
     const value = this.read();
     change(value);
-    store(this.paymentId, this.storage!, value);
+    store(this.paymentId, this.storage, value);
   }
 
   async saveSwap(swap: AssetSwap) {
@@ -171,18 +195,6 @@ export class LocalSwapRepository implements AssetSwapRepository {
   async [Symbol.asyncDispose]() {}
 }
 
-/** Every stored swap; none when the storage cannot be read. */
-export function readSwapRecords(
-  storeId: string,
-  storage: CheckoutStorage | null = defaultCheckoutStorage()
-): SwapRecord[] {
-  try {
-    return load(storeId, storage).records;
-  } catch {
-    return [];
-  }
-}
-
 export function readForward(
   paymentId: string,
   storage: CheckoutStorage | null = defaultCheckoutStorage()
@@ -202,10 +214,22 @@ export function writeForward(
 ): boolean {
   try {
     const value = load(paymentId, storage);
-    store(paymentId, storage!, { ...value, forward });
+    store(paymentId, storage, { ...value, forward });
     return true;
   } catch {
     return false;
+  }
+}
+
+/** The Lightning swaps this browser stored for the payment; none when they cannot be read. */
+export function readSwapRecords(
+  paymentId: string,
+  storage: CheckoutStorage | null = defaultCheckoutStorage()
+) {
+  try {
+    return load(paymentId, storage).records.filter((record) => record.family === "rfq");
+  } catch {
+    return [];
   }
 }
 

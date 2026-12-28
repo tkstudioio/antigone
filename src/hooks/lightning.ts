@@ -9,7 +9,6 @@ import { syncPaymentNow } from "@/lib/sync-payment";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import type { SwapClient } from "@/lib/lightning/client";
 import { LIGHTNING_ENABLED, sendStoreId } from "@/lib/lightning/config";
-import { lostSwaps } from "@/lib/lightning/contracts";
 import { forwardToContract } from "@/lib/lightning/forward";
 import {
   currentSwap,
@@ -17,13 +16,14 @@ import {
   LightningRefused,
   lightningActivity,
   lightningStage,
+  maybePaidUntil,
+  notResumed,
   toLnSwap,
-  UNKNOWN,
   type LightningStage,
   type LnSwap,
 } from "@/lib/lightning/stage";
 import { planSend, toSendSwap, type SendPlan, type SendSwap } from "@/lib/lightning/send";
-import { hasLightningRecords, readForward } from "@/lib/lightning/store";
+import { hasLightningRecords, readForward, readSwapRecords } from "@/lib/lightning/store";
 
 const loadClient = () => import("@/lib/lightning/client");
 const noop = () => {};
@@ -45,6 +45,8 @@ export function useLightningPayment(input: {
 }): {
   stage: LightningStage;
   activity: "none" | "active" | "funds-waiting";
+  /** Until when an invoice may have been paid without this page knowing (`maybePaidUntil`). */
+  maybePaidUntil: number | null;
   /** Opens the client and quotes the fee: call when the buyer opens the Lightning tab. */
   prepare(): void;
   createInvoice(): void;
@@ -70,15 +72,17 @@ export function useLightningPayment(input: {
         // Disposed while opening: the cleanup below disposes it.
         if (clientRef.current !== opening) return client;
         setOpenError(null);
-        const lost = lostSwaps(paymentId, paymentId);
+        let resuming = true;
         client.onUpdate(({ swap }) => {
-          const known = toLnSwap(swap);
-          if (lost.has(swap.id)) known.outcome = UNKNOWN;
+          const next = toLnSwap(swap);
+          // Nobody would collect a payment of it: never show its QR again.
+          if (resuming && notResumed(swap.outcome)) next.expiresAtMs = 0;
           setSwaps((prev) => ({
             wallet,
-            byId: { ...(prev?.wallet === wallet ? prev.byId : {}), [swap.id]: known },
+            byId: { ...(prev?.wallet === wallet ? prev.byId : {}), [swap.id]: next },
           }));
         });
+        resuming = false;
         return client;
       });
     opening.catch(() => {
@@ -139,6 +143,11 @@ export function useLightningPayment(input: {
   const known = enabled && swaps?.wallet === wallet ? Object.values(swaps.byId) : [];
   const current = currentSwap(known, amount);
   const live = isLiveSwap(current, nowMs);
+  // From the storage, so that it holds also while the client or the wallet cannot be opened.
+  const paidUntil =
+    LIGHTNING_ENABLED && verified
+      ? maybePaidUntil(readSwapRecords(paymentId), live ? current!.id : null, nowMs)
+      : null;
   const sent =
     forward.data?.kind === "sent" ? forward.data : enabled ? readForward(paymentId) : null;
   // A failed forward always shows; a failed quote or invoice only when no swap is running.
@@ -191,21 +200,26 @@ export function useLightningPayment(input: {
   if (!enabled) {
     return {
       stage,
-      activity: "none",
+      activity: paidUntil === null ? "none" : "active",
+      maybePaidUntil: paidUntil,
       prepare: noop,
       createInvoice: noop,
       complete: noop,
       completing: false,
     };
   }
+  const running = lightningActivity(stage);
   return {
     stage,
+    maybePaidUntil: paidUntil,
     // The received sats still wait after a failed forward.
     // Also without a swap here (another device): the balance says the sats are in the wallet.
     activity:
       forwardProblem && (claimed || (walletSats ?? 0) >= amount)
         ? "funds-waiting"
-        : lightningActivity(stage),
+        : running === "none" && paidUntil !== null
+          ? "active"
+          : running,
     prepare: () => {
       if (quote.isPending || create.isPending) return;
       create.reset();
@@ -216,6 +230,13 @@ export function useLightningPayment(input: {
       if (create.isPending || live) return;
       quote.reset();
       forward.reset();
+      if (openError && hasRecords) {
+        // The stored swaps come first: one of them may be paid.
+        create.reset();
+        setOpenError(null);
+        getClient().catch((error: Error) => setOpenError(error.message));
+        return;
+      }
       create.mutate();
     },
     complete: () => {
@@ -260,16 +281,17 @@ export function useLightningSend(input: {
         // Disposed while opening: the cleanup below disposes it.
         if (clientRef.current !== opening) return client;
         setOpenError(null);
-        const lost = lostSwaps(storeId, paymentId);
+        let resuming = true;
         client.onUpdate(({ swap }) => {
           const send = toSendSwap(swap);
           if (!send) return;
-          if (lost.has(send.id)) send.outcome = UNKNOWN;
+          send.lost = resuming && notResumed(swap.outcome);
           setSwaps((prev) => ({
             wallet,
             byId: { ...(prev?.wallet === wallet ? prev.byId : {}), [send.id]: send },
           }));
         });
+        resuming = false;
         return client;
       });
     opening.catch(() => {
@@ -277,7 +299,7 @@ export function useLightningSend(input: {
     });
     clientRef.current = opening;
     return opening;
-  }, [wallet, storeId, paymentId]);
+  }, [wallet, storeId]);
 
   useEffect(
     () => () => {

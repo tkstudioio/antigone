@@ -27,7 +27,7 @@ import {
 import { CheckoutTicket } from "@/components/checkout-ticket";
 import { DisputeChatThread } from "@/components/dispute-chat-thread";
 import { ExpiryBar } from "@/components/expiry-bar";
-import { LightningPanel, PaymentMethods } from "@/components/lightning-panel";
+import { LightningPanel, MaybePaidNotice, PaymentMethods } from "@/components/lightning-panel";
 import { ReceiptCodeCard } from "@/components/receipt-code-card";
 import { formatWhen, receiptHeroText } from "@/components/receipt-presentation";
 import { ReceiptRefundOfferCard } from "@/components/receipt-refund-offer-card";
@@ -393,12 +393,14 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     .with({ kind: "expired" }, () => <CheckoutExpired merchant={merchantName} />)
     .with({ kind: "lightning-late" }, () => (
       <div className="space-y-4">
-        <CheckoutLightningLate followed={lightning.stage.kind !== "unknown"} />
+        <CheckoutLightningLate />
+        <MaybePaidNotice until={lightning.maybePaidUntil} />
         <LightningPanel
           stage={lightning.stage}
           amount={verified?.params.amount ?? 0}
           nowMs={nowMs}
           late
+          maybePaid={lightning.maybePaidUntil !== null}
           fundsWaiting={lightning.activity === "funds-waiting"}
           onCreate={lightning.createInvoice}
           onComplete={lightning.complete}

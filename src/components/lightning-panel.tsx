@@ -5,7 +5,15 @@ import { match } from "ts-pattern";
 
 import { CopyRow, QrBox } from "@/components/checkout-pay-step";
 import { formatWhen } from "@/components/receipt-presentation";
-import { Button, SegmentedControl, SegmentedControlItem, Spinner } from "@tkstudio/design-system";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Button,
+  SegmentedControl,
+  SegmentedControlItem,
+  Spinner,
+} from "@tkstudio/design-system";
 import type { useLightningPayment } from "@/hooks/lightning";
 import { maxLightningFee } from "@/lib/lightning/guards";
 import type { LightningStage } from "@/lib/lightning/stage";
@@ -16,6 +24,21 @@ type Method = "arkade" | "lightning";
 
 /** Past these the sats are on their way: an Arkade QR would invite a second payment. */
 const MONEY_MOVING = ["settling", "claimed", "forwarding", "forwarded"];
+
+/** Said on every method and stage: whatever is offered below it could be a second payment. */
+export function MaybePaidNotice({ until }: { until: number | null }) {
+  if (until === null) return null;
+  return (
+    <Alert action="warning">
+      <AlertTitle>Did you already pay a Lightning invoice?</AlertTitle>
+      <AlertDescription>
+        We have not seen a payment. If you paid, keep this page open and do not pay again: the
+        payment completes here, or your Lightning wallet should get the money back after{" "}
+        {formatWhen(until)}.
+      </AlertDescription>
+    </Alert>
+  );
+}
 
 /** The "Arkade" | "Lightning" switch of the pay step. Without Lightning it is just `arkade`. */
 export function PaymentMethods({
@@ -34,16 +57,24 @@ export function PaymentMethods({
 }) {
   const [method, setMethod] = useState<Method | null>(null);
   const prepared = useRef(false);
-  const { stage, activity } = lightning;
+  const { stage, activity, maybePaidUntil } = lightning;
   const fundsWaiting = activity === "funds-waiting";
   const forced = fundsWaiting || MONEY_MOVING.includes(stage.kind);
   // A started swap keeps its tab when a new one could no longer be offered.
   const available = offered || forced || !["idle", "quoting", "quoted"].includes(stage.kind);
-  if (!available) return arkade;
-  // Not chosen yet: an invoice that is live, or may have been paid, opens on its own tab.
+  const notice = <MaybePaidNotice until={maybePaidUntil} />;
+  if (!available) {
+    return (
+      <div className="space-y-5">
+        {notice}
+        {arkade}
+      </div>
+    );
+  }
+  // Not chosen yet: an invoice that is live or may have been paid opens on its own tab.
   const shown: Method = forced
     ? "lightning"
-    : (method ?? (["invoice", "unknown"].includes(stage.kind) ? "lightning" : "arkade"));
+    : (method ?? (stage.kind === "invoice" || maybePaidUntil !== null ? "lightning" : "arkade"));
 
   function select(next: Method) {
     setMethod(next);
@@ -54,6 +85,7 @@ export function PaymentMethods({
 
   return (
     <div className="space-y-5">
+      {notice}
       <SegmentedControl
         aria-label="Payment method"
         value={shown}
@@ -69,6 +101,7 @@ export function PaymentMethods({
           stage={stage}
           amount={amount}
           nowMs={nowMs}
+          maybePaid={maybePaidUntil !== null}
           fundsWaiting={fundsWaiting}
           onCreate={lightning.createInvoice}
           onComplete={lightning.complete}
@@ -93,6 +126,7 @@ export function LightningPanel({
   amount,
   nowMs,
   late = false,
+  maybePaid = false,
   fundsWaiting = false,
   onCreate,
   onComplete,
@@ -103,6 +137,8 @@ export function LightningPanel({
   nowMs: number;
   /** The pay window ended: nothing new is created. */
   late?: boolean;
+  /** `MaybePaidNotice` is shown above. */
+  maybePaid?: boolean;
   /** The sats wait in the payment wallet: no new invoice can replace them. */
   fundsWaiting?: boolean;
   onCreate(): void;
@@ -175,26 +211,14 @@ export function LightningPanel({
           ))
           .with({ kind: "invoice-expired" }, () => (
             <>
-              <p className="text-sm">The invoice expired and no payment has arrived.</p>
-              {!late && (
-                <Button type="button" onClick={onCreate}>
-                  New invoice
-                </Button>
-              )}
-            </>
-          ))
-          .with({ kind: "unknown" }, ({ refundAtMs }) => (
-            <>
               <p className="text-sm">
-                This page can&apos;t tell whether your last Lightning invoice was paid. The merchant
-                did not receive it.{" "}
-                {refundAtMs === null
-                  ? "If you paid it, your Lightning wallet should have the money back by now: check it before you pay again."
-                  : `If you paid it, your Lightning wallet should get the money back after ${formatWhen(refundAtMs)}: check it before you pay again.`}
+                This invoice is no longer valid.
+                {!maybePaid &&
+                  " If you paid it, your Lightning wallet should have the money back: check it first."}
               </p>
               {!late && (
-                <Button type="button" variant="outline" action="muted" onClick={onCreate}>
-                  I didn&apos;t pay it: new invoice
+                <Button type="button" onClick={onCreate}>
+                  {maybePaid ? "I didn't pay it: new invoice" : "New invoice"}
                 </Button>
               )}
             </>

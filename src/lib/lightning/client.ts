@@ -5,7 +5,6 @@ import {
   DiscoverySnapshotUnavailable,
   IndexedDbAssetSwapRepository,
   InsufficientFunds,
-  LockupRegistrationFailed,
   MaxFeeExceeded,
   QuoteExpired,
   SolverRoutesUnavailable,
@@ -20,7 +19,7 @@ import { LN_REGISTRY_URL } from "@/lib/lightning/config";
 import { invoiceSats, maxLightningFee } from "@/lib/lightning/guards";
 import { LightningSendError } from "@/lib/lightning/send";
 import { LightningRefused } from "@/lib/lightning/stage";
-import { LocalSwapRepository } from "@/lib/lightning/store";
+import { LocalSwapRepository, SwapStorageError } from "@/lib/lightning/store";
 import { toWalletSwap, walletLightningName, type WalletSwap } from "@/lib/lightning/wallet-swaps";
 
 export type { SwapClient };
@@ -96,9 +95,9 @@ async function openClient(wallet: Wallet, repository: AssetSwapRepository): Prom
 
 function refusalOf(error: unknown): unknown {
   if (error instanceof MaxFeeExceeded) return new LightningRefused("fee");
-  // The covenant could not be stored (`contracts.ts`): a reload would lose the swap.
-  if (error instanceof LockupRegistrationFailed) {
-    return new Error("This browser could not save the Lightning payment, so nothing was started.");
+  // The package wraps what its stores throw.
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    if (cause instanceof SwapStorageError) return cause;
   }
   const unavailable = [
     UnsupportedRoute,

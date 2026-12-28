@@ -2,11 +2,10 @@ import type { Swap } from "@arkade-os/swap";
 import { describe, expect, it } from "vitest";
 import {
   currentSwap,
-  isLiveSwap,
   lightningActivity,
   lightningStage,
+  maybePaidUntil,
   toLnSwap,
-  UNKNOWN,
   type LnSwap,
 } from "@/lib/lightning/stage";
 
@@ -25,7 +24,6 @@ const swap = (o: Partial<LnSwap> = {}): LnSwap => ({
   feeSats: 56,
   expiresAtMs: nowMs + 60_000,
   createdAtMs: nowMs - 1000,
-  refundAtMs: null,
   failure: null,
   ...o,
 });
@@ -113,21 +111,6 @@ describe("lightningStage", () => {
     expect(stage({ swap: old, action: "creating" })).toEqual({ kind: "creating" });
   });
 
-  it("never says that a swap it cannot follow was not paid", () => {
-    const refundAtMs = nowMs + 1;
-    const lost = swap({ outcome: UNKNOWN, refundAtMs });
-    // Not the old QR either, though the invoice has not expired.
-    expect(stage({ swap: lost })).toEqual({ kind: "unknown", refundAtMs });
-    expect(stage({ swap: { ...lost, refundAtMs: nowMs } })).toEqual({
-      kind: "unknown",
-      refundAtMs: null,
-    });
-    expect(isLiveSwap(lost, nowMs)).toBe(false);
-    expect(stage({ swap: lost, action: "creating" })).toEqual({ kind: "creating" });
-    expect(stage({ swap: lost, walletSats: 2000 })).toEqual({ kind: "claimed" });
-    expect(currentSwap([lost, swap({ id: "new", createdAtMs: 1 })], 2000)?.id).toBe("new");
-  });
-
   it("follows a paid swap, past the invoice expiry too", () => {
     const expiresAtMs = nowMs - 1;
     expect(stage({ swap: swap({ outcome: "funded", expiresAtMs }) })).toEqual({
@@ -192,6 +175,42 @@ describe("lightningStage", () => {
   });
 });
 
+describe("maybePaidUntil", () => {
+  const nowSec = nowMs / 1000;
+  const stored = (id: string, state = "pending", refundLocktime = nowSec + 60) => ({
+    id,
+    state,
+    refundLocktime,
+  });
+
+  it("speaks of a stored invoice until its refund time, whatever the stage shows", () => {
+    const records = [stored("a")];
+    const old = swap({ expiresAtMs: nowMs });
+    const newer = swap({ id: "rfq:b", expiresAtMs: nowMs, createdAtMs: nowMs });
+    const shown: [string, Partial<typeof base>][] = [
+      ["refused", { swap: old, refusal: "unavailable" }],
+      ["failed", { swap: old, error: "offline" }],
+      ["invoice-expired", { swap: currentSwap([old, newer], 2000) }],
+    ];
+    for (const [kind, input] of shown) {
+      expect(stage(input).kind).toBe(kind);
+      expect(maybePaidUntil(records, null, nowMs)).toBe(nowMs + 60_000);
+    }
+    expect(maybePaidUntil(records, null, nowMs + 60_000)).toBeNull();
+  });
+
+  it("leaves out the invoice on screen and the swaps that were collected", () => {
+    expect(maybePaidUntil([], null, nowMs)).toBeNull();
+    expect(maybePaidUntil([stored("a")], "rfq:a", nowMs)).toBeNull();
+    expect(
+      maybePaidUntil([stored("a", "claimed"), stored("b", "settled")], null, nowMs)
+    ).toBeNull();
+    // An older one behind it still counts; the latest refund time wins.
+    const records = [stored("a"), stored("b"), stored("c", "needs_counterparty", nowSec + 90)];
+    expect(maybePaidUntil(records, "rfq:b", nowMs)).toBe(nowMs + 90_000);
+  });
+});
+
 describe("lightningActivity", () => {
   it("keeps the page on a running payment or waiting funds only", () => {
     expect(lightningActivity({ kind: "claimed" })).toBe("funds-waiting");
@@ -200,8 +219,6 @@ describe("lightningActivity", () => {
     expect(lightningActivity({ kind: "forwarding" })).toBe("active");
     expect(lightningActivity({ kind: "invoice-expired" })).toBe("none");
     expect(lightningActivity({ kind: "forwarded", txid: "t" })).toBe("active");
-    expect(lightningActivity({ kind: "unknown", refundAtMs: 1 })).toBe("active");
-    expect(lightningActivity({ kind: "unknown", refundAtMs: null })).toBe("none");
     expect(lightningActivity({ kind: "idle" })).toBe("none");
   });
 });
