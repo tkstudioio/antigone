@@ -6,9 +6,9 @@ import { expect } from "./test";
 
 /**
  * A new API key, through the pages: from any page of a signed-in merchant whose key is unlocked. Ends
- * on `/api-keys`.
+ * on `/api-keys`, with the dialog that shows the key still open.
  */
-export async function createApiKey(page: Page, name: string) {
+export async function openNewKey(page: Page, name: string) {
   // By the menu: loading the address would lock the key.
   await page.getByRole("link", { name: "API keys" }).click();
   await expect(step(page, "API keys")).toBeVisible();
@@ -19,7 +19,12 @@ export async function createApiKey(page: Page, name: string) {
   await dialog.getByRole("button", { name: "Create key" }).click();
   const secret = await dialog.getByLabel("API key", { exact: true }).inputValue();
   if (!secret.startsWith("sk_")) throw new Error("The dialog shows no API key");
+  return { dialog, secret };
+}
 
+/** `openNewKey`, then the dialog closed; returns the key. */
+export async function createApiKey(page: Page, name: string) {
+  const { dialog, secret } = await openNewKey(page, name);
   // Not copied (no clipboard here), so closing asks first.
   await dialog.getByRole("button", { name: "Done" }).click();
   await page.getByRole("button", { name: "Close anyway" }).click();

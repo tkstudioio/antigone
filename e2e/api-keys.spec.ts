@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
-import { createMerchant, step, unlock } from "./account";
-import { createApiKey, createPaymentByApi } from "./api";
+import { createMerchant, unlock } from "./account";
+import { createApiKey, createPaymentByApi, openNewKey } from "./api";
 import { price } from "./payment";
 import { expect, test } from "./test";
 
@@ -14,17 +14,11 @@ const keyRow = (page: Page) =>
 
 test("a key is shown once, and closing without copying asks first", async ({ page }) => {
   const business = await createMerchant(page);
-  await page.getByRole("link", { name: "API keys" }).click();
-  await expect(step(page, "API keys")).toBeVisible();
-  // With no key yet, the empty list has the same button under the header's.
-  await page.getByRole("button", { name: "Create key" }).first().click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Name").fill(NAME);
-  await dialog.getByRole("button", { name: "Create key" }).click();
+  const { dialog, secret } = await openNewKey(page, NAME);
   await expect(dialog.getByRole("heading", { name: "Copy your key now" })).toBeVisible();
-  const secret = await dialog.getByLabel("API key", { exact: true }).inputValue();
   // Compared here, so a failure does not print the key.
   expect(/^sk_[\w-]{43}$/.test(secret), "the shape of the key").toBe(true);
+  expect((await page.content()).includes(secret), "the key is on the page").toBe(true);
 
   await dialog.getByRole("button", { name: "Done" }).click();
   const confirm = page.getByRole("alertdialog", { name: "Close without copying the key?" });
