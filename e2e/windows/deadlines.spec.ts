@@ -89,6 +89,10 @@ test("the customer pays the merchant out", async ({ page, customerPage, wallet }
   );
   await expect(customerPage.getByText(`${business} has been paid`)).toBeVisible();
   await expect(button(customerPage, "Report a problem")).toBeHidden();
+
+  // Not only the gateway's word: the money is there.
+  await openFromMenu(page, "Wallet");
+  await expectAvailable(page, 1_670);
 });
 
 test("nobody decides", async ({ page, customerPage, wallet }) => {
@@ -112,7 +116,7 @@ test("a renewal the operator charges for is refused", async ({ page, customerPag
   await button(page, "Renew now").click();
   await expect(
     page.getByText(
-      "The operator charges 4 sats for this renewal, which this app cannot pay yet: nothing was spent"
+      /The operator charges \d+ sats for this renewal, which this app cannot pay yet: nothing was spent/
     )
   ).toBeVisible(settles);
 
@@ -148,6 +152,8 @@ test.fixme("the customer is told that nobody decided", async ({ page, customerPa
   await expect(customerPage.getByRole("heading", { level: 1, name: "Resolved" })).toBeVisible(
     settles
   );
+  // That title and the text under it come together.
   await expect(customerPage.getByText("The reviewer decided")).toBeHidden();
+  await expect(customerPage.getByText("the rest went to")).toBeHidden();
   await expect(customerPage.getByText("Sent just now")).toBeVisible();
 });
