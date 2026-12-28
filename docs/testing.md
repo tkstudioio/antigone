@@ -142,7 +142,7 @@ checks that nothing is wider than a 360 px screen; `openFromMenu` opens the navi
 
 <a id="paying"></a>
 
-**Paying.** Eight files move real [test sats](#test-sats), 2,000 a payment, from a wallet the faucet filled (the `wallet`
+**Paying.** Nine files move real [test sats](#test-sats), 2,000 a payment, from a wallet the faucet filled (the `wallet`
 fixture: one per file, with 10,000 sats for all its tests, which run in turn and wait for the faucet once):
 
 - `e2e/pay-payment.spec.ts`: the merchant creates the payment, a customer without an account opens the link and pays the
@@ -164,6 +164,11 @@ fixture: one per file, with 10,000 sats for all its tests, which run in turn and
 - `e2e/windows/deadlines.spec.ts` (`pnpm test:e2e:windows`, under twenty minutes, most of it waiting for the
   [profile's](#profiles) deadlines): with no tick, the merchant collects, the customer pays the merchant out or takes
   back a payment nobody decided on, and a renewal the operator charges for is refused.
+- `e2e/lightning/lightning.spec.ts` (`pnpm test:e2e:lightning`): a customer pays an invoice of the pay page, which the faucet
+  settles (`payInvoice`: its 2,056 sats count towards the daily limit too); a merchant withdraws to the invoice of another
+  (`createLightningDeposit`, `e2e/wallet.ts`); a customer sends a refund on to Lightning. The swaps are the solver's, a third
+  party: without its answer or a route these tests fail with no fault of the app. When the faucet did not say that it
+  paid, its error is an annotation of the test in the report, and the page decides.
 
 `createPaidPayment` (`e2e/payment.ts`) starts such a test from a paid payment, both browsers on their page of it. It
 says `test.use({ mutinynet: true })`: the wallets reach the real operator, and any error they log fails it. The operator

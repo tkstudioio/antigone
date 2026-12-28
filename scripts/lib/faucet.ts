@@ -118,19 +118,27 @@ export async function faucetLimits(token = githubToken()) {
 }
 
 /**
- * Sends `sats` to a Bitcoin address, once: never repeated here, since a request that failed half way may
- * have paid (`FaucetError.maybePaid`). Returns the transaction id. Not `/api/arkade`, which pays Arkade
- * addresses: in December 2026 it answered "pending" and the sats never came.
+ * Asks the faucet to pay, once: never repeated here, since a request that failed half way may have paid
+ * (`FaucetError.maybePaid`).
  */
-export async function requestSats(address: string, sats: number, token = githubToken()) {
+async function requestPayment(path: string, body: object, token: string) {
   const headers = await authorization(token);
-  const { ok, status, data, text } = await post(
-    `${FAUCET_URL}/api/onchain`,
-    { address, sats },
-    headers
-  );
-  if (ok) return String(data.txid);
+  const { ok, status, data, text } = await post(`${FAUCET_URL}${path}`, body, headers);
+  if (ok) return data;
   const reason = typeof data.error === "string" ? data.error : text;
   if (status === 429) throw new FaucetError(`daily limit reached. ${reason}`);
   throw new FaucetError(`HTTP ${status} ${reason}`, status >= 500);
+}
+
+/**
+ * Sends `sats` to a Bitcoin address; returns the transaction id. Not `/api/arkade`, which pays Arkade
+ * addresses: in December 2026 it answered "pending" and the sats never came.
+ */
+export async function requestSats(address: string, sats: number, token = githubToken()) {
+  return String((await requestPayment("/api/onchain", { address, sats }, token)).txid);
+}
+
+/** Pays a Lightning invoice, whose amount counts towards the daily limit. */
+export async function payInvoice(bolt11: string, token = githubToken()): Promise<void> {
+  await requestPayment("/api/lightning", { bolt11 }, token);
 }

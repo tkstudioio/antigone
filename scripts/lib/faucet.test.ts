@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { faucetLimits, githubToken, requestSats, saveGithubToken } from "./faucet";
+import { faucetLimits, githubToken, payInvoice, requestSats, saveGithubToken } from "./faucet";
 
 const fetchMock = vi.fn<typeof fetch>();
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
@@ -55,6 +55,34 @@ describe("requestSats", () => {
     answer();
     await expect(requestSats("tb1x", 9, "t")).rejects.toMatchObject({ maybePaid: true });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("payInvoice", () => {
+  it("pays the invoice with the faucet's own token", async () => {
+    session().mockResolvedValueOnce(json({ payment_hash: "ab" }));
+    await payInvoice("lntbs1x", "gho_x");
+    const [, send] = fetchMock.mock.calls;
+    expect(send[0]).toBe("https://faucet.mutinynet.com/api/lightning");
+    expect(send[1]?.body).toBe('{"bolt11":"lntbs1x"}');
+    expect(send[1]?.headers).toMatchObject({ authorization: "Bearer jwt" });
+  });
+
+  it("does not pay twice after a server error, which may have paid", async () => {
+    session().mockResolvedValueOnce(json({ error: "no route" }, 500));
+    await expect(payInvoice("lntbs1x", "t")).rejects.toMatchObject({
+      message: "Mutinynet faucet: HTTP 500 no route",
+      maybePaid: true,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports the daily limit as not paid", async () => {
+    session().mockResolvedValueOnce(json({ error: "you have 5 left" }, 429));
+    await expect(payInvoice("lntbs1x", "t")).rejects.toMatchObject({
+      message: "Mutinynet faucet: daily limit reached. you have 5 left",
+      maybePaid: false,
+    });
   });
 });
 

@@ -138,16 +138,21 @@ holds a send of the payment, also at a balance of 0 (`hasLightningRecords(sendSt
 
 ## Known limits
 
-- **Send to Lightning was never run with funds.** Quotes, the review and the refusal of an
-  unfunded send are verified (script and browser); the payment itself, the `paid` outcome and the
-  refund of a send that fails are not: the texts for those states follow the package's types.
+- **A reload loses the swap in progress** (2026-12-28, open bug). The page's wallet keeps its contracts in
+  memory only (`useRefundWallet`), and without the swap's own the client cannot resume it (console:
+  "could not restore rfq swap", `LockupContractMissing`), whatever is in `ln:<id>`. Seen on the pay page: the
+  invoice shown again after a reload was paid, the solver locked the sats, and nothing claimed them
+  (`test.fixme` in `e2e/lightning/lightning.spec.ts`). An unfinished send, reopened the same way by a script, is
+  not resumed either, so it would not be taken back.
+- **The refund of a send that fails was never seen**, nor its texts. A send that arrives was: 1,944 of
+  2,000 refunded sats, to the invoice of a merchant's wallet (`e2e/lightning/lightning.spec.ts`).
 - A send that fails is refundable only from the browser that made it (the record), like a swap.
 - The few sats an "everything" send may leave (the estimate can be a sat off) stay in the wallet.
 - Only a Lightning address is resolved, not a raw `lnurl1…` string; the invoice's description hash
   is not checked against the address's metadata (the amount is). No Lightning address was resolved
   live (none known on mutinynet): only the "cannot be reached" path ran in a browser.
-- The page must stay open (or be reopened) for the claim: no executor is used.
-- A swap resumes only in the browser that created it (the salt is in `ln:<id>`).
+- The page must stay open for the claim: no executor is used.
+- A swap could resume only in the browser that created it (the salt is in `ln:<id>`), once the first limit is fixed.
 - Refund of an unclaimed swap is untested: the payer getting their sats back after the HTLC refund
   time (~2 h) relies on the hold invoice. So does claiming an older invoice.
 - Two tabs each run a swap client (untested).
