@@ -279,7 +279,12 @@ function PaymentsContent() {
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-wrap gap-1">
-                          <PaymentStatusBadge status={row.status} audience="merchant" />
+                          <PaymentStatusBadge
+                            status={row.status}
+                            audience="merchant"
+                            paidAmount={row.paidAmount}
+                            refundedAmount={row.refundedAmount}
+                          />
                           {row.buyerRelease && row.status === "paid" && (
                             <Badge variant="soft" action="positive">
                               Customer confirmed

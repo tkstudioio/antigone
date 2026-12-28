@@ -111,7 +111,15 @@ export const MERCHANT_PAYMENTS_PAGE_SIZE = 20;
 /** One row of the dashboard's payments list. */
 export type MerchantPaymentRow = Pick<
   PaymentDto,
-  "id" | "reference" | "status" | "amount" | "paidAmount" | "flags" | "paidAt" | "settledAt"
+  | "id"
+  | "reference"
+  | "status"
+  | "amount"
+  | "paidAmount"
+  | "refundedAmount"
+  | "flags"
+  | "paidAt"
+  | "settledAt"
 > & {
   description: string;
   createdAt: string;
@@ -128,6 +136,7 @@ const ROW_SELECT = {
   ...PAYMENT_TERMS_SELECT,
   status: true,
   paidAmount: true,
+  refundedAmount: true,
   flags: true,
   paidAt: true,
   settledAt: true,
@@ -177,6 +186,7 @@ export async function listMerchantPayments(
         status: row.status,
         amount: row.amount,
         paidAmount: row.paidAmount === null ? null : Number(row.paidAmount),
+        refundedAmount: row.refundedAmount === null ? null : Number(row.refundedAmount),
         flags: parseFlags(row.flags),
         paidAt: iso(row.paidAt),
         settledAt: iso(row.settledAt),
