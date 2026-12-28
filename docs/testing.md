@@ -142,8 +142,8 @@ checks that nothing is wider than a 360 px screen; `openFromMenu` opens the navi
 
 <a id="paying"></a>
 
-**Paying.** Six files move real [test sats](#test-sats), 2,000 a payment, from a wallet the faucet filled (the `wallet`
-fixture: one per file, so its tests run in turn and wait for the faucet once):
+**Paying.** Seven files move real [test sats](#test-sats), 2,000 a payment, from a wallet the faucet filled (the `wallet`
+fixture: one per file, with 10,000 sats for all its tests, which run in turn and wait for the faucet once):
 
 - `e2e/pay-payment.spec.ts`: the merchant creates the payment, a customer without an account opens the link and pays the
   request the page shows; then the receipt (also after a reload), its PDF, and "Paid" and "Verified" in the merchant's browser.
@@ -156,6 +156,8 @@ fixture: one per file, so its tests run in turn and wait for the faucet once):
   the dispute off the admin's list.
 - `e2e/paid-receipt.spec.ts`: the receipt code opens the receipt in another browser, without the whole link, and from
   there a refund goes on to the customer's own wallet.
+- `e2e/wrong-payments.spec.ts`: the customer pays 10 sats short, twice, or after the time to pay (moved into the past with
+  `sql`, for that payment only); the short payment and the extra one are refunded.
 - `e2e/wallet-money.spec.ts`: no payment, but 5,000 sats deposited into a merchant's wallet, then 2,000 withdrawn to
   another Arkade wallet or, with the operator's next batch, to a Bitcoin address. What proves each is the balance the
   receiving wallet reads (`expectBalance`, `e2e/wallet.ts`).

@@ -128,14 +128,23 @@ export async function openReceipt(page: Page, code: string) {
   await page.getByRole("button", { name: "Open receipt" }).click();
 }
 
-/** On the pay page, already open: starts the payment and pays, from `wallet`, the request it shows. */
+/** The pay page of a payment just paid becomes the receipt by itself. */
+export async function expectReceipt(customerPage: Page) {
+  await expect(customerPage.getByRole("button", { name: "Download receipt" })).toBeVisible(settles);
+  // Money that does not count, or not yet, also offers the download, in a card of its own.
+  await expect(customerPage.getByText("Keep your receipt", { exact: true })).toBeHidden(settles);
+  await expect(paymentQr(customerPage)).toBeHidden();
+}
+
+/**
+ * On the pay page, already open: starts the payment and pays, from `wallet`, the request it shows;
+ * returns the address paid.
+ */
 export async function pay(customerPage: Page, wallet: TestWallet, sats: number) {
   const { address } = await startPayment(customerPage, sats);
   await wallet.pay(address, sats);
-
-  // The page becomes the receipt by itself.
-  await expect(customerPage.getByRole("button", { name: "Download receipt" })).toBeVisible(settles);
-  await expect(paymentQr(customerPage)).toBeHidden();
+  await expectReceipt(customerPage);
+  return address;
 }
 
 /** The money is in the wallet of the customer's receipt, as their browser reads it from the network. */
@@ -155,12 +164,21 @@ export async function expectRefunded(customerPage: Page, sats: string) {
   await expectRefundWallet(customerPage, sats);
 }
 
-/** On the merchant's page of the payment: the whole of it goes back, with no one else to ask. */
-export async function refundEverything(page: Page, sats: number) {
-  await page.getByRole("button", { name: "Refund…" }).click();
+/**
+ * On the merchant's page of the payment: sends a whole coin back, from its button ("Refund extra" for an
+ * extra payment); returns the dialog.
+ */
+export async function sendRefund(page: Page, button: "Refund…" | "Refund extra", sats: number) {
+  await page.getByRole("button", { name: button }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "Refund the customer" })).toBeVisible();
   await dialog.getByRole("button", { name: `Refund ${price(sats)}` }).click();
+  return dialog;
+}
+
+/** On the merchant's page of the payment: the whole of it goes back, with no one else to ask. */
+export async function refundEverything(page: Page, sats: number) {
+  const dialog = await sendRefund(page, "Refund…", sats);
   await expect(dialog.getByRole("heading", { name: "Refund sent" })).toBeVisible(settles);
   await dialog.getByRole("button", { name: "Done" }).click();
 }
@@ -221,10 +239,11 @@ export async function createPaidPayment(
       ? await createItemsPayment(page, order.items)
       : await createPaymentLink(page, order);
   await customerPage.goto(link);
-  await pay(customerPage, wallet, "items" in order ? totalOf(order.items) : order.sats);
+  const sats = "items" in order ? totalOf(order.items) : order.sats;
+  const address = await pay(customerPage, wallet, sats);
 
   await openSoldPayment(page, link);
-  return { business, link };
+  return { business, link, address };
 }
 
 /** From the dialog of a new payment, once the merchant's browser found the money, to its page. */
