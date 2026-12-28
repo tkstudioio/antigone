@@ -58,7 +58,9 @@ export async function chooseUsername(page: Page, username: string) {
 /** The last step: the account is created and its owner lands on the dashboard, signed in. */
 export async function setPassphrase(page: Page, username: string) {
   await expect(step(page, "Set a passphrase")).toBeVisible();
-  await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+  // A page left by a link stays in the document, hidden: after signing out, that is the sign-in form.
+  const passphrase = page.getByLabel("Passphrase", { exact: true }).filter({ visible: true });
+  await passphrase.fill(PASSPHRASE);
   await page.getByLabel("Confirm passphrase", { exact: true }).fill(PASSPHRASE);
   await page.getByRole("button", { name: "Create account" }).click();
 
@@ -75,11 +77,23 @@ export async function expectDashboard(page: Page, username: string) {
 
 /** A new account, signed in on its dashboard, with the setup still to do; returns its username. */
 export async function createAccount(page: Page) {
+  const { username } = await createAccountWithWords(page);
+  return username;
+}
+
+/** `createAccount`, for a test that also needs the seed phrase, to restore the account. */
+export async function createAccountWithWords(page: Page) {
   const username = newUsername();
-  await chooseUsername(page, username);
+  const words = await chooseUsername(page, username);
   await page.getByRole("button", { name: "Skip for now" }).click();
   await setPassphrase(page, username);
-  return username;
+  return { username, words };
+}
+
+export async function signOut(page: Page) {
+  await page.getByRole("button", { name: "Account menu" }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page).toHaveURL("/login");
 }
 
 /** A new merchant with the setup done, on the payments page; returns the business name. */
