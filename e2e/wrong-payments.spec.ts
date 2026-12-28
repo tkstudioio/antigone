@@ -109,8 +109,9 @@ test("a customer pays twice", async ({ page, customerPage, wallet }) => {
   await dialog.getByRole("button", { name: "Done" }).click();
 
   // Only the extra one went back: the payment itself stands, on both pages, and nothing asks to refund it.
-  await expect(page.getByRole("button", { name: "Refund extra" })).toBeHidden(settles);
-  await expect(page.getByText("Paid twice:")).toBeHidden();
+  // The page reads the network again once a minute.
+  await expect(page.getByText("Paid twice:")).toBeHidden({ timeout: 75_000 });
+  await expect(page.getByRole("button", { name: "Refund extra" })).toBeHidden();
   await expect(paymentStatus(page, "Paid")).toBeVisible();
   await customerPage.reload();
   await expectRefundWallet(customerPage, "2,000 sats");
