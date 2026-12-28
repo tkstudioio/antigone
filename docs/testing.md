@@ -211,6 +211,7 @@ the same way and save the browser state (none yet). The in-memory key is gone af
 | `paid-receipt`        | the receipt on another device, locked again, and a refund sent on from it                          | sats             |
 | `wrong-payments`      | paid short, twice, late                                                                            | sats             |
 | `wallet-money`        | a deposit, a withdrawal on Arkade and one to a Bitcoin address                                     | sats             |
+| `captures`            | no test: retakes the [screens of the public site](#captures), only with `CAPTURE=1`                | sats             |
 | `windows/deadlines`   | what anyone may do once the deadlines pass, and a renewal refused for its fee                      | sats, profile    |
 | `lightning/lightning` | paying with Lightning, a withdrawal and a refund to a Lightning invoice                            | sats, profile    |
 
@@ -221,6 +222,8 @@ most of a run's time.
 about a day old, and the wallet offers the refresh 3 days before the coin expires, while a test's coins are minutes
 old (`windows/deadlines` covers what **Renew now** answers then). The legacy co-signed release (**Get paid now**)
 needs contract version `v1`, which no new payment uses. The mobile app's signed reads have database tests of their own.
+Of Lightning: a failed send that comes back, `recover`, and paying a Lightning address
+([limits](checkout/lightning.md#known-limits)).
 
 <a id="known-faults"></a>
 
@@ -230,13 +233,13 @@ The tests found these faults of the app, still open on 2026-12-28. Those with a 
 with what should happen: **when you fix one, turn it into a test**, as the comment above it says. Until
 then the docs of these pages describe the intended behaviour.
 
-| `test.fixme`                                                                 | Expected                                                  | Actual                                                                                                | Cause                                                                                                               |
-| ---------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `dispute`: the reviewer still sees the verdict they signed                   | "Verdict signed" on the dispute's page                    | "Dispute not found" once the payment is `resolved`                                                    | `DETAIL_WHERE` in `src/lib/backend/query-admin-disputes.ts` leaves out `resolved`                                   |
-| `wrong-payments`: the merchant is told that the extra payment went back      | the dialog's "Refund sent", and no more "Paid twice"      | the dialog disappears, the page still says "Refund the extra one"                                     | the dialog lives in the row of the extra payment, which goes away; flags are never cleared                          |
-| `windows/deadlines`: the merchant's open page follows the payout             | **Claim now** opens at its date, then "Paid out just now" | disabled until a reload; the button goes away before the text shows (**Renew now** has the same code) | the button reads the clock once, as it is mounted                                                                   |
-| `windows/deadlines`: the customer is told that nobody decided                | no mention of a decision, and "Sent just now"             | "The reviewer decided…", and the button goes away before the text shows                               | `src/components/payment-page.tsx` does not pass the view's `verdict` on, and `receiptHeroText` takes none           |
-| `lightning/lightning`: a customer reloads the page before paying the invoice | the receipt                                               | the invoice is paid, the merchant is not                                                              | `src/hooks/refund-wallet.ts` keeps the swap's contract in memory only ([limit](checkout/lightning.md#known-limits)) |
+| `test.fixme`                                                                 | Expected                                                  | Actual                                                                                                | Cause                                                                                                                                            |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `dispute`: the reviewer still sees the verdict they signed                   | "Verdict signed" on the dispute's page                    | "Dispute not found" once the payment is `resolved`                                                    | `DETAIL_WHERE` in `src/lib/backend/query-admin-disputes.ts` leaves out `resolved`                                                                |
+| `wrong-payments`: the merchant is told that the extra payment went back      | the dialog's "Refund sent", and no more "Paid twice"      | the dialog disappears, the page still says "Refund the extra one"                                     | the dialog lives in the row of the extra payment, which goes away; flags are never cleared                                                       |
+| `windows/deadlines`: the merchant's open page follows the payout             | **Claim now** opens at its date, then "Paid out just now" | disabled until a reload; the button goes away before the text shows (**Renew now** has the same code) | two: the button reads the clock once, as it is mounted; and the button is unmounted when the refetch removes the coin, and its text with it      |
+| `windows/deadlines`: the customer is told that nobody decided                | no mention of a decision, and "Sent just now"             | "The reviewer decided…", and the button goes away before the text shows                               | `src/components/payment-page.tsx` does not pass the view's `verdict` on, and `receiptHeroText` takes none; the missing text: as in the row above |
+| `lightning/lightning`: a customer reloads the page before paying the invoice | the receipt                                               | the invoice is paid, the merchant is not                                                              | `src/hooks/refund-wallet.ts` keeps the swap's contract in memory only ([limit](checkout/lightning.md#known-limits))                              |
 
 Without a test of their own:
 
