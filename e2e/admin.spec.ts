@@ -31,11 +31,12 @@ test("changes the fee", async ({ page, openBrowser }) => {
   const save = page.getByRole("button", { name: "Save", exact: true });
   await expect(fee).toHaveValue("1");
 
-  await fee.fill("11");
-  await save.click();
-  await expect(page.getByText("The fee is at most 10%")).toBeVisible();
-
+  // From the first Save on: were 11% accepted, the other tests would pay it.
   try {
+    await fee.fill("11");
+    await save.click();
+    await expect(page.getByText("The fee is at most 10%")).toBeVisible();
+
     await fee.fill("2.5");
     await save.click();
     await expect(page.getByText("Fee settings saved")).toBeVisible();
@@ -70,7 +71,9 @@ test("suspends a merchant and restores it", async ({
   await openFromMenu(page, "Merchants");
   await page.getByLabel("Search merchants").fill(name);
   const rows = page.getByRole("table", { name: "Merchants" }).getByRole("row");
-  // The search takes a moment to replace the table, and with it an open dialog: the header and one row.
+  // The search takes a moment to replace the table, and with it an open dialog: first it is in the address,
+  // then the table has the header and one row (which it may have had before, with one merchant only).
+  await expect(page).toHaveURL(/search=/);
   await expect(rows).toHaveCount(2);
   const row = rows.filter({ hasText: name });
   const dialog = page.getByRole("alertdialog");
