@@ -1,5 +1,6 @@
 // A buyer who moves to another device before paying: the receipt code carries the payment there.
 import type { Page } from "@playwright/test";
+import { parseStoredLink } from "@/lib/checkout-key";
 import { formatReceiptCode, newReceiptCode } from "@/lib/receipt-code";
 import { createMerchant, fillSecret } from "./account";
 import {
@@ -36,7 +37,7 @@ test("a payment started on one device continues on another", async ({
   const link = await createPaymentLink(page, PAYMENT);
   const id = paymentIdOf(link);
   await customerPage.goto(link);
-  const request = await startPayment(customerPage, PAYMENT.sats);
+  const { request } = await startPayment(customerPage, PAYMENT.sats);
   const code = await receiptCodeOf(customerPage, id);
 
   const other = await openBrowser();
@@ -46,7 +47,9 @@ test("a payment started on one device continues on another", async ({
   ).toBeVisible();
   // It kept the link it opened, and no key.
   const stored = await other.evaluate((key) => localStorage.getItem(key), `pay:${id}`);
-  expect(JSON.parse(stored ?? "{}").keys ?? []).toEqual([]);
+  expect(parseStoredLink(stored) !== null, "a link is stored").toBe(true);
+  // The count only: the records hold receipt codes.
+  expect(JSON.parse(stored!).keys.length, "keys stored").toBe(0);
   await expect(paymentQr(other)).toHaveCount(0);
   await expect(openInWallet(other)).toHaveCount(0);
 

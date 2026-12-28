@@ -95,11 +95,17 @@ export const paymentQr = (page: Page) =>
 
 export const openInWallet = (page: Page) => page.getByRole("link", { name: "Open in wallet" });
 
-/** On the pay page, already open: starts the payment; returns the request it shows. */
+/** On the pay page, already open: starts the payment; returns the request it shows, and its address. */
 export async function startPayment(customerPage: Page, sats: number) {
   await customerPage.getByRole("button", { name: `Pay ${price(sats)}` }).click();
   await expect(paymentQr(customerPage)).toBeVisible();
-  return (await openInWallet(customerPage).getAttribute("href")) ?? "";
+  // The request a wallet gets from the QR and the button, for the whole amount.
+  const request = (await openInWallet(customerPage).getAttribute("href")) ?? "";
+  const format = /^bitcoin:\?ark=(tark1\w+)&amount=([\d.]+)$/;
+  expect(request).toMatch(format);
+  const [, address, amount] = format.exec(request)!;
+  expect(Math.round(Number(amount) * 1e8)).toBe(sats);
+  return { request, address };
 }
 
 /** The receipt code this browser keeps for a payment it started, as the receipt prints it. */
@@ -117,11 +123,7 @@ export async function receiptCodeOf(customerPage: Page, paymentId: string) {
 
 /** On the pay page, already open: starts the payment and pays, from `wallet`, the request it shows. */
 export async function pay(customerPage: Page, wallet: TestWallet, sats: number) {
-  // The request a wallet gets from the QR and the button, for the whole amount.
-  const request = await startPayment(customerPage, sats);
-  const [, address, amount] = /^bitcoin:\?ark=(tark1\w+)&amount=([\d.]+)$/.exec(request) ?? [];
-  expect(Math.round(Number(amount) * 1e8)).toBe(sats);
-
+  const { address } = await startPayment(customerPage, sats);
   await wallet.pay(address, sats);
 
   // The page becomes the receipt by itself.
