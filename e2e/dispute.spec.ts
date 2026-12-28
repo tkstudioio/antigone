@@ -57,9 +57,12 @@ async function splitInHalf(adminPage: Page) {
 async function expectClosedByVerdict(adminPage: Page) {
   await expect(adminPage.getByText("Verdict signed", { exact: true })).toBeVisible(settles);
   await expect(adminPage.getByText("Buyer 835 sats, transaction")).toBeVisible();
-  await expect(adminPage.getByText("This dispute is closed", { exact: true })).toBeVisible(settles);
+  await expect(adminPage.getByText("This dispute is closed", { exact: true })).toBeVisible({
+    timeout: 120_000, // the page reads the coin again once a minute
+  });
   await expect(adminPage.getByText("split by a verdict signed with your key")).toBeVisible();
   await expect(adminPage.getByRole("button", { name: "Review verdict" })).toBeHidden();
+  await expect(adminPage.getByRole("link", { name: "Go to verdict" })).toBeHidden();
   await expect(adminPage.getByText("Under review", { exact: true })).toBeHidden();
 }
 
