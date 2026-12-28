@@ -121,6 +121,9 @@ for the admin.
 **The admin** is the owner the setup saved the fees with (`e2e-owner`). `signInAsAdmin` (`e2e/admin.ts`) restores
 the account through `/restore` and ends on `/admin/disputes`.
 
+**Addresses.** `newArkadeAddress` (`e2e/operator.ts`) is a valid Arkade address of nobody's wallet, for a form
+that asks for one.
+
 **Outside the pages.** `e2e/api.ts`: `createApiKey` (through `/api-keys`, returns the secret), `createPaymentByApi`
 (`POST /api/v1/payments` with it, return URLs filled in) and `runTick` (the [tick](lifecycle.md#the-tick)).
 `sql` (`e2e/database.ts`) runs raw SQL on the run's database; sealed columns are ciphertext there.

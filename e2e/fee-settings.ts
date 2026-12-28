@@ -2,7 +2,6 @@
 // page does it.
 import { randomBytes, randomUUID } from "node:crypto";
 import { request, type APIResponse } from "@playwright/test";
-import { arkadeAddressForPubkey } from "@/lib/ark/address";
 import { signMessage } from "@/lib/auth/signature";
 import {
   AUDIENCE_HEADER,
@@ -14,7 +13,7 @@ import {
   TIMESTAMP_HEADER,
 } from "@/lib/auth/signed-envelope";
 import { derivePubkey, generateMnemonic, mnemonicToPrivateKey } from "@/lib/utils";
-import { OPERATOR_INFO } from "./operator";
+import { arkadeAddressOf } from "./operator";
 import { APP_URL } from "./ports";
 
 export const FEE_BPS = 100;
@@ -76,10 +75,7 @@ export async function saveFeeSettings({ privateKey, pubkey }: ReturnType<typeof 
         form: { csrfToken, pubkey, nonce, signature, json: "true" },
       })
     );
-    const feeAddress = arkadeAddressForPubkey(pubkey, {
-      signerPubkey: OPERATOR_INFO.signerPubkey,
-      unilateralExitDelay: BigInt(OPERATOR_INFO.unilateralExitDelay),
-    });
+    const feeAddress = arkadeAddressOf(pubkey);
     await signed("PUT", "/api/admin/settings", { feeBps: FEE_BPS, feeAddress });
   } finally {
     await http.dispose();

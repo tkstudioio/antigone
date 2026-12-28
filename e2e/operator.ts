@@ -1,5 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { request as httpsRequest } from "node:https";
+import { arkadeAddressForPubkey } from "@/lib/ark/address";
+import { derivePubkey, generateMnemonic, mnemonicToPrivateKey } from "@/lib/utils";
 import { OPERATOR_PORT } from "./ports";
 
 const MUTINYNET = "https://mutinynet.arkade.sh";
@@ -40,6 +42,17 @@ export const OPERATOR_INFO = {
   maxTxWeight: "40000",
   maxOpReturnOutputs: "3",
 };
+
+/** The Arkade address of a key on this operator. */
+export const arkadeAddressOf = (pubkey: string) =>
+  arkadeAddressForPubkey(pubkey, {
+    signerPubkey: OPERATOR_INFO.signerPubkey,
+    unilateralExitDelay: BigInt(OPERATOR_INFO.unilateralExitDelay),
+  });
+
+/** A valid address of nobody's wallet. */
+export const newArkadeAddress = () =>
+  arkadeAddressOf(derivePubkey(mnemonicToPrivateKey(generateMnemonic(), "")));
 
 /** Passes a request on to mutinynet and its answer back as it comes (event streams never end). */
 function forward(request: IncomingMessage, response: ServerResponse) {
