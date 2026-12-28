@@ -64,18 +64,18 @@ test("the defaults reach the next payment", async ({ page, customerPage }) => {
   await createMerchant(page);
   await openFromMenu(page, "Settings");
   const name = "Corner Barber";
+  const thanks = "https://shop.example/thanks";
   const cart = "https://shop.example/cart";
   await page.getByLabel("Business name").fill(name);
   await page.getByRole("combobox", { name: "Payment link lifetime" }).click();
   await page.getByRole("option", { name: "7 days" }).click();
-  await page.getByLabel("After a payment").fill("https://shop.example/thanks");
+  await page.getByLabel("After a payment").fill(thanks);
   await page.getByLabel("Cancelled payment").fill(cart);
   await save(page);
   await expectSaved(page);
 
   await openFromMenu(page, "Payments");
   const before = Date.now();
-  // The dialog shows the link only if its pin commits to the return URLs saved above.
   const link = await createPaymentLink(page, { sats: 25_000, reason: "Haircut and beard" });
   const after = Date.now();
 
@@ -85,7 +85,12 @@ test("the defaults reach the next payment", async ({ page, customerPage }) => {
   expect(expiresAt).toBeGreaterThan(before + lifetime - 60_000);
   expect(expiresAt).toBeLessThan(after + lifetime + 60_000);
 
+  // Read from the payment: the receipt, which links there, needs sats.
+  const view = customerPage.waitForResponse(
+    (answer) => new URL(answer.url()).pathname === `/api/pay/${paymentIdOf(link)}`
+  );
   await customerPage.goto(link);
+  expect((await (await view).json()).successUrl).toBe(thanks);
   await expect(customerPage.getByText(name, { exact: true })).toBeVisible();
   await expect(customerPage.getByRole("link", { name: `Back to ${name}` })).toHaveAttribute(
     "href",
