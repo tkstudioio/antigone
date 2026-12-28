@@ -96,7 +96,9 @@ export function RefundDialog({
               </DialogTitle>
               <DialogDescription>
                 {step === "sent-full"
-                  ? `${lastSeenValue === null ? "The payment" : formatPrice(lastSeenValue)} is on its way back to the customer. The payment page shows it as refunded.`
+                  ? extra
+                    ? "The extra payment is on its way back to the customer. The payment itself is not affected."
+                    : `${lastSeenValue === null ? "The payment" : formatPrice(lastSeenValue)} is on its way back to the customer. The payment page shows it as refunded.`
                   : "The customer can accept it from their receipt. The payment page shows the offer until they do, or until you replace it."}
               </DialogDescription>
             </DialogHeader>

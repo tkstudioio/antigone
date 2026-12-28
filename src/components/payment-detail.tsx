@@ -42,6 +42,7 @@ import {
   type MerchantPaymentDetail,
   type MerchantVerification,
 } from "@/hooks/payments";
+import type { ExtraCoin } from "@/lib/backend/mutations-sync";
 import { anchorVerification } from "@/lib/merchant/verification";
 import { cn, formatPrice } from "@/lib/utils";
 
@@ -140,6 +141,7 @@ function PaymentView({
   const key = useMerchantKey();
   const live = COIN_LIVE.includes(payment.status);
   const [refunding, setRefunding] = useState(false);
+  const [refundingExtra, setRefundingExtra] = useState<ExtraCoin | null>(null);
   // The payment's funds as the network shows them at the verified contract. The gateway's own
   // outpoint is used only until that read answers, and its value never for a refund.
   const found = network.data?.coin ?? null;
@@ -152,6 +154,11 @@ function PaymentView({
   const extraCoins = payment.extraCoins.filter(
     (extra) => !network.data?.ended.includes(extra.outpoint)
   );
+  // The one whose refund dialog is open keeps its row, or the dialog would go before its result.
+  const extraRows =
+    refundingExtra && !extraCoins.some((extra) => extra.outpoint === refundingExtra.outpoint)
+      ? [...extraCoins, refundingExtra]
+      : extraCoins;
   // Only the very coin the watcher follows proves that a flag speaks of another one.
   const flagged = {
     ...payment,
@@ -275,7 +282,7 @@ function PaymentView({
           )}
           <PaymentFlags payment={flagged} only="actionable" />
 
-          {extraCoins.map((extra) => (
+          {extraRows.map((extra) => (
             <div
               key={extra.outpoint}
               className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-4"
@@ -296,6 +303,7 @@ function PaymentView({
                 refundAddress={payment.buyerRefundAddress}
                 label="Refund extra"
                 extra
+                onOpenChange={(open) => setRefundingExtra(open ? extra : null)}
               />
             </div>
           ))}

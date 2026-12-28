@@ -293,7 +293,7 @@ coin still needs stays actionable, [lifecycle.md](lifecycle.md#flags); "Paid twi
 coin is listed, because afterwards the only refund left is the payment's own: then it becomes "Extra payment gone" in the
 technical details, or, with the flag `unrolled` on a payment not settled yet, "Check the extra payment", as the coin may be stuck on-chain), the pending refund offer,
 an **Extra payment** row with its own refund for each extra coin (not for one this browser finds already paid out or
-given back on the network, `endedOf`, whatever the gateway still lists), the dispute chat and one **Summary** (the line items,
+given back on the network, `endedOf`, whatever the gateway still lists; the row stays while its refund dialog is open, for the result), the dispute chat and one **Summary** (the line items,
 amount, service fee and, while it is certain, what you receive). On their left (`lg` and up; under them on smaller
 screens) one card: **Customer's receipt** on top once the customer started paying (QR + copy link of the buyer's page;
 not a click-through, the merchant's own browser must not open it), then **Progress** (`PaymentTimeline`: the payment's

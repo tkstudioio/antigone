@@ -103,36 +103,20 @@ test("a customer pays twice", async ({ page, customerPage, wallet }) => {
   const paidTwice = customerPage.getByText("You paid more than once");
   await expect(paidTwice).toBeVisible(settles);
 
-  await sendRefund(page, "Refund extra", PAYMENT.sats);
-  await expect(page.getByText("Refund sent to the customer")).toBeVisible(settles);
+  await expect(page.getByText("Paid twice:")).toBeVisible();
+  const dialog = await sendRefund(page, "Refund extra", PAYMENT.sats);
+  await expect(dialog.getByRole("heading", { name: "Refund sent" })).toBeVisible(settles);
+  await dialog.getByRole("button", { name: "Done" }).click();
 
-  // Only the extra one went back: the payment itself stands, on both pages.
-  await expect(paymentStatus(page, "Paid")).toBeVisible(settles);
+  // Only the extra one went back: the payment itself stands, on both pages, and nothing asks to refund it.
   await expect(page.getByRole("button", { name: "Refund extra" })).toBeHidden(settles);
+  await expect(page.getByText("Paid twice:")).toBeHidden();
+  await expect(paymentStatus(page, "Paid")).toBeVisible();
   await customerPage.reload();
   await expectRefundWallet(customerPage, "2,000 sats");
   await expect(customerPage.getByRole("button", { name: "Report a problem" })).toBeVisible(settles);
   await expect(paidTwice).toBeHidden(settles);
   await expectReceipt(customerPage);
-});
-
-// The app is wrong: the dialog goes away with the extra payment, before it says "Refund sent", and the page
-// still says "Paid twice: … Refund the extra one". Once fixed, make this part of "a customer pays twice", which
-// must then close the dialog: the wallet has no sats for both.
-test.fixme("the merchant is told that the extra payment went back", async ({
-  page,
-  customerPage,
-  wallet,
-}) => {
-  test.setTimeout(PAYING_TIMEOUT_MS);
-  await payTwice(page, customerPage, wallet);
-
-  const dialog = await sendRefund(page, "Refund extra", PAYMENT.sats);
-  await expect(dialog.getByRole("heading", { name: "Refund sent" })).toBeVisible(settles);
-  await dialog.getByRole("button", { name: "Done" }).click();
-
-  await expect(page.getByRole("button", { name: "Refund extra" })).toBeHidden(settles);
-  await expect(page.getByText("Paid twice:")).toBeHidden();
 });
 
 test("a customer pays too late", async ({ page, customerPage, wallet }) => {
