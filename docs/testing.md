@@ -110,6 +110,19 @@ the same way and save the browser state (none yet). The in-memory key is gone af
 ([auth/keys-vault.md](auth/keys-vault.md)). For tests of the admin pages, `global-setup.ts` must
 hand over the admin key it draws (now used for the fee settings and dropped).
 
+<a id="captures"></a>
+
+## Captures for the public site
+
+`e2e/captures.spec.ts` is no test: it retakes the dashboard's screens in `public/landing/dashboard-*.png`, with a
+made-up shop and two real payments of test sats. It is skipped unless `CAPTURE=1` is set (PowerShell:
+`$env:CAPTURE = "1"`). **Look at the three files** afterwards, and update their sizes in
+`src/components/landing/screenshot.tsx` if they changed.
+
+```bash
+CAPTURE=1 pnpm test:e2e captures
+```
+
 <a id="test-sats"></a>
 
 ## Test sats
