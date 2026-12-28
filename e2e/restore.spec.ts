@@ -24,7 +24,7 @@ test("says so when no account matches", async ({ page, openBrowser, allowErrors 
   const other = await openBrowser();
 
   // Signing in with a key the server does not know is refused, and the browser logs it.
-  allowErrors(/Failed to load resource: .*401/);
+  allowErrors(/Failed to load resource: .*401/, /\/api\/auth\/callback\/credentials/);
   await submitRestore(other, words.join(" "), "amber falcon ribbon meadow");
   const notFound = step(other, "No account found");
   await expect(notFound).toBeVisible();

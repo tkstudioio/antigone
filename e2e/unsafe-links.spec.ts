@@ -6,7 +6,7 @@ import { deriveContract } from "@/lib/contract/derive";
 import type { PaymentParams } from "@/lib/contract/params";
 import { MISMATCH_LABELS } from "@/lib/contract/verify";
 import { createMerchant } from "./account";
-import { sql } from "./database";
+import { expirePayment, sql } from "./database";
 import { newArkadeAddress, newPubkey } from "./operator";
 import { createPaymentLink, openInWallet, paymentIdOf, paymentQr, price } from "./payment";
 import { OPERATOR_URL } from "./ports";
@@ -85,8 +85,8 @@ test("an order changed in the database", async ({ page, customerPage, allowError
   await customerPage.goto(link);
   await expect(payButton(customerPage)).toBeVisible();
 
-  // The browser logs the refused read.
-  allowErrors(/status of 409/);
+  // Both browsers log the refused reads: the customer's page, and the merchant's dialog of the new payment.
+  allowErrors(/status of 409/, /\/api\/(pay|merchant\/payments)\/pay_\w+$/);
   const id = paymentIdOf(link);
   await sql("update payment set amount = amount + 1 where id = $1", [id]);
   // The page says the same when the link's pin alone catches it: the gateway must refuse too.
@@ -105,11 +105,7 @@ test("an expired link", async ({ page, customerPage }) => {
   await customerPage.goto(link);
   await expect(payButton(customerPage)).toBeVisible();
 
-  // Times are stored as UTC, without a zone.
-  await sql(
-    "update payment set expires_at = (now() at time zone 'utc') - interval '1 minute' where id = $1",
-    [paymentIdOf(link)]
-  );
+  await expirePayment(paymentIdOf(link));
   await customerPage.reload();
   await expect(customerPage.getByText("This payment link has expired")).toBeVisible();
   await expectNothingToPay(customerPage);
