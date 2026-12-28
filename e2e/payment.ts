@@ -1,5 +1,5 @@
 // A payment through the pages: the merchant creates it, the customer pays it.
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { githubToken } from "../scripts/lib/faucet";
 import type { TestWallet } from "../scripts/lib/test-wallet";
 import { createMerchant } from "./account";
@@ -10,21 +10,59 @@ export const price = (sats: number) => `${sats.toLocaleString("en-US")} sats`;
 
 /** From the payments page to the link of a new payment, whose dialog stays open; returns the link. */
 export async function createPaymentLink(page: Page, payment: { sats: number; reason: string }) {
-  // One question at a time.
-  await page.getByRole("button", { name: "New payment" }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: /A fixed total/ }).click();
+  const dialog = await openNewPayment(page, /A fixed total/);
   await expect(dialog.getByRole("heading", { name: "How much?" })).toBeVisible();
   await dialog.getByLabel("Amount").fill(String(payment.sats));
   await dialog.getByRole("button", { name: "Continue" }).click();
   await expect(dialog.getByRole("heading", { name: "What is it for?" })).toBeVisible();
   await expect(dialog.getByText(price(payment.sats))).toBeVisible();
   await dialog.getByLabel("Payment reason").fill(payment.reason);
+  return confirmPaymentLink(dialog, payment.sats);
+}
+
+export type Item = { name: string; quantity: number; price: number };
+
+/** `createPaymentLink` for a list of items, with no title. */
+export async function createItemsPayment(page: Page, items: Item[]) {
+  const dialog = await openNewPayment(page, /A list of items/);
+  for (const [i, item] of items.entries()) {
+    if (i > 0) await dialog.getByRole("button", { name: "Add item" }).click();
+    await dialog.getByLabel(`Item ${i + 1} name`).fill(item.name);
+    await dialog.getByLabel(`Item ${i + 1} quantity`).fill(String(item.quantity));
+    await dialog.getByLabel(`Item ${i + 1} price in sats`).fill(String(item.price));
+  }
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog.getByRole("heading", { name: "What is it for?" })).toBeVisible();
+  const total = items.reduce((sum, item) => sum + item.quantity * item.price, 0);
+  return confirmPaymentLink(dialog, total);
+}
+
+/** The lines of a payment, as the pay page and the payment's page list them. */
+export async function expectItems(page: Page, items: Item[]) {
+  for (const item of items) {
+    const line = page.getByRole("listitem").filter({ hasText: item.name });
+    if (item.quantity > 1) {
+      await expect(line).toContainText(`${item.quantity} × ${price(item.price)}`);
+    }
+    await expect(line).toContainText(price(item.quantity * item.price));
+  }
+}
+
+/** The new payment dialog, past its first question: one question at a time. */
+async function openNewPayment(page: Page, kind: RegExp) {
+  await page.getByRole("button", { name: "New payment" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: kind }).click();
+  return dialog;
+}
+
+/** The last step of the dialog, which then shows the link of the payment; returns it. */
+async function confirmPaymentLink(dialog: Locator, sats: number) {
   await dialog.getByRole("button", { name: "Create payment link" }).click();
 
   // The dialog shows a link only if it is the one of the order typed here (its pin).
   await expect(dialog.getByRole("heading", { name: "Waiting for the customer…" })).toBeVisible();
-  await expect(dialog.getByText(price(payment.sats))).toBeVisible();
+  await expect(dialog.getByText(price(sats))).toBeVisible();
   await expect(dialog.getByRole("img", { name: "QR code of the payment link" })).toBeVisible();
   const link = await dialog.getByLabel("Payment link").inputValue();
   expect(link).toMatch(

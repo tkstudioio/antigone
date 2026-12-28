@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { createMerchant, unlock } from "./account";
 import { createApiKey, createPaymentByApi, openNewKey } from "./api";
-import { price } from "./payment";
+import { expectItems, price } from "./payment";
 import { expect, test } from "./test";
 
 test.use({ operatorOffline: true });
@@ -62,13 +62,6 @@ test("a server takes payments with the key until it is revoked", async ({ page, 
   expect(refused.status).toBe(401);
 });
 
-async function expectItems(page: Page) {
-  const line = (name: string) => page.getByRole("listitem").filter({ hasText: name });
-  await expect(line("Coffee")).toContainText("2 × 500 sats");
-  await expect(line("Coffee")).toContainText("1,000 sats");
-  await expect(line("Croissant")).toContainText("1,000 sats");
-}
-
 test("a payment by API carries its items", async ({ page, customerPage }) => {
   await createMerchant(page);
   const secret = await createApiKey(page, NAME);
@@ -79,13 +72,17 @@ test("a payment by API carries its items", async ({ page, customerPage }) => {
   expect(created.status).toBe(201);
 
   await customerPage.goto(created.data.checkoutUrl);
-  await expectItems(customerPage);
+  const lines = [coffee, croissant].map(({ unitPrice, ...item }) => ({
+    ...item,
+    price: unitPrice,
+  }));
+  await expectItems(customerPage, lines);
 
   await page.getByRole("link", { name: "Payments", exact: true }).first().click();
   // With no description of its own, the payment is named after its items.
   await page.getByRole("link", { name: "2× Coffee, Croissant" }).click();
   await expect(page).toHaveURL(`/payments/${created.data.id}`);
-  await expectItems(page);
+  await expectItems(page, lines);
 
   const short = await createPaymentByApi(secret, {
     amount: 2_000,

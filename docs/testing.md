@@ -115,7 +115,8 @@ the browser renders (the buttons and the form of `/login`) or wait for it.
 `e2e/onboarding.spec.ts` goes on from there through the setup wizard, also with the operator's info blocked
 (`page.route`) until the merchant tries again. `createMerchant`
 does both, and `e2e/create-payment.spec.ts` starts there; `createPaymentLink` (`e2e/payment.ts`) goes from the payments
-page to the link of a new payment. After a reload the key is gone: `unlock` answers the dialog, for a merchant and
+page to the link of a new payment (`createItemsPayment` the same for a list of items, whose lines `expectItems`
+checks). After a reload the key is gone: `unlock` answers the dialog, for a merchant and
 for the admin.
 
 **The admin** is the owner the setup saved the fees with (`e2e-owner`). `signInAsAdmin` (`e2e/admin.ts`) restores
