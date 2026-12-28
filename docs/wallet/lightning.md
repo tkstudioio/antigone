@@ -95,7 +95,7 @@ keeps the address typed (kind `lightning`) and is the fallback when the record i
 - **Refund and `recover` never ran with funds**: they follow the package's types and code. A payment and a claim did,
   in the browser: one merchant withdrew to the invoice of another (`e2e/lightning/lightning.spec.ts`).
 - A reload with a swap in progress is not tested. By the code it resumes: this wallet keeps its contracts in
-  IndexedDB, unlike the [pay page's](../checkout/lightning.md#known-limits).
+  IndexedDB.
 - A swap lives in one browser; nothing is backed up, and the seed phrase does not bring it back.
 - A Lightning address must allow requests from web pages (CORS); otherwise paste an invoice. Raw `lnurl1…`
   strings and BIP21 `lightning=` parameters are not read.

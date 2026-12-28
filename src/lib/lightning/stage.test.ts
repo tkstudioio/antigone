@@ -2,9 +2,11 @@ import type { Swap } from "@arkade-os/swap";
 import { describe, expect, it } from "vitest";
 import {
   currentSwap,
+  isLiveSwap,
   lightningActivity,
   lightningStage,
   toLnSwap,
+  UNKNOWN,
   type LnSwap,
 } from "@/lib/lightning/stage";
 
@@ -23,6 +25,7 @@ const swap = (o: Partial<LnSwap> = {}): LnSwap => ({
   feeSats: 56,
   expiresAtMs: nowMs + 60_000,
   createdAtMs: nowMs - 1000,
+  refundAtMs: null,
   failure: null,
   ...o,
 });
@@ -110,6 +113,21 @@ describe("lightningStage", () => {
     expect(stage({ swap: old, action: "creating" })).toEqual({ kind: "creating" });
   });
 
+  it("never says that a swap it cannot follow was not paid", () => {
+    const refundAtMs = nowMs + 1;
+    const lost = swap({ outcome: UNKNOWN, refundAtMs });
+    // Not the old QR either, though the invoice has not expired.
+    expect(stage({ swap: lost })).toEqual({ kind: "unknown", refundAtMs });
+    expect(stage({ swap: { ...lost, refundAtMs: nowMs } })).toEqual({
+      kind: "unknown",
+      refundAtMs: null,
+    });
+    expect(isLiveSwap(lost, nowMs)).toBe(false);
+    expect(stage({ swap: lost, action: "creating" })).toEqual({ kind: "creating" });
+    expect(stage({ swap: lost, walletSats: 2000 })).toEqual({ kind: "claimed" });
+    expect(currentSwap([lost, swap({ id: "new", createdAtMs: 1 })], 2000)?.id).toBe("new");
+  });
+
   it("follows a paid swap, past the invoice expiry too", () => {
     const expiresAtMs = nowMs - 1;
     expect(stage({ swap: swap({ outcome: "funded", expiresAtMs }) })).toEqual({
@@ -182,6 +200,8 @@ describe("lightningActivity", () => {
     expect(lightningActivity({ kind: "forwarding" })).toBe("active");
     expect(lightningActivity({ kind: "invoice-expired" })).toBe("none");
     expect(lightningActivity({ kind: "forwarded", txid: "t" })).toBe("active");
+    expect(lightningActivity({ kind: "unknown", refundAtMs: 1 })).toBe("active");
+    expect(lightningActivity({ kind: "unknown", refundAtMs: null })).toBe("none");
     expect(lightningActivity({ kind: "idle" })).toBe("none");
   });
 });

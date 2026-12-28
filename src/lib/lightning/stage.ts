@@ -5,7 +5,7 @@ import { invoiceSats, type ForwardRefusal } from "@/lib/lightning/guards";
 /** A Lightning receive swap as the pay page needs it: sats and milliseconds. */
 export type LnSwap = {
   id: string;
-  /** The package's `Outcome`. */
+  /** The package's `Outcome`, or `UNKNOWN`. */
   outcome: string;
   bolt11: string | null;
   /** What the buyer wallet receives. */
@@ -15,8 +15,13 @@ export type LnSwap = {
   feeSats: number;
   expiresAtMs: number;
   createdAtMs: number;
+  /** From when the payer's wallet has the sats back, if the swap never completed. */
+  refundAtMs: number | null;
   failure: string | null;
 };
+
+/** The outcome of a swap this browser cannot follow (`lostSwaps`): it may have been paid. */
+export const UNKNOWN = "unknown";
 
 export type LightningRefusalReason = "fee" | "unavailable" | ForwardRefusal | "insufficient";
 
@@ -39,6 +44,8 @@ export type LightningStage =
   | { kind: "forwarding" }
   | { kind: "forwarded"; txid: string }
   | { kind: "invoice-expired" }
+  /** Nobody here can tell whether the invoice was paid. `refundAtMs`: null once it has passed. */
+  | { kind: "unknown"; refundAtMs: number | null }
   | { kind: "refused"; reason: LightningRefusalReason }
   | { kind: "failed"; error: string };
 
@@ -52,6 +59,7 @@ export function toLnSwap(swap: Swap): LnSwap {
     feeSats: Number(swap.fee.amount),
     expiresAtMs: swap.expiresAt * 1000,
     createdAtMs: swap.createdAt * 1000,
+    refundAtMs: swap.refundLocktime ? swap.refundLocktime * 1000 : null,
     failure: swap.failure ?? null,
   };
 }
@@ -120,6 +128,10 @@ export function lightningStage(input: {
   // A new attempt replaces a dead swap on screen at once.
   if (action === "creating") return { kind: "creating" };
   if (swap && UNPAID.includes(swap.outcome)) return { kind: "invoice-expired" };
+  if (swap?.outcome === UNKNOWN) {
+    const { refundAtMs } = swap;
+    return { kind: "unknown", refundAtMs: refundAtMs && nowMs < refundAtMs ? refundAtMs : null };
+  }
   if (swap && ENDED.includes(swap.outcome)) {
     const message =
       swap.outcome === "lapsed"
@@ -135,6 +147,7 @@ export function lightningStage(input: {
 /** What the pay page must keep on screen after its own window ends. */
 export function lightningActivity(stage: LightningStage): "none" | "active" | "funds-waiting" {
   if (stage.kind === "claimed") return "funds-waiting";
+  if (stage.kind === "unknown") return stage.refundAtMs === null ? "none" : "active";
   // "forwarded" too: sent but not yet seen by the watcher, the page must not read as expired.
   if (["invoice", "settling", "forwarding", "forwarded"].includes(stage.kind)) return "active";
   return "none";

@@ -228,7 +228,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     refundsToBuyerKey(verified.params, operator.data)
       ? key.privateKey
       : null;
-  const lnWallet = useRefundWallet(lnKey);
+  const lnWallet = useRefundWallet(lnKey, id);
   const lightning = useLightningPayment({
     paymentId: id,
     verified: lnKey ? verified : null,
@@ -393,7 +393,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     .with({ kind: "expired" }, () => <CheckoutExpired merchant={merchantName} />)
     .with({ kind: "lightning-late" }, () => (
       <div className="space-y-4">
-        <CheckoutLightningLate />
+        <CheckoutLightningLate followed={lightning.stage.kind !== "unknown"} />
         <LightningPanel
           stage={lightning.stage}
           amount={verified?.params.amount ?? 0}

@@ -171,6 +171,18 @@ export class LocalSwapRepository implements AssetSwapRepository {
   async [Symbol.asyncDispose]() {}
 }
 
+/** Every stored swap; none when the storage cannot be read. */
+export function readSwapRecords(
+  storeId: string,
+  storage: CheckoutStorage | null = defaultCheckoutStorage()
+): SwapRecord[] {
+  try {
+    return load(storeId, storage).records;
+  } catch {
+    return [];
+  }
+}
+
 export function readForward(
   paymentId: string,
   storage: CheckoutStorage | null = defaultCheckoutStorage()

@@ -29,6 +29,7 @@ import {
 import { useLightningSend, type LightningSendPlan } from "@/hooks/lightning";
 import type { useRefundWallet } from "@/hooks/refund-wallet";
 import { maxInvoiceSats, sendStatus, type SendSwap } from "@/lib/lightning/send";
+import { UNKNOWN } from "@/lib/lightning/stage";
 import { formatPrice } from "@/lib/utils";
 
 const errorMessage = (err: unknown, fallback: string) =>
@@ -200,6 +201,19 @@ export function LightningSend({
 
 function SendLine({ swap }: { swap: SendSwap }) {
   const back = swap.refundAtSec ? ` after ${formatWhen(swap.refundAtSec * 1000)}` : " later";
+  if (swap.outcome === UNKNOWN) {
+    return (
+      <Alert action="warning">
+        <AlertTitle>
+          A Lightning payment of {formatPrice(swap.sats)} can&apos;t be followed
+        </AlertTitle>
+        <AlertDescription>
+          {formatPrice(swap.giveSats)} left this wallet, and this page can&apos;t tell whether they
+          arrived or bring them back. Ask the recipient before you send again.
+        </AlertDescription>
+      </Alert>
+    );
+  }
   return match(sendStatus(swap.outcome))
     .with("sending", () => (
       <Alert action="muted" icon={<Spinner />}>

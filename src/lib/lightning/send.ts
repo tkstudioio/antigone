@@ -199,7 +199,7 @@ export async function requestAddressInvoice(
 /** A Lightning send swap as the card needs it. */
 export type SendSwap = {
   id: string;
-  /** The package's `Outcome`. */
+  /** The package's `Outcome`, or `UNKNOWN` (`stage.ts`). */
   outcome: string;
   /** The invoice amount. */
   sats: number;

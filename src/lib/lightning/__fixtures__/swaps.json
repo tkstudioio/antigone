@@ -1,0 +1,199 @@
+{
+  "records": [
+    {
+      "id": "abc6afac3de589226caa14b65c992383",
+      "route": {
+        "give": {
+          "corridor": "lightning",
+          "asset": "bolt11:mutinynet/slip44:1",
+          "instrument": {
+            "kind": "invoice",
+            "bolt11": "lntbs7520n1p4nyxjqpp52d0amflvf58tpv00tcaglguh0zv3pqraepenq47najx8me8huhhsdqqcqzzqxqrpc8sp5m80k6wcl9sp22zfww8lmcas7ndckv7ce5fjkgmz308ce04x0xg7q9qxpqysgqxq0rxvsr8mn7u43z0eft9z9n5u2ss3ckhm400f09e35wufgqztyy4yn8zt072nmjyfcwlf9j3ydnds7h3mz20llsa2fz5rnzj0eprngpcpc2nk",
+            "paymentHash": "535fdda7ec4d0eb0b1ef5e3a8fa397789910807dc8733057d3ec8c7de4f7e5ef",
+            "amount": "752",
+            "expiresAt": 1798447431
+          }
+        },
+        "take": {
+          "corridor": "arkade",
+          "asset": "arkade:mutinynet/slip44:1",
+          "instrument": {
+            "kind": "wallet"
+          }
+        }
+      },
+      "give": {
+        "asset": "bolt11:mutinynet/slip44:1",
+        "amount": "752"
+      },
+      "take": {
+        "asset": "arkade:mutinynet/slip44:1",
+        "amount": "700"
+      },
+      "fee": {
+        "asset": "bolt11:mutinynet/slip44:1",
+        "amount": "52"
+      },
+      "market": {
+        "kind": "card",
+        "key": "arkade:mutinynet/slip44:1/bolt11:mutinynet/slip44:1",
+        "backend": "rfq",
+        "source": "https://arkade-os.github.io/solver-registry/mutinynet.json",
+        "sourceType": "registry",
+        "solver": "ln-solver-mutinynet",
+        "discoveryPubkey": "3f831510a6d7678d0c90d7d6fbc4057720517e2e30681ef4c87cc57aaf57e8d5",
+        "pair": "BTC/lightning:BTC",
+        "snapshot": {
+          "fetchedAt": 1798445631973,
+          "live": true,
+          "source": "live",
+          "registry": "https://arkade-os.github.io/solver-registry/mutinynet.json"
+        }
+      },
+      "solver": "3f831510a6d7678d0c90d7d6fbc4057720517e2e30681ef4c87cc57aaf57e8d5",
+      "expiresAt": 1798447431,
+      "artifact": {
+        "kind": "invoice",
+        "bolt11": "lntbs7520n1p4nyxjqpp52d0amflvf58tpv00tcaglguh0zv3pqraepenq47najx8me8huhhsdqqcqzzqxqrpc8sp5m80k6wcl9sp22zfww8lmcas7ndckv7ce5fjkgmz308ce04x0xg7q9qxpqysgqxq0rxvsr8mn7u43z0eft9z9n5u2ss3ckhm400f09e35wufgqztyy4yn8zt072nmjyfcwlf9j3ydnds7h3mz20llsa2fz5rnzj0eprngpcpc2nk"
+      },
+      "createdAt": 1798445633,
+      "updatedAt": 1798445633,
+      "family": "rfq",
+      "state": "pending",
+      "kind": "lightning_receive",
+      "rfqId": "e3ecf4c1d56d5552873001c3531ddb7c769abb1ebe04e37f56332a6c6e850cbb",
+      "lockupAddress": "tark1qqcpq7yq3e8hhsx6ml3fud93m7827qggaurtzu3zwsr4a0qs0gf84hn94n9tl76jhtcp5vga8s6m6zve852ngqneqyzdmrwngqdt7jtsjrv689",
+      "contractVersion": "unified-htlc-v1",
+      "lockupPkScript": "5120de65accabffb52baf01a311d3c35bd09993d153402790104dd8dd3401abf4970",
+      "lock": {
+        "hash": "535fdda7ec4d0eb0b1ef5e3a8fa397789910807dc8733057d3ec8c7de4f7e5ef"
+      },
+      "refundLocktime": 1798452832,
+      "profile": {
+        "signer": {
+          "signingDescriptor": "tr(4f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa)"
+        },
+        "hashlock": {
+          "paymentHash": "535fdda7ec4d0eb0b1ef5e3a8fa397789910807dc8733057d3ec8c7de4f7e5ef",
+          "preimageSaltHex": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "expectedAmount": 700,
+        "payoutAddress": "tark1qqcpq7yq3e8hhsx6ml3fud93m7827qggaurtzu3zwsr4a0qs0gf85adwrp4gdmqf308zds68al0dllv3e9p3styaf7rwk95tf6yzmrh3c70xe8"
+      }
+    },
+    {
+      "id": "fbc64f4219c8d4ada32bfcd9a84223b0",
+      "route": {
+        "give": {
+          "corridor": "arkade",
+          "asset": "arkade:mutinynet/slip44:1",
+          "instrument": {
+            "kind": "wallet"
+          }
+        },
+        "take": {
+          "corridor": "lightning",
+          "asset": "bolt11:mutinynet/slip44:1",
+          "instrument": {
+            "kind": "invoice",
+            "bolt11": "lntbs10530n1p4nyxjzpp52ww8ekp733e4rrf5x02zgl2pkmkkgj67f8dq5cmj96wdu5vutccqdqqcqzzqxqrpc8sp53dsxuygh5qg3ascz7f4lfzjrrqw39fx9wr6p85sn2qqyg3455a6q9qxpqysgqjyz5zu4sqg7lae4pgenyh8av4wf7ukjaxq97llkdqzyrwwghgd79e3ctsuw3ag8s6da2tzu0jj8u3x29r68z9vkgy7wwtn23866kftspadycav",
+            "paymentHash": "539c7cd83e8c73518d3433d4247d41b6ed644b5e49da0a63722e9cde519c5e30",
+            "amount": "1053",
+            "expiresAt": 1798447433
+          }
+        }
+      },
+      "give": {
+        "asset": "arkade:mutinynet/slip44:1",
+        "amount": "1107"
+      },
+      "take": {
+        "asset": "bolt11:mutinynet/slip44:1",
+        "amount": "1053"
+      },
+      "fee": {
+        "asset": "arkade:mutinynet/slip44:1",
+        "amount": "54"
+      },
+      "market": {
+        "kind": "card",
+        "key": "arkade:mutinynet/slip44:1/bolt11:mutinynet/slip44:1",
+        "backend": "rfq",
+        "source": "https://arkade-os.github.io/solver-registry/mutinynet.json",
+        "sourceType": "registry",
+        "solver": "ln-solver-mutinynet",
+        "discoveryPubkey": "3f831510a6d7678d0c90d7d6fbc4057720517e2e30681ef4c87cc57aaf57e8d5",
+        "pair": "BTC/lightning:BTC",
+        "snapshot": {
+          "fetchedAt": 1798445631973,
+          "live": true,
+          "source": "live",
+          "registry": "https://arkade-os.github.io/solver-registry/mutinynet.json"
+        }
+      },
+      "solver": "3f831510a6d7678d0c90d7d6fbc4057720517e2e30681ef4c87cc57aaf57e8d5",
+      "expiresAt": 1798445755,
+      "fundingSend": "claimed",
+      "createdAt": 1798445636,
+      "updatedAt": 1798445636,
+      "family": "rfq",
+      "state": "pending",
+      "kind": "lightning_send",
+      "rfqId": "4e15dd7ea9a924fccc21191e25a71e26b7eed8caf9c66bae0059ba48934b9758",
+      "lockupAddress": "tark1qqcpq7yq3e8hhsx6ml3fud93m7827qggaurtzu3zwsr4a0qs0gf84c9vc23n6ze4ehtknqdlssnu7c78awpqh9yafew0m0zlat8zufsrdufw7n",
+      "contractVersion": "unified-htlc-v1",
+      "lockupPkScript": "5120e0acc2a33d0b35cdd76981bf8427cf63c7eb820b949d4e5cfdbc5feace2e2603",
+      "lock": {
+        "hash": "539c7cd83e8c73518d3433d4247d41b6ed644b5e49da0a63722e9cde519c5e30"
+      },
+      "refundLocktime": 1798458234,
+      "profile": {
+        "signer": {
+          "signingDescriptor": "tr(4f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa)"
+        },
+        "hashlock": {
+          "paymentHash": "539c7cd83e8c73518d3433d4247d41b6ed644b5e49da0a63722e9cde519c5e30"
+        }
+      },
+      "fundingTxid": "abababababababababababababababababababababababababababababababab"
+    }
+  ],
+  "contracts": [
+    {
+      "type": "arkade",
+      "params": {
+        "program": "{\"version\":1,\"name\":\"UnifiedHTLC\",\"params\":[{\"name\":\"sender\",\"type\":\"pubkey\"},{\"name\":\"receiver\",\"type\":\"pubkey\"},{\"name\":\"preimageHash\",\"type\":\"bytes20\"},{\"name\":\"refundLocktime\",\"type\":\"int\"},{\"name\":\"claimDelay\",\"type\":\"int\"},{\"name\":\"jointRefundDelay\",\"type\":\"int\"},{\"name\":\"soloRefundDelay\",\"type\":\"int\"},{\"name\":\"receiverScript\",\"type\":\"bytes32\"},{\"name\":\"senderScript\",\"type\":\"bytes32\"},{\"name\":\"minClaimSat\",\"type\":\"int\"},{\"name\":\"claimFeeCapSat\",\"type\":\"int\"},{\"name\":\"asset.txid\",\"type\":\"bytes32\"},{\"name\":\"asset.gidx\",\"type\":\"int\"},{\"name\":\"minAssetAmount\",\"type\":\"int\"},{\"name\":\"operatorKey\",\"type\":\"pubkey\"}],\"functions\":{\"nonInteractiveClaim\":{\"group\":\"payReceiver\",\"tapscript\":{\"signers\":[{\"tweak\":\"$operatorKey\",\"fn\":\"payReceiver\"}],\"asm\":[\"SIZE\",32,\"EQUALVERIFY\",\"HASH160\",\"$preimageHash\",\"EQUAL\"],\"inputs\":[{\"name\":\"preimage\",\"type\":\"bytes32\"}],\"witness\":[\"preimage\"],\"emulator\":null},\"arkadeScript\":{\"asm\":[\"$minAssetAmount\",\"PUSHCURRENTINPUTINDEX\",\"0x74797065\",\"INSPECTINTENTMESSAGE\",\"NIP\",\"IF\",\"0x74797065\",\"INSPECTINTENTMESSAGE\",\"VERIFY\",\"0x7265676973746572\",\"EQUALVERIFY\",\"0x6f6e636861696e5f6f75747075745f696e64657865732e30\",\"INSPECTINTENTMESSAGE\",\"NIP\",\"NOT\",\"VERIFY\",\"DUP\",1,\"NUMEQUALVERIFY\",0,\"NIP\",\"ENDIF\",\"DUP\",\"INSPECTOUTPUTSCRIPTPUBKEY\",1,\"NUMEQUALVERIFY\",\"$receiverScript\",\"EQUALVERIFY\",\"DUP\",\"INSPECTOUTPUTVALUE\",\"$minClaimSat\",\"PUSHCURRENTINPUTINDEX\",\"INSPECTINPUTVALUE\",\"$claimFeeCapSat\",\"SUB\",\"MAX\",\"GREATERTHANOREQUAL\",\"VERIFY\",\"DUP\",4,0,\"TUNNEL\",\"VERIFY\",\"OVER\",0,\"GREATERTHAN\",\"IF\",\"DUP\",\"$asset.txid\",\"$asset.gidx\",\"INSPECTOUTASSETLOOKUP\",\"VERIFY\",\"OP_2\",\"PICK\",\"GREATERTHANOREQUAL\",\"VERIFY\",\"ENDIF\",\"2DROP\",\"OP_1\"],\"witness\":[]}},\"nonInteractiveRefund\":{\"group\":\"paySender\",\"tapscript\":{\"signers\":[\"$receiver\",{\"tweak\":\"$operatorKey\",\"fn\":\"paySender\"}],\"signatures\":[{\"name\":\"receiverSig\",\"type\":\"signature\"}],\"emulator\":null},\"arkadeScript\":{\"asm\":[\"PUSHCURRENTINPUTINDEX\",\"0x74797065\",\"INSPECTINTENTMESSAGE\",\"NIP\",\"IF\",\"0x74797065\",\"INSPECTINTENTMESSAGE\",\"VERIFY\",\"0x7265676973746572\",\"EQUALVERIFY\",\"0x6f6e636861696e5f6f75747075745f696e64657865732e30\",\"INSPECTINTENTMESSAGE\",\"NIP\",\"NOT\",\"VERIFY\",\"DUP\",1,\"NUMEQUALVERIFY\",0,\"NIP\",\"ENDIF\",\"DUP\",\"INSPECTOUTPUTSCRIPTPUBKEY\",1,\"NUMEQUALVERIFY\",\"$senderScript\",\"EQUALVERIFY\",\"DUP\",\"INSPECTOUTPUTVALUE\",\"PUSHCURRENTINPUTINDEX\",\"INSPECTINPUTVALUE\",\"GREATERTHANOREQUAL\",\"VERIFY\",4,0,\"TUNNEL\"],\"witness\":[]}},\"nonInteractiveRefundWithoutReceiver\":{\"group\":\"paySender\",\"tapscript\":{\"signers\":[{\"tweak\":\"$operatorKey\",\"fn\":\"paySender\"}],\"cltv\":\"$refundLocktime\",\"emulator\":null},\"arkadeScript\":{\"asm\":[\"PUSHCURRENTINPUTINDEX\",\"0x74797065\",\"INSPECTINTENTMESSAGE\",\"NIP\",\"IF\",\"0x74797065\",\"INSPECTINTENTMESSAGE\",\"VERIFY\",\"0x7265676973746572\",\"EQUALVERIFY\",\"0x6f6e636861696e5f6f75747075745f696e64657865732e30\",\"INSPECTINTENTMESSAGE\",\"NIP\",\"NOT\",\"VERIFY\",\"DUP\",1,\"NUMEQUALVERIFY\",0,\"NIP\",\"ENDIF\",\"DUP\",\"INSPECTOUTPUTSCRIPTPUBKEY\",1,\"NUMEQUALVERIFY\",\"$senderScript\",\"EQUALVERIFY\",\"DUP\",\"INSPECTOUTPUTVALUE\",\"PUSHCURRENTINPUTINDEX\",\"INSPECTINPUTVALUE\",\"GREATERTHANOREQUAL\",\"VERIFY\",4,0,\"TUNNEL\"],\"witness\":[]}},\"claim\":{\"group\":\"claim\",\"tapscript\":{\"signers\":[\"$receiver\",\"$operatorKey\"],\"signatures\":[{\"name\":\"receiverSig\",\"type\":\"signature\"}],\"asm\":[\"SIZE\",32,\"EQUALVERIFY\",\"HASH160\",\"$preimageHash\",\"EQUAL\"],\"inputs\":[{\"name\":\"preimage\",\"type\":\"bytes32\"}],\"witness\":[\"preimage\"]}},\"refund\":{\"group\":\"refund\",\"tapscript\":{\"signers\":[\"$sender\",\"$receiver\",\"$operatorKey\"],\"signatures\":[{\"name\":\"senderSig\",\"type\":\"signature\"},{\"name\":\"receiverSig\",\"type\":\"signature\"}]}},\"refundWithoutReceiver\":{\"group\":\"refundWithoutReceiver\",\"tapscript\":{\"signers\":[\"$sender\",\"$operatorKey\"],\"signatures\":[{\"name\":\"senderSig\",\"type\":\"signature\"}],\"cltv\":\"$refundLocktime\"}},\"unilateralClaim\":{\"group\":\"unilateralClaim\",\"tapscript\":{\"signers\":[\"$receiver\"],\"signatures\":[{\"name\":\"receiverSig\",\"type\":\"signature\"}],\"asm\":[\"SIZE\",32,\"EQUALVERIFY\",\"HASH160\",\"$preimageHash\",\"EQUAL\"],\"inputs\":[{\"name\":\"preimage\",\"type\":\"bytes32\"}],\"witness\":[\"preimage\"],\"csv\":{\"type\":\"sequence\",\"value\":\"$claimDelay\"}}},\"unilateralRefund\":{\"group\":\"unilateralRefund\",\"tapscript\":{\"signers\":[\"$sender\",\"$receiver\"],\"signatures\":[{\"name\":\"senderSig\",\"type\":\"signature\"},{\"name\":\"receiverSig\",\"type\":\"signature\"}],\"csv\":{\"type\":\"sequence\",\"value\":\"$jointRefundDelay\"}}},\"unilateralRefundWithoutReceiver\":{\"group\":\"unilateralRefundWithoutReceiver\",\"tapscript\":{\"signers\":[\"$sender\"],\"signatures\":[{\"name\":\"senderSig\",\"type\":\"signature\"}],\"csv\":{\"type\":\"sequence\",\"value\":\"$soloRefundDelay\"}}}}}",
+        "args": "{\"sender\":\"0x3f831510a6d7678d0c90d7d6fbc4057720517e2e30681ef4c87cc57aaf57e8d5\",\"receiver\":\"0x4f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa\",\"operatorKey\":\"0x301078808e4f7bc0dadfe29e34b1df8eaf0108ef06b1722274075ebc107a127a\",\"preimageHash\":\"0xb082b5309c8f44c353bda78462d6bbbd1e2fff19\",\"refundLocktime\":\"1798452832\",\"claimDelay\":\"4194308\",\"jointRefundDelay\":\"4194308\",\"soloRefundDelay\":\"4194319\",\"senderScript\":\"0xa4d141ded88c2990a9bffa6ddf45ddaccffa831f2ff7dc616ab799a5530d1450\",\"receiverScript\":\"0x75ae186a86ec098bce26c347efdedffd91c943182c9d4f86eb168b4e882d8ef1\",\"minClaimSat\":\"700\",\"claimFeeCapSat\":\"0\",\"asset.txid\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"asset.gidx\":0,\"minAssetAmount\":\"0\"}",
+        "serverKey": "301078808e4f7bc0dadfe29e34b1df8eaf0108ef06b1722274075ebc107a127a"
+      },
+      "script": "5120de65accabffb52baf01a311d3c35bd09993d153402790104dd8dd3401abf4970",
+      "address": "tark1qqcpq7yq3e8hhsx6ml3fud93m7827qggaurtzu3zwsr4a0qs0gf84hn94n9tl76jhtcp5vga8s6m6zve852ngqneqyzdmrwngqdt7jtsjrv689",
+      "label": "Arkade RFQ swap lockup",
+      "metadata": {
+        "genericallySpendable": false,
+        "kind": "rfq-swap-lockup",
+        "contractVersion": "unified-htlc-v1"
+      },
+      "createdAt": 1798445633210,
+      "state": "active"
+    },
+    {
+      "type": "arkade",
+      "params": {
+        "program": "{\"version\":1,\"name\":\"UnifiedHTLC\",\"params\":[{\"name\":\"sender\",\"type\":\"pubkey\"},{\"name\":\"receiver\",\"type\":\"pubkey\"},{\"name\":\"preimageHash\",\"type\":\"bytes20\"},{\"name\":\"refundLocktime\",\"type\":\"int\"},{\"name\":\"claimDelay\",\"type\":\"int\"},{\"name\":\"jointRefundDelay\",\"type\":\"int\"},{\"name\":\"soloRefundDelay\",\"type\":\"int\"},{\"name\":\"receiverScript\",\"type\":\"bytes32\"},{\"name\":\"senderScript\",\"type\":\"bytes32\"},{\"name\":\"minClaimSat\",\"type\":\"int\"},{\"name\":\"claimFeeCapSat\",\"type\":\"int\"},{\"name\":\"asset.txid\",\"type\":\"bytes32\"},{\"name\":\"asset.gidx\",\"type\":\"int\"},{\"name\":\"minAssetAmount\",\"type\":\"int\"},{\"name\":\"operatorKey\",\"type\":\"pubkey\"}],\"functions\":{\"nonInteractiveClaim\":{\"group\":\"payReceiver\",\"tapscript\":{\"signers\":[{\"tweak\":\"$operatorKey\",\"fn\":\"payReceiver\"}],\"asm\":[\"SIZE\",32,\"EQUALVERIFY\",\"HASH160\",\"$preimageHash\",\"EQUAL\"],\"inputs\":[{\"name\":\"preimage\",\"type\":\"bytes32\"}],\"witness\":[\"preimage\"],\"emulator\":null},\"arkadeScript\":{\"asm\":[\"$minAssetAmount\",\"PUSHCURRENTINPUTINDEX\",\"0x74797065\",\"INSPECTINTENTMESSAGE\",\"NIP\",\"IF\",\"0x74797065\",\"INSPECTINTENTMESSAGE\",\"VERIFY\",\"0x7265676973746572\",\"EQUALVERIFY\",\"0x6f6e636861696e5f6f75747075745f696e64657865732e30\",\"INSPECTINTENTMESSAGE\",\"NIP\",\"NOT\",\"VERIFY\",\"DUP\",1,\"NUMEQUALVERIFY\",0,\"NIP\",\"ENDIF\",\"DUP\",\"INSPECTOUTPUTSCRIPTPUBKEY\",1,\"NUMEQUALVERIFY\",\"$receiverScript\",\"EQUALVERIFY\",\"DUP\",\"INSPECTOUTPUTVALUE\",\"$minClaimSat\",\"PUSHCURRENTINPUTINDEX\",\"INSPECTINPUTVALUE\",\"$claimFeeCapSat\",\"SUB\",\"MAX\",\"GREATERTHANOREQUAL\",\"VERIFY\",\"DUP\",4,0,\"TUNNEL\",\"VERIFY\",\"OVER\",0,\"GREATERTHAN\",\"IF\",\"DUP\",\"$asset.txid\",\"$asset.gidx\",\"INSPECTOUTASSETLOOKUP\",\"VERIFY\",\"OP_2\",\"PICK\",\"GREATERTHANOREQUAL\",\"VERIFY\",\"ENDIF\",\"2DROP\",\"OP_1\"],\"witness\":[]}},\"nonInteractiveRefund\":{\"group\":\"paySender\",\"tapscript\":{\"signers\":[\"$receiver\",{\"tweak\":\"$operatorKey\",\"fn\":\"paySender\"}],\"signatures\":[{\"name\":\"receiverSig\",\"type\":\"signature\"}],\"emulator\":null},\"arkadeScript\":{\"asm\":[\"PUSHCURRENTINPUTINDEX\",\"0x74797065\",\"INSPECTINTENTMESSAGE\",\"NIP\",\"IF\",\"0x74797065\",\"INSPECTINTENTMESSAGE\",\"VERIFY\",\"0x7265676973746572\",\"EQUALVERIFY\",\"0x6f6e636861696e5f6f75747075745f696e64657865732e30\",\"INSPECTINTENTMESSAGE\",\"NIP\",\"NOT\",\"VERIFY\",\"DUP\",1,\"NUMEQUALVERIFY\",0,\"NIP\",\"ENDIF\",\"DUP\",\"INSPECTOUTPUTSCRIPTPUBKEY\",1,\"NUMEQUALVERIFY\",\"$senderScript\",\"EQUALVERIFY\",\"DUP\",\"INSPECTOUTPUTVALUE\",\"PUSHCURRENTINPUTINDEX\",\"INSPECTINPUTVALUE\",\"GREATERTHANOREQUAL\",\"VERIFY\",4,0,\"TUNNEL\"],\"witness\":[]}},\"nonInteractiveRefundWithoutReceiver\":{\"group\":\"paySender\",\"tapscript\":{\"signers\":[{\"tweak\":\"$operatorKey\",\"fn\":\"paySender\"}],\"cltv\":\"$refundLocktime\",\"emulator\":null},\"arkadeScript\":{\"asm\":[\"PUSHCURRENTINPUTINDEX\",\"0x74797065\",\"INSPECTINTENTMESSAGE\",\"NIP\",\"IF\",\"0x74797065\",\"INSPECTINTENTMESSAGE\",\"VERIFY\",\"0x7265676973746572\",\"EQUALVERIFY\",\"0x6f6e636861696e5f6f75747075745f696e64657865732e30\",\"INSPECTINTENTMESSAGE\",\"NIP\",\"NOT\",\"VERIFY\",\"DUP\",1,\"NUMEQUALVERIFY\",0,\"NIP\",\"ENDIF\",\"DUP\",\"INSPECTOUTPUTSCRIPTPUBKEY\",1,\"NUMEQUALVERIFY\",\"$senderScript\",\"EQUALVERIFY\",\"DUP\",\"INSPECTOUTPUTVALUE\",\"PUSHCURRENTINPUTINDEX\",\"INSPECTINPUTVALUE\",\"GREATERTHANOREQUAL\",\"VERIFY\",4,0,\"TUNNEL\"],\"witness\":[]}},\"claim\":{\"group\":\"claim\",\"tapscript\":{\"signers\":[\"$receiver\",\"$operatorKey\"],\"signatures\":[{\"name\":\"receiverSig\",\"type\":\"signature\"}],\"asm\":[\"SIZE\",32,\"EQUALVERIFY\",\"HASH160\",\"$preimageHash\",\"EQUAL\"],\"inputs\":[{\"name\":\"preimage\",\"type\":\"bytes32\"}],\"witness\":[\"preimage\"]}},\"refund\":{\"group\":\"refund\",\"tapscript\":{\"signers\":[\"$sender\",\"$receiver\",\"$operatorKey\"],\"signatures\":[{\"name\":\"senderSig\",\"type\":\"signature\"},{\"name\":\"receiverSig\",\"type\":\"signature\"}]}},\"refundWithoutReceiver\":{\"group\":\"refundWithoutReceiver\",\"tapscript\":{\"signers\":[\"$sender\",\"$operatorKey\"],\"signatures\":[{\"name\":\"senderSig\",\"type\":\"signature\"}],\"cltv\":\"$refundLocktime\"}},\"unilateralClaim\":{\"group\":\"unilateralClaim\",\"tapscript\":{\"signers\":[\"$receiver\"],\"signatures\":[{\"name\":\"receiverSig\",\"type\":\"signature\"}],\"asm\":[\"SIZE\",32,\"EQUALVERIFY\",\"HASH160\",\"$preimageHash\",\"EQUAL\"],\"inputs\":[{\"name\":\"preimage\",\"type\":\"bytes32\"}],\"witness\":[\"preimage\"],\"csv\":{\"type\":\"sequence\",\"value\":\"$claimDelay\"}}},\"unilateralRefund\":{\"group\":\"unilateralRefund\",\"tapscript\":{\"signers\":[\"$sender\",\"$receiver\"],\"signatures\":[{\"name\":\"senderSig\",\"type\":\"signature\"},{\"name\":\"receiverSig\",\"type\":\"signature\"}],\"csv\":{\"type\":\"sequence\",\"value\":\"$jointRefundDelay\"}}},\"unilateralRefundWithoutReceiver\":{\"group\":\"unilateralRefundWithoutReceiver\",\"tapscript\":{\"signers\":[\"$sender\"],\"signatures\":[{\"name\":\"senderSig\",\"type\":\"signature\"}],\"csv\":{\"type\":\"sequence\",\"value\":\"$soloRefundDelay\"}}}}}",
+        "args": "{\"sender\":\"0x4f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa\",\"receiver\":\"0x3f831510a6d7678d0c90d7d6fbc4057720517e2e30681ef4c87cc57aaf57e8d5\",\"operatorKey\":\"0x301078808e4f7bc0dadfe29e34b1df8eaf0108ef06b1722274075ebc107a127a\",\"preimageHash\":\"0xd7d76b794c54f0c2df8601f068856e6697127d88\",\"refundLocktime\":\"1798458234\",\"claimDelay\":\"4194308\",\"jointRefundDelay\":\"4194308\",\"soloRefundDelay\":\"4194329\",\"senderScript\":\"0x75ae186a86ec098bce26c347efdedffd91c943182c9d4f86eb168b4e882d8ef1\",\"receiverScript\":\"0xa4d141ded88c2990a9bffa6ddf45ddaccffa831f2ff7dc616ab799a5530d1450\",\"minClaimSat\":\"1107\",\"claimFeeCapSat\":\"0\",\"asset.txid\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"asset.gidx\":0,\"minAssetAmount\":\"0\"}",
+        "serverKey": "301078808e4f7bc0dadfe29e34b1df8eaf0108ef06b1722274075ebc107a127a"
+      },
+      "script": "5120e0acc2a33d0b35cdd76981bf8427cf63c7eb820b949d4e5cfdbc5feace2e2603",
+      "address": "tark1qqcpq7yq3e8hhsx6ml3fud93m7827qggaurtzu3zwsr4a0qs0gf84c9vc23n6ze4ehtknqdlssnu7c78awpqh9yafew0m0zlat8zufsrdufw7n",
+      "label": "Arkade RFQ swap lockup",
+      "metadata": {
+        "genericallySpendable": false,
+        "kind": "rfq-swap-lockup",
+        "contractVersion": "unified-htlc-v1"
+      },
+      "createdAt": 1798445636207,
+      "state": "active"
+    }
+  ]
+}

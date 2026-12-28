@@ -86,7 +86,7 @@ function OwnRefundWallet({
   return (
     <RefundWalletBody
       paymentId={paymentId}
-      wallet={useRefundWallet(privateKey)}
+      wallet={useRefundWallet(privateKey, paymentId)}
       expected={expected}
     />
   );

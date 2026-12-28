@@ -5,6 +5,7 @@ import {
   DiscoverySnapshotUnavailable,
   IndexedDbAssetSwapRepository,
   InsufficientFunds,
+  LockupRegistrationFailed,
   MaxFeeExceeded,
   QuoteExpired,
   SolverRoutesUnavailable,
@@ -95,6 +96,10 @@ async function openClient(wallet: Wallet, repository: AssetSwapRepository): Prom
 
 function refusalOf(error: unknown): unknown {
   if (error instanceof MaxFeeExceeded) return new LightningRefused("fee");
+  // The covenant could not be stored (`contracts.ts`): a reload would lose the swap.
+  if (error instanceof LockupRegistrationFailed) {
+    return new Error("This browser could not save the Lightning payment, so nothing was started.");
+  }
   const unavailable = [
     UnsupportedRoute,
     SolverRoutesUnavailable,

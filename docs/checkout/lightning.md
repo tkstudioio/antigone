@@ -15,7 +15,7 @@ or contract change. Design and trust analysis: [../lightning-design.md](../light
 | Stage machine                     | `src/lib/lightning/stage.ts` (`lightningStage`, `lightningActivity`)                                                                                                                                                            |
 | Limits, fee ceiling, forward gate | `src/lib/lightning/guards.ts`, `config.ts`                                                                                                                                                                                      |
 | Forward                           | `src/lib/lightning/forward.ts` (`forwardToContract`)                                                                                                                                                                            |
-| Storage                           | `src/lib/lightning/store.ts` (`LocalSwapRepository`)                                                                                                                                                                            |
+| Storage                           | `src/lib/lightning/store.ts` (`LocalSwapRepository`), `contracts.ts` (`SwapContractRepository`, `lostSwaps`)                                                                                                                    |
 | UI                                | `src/components/lightning-panel.tsx` (`PaymentMethods`, `LightningPanel`), `lightning-send.tsx` (`LightningSend`), `CheckoutLightningLate` (`checkout-stage-notices.tsx`), `payment-page.tsx`, `receipt-refund-wallet-card.tsx` |
 
 The signed-in wallet reuses the client, the quotes and the send planning with its own storage and
@@ -45,22 +45,23 @@ quote. The payer pays `amount + fee`; the fee is the solver's, refused above `10
 sats. The swap client claims `amount` into the receipt key's wallet, the browser forwards it to
 `verified.address` and asks for a sync.
 
-| Stage             | Shows                                                                                 |
-| ----------------- | ------------------------------------------------------------------------------------- |
-| `idle`, `quoting` | "Getting the Lightning fee…" (`idle` shows nothing once the window ended)             |
-| `quoted`          | fee, total, **Get Lightning invoice**                                                 |
-| `creating`        | spinner                                                                               |
-| `invoice`         | QR of `lightning:<bolt11>`, copy row, total, invoice expiry countdown                 |
-| `settling`        | "Payment received, completing…"                                                       |
-| `claimed`         | **Complete payment**                                                                  |
-| `forwarding`      | "Completing your payment…"                                                            |
-| `forwarded`       | "Payment sent, confirming…" and the txid                                              |
-| `invoice-expired` | "Nothing was paid", **New invoice**                                                   |
-| `refused`         | the reason (fee, unavailable, a forward guard); **Try again** only for `insufficient` |
-| `failed`          | the error; **Try again** unless the sats already wait in the wallet                   |
+| Stage             | Shows                                                                                                                                                                                            |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `idle`, `quoting` | "Getting the Lightning fee…" (`idle` shows nothing once the window ended)                                                                                                                        |
+| `quoted`          | fee, total, **Get Lightning invoice**                                                                                                                                                            |
+| `creating`        | spinner                                                                                                                                                                                          |
+| `invoice`         | QR of `lightning:<bolt11>`, copy row, total, invoice expiry countdown                                                                                                                            |
+| `settling`        | "Payment received, completing…"                                                                                                                                                                  |
+| `claimed`         | **Complete payment**                                                                                                                                                                             |
+| `forwarding`      | "Completing your payment…"                                                                                                                                                                       |
+| `forwarded`       | "Payment sent, confirming…" and the txid                                                                                                                                                         |
+| `invoice-expired` | "no payment has arrived", **New invoice**                                                                                                                                                        |
+| `unknown`         | an invoice this browser cannot follow ([below](#storage-and-reload)): it cannot tell whether it was paid, from when the payer's wallet has the money back, and a new invoice for who did not pay |
+| `refused`         | the reason (fee, unavailable, a forward guard); **Try again** only for `insufficient`                                                                                                            |
+| `failed`          | the error; **Try again** unless the sats already wait in the wallet                                                                                                                              |
 
 After the pay window the page shows `lightning-late` instead of `expired` while a payment is `active`
-(invoice, settling, forwarding, forwarded) or `funds-waiting`: "The time to pay has ended" and the
+(invoice, settling, forwarding, forwarded, `unknown` until its refund time) or `funds-waiting`: "The time to pay has ended" and the
 panel only, no Arkade QR and no new invoice.
 
 ## Forward
@@ -81,10 +82,21 @@ It sends `amount`, or the whole balance when the change would be below dust.
 
 ## Storage and reload
 
-`localStorage` key `ln:<id>`: `{ records, rfqSwaps, swaps, forward?: { txid, at } }` (`records` hold
-the preimage salt: the receipt code alone cannot resume a swap). A reload with records reopens the
-client, which should then claim a paid swap: today it cannot ([known limits](#known-limits)). The records are
-**not** cleared after payment.
+Two `localStorage` keys. `ln:<id>`: `{ records, rfqSwaps, swaps, forward?: { txid, at } }` (`records` hold
+the preimage salt: the receipt code alone cannot resume a swap). `ln:<id>:contracts`: the
+covenant each swap is locked in, which the package keeps only in the wallet's contract store and cannot
+rebuild. The page's wallet keeps everything else in memory (`SwapContractRepository`). A reload with records
+reopens the client over both, and it claims a paid swap.
+
+- **Written before anything is shown.** A covenant or a record that cannot be stored means no invoice and no
+  send ("This browser could not save the Lightning payment, so nothing was started").
+- **Never deleted**, neither the records nor the covenants: a swap may still be open, also in another tab. A
+  covenant of a quote never accepted stays too (about 7 KB each).
+- **What a later user of the browser can read there**: that a Lightning payment was made, its amounts, invoice,
+  addresses and public keys. No private key, preimage or receipt code is in either key, and nothing there moves
+  money without the receipt code (which `pay:<id>` holds in the browser that paid, [checkout.md](../checkout.md)).
+- **Swaps without a covenant** (made before 2026-12-28, or whose second key was deleted) cannot be followed:
+  `lostSwaps` finds them and the page shows `unknown`, never "not paid".
 
 ## Send to Lightning (refund wallet)
 
@@ -120,36 +132,27 @@ recipient gets, the Lightning fee, what leaves the wallet, what stays in it. **S
 **that quote** (`acceptSend`; a quote lasts about 2 minutes, an expired one says "review it
 again"): the swap record is stored first, then the wallet funds the solver's lockup.
 
-| Send (`sendStatus`) | Package outcome                 | The card shows                                                                                          |
-| ------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `sending`           | `accepted`, `funding`, `funded` | "Sending N sats…", what left the wallet and from when it comes back otherwise                           |
-| `paid`              | `paid`                          | "Sent N sats over Lightning (fee F)"                                                                    |
-| `returning`         | `refunding`                     | "did not go through", the sats are coming back, keep the page open                                      |
-| `returned`          | `refunded`                      | "did not go through: N sats came back to this wallet"                                                   |
-| `stuck`             | `failed`, `needs_recovery`      | the swap's failure text; reopen this page after the refund time (no help today, [below](#known-limits)) |
+| Send (`sendStatus`) | Package outcome                                       | The card shows                                                                                    |
+| ------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `sending`           | `accepted`, `funding`, `funded`                       | "Sending N sats…", what left the wallet and from when it comes back otherwise                     |
+| `paid`              | `paid`                                                | "Sent N sats over Lightning (fee F)"                                                              |
+| `returning`         | `refunding`                                           | "did not go through", the sats are coming back, keep the page open                                |
+| `returned`          | `refunded`                                            | "did not go through: N sats came back to this wallet"                                             |
+| `stuck`             | `failed`, `needs_recovery`                            | the swap's failure text; reopen this page after the refund time                                   |
+| (none)              | `unknown`: no covenant ([above](#storage-and-reload)) | "can't be followed": the page cannot tell whether it arrived nor bring it back; ask the recipient |
 
 **Storage and recovery.** Sends have their own store, `localStorage` key `ln:<paymentId>:send`
 (`sendStoreId`, the same `LocalSwapRepository`), separate from the pay-side `ln:<paymentId>` so
-neither flow sees the other's swaps. A send that never completes is taken back by the swap client
+neither flow sees the other's swaps; their covenants are together in `ln:<paymentId>:contracts`. A send that never completes is taken back by the swap client
 after the lockup's refund time (about 3.5 hours after the send), and only by a client opened over
 its record: `useLightningSend` reopens it whenever that key holds records, so reopening the payment
-page **in the same browser** is meant to be the recovery. Today only a page that was never reloaded can take
-a send back ([known limits](#known-limits)). The card therefore stays on the page while this browser
+page **in the same browser** is the recovery. The card therefore stays on the page while this browser
 holds a send of the payment, also at a balance of 0 (`hasLightningRecords(sendStoreId(paymentId))`).
 
 ## Known limits
 
-- **A reload loses the swap in progress** (2026-12-28, open bug). The page's wallet keeps its contracts in
-  memory only (`useRefundWallet`), and without the swap's own the client cannot resume it (console:
-  "could not restore rfq swap", `LockupContractMissing`), whatever is in `ln:<id>`. Seen on the pay page: the
-  invoice shown again after a reload was paid, the solver locked the sats, and nothing claimed them
-  (`test.fixme` in `e2e/lightning/lightning.spec.ts`). The page then says "The invoice expired. Nothing was paid."
-  and offers **New invoice** to somebody who did pay, who may so pay twice. By the protocol the payer's sats go back
-  about 2 h after the invoice was made (never observed); the merchant is not paid.
-- **A send that fails after a reload is worse**: the customer's own sats sit in the swap's lockup, and nothing in the
-  app takes them back. A script with the same in-memory storage could not resume an unfinished send, and the code
-  is the same; not seen in a browser.
-- **The refund of a send that fails was never seen**, nor its texts. A send that arrives was: 1,944 of
+- **The refund of a send that fails was never seen**, nor its texts. After a reload it is proven only with the package's
+  own swap manager over stored records (`contracts.test.ts`). A send that arrives was: 1,944 of
   2,000 refunded sats, to the invoice of a merchant's wallet (`e2e/lightning/lightning.spec.ts`).
 - A send that fails is refundable only from the browser that made it (the record), like a swap.
 - The few sats an "everything" send may leave (the estimate can be a sat off) stay in the wallet.
@@ -157,7 +160,7 @@ holds a send of the payment, also at a balance of 0 (`hasLightningRecords(sendSt
   is not checked against the address's metadata (the amount is). No Lightning address was resolved
   live (none known on mutinynet): only the "cannot be reached" path ran in a browser.
 - The page must stay open for the claim: no executor is used.
-- A swap could resume only in the browser that created it (the salt is in `ln:<id>`), once the first limit is fixed.
+- A swap resumes only in the browser that created it (the salt is in `ln:<id>`, its covenant beside it).
 - Refund of an unclaimed swap is untested: the payer getting their sats back after the HTLC refund
   time (~2 h) relies on the hold invoice. So does claiming an older invoice.
 - Two tabs each run a swap client (untested).

@@ -40,7 +40,7 @@ sequenceDiagram
 1. **After verification only.** The `pay` stage gets two tabs: "Arkade" (today's QR) and
    "Lightning". The Lightning tab creates nothing until the buyer clicks **Get Lightning invoice**.
 2. **The wallet is the receipt key's wallet**: the same SDK `Wallet` the refund wallet card builds
-   from the receipt code (in-memory repositories). Its address is the contract's refund address
+   from the receipt code (in memory, except the swaps' covenants). Its address is the contract's refund address
    **(verified: `walletAddressForKey` = wallet address = the swap's `payoutAddress`)**. So whatever
    the swap delivers lands in the refund wallet, recoverable on any device with the receipt code.
 3. **Swap.** `@arkade-os/swap` `createSwapClient({ wallet, repository })` then
@@ -138,9 +138,10 @@ fresh repository on the same key finds 0 swaps, a copied record resumes **(verif
 a small `AssetSwapRepository` over `localStorage` key `ln:<paymentId>` = `{ records: [...],
 forward?: { txid, at } }`, next to `pay:<id>` (same storage, same caveats, [checkout.md](checkout.md#known-limits)).
 `receive` persists before it returns the invoice (package contract), so an invoice is never shown
-that this browser could not claim. A reload rebuilds the client from that record and should resume. **It does not
-today**: the copied record above was resumed by a script, while the page's wallet also loses the swap's contract,
-kept in memory only ([known limits](checkout/lightning.md#known-limits)).
+that this browser could not claim. A reload rebuilds the client from that record **and the swap's covenant**, which the package
+writes only to the wallet's contract store: it is kept under `ln:<paymentId>:contracts`
+([storage](checkout/lightning.md#storage-and-reload)). Rejected: IndexedDB for the page's wallet, which would also store
+its coins and history and could be lost apart from the records.
 
 ## Failure and recovery
 
@@ -148,7 +149,7 @@ kept in memory only ([known limits](checkout/lightning.md#known-limits)).
 | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Invoice not paid, expires                                  | nothing locked                                                                                                    | "Invoice expired", **New invoice** if the window allows, else the normal `expired` stage  |
 | Paid, solver never locks                                   | the held payment fails back to the payer at its timeout (**assumption**: hold invoice)                            | "Waiting for the Lightning payment to settle…", then "not completed, your wallet refunds" |
-| Paid, locked, tab closed, reopened before `refundLocktime` | the client should resume from `ln:<id>` and claim; today it cannot ([limit](checkout/lightning.md#known-limits))  | "Payment received, completing…"                                                           |
+| Paid, locked, tab closed, reopened before `refundLocktime` | the client resumes from `ln:<id>` and claims                                                                      | "Payment received, completing…"                                                           |
 | Paid, locked, never reopened in this browser before 2 h    | solver reclaims the lockup; the invoice was never settled, so the payer is refunded (**assumption**)              | (another device cannot help: the salt is only here)                                       |
 | Claimed, forward not done (closed tab, error)              | the coin sits in the buyer's wallet = refund wallet                                                               | **Complete payment** (this or any device with the receipt code), or Send to my wallet     |
 | Forward done, sync slow                                    | the watcher picks it up at the next poll/tick                                                                     | "Payment sent, confirming…" until `paid`                                                  |

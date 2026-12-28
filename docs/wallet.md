@@ -186,7 +186,8 @@ default Arkade address of that key (`walletAddressForKey`, `refundsToBuyerKey`,
 `ReceiptRefundWalletCard` (`src/components/receipt-refund-wallet-card.tsx`, mounted by `PaymentPage`
 once the contract is **verified**) renders only when that holds, and only then does
 `useRefundWallet` (`src/hooks/refund-wallet.ts`) start: an SDK `Wallet` of the unlocked key with
-**in-memory repositories only** (nothing in IndexedDB or localStorage), separate from the global
+**in-memory repositories** (only the covenants of its Lightning swaps are stored, in localStorage:
+[checkout/lightning.md](checkout/lightning.md#storage-and-reload)), separate from the global
 wallet store, disposed when the key is locked, the card unmounts or the key changes.
 
 The card ("Your refund") is drawn only when the balance is above 0, the payment is `refunded`,

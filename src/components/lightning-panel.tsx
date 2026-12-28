@@ -4,6 +4,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { match } from "ts-pattern";
 
 import { CopyRow, QrBox } from "@/components/checkout-pay-step";
+import { formatWhen } from "@/components/receipt-presentation";
 import { Button, SegmentedControl, SegmentedControlItem, Spinner } from "@tkstudio/design-system";
 import type { useLightningPayment } from "@/hooks/lightning";
 import { maxLightningFee } from "@/lib/lightning/guards";
@@ -39,10 +40,10 @@ export function PaymentMethods({
   // A started swap keeps its tab when a new one could no longer be offered.
   const available = offered || forced || !["idle", "quoting", "quoted"].includes(stage.kind);
   if (!available) return arkade;
-  // Not chosen yet: a live invoice (after a reload) opens on its own tab.
+  // Not chosen yet: an invoice that is live, or may have been paid, opens on its own tab.
   const shown: Method = forced
     ? "lightning"
-    : (method ?? (stage.kind === "invoice" ? "lightning" : "arkade"));
+    : (method ?? (["invoice", "unknown"].includes(stage.kind) ? "lightning" : "arkade"));
 
   function select(next: Method) {
     setMethod(next);
@@ -174,10 +175,26 @@ export function LightningPanel({
           ))
           .with({ kind: "invoice-expired" }, () => (
             <>
-              <p className="text-sm">The invoice expired. Nothing was paid.</p>
+              <p className="text-sm">The invoice expired and no payment has arrived.</p>
               {!late && (
                 <Button type="button" onClick={onCreate}>
                   New invoice
+                </Button>
+              )}
+            </>
+          ))
+          .with({ kind: "unknown" }, ({ refundAtMs }) => (
+            <>
+              <p className="text-sm">
+                This page can&apos;t tell whether your last Lightning invoice was paid. The merchant
+                did not receive it.{" "}
+                {refundAtMs === null
+                  ? "If you paid it, your Lightning wallet should have the money back by now: check it before you pay again."
+                  : `If you paid it, your Lightning wallet should get the money back after ${formatWhen(refundAtMs)}: check it before you pay again.`}
+              </p>
+              {!late && (
+                <Button type="button" variant="outline" action="muted" onClick={onCreate}>
+                  I didn&apos;t pay it: new invoice
                 </Button>
               )}
             </>

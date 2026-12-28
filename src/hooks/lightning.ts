@@ -9,6 +9,7 @@ import { syncPaymentNow } from "@/lib/sync-payment";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import type { SwapClient } from "@/lib/lightning/client";
 import { LIGHTNING_ENABLED, sendStoreId } from "@/lib/lightning/config";
+import { lostSwaps } from "@/lib/lightning/contracts";
 import { forwardToContract } from "@/lib/lightning/forward";
 import {
   currentSwap,
@@ -17,6 +18,7 @@ import {
   lightningActivity,
   lightningStage,
   toLnSwap,
+  UNKNOWN,
   type LightningStage,
   type LnSwap,
 } from "@/lib/lightning/stage";
@@ -68,12 +70,15 @@ export function useLightningPayment(input: {
         // Disposed while opening: the cleanup below disposes it.
         if (clientRef.current !== opening) return client;
         setOpenError(null);
-        client.onUpdate(({ swap }) =>
+        const lost = lostSwaps(paymentId, paymentId);
+        client.onUpdate(({ swap }) => {
+          const known = toLnSwap(swap);
+          if (lost.has(swap.id)) known.outcome = UNKNOWN;
           setSwaps((prev) => ({
             wallet,
-            byId: { ...(prev?.wallet === wallet ? prev.byId : {}), [swap.id]: toLnSwap(swap) },
-          }))
-        );
+            byId: { ...(prev?.wallet === wallet ? prev.byId : {}), [swap.id]: known },
+          }));
+        });
         return client;
       });
     opening.catch(() => {
@@ -255,9 +260,11 @@ export function useLightningSend(input: {
         // Disposed while opening: the cleanup below disposes it.
         if (clientRef.current !== opening) return client;
         setOpenError(null);
+        const lost = lostSwaps(storeId, paymentId);
         client.onUpdate(({ swap }) => {
           const send = toSendSwap(swap);
           if (!send) return;
+          if (lost.has(send.id)) send.outcome = UNKNOWN;
           setSwaps((prev) => ({
             wallet,
             byId: { ...(prev?.wallet === wallet ? prev.byId : {}), [send.id]: send },
@@ -270,7 +277,7 @@ export function useLightningSend(input: {
     });
     clientRef.current = opening;
     return opening;
-  }, [wallet, storeId]);
+  }, [wallet, storeId, paymentId]);
 
   useEffect(
     () => () => {

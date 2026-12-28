@@ -2,27 +2,24 @@
 
 import { useEffect, useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  InMemoryContractRepository,
-  InMemoryWalletRepository,
-  SingleKey,
-  Wallet,
-} from "@arkade-os/sdk";
+import { InMemoryWalletRepository, SingleKey, Wallet } from "@arkade-os/sdk";
 
 import { WALLET_EXPIRY_WARNING_MS } from "@/hooks/wallet";
 import { OPERATOR_URL } from "@/lib/ark/operator";
 import { sendFromWallet } from "@/lib/ark/send";
+import { SwapContractRepository } from "@/lib/lightning/contracts";
 
 type WalletState = { wallet: Wallet | null; error: boolean };
 
 /**
  * The refund wallet of a receipt: an SDK `Wallet` of the buyer key unlocked from the receipt
- * code, kept only in memory (in-memory repositories, nothing in IndexedDB or localStorage) and
+ * code. Its coins and history stay in memory; only the covenants of the payment's Lightning swaps are
+ * stored (`SwapContractRepository`), so that a reload can still follow them. The wallet is
  * disposed as soon as the key goes away, the component unmounts or the key changes. It is not the
  * global wallet store. Pass `null` while the contract is unverified or does not refund to this key:
  * nothing is started then.
  */
-export function useRefundWallet(privateKey: string | null) {
+export function useRefundWallet(privateKey: string | null, paymentId: string) {
   const scope = useId();
   const queryClient = useQueryClient();
   const [state, setState] = useState<{ privateKey: string; value: WalletState } | null>(null);
@@ -36,7 +33,7 @@ export function useRefundWallet(privateKey: string | null) {
       service: { operatorUrl: OPERATOR_URL },
       storage: {
         walletRepository: new InMemoryWalletRepository(),
-        contractRepository: new InMemoryContractRepository(),
+        contractRepository: new SwapContractRepository(paymentId),
       },
     })
       .then((wallet) => {
@@ -54,7 +51,7 @@ export function useRefundWallet(privateKey: string | null) {
       created = null;
       setState(null);
     };
-  }, [privateKey, scope, queryClient]);
+  }, [privateKey, paymentId, scope, queryClient]);
 
   // A stale state (another key) is never exposed.
   const current = privateKey && state?.privateKey === privateKey ? state.value : null;
