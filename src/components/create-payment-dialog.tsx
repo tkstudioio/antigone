@@ -86,6 +86,7 @@ function LivePayment({
   payment: PaymentDto;
   /** The answered link is the one of the typed order (`isRequestedLink`). */
   linkMatches: boolean;
+  /** Closes the dialog. Also on the way to the payment: the page behind keeps its state for the way back. */
   onDone: () => void;
   onCreateAnother: () => void;
 }) {
@@ -150,7 +151,9 @@ function LivePayment({
           amount={amount}
           actions={
             <Button variant="outline" action="muted" asChild>
-              <Link href={`/payments/${payment.id}`}>View payment</Link>
+              <Link href={`/payments/${payment.id}`} onClick={onDone}>
+                View payment
+              </Link>
             </Button>
           }
         />
@@ -173,7 +176,9 @@ function LivePayment({
           actions={
             <>
               <Button asChild>
-                <Link href={`/payments/${payment.id}`}>View payment</Link>
+                <Link href={`/payments/${payment.id}`} onClick={onDone}>
+                  View payment
+                </Link>
               </Button>
               <Button variant="outline" action="muted" onClick={onCreateAnother}>
                 New payment
@@ -206,7 +211,9 @@ function LivePayment({
               <Button onClick={onCreateAnother}>New payment</Button>
               {!ended && (
                 <Button variant="outline" action="muted" asChild>
-                  <Link href={`/payments/${payment.id}`}>View payment</Link>
+                  <Link href={`/payments/${payment.id}`} onClick={onDone}>
+                    View payment
+                  </Link>
                 </Button>
               )}
               <Button variant="ghost" action="muted" onClick={onDone}>
