@@ -1,7 +1,12 @@
 import { defineConfig, devices } from "@playwright/test";
-import { APP_URL, PROFILE } from "./e2e/ports";
+import { APP_URL, PROFILE, SUFFIX } from "./e2e/ports";
+import { hasFaucetToken } from "./scripts/lib/faucet";
 
 const CI = Boolean(process.env.CI);
+const HTML_REPORT: ["html", object] = [
+  "html",
+  { open: "never", outputFolder: `playwright-report${SUFFIX}` },
+];
 
 // Browser tests (docs/testing.md). The app and its database are started by `globalSetup`, every run.
 export default defineConfig({
@@ -16,10 +21,11 @@ export default defineConfig({
   expect: { timeout: 30_000 },
   forbidOnly: CI,
   retries: CI ? 1 : 0,
-  workers: CI ? 1 : undefined,
-  reporter: CI
-    ? [["github"], ["list"], ["html", { open: "never" }]]
-    : [["list"], ["html", { open: "never" }]],
+  // Tests that pay go one at a time: the operator, the explorer and the solver limit an address.
+  workers: CI || hasFaucetToken() ? 1 : 2,
+  // One per profile, or its run would delete the traces and the report of another.
+  outputDir: `test-results${SUFFIX}`,
+  reporter: CI ? [["github"], ["list"], HTML_REPORT] : [["list"], HTML_REPORT],
   use: {
     baseURL: APP_URL,
     trace: "retain-on-failure",

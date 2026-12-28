@@ -68,6 +68,15 @@ export function githubToken(file = CREDENTIAL_FILE): string {
   return token;
 }
 
+/** Whether a test can ask for sats (docs/testing.md#test-sats). */
+export function hasFaucetToken() {
+  try {
+    return Boolean(githubToken());
+  } catch {
+    return false;
+  }
+}
+
 /** Writes the token to `file`, keeping its other lines. */
 export function saveGithubToken(token: string, file = CREDENTIAL_FILE) {
   const lines = existsSync(file) ? readFileSync(file, "utf8").split(/\r?\n/) : [];

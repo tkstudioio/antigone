@@ -12,7 +12,8 @@ function profile(): Profile {
 }
 
 export const PROFILE: Profile = profile();
-const SUFFIX = PROFILE === "default" ? "" : `-${PROFILE}`;
+/** At the end of what each profile has of its own: the build, the log, the results, the report. */
+export const SUFFIX = PROFILE === "default" ? "" : `-${PROFILE}`;
 /** The build directory of the run's `next dev`: one per profile, as their bundles differ. */
 export const DIST_DIR = process.env.E2E_DIST_DIR || `.next-playwright${SUFFIX}`;
 

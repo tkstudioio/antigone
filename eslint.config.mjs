@@ -38,8 +38,8 @@ const eslintConfig = defineConfig([
     ".next-e2e/**",
     // `pnpm test:e2e`: its build directories (one per profile) and what it reports.
     ".next-playwright*/**",
-    "playwright-report/**",
-    "test-results/**",
+    "playwright-report*/**",
+    "test-results*/**",
     "out/**",
     "build/**",
     "next-env.d.ts",

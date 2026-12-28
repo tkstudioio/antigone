@@ -1,8 +1,8 @@
 .next
 .next-e2e
 .next-playwright*
-playwright-report
-test-results
+playwright-report*
+test-results*
 out
 build
 node_modules

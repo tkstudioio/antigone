@@ -2,7 +2,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { parseCheckoutKeys } from "@/lib/checkout-key";
 import { codeFromHex, formatReceiptCode } from "@/lib/receipt-code";
-import { githubToken } from "../scripts/lib/faucet";
 import type { TestWallet } from "../scripts/lib/test-wallet";
 import { createMerchant, fillSecret } from "./account";
 import { expect } from "./test";
@@ -75,13 +74,7 @@ async function confirmPaymentLink(dialog: Locator, sats: number) {
 }
 
 /** For `test.skip`: a test that pays needs sats from the faucet (docs/testing.md#test-sats). */
-export function hasFaucetToken() {
-  try {
-    return Boolean(githubToken());
-  } catch {
-    return false;
-  }
-}
+export { hasFaucetToken } from "../scripts/lib/faucet";
 
 /** The limit of a test that pays. */
 export const PAYING_TIMEOUT_MS = 180_000;
