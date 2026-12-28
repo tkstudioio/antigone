@@ -135,6 +135,11 @@ The setup hands the tests what it drew for the run in `E2E_ADMIN_WORDS`, `E2E_AD
 `E2E_CRON_SECRET` and `E2E_DATABASE_URL`; the app gets none of them. They are worth nothing after the run, and are
 not to be printed all the same: type them with `fillSecret` (`e2e/account.ts`), whose failure says no value.
 
+**Wallet, docs, small screens.** `e2e/wallet.spec.ts` checks the Deposit and Withdraw dialogs (`e2e/wallet.ts`
+opens them): the wallet starts only with the real operator, so it needs mutinynet and is skipped without a faucet
+token, though it moves no sats. `e2e/docs.spec.ts` opens every page of the sidebar of `/docs`. `e2e/mobile.spec.ts`
+checks that nothing is wider than a 360 px screen; `openFromMenu` opens the navigation sheet there.
+
 <a id="paying"></a>
 
 **Paying.** Two files move real [test sats](#test-sats), 2,000 a payment, from a wallet the faucet filled (the `wallet`

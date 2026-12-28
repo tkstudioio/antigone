@@ -93,9 +93,12 @@ export async function createAccountWithWords(page: Page) {
 /** By the menu: loading the address would lock the key. */
 export async function openFromMenu(
   page: Page,
-  title: "Payments" | "Settings" | "Webhooks" | "API keys" | "Merchants",
+  title: "Payments" | "Wallet" | "Settings" | "Webhooks" | "API keys" | "Merchants",
   heading: string = title
 ) {
+  // On a small screen the menu is a sheet, which closes itself as a link is followed.
+  const sheet = page.getByRole("button", { name: "Open navigation" });
+  if (await sheet.isVisible()) await sheet.click();
   await page.getByRole("link", { name: title, exact: true }).first().click();
   await expect(step(page, heading)).toBeVisible();
 }
