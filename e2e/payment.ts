@@ -24,6 +24,8 @@ export async function createPaymentLink(page: Page, payment: { sats: number; rea
 
 export type Item = { name: string; quantity: number; price: number };
 
+const totalOf = (items: Item[]) => items.reduce((sum, item) => sum + item.quantity * item.price, 0);
+
 /** `createPaymentLink` for a list of items, with no title. */
 export async function createItemsPayment(page: Page, items: Item[]) {
   const dialog = await openNewPayment(page, /A list of items/);
@@ -35,8 +37,7 @@ export async function createItemsPayment(page: Page, items: Item[]) {
   }
   await dialog.getByRole("button", { name: "Continue" }).click();
   await expect(dialog.getByRole("heading", { name: "What is it for?" })).toBeVisible();
-  const total = items.reduce((sum, item) => sum + item.quantity * item.price, 0);
-  return confirmPaymentLink(dialog, total);
+  return confirmPaymentLink(dialog, totalOf(items));
 }
 
 /** The lines of a payment, as the pay page and the payment's page list them. */
@@ -134,7 +135,71 @@ export async function pay(customerPage: Page, wallet: TestWallet, sats: number) 
 /** The money is in the wallet of the customer's receipt, as their browser reads it from the network. */
 export async function expectRefundWallet(customerPage: Page, sats: string) {
   await expect(customerPage.getByText("Your refund", { exact: true })).toBeVisible(settles);
-  await expect(customerPage.locator("p.text-3xl", { hasText: sats })).toBeVisible(settles);
+  const amount = customerPage.locator("p.text-3xl").filter({ hasText: new RegExp(`^${sats}$`) });
+  await expect(amount).toBeVisible(settles);
+}
+
+/** The receipt says so, and the money is there. */
+export async function expectRefunded(customerPage: Page, sats: string) {
+  await expect(customerPage.getByRole("heading", { level: 1, name: "Refunded" })).toBeVisible(
+    settles
+  );
+  await expect(customerPage.getByText(`${sats} is back with you`)).toBeVisible();
+  await expect(customerPage.getByRole("button", { name: "Report a problem" })).toBeHidden();
+  await expectRefundWallet(customerPage, sats);
+}
+
+/** On the merchant's page of the payment: the whole of it goes back, with no one else to ask. */
+export async function refundEverything(page: Page, sats: number) {
+  await page.getByRole("button", { name: "Refund…" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "Refund the customer" })).toBeVisible();
+  await dialog.getByRole("button", { name: `Refund ${price(sats)}` }).click();
+  await expect(dialog.getByRole("heading", { name: "Refund sent" })).toBeVisible(settles);
+  await dialog.getByRole("button", { name: "Done" }).click();
+}
+
+/** The sats of a partial refund: `back` to the customer, `kept` by the merchant. The fee is the rest. */
+export type Split = { back: number; kept: number; fee: number };
+
+/**
+ * On the merchant's page of the payment: offers part of it back. `item` names the line of an
+ * itemised payment the sats are for.
+ */
+export async function offerRefund(page: Page, { back, kept, fee }: Split, item?: string) {
+  await page.getByRole("button", { name: "Refund…" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: item ? "Some items" : "Part of it" }).click();
+  const field = item ? `Sats to refund of ${item}` : "Back to the customer";
+  await dialog.getByLabel(field).fill(String(back));
+  await dialog.getByRole("button", { name: "Review offer" }).click();
+  await expect(dialog.getByRole("heading", { name: `Offer ${price(back)} back?` })).toBeVisible();
+  for (const leg of [kept, back, fee]) {
+    await expect(dialog.getByText(price(leg), { exact: true })).toBeVisible();
+  }
+  await dialog.getByRole("button", { name: "Offer refund" }).click();
+  await expect(dialog.getByRole("heading", { name: "Refund offered" })).toBeVisible(settles);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  // Only an offer: nothing moves until the customer accepts it.
+  await expect(page.getByText("Refund offer sent")).toBeVisible();
+}
+
+/** On the customer's receipt, loaded before the offer: loads it again, up to the offer's card. */
+export async function openRefundOffer(customerPage: Page, business: string, { kept }: Split) {
+  // A receipt past its payment does not ask the gateway again by itself.
+  await customerPage.reload();
+  await expect(customerPage.getByText(`${business} offered you a refund`)).toBeVisible(settles);
+  await expect(customerPage.getByText(price(kept), { exact: true })).toBeVisible(settles);
+}
+
+/** On the offer's card: accepts it, which settles the payment. */
+export async function acceptRefund(customerPage: Page, business: string, { back, kept }: Split) {
+  await customerPage.getByRole("button", { name: "Accept refund" }).click();
+  const confirm = customerPage.getByRole("alertdialog");
+  await expect(confirm).toContainText(
+    `You get ${price(back)} back and ${business} gets ${price(kept)}.`
+  );
+  await confirm.getByRole("button", { name: "Accept refund" }).click();
 }
 
 /** A new merchant on the page of a payment of theirs, just paid; the customer is on its receipt. */
@@ -142,12 +207,15 @@ export async function createPaidPayment(
   page: Page,
   customerPage: Page,
   wallet: TestWallet,
-  payment: { sats: number; reason: string }
+  order: { sats: number; reason: string } | { items: Item[] }
 ) {
   const business = await createMerchant(page);
-  const link = await createPaymentLink(page, payment);
+  const link =
+    "items" in order
+      ? await createItemsPayment(page, order.items)
+      : await createPaymentLink(page, order);
   await customerPage.goto(link);
-  await pay(customerPage, wallet, payment.sats);
+  await pay(customerPage, wallet, "items" in order ? totalOf(order.items) : order.sats);
 
   await openSoldPayment(page, link);
   return { business, link };

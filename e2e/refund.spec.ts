@@ -1,35 +1,35 @@
 import type { Page } from "@playwright/test";
+import { openFromMenu } from "./account";
 import {
+  acceptRefund,
   createPaidPayment,
-  expectRefundWallet,
+  expectRefunded,
   hasFaucetToken,
+  offerRefund,
+  openRefundOffer,
   PAYING_TIMEOUT_MS,
+  refundEverything,
   settles,
 } from "./payment";
 import { expect, test } from "./test";
 
 // Real test sats, as in pay-payment.spec.ts. Of 2,000 the service fee takes 330.
 const PAYMENT = { sats: 2_000, reason: "Haircut and beard" };
+const ITEMS = [
+  { name: "Coffee", quantity: 2, price: 500 },
+  { name: "Croissant", quantity: 1, price: 1_000 },
+];
+const SPLIT = { back: 800, kept: 870, fee: 330 };
 
 test.use({ mutinynet: true });
 test.skip(!hasFaucetToken(), "needs test sats: run `pnpm faucet login` once");
-
-/** The receipt says so, and the money is there. */
-async function expectRefunded(customerPage: Page, sats: string) {
-  await expect(customerPage.getByRole("heading", { level: 1, name: "Refunded" })).toBeVisible(
-    settles
-  );
-  await expect(customerPage.getByText(`${sats} is back with you`)).toBeVisible();
-  await expect(customerPage.getByRole("button", { name: "Report a problem" })).toBeHidden();
-  await expectRefundWallet(customerPage, sats);
-}
 
 /** What the merchant is left with: the status on the page and in the list, and nothing more to refund. */
 async function expectMerchantSees(page: Page, status: string, line: RegExp) {
   await expect(page.getByText(status, { exact: true }).first()).toBeVisible(settles);
   await expect(page.getByText(line)).toBeVisible();
   await expect(page.getByRole("button", { name: "Refund…" })).toBeHidden();
-  await page.getByRole("link", { name: "Payments", exact: true }).first().click();
+  await openFromMenu(page, "Payments");
   const row = page.getByRole("table", { name: "Payments" }).getByRole("row", { name: /Haircut/ });
   await expect(row).toContainText(status);
 }
@@ -38,12 +38,7 @@ test("a merchant refunds the whole payment", async ({ page, customerPage, wallet
   test.setTimeout(PAYING_TIMEOUT_MS);
   await createPaidPayment(page, customerPage, wallet, PAYMENT);
 
-  await page.getByRole("button", { name: "Refund…" }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("heading", { name: "Refund the customer" })).toBeVisible();
-  await dialog.getByRole("button", { name: "Refund 2,000 sats" }).click();
-  await expect(dialog.getByRole("heading", { name: "Refund sent" })).toBeVisible(settles);
-  await dialog.getByRole("button", { name: "Done" }).click();
+  await refundEverything(page, PAYMENT.sats);
 
   // The merchant alone decides it: the customer has nothing to accept, and gets it all, with no fee.
   await customerPage.reload();
@@ -59,31 +54,31 @@ test("a merchant offers part of the payment back and the customer accepts", asyn
   test.setTimeout(PAYING_TIMEOUT_MS);
   const { business } = await createPaidPayment(page, customerPage, wallet, PAYMENT);
 
-  await page.getByRole("button", { name: "Refund…" }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("radio", { name: "Part of it" }).click();
-  await dialog.getByLabel("Back to the customer").fill("800");
-  await dialog.getByRole("button", { name: "Review offer" }).click();
-  await expect(dialog.getByRole("heading", { name: "Offer 800 sats back?" })).toBeVisible();
-  for (const leg of ["870 sats", "800 sats", "330 sats"]) {
-    await expect(dialog.getByText(leg, { exact: true })).toBeVisible();
-  }
-  await dialog.getByRole("button", { name: "Offer refund" }).click();
-  await expect(dialog.getByRole("heading", { name: "Refund offered" })).toBeVisible(settles);
-  await dialog.getByRole("button", { name: "Done" }).click();
-
-  // Only an offer: nothing moves until the customer accepts it.
-  await expect(page.getByText("Refund offer sent")).toBeVisible();
+  await offerRefund(page, SPLIT);
   await expect(page.getByText("Paid", { exact: true }).first()).toBeVisible();
 
-  await customerPage.reload();
-  await expect(customerPage.getByText(`${business} offered you a refund`)).toBeVisible();
-  await expect(customerPage.getByText("870 sats", { exact: true })).toBeVisible();
-  await customerPage.getByRole("button", { name: "Accept refund" }).click();
-  const confirm = customerPage.getByRole("alertdialog");
-  await expect(confirm).toContainText(`You get 800 sats back and ${business} gets 870 sats.`);
-  await confirm.getByRole("button", { name: "Accept refund" }).click();
+  await openRefundOffer(customerPage, business, SPLIT);
+  await acceptRefund(customerPage, business, SPLIT);
 
   await expectRefunded(customerPage, "800 sats");
   await expectMerchantSees(page, "Partially refunded", /^800 sats went back to the customer/);
+});
+
+test("a merchant refunds one of the items", async ({ page, customerPage, wallet }) => {
+  test.setTimeout(PAYING_TIMEOUT_MS);
+  const { business } = await createPaidPayment(page, customerPage, wallet, { items: ITEMS });
+
+  await offerRefund(page, SPLIT, "Croissant");
+
+  await openRefundOffer(customerPage, business, SPLIT);
+  await expect(customerPage.getByText(`${business} says it is for:`)).toBeVisible();
+  // The receipt lists every line; only the offer's says what goes back.
+  const offered = customerPage.getByRole("listitem").filter({ hasText: "800 sats back" });
+  await expect(offered).toContainText("Croissant");
+  await acceptRefund(customerPage, business, SPLIT);
+  await expectRefunded(customerPage, "800 sats");
+
+  const line = (name: string) => page.getByRole("listitem").filter({ hasText: name });
+  await expect(line("Croissant")).toContainText("800 sats refunded", settles);
+  await expect(line("Coffee")).not.toContainText("refunded", { ignoreCase: true });
 });

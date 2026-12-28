@@ -142,16 +142,18 @@ checks that nothing is wider than a 360 px screen; `openFromMenu` opens the navi
 
 <a id="paying"></a>
 
-**Paying.** Three files move real [test sats](#test-sats), 2,000 a payment, from a wallet the faucet filled (the `wallet`
+**Paying.** Four files move real [test sats](#test-sats), 2,000 a payment, from a wallet the faucet filled (the `wallet`
 fixture: one per file, so its tests run in turn and wait for the faucet once):
 
 - `e2e/pay-payment.spec.ts`: the merchant creates the payment, a customer without an account opens the link and pays the
   request the page shows; then the receipt (also after a reload), its PDF, and "Paid" and "Verified" in the merchant's browser.
-- `e2e/refund.spec.ts`: the merchant refunds everything, or offers a part that the customer accepts on the receipt. The money is
-  then in the wallet of the receipt, as the customer's browser reads it from the network, and the merchant sees the
-  status on the payment and in the list.
+- `e2e/refund.spec.ts`: the merchant refunds everything, or offers a part (a plain amount, or one of the items) that the
+  customer accepts on the receipt. The money is then in the wallet of the receipt, as the customer's browser reads it
+  from the network, and the merchant sees the status on the payment and in the list.
 - `e2e/dispute.spec.ts`: the customer reports a problem, the three parties write in the chat (`reportProblem` and `say`,
   `e2e/dispute.ts`), and the admin splits the payment in a third browser; the customer's half is then in the receipt's wallet.
+- `e2e/dispute-settled.spec.ts`: during the review the merchant refunds everything, or both agree on a part, which takes
+  the dispute off the admin's list.
 
 `createPaidPayment` (`e2e/payment.ts`) starts such a test from a paid payment, both browsers on their page of it. It
 says `test.use({ mutinynet: true })`: the wallets reach the real operator, and any error they log fails it. The operator

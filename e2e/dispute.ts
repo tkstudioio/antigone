@@ -1,7 +1,10 @@
 // A disputed payment through the pages: the customer's report and the chat of its three parties.
 import type { Page } from "@playwright/test";
-import { settles } from "./payment";
+import { PAYING_TIMEOUT_MS, settles } from "./payment";
 import { expect } from "./test";
+
+/** The limit of a test of a dispute: its parties learn of each other's steps from slow polls. */
+export const DISPUTE_TIMEOUT_MS = 2 * PAYING_TIMEOUT_MS;
 
 /** On the receipt of a paid payment: puts the whole of it on hold for the reviewer. */
 export async function reportProblem(customerPage: Page, reason: string) {

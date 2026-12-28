@@ -1,11 +1,10 @@
 import type { Page } from "@playwright/test";
 import { signInAsAdmin } from "./admin";
-import { chatMessage, reportProblem, say } from "./dispute";
+import { chatMessage, DISPUTE_TIMEOUT_MS, reportProblem, say } from "./dispute";
 import {
   createPaidPayment,
   expectRefundWallet,
   hasFaucetToken,
-  PAYING_TIMEOUT_MS,
   paymentIdOf,
   settles,
 } from "./payment";
@@ -14,8 +13,6 @@ import { expect, test } from "./test";
 // Real test sats, as in pay-payment.spec.ts. Of 2,000 the service fee takes 330.
 const PAYMENT = { sats: 2_000, reason: "Haircut and beard" };
 const REASON = "The haircut never happened";
-// Three browsers, which learn of each other's steps from polls of half a minute.
-const DISPUTE_TIMEOUT_MS = 2 * PAYING_TIMEOUT_MS;
 
 test.use({ mutinynet: true });
 test.skip(!hasFaucetToken(), "needs test sats: run `pnpm faucet login` once");
