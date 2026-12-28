@@ -90,6 +90,15 @@ export async function createAccountWithWords(page: Page) {
   return { username, words };
 }
 
+/** By the menu: loading the address would lock the key. */
+export async function openFromMenu(
+  page: Page,
+  title: "Payments" | "Settings" | "Webhooks" | "API keys"
+) {
+  await page.getByRole("link", { name: title, exact: true }).first().click();
+  await expect(step(page, title)).toBeVisible();
+}
+
 export async function signOut(page: Page) {
   await page.getByRole("button", { name: "Account menu" }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { createMerchant, unlock } from "./account";
+import { createMerchant, openFromMenu, unlock } from "./account";
 import { createApiKey, createPaymentByApi, openNewKey } from "./api";
 import { expectItems, price } from "./payment";
 import { expect, test } from "./test";
@@ -78,7 +78,7 @@ test("a payment by API carries its items", async ({ page, customerPage }) => {
   }));
   await expectItems(customerPage, lines);
 
-  await page.getByRole("link", { name: "Payments", exact: true }).first().click();
+  await openFromMenu(page, "Payments");
   // With no description of its own, the payment is named after its items.
   await page.getByRole("link", { name: "2× Coffee, Croissant" }).click();
   await expect(page).toHaveURL(`/payments/${created.data.id}`);

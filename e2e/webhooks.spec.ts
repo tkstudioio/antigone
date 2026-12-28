@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import type { Page } from "@playwright/test";
-import { createMerchant, step, unlock } from "./account";
+import { createMerchant, openFromMenu, unlock } from "./account";
 import { runTick } from "./api";
 import { sql } from "./database";
 import { createPaymentLink, paymentIdOf } from "./payment";
@@ -16,12 +16,6 @@ const test = base.extend<{ receiver: Awaited<ReturnType<typeof startReceiver>> }
 });
 
 test.use({ operatorOffline: true });
-
-/** By the menu: loading the address would lock the key. */
-async function openFromMenu(page: Page, title: "Payments" | "Webhooks") {
-  await page.getByRole("link", { name: title, exact: true }).first().click();
-  await expect(step(page, title)).toBeVisible();
-}
 
 async function saveUrl(page: Page, url: string) {
   await page.getByLabel("URL", { exact: true }).fill(url);

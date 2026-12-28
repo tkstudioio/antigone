@@ -1,6 +1,6 @@
 // The gateway as a merchant's server and the scheduler call it.
 import type { Page } from "@playwright/test";
-import { step } from "./account";
+import { openFromMenu } from "./account";
 import { APP_URL, runValue } from "./ports";
 import { expect } from "./test";
 
@@ -9,9 +9,7 @@ import { expect } from "./test";
  * on `/api-keys`, with the dialog that shows the key still open.
  */
 export async function openNewKey(page: Page, name: string) {
-  // By the menu: loading the address would lock the key.
-  await page.getByRole("link", { name: "API keys" }).click();
-  await expect(step(page, "API keys")).toBeVisible();
+  await openFromMenu(page, "API keys");
   // With no key yet, the empty list has the same button under the header's.
   await page.getByRole("button", { name: "Create key" }).first().click();
   const dialog = page.getByRole("dialog");

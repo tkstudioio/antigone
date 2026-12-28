@@ -1,16 +1,10 @@
 import type { Page } from "@playwright/test";
-import { createMerchant, step, unlock } from "./account";
+import { createMerchant, openFromMenu, unlock } from "./account";
 import { newArkadeAddress } from "./operator";
 import { createPaymentLink, paymentIdOf } from "./payment";
 import { expect, test } from "./test";
 
 test.use({ operatorOffline: true });
-
-/** By the menu: loading the address would lock the key. */
-async function openFromMenu(page: Page, title: "Payments" | "Settings") {
-  await page.getByRole("link", { name: title, exact: true }).first().click();
-  await expect(step(page, title)).toBeVisible();
-}
 
 async function useAnotherAddress(page: Page, address: string) {
   await page.getByRole("radio", { name: /Another Arkade address/ }).check();

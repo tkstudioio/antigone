@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { createMerchant, unlock } from "./account";
+import { createMerchant, openFromMenu, unlock } from "./account";
 import { createApiKey, createPaymentByApi } from "./api";
 import { createItemsPayment, createPaymentLink, expectItems, paymentIdOf, price } from "./payment";
 import { expect, test } from "./test";
@@ -36,7 +36,7 @@ test("a cancelled link cannot be paid", async ({ page, customerPage }) => {
   await page.getByRole("link", { name: "Table for two" }).click();
   await expect(page).toHaveURL(`/payments/${paymentIdOf(link)}`);
   // The hero and the progress both say it.
-  await expect(page.getByText("Link cancelled")).toHaveCount(2);
+  await expect(page.getByText("Link cancelled", { exact: true })).toHaveCount(2);
 });
 
 const table = (page: Page) => page.getByRole("table", { name: "Payments" });
@@ -61,7 +61,7 @@ test("finds a payment among many", async ({ page }) => {
     ids.set(reference, created.data.id);
   }
 
-  await page.getByRole("link", { name: "Payments", exact: true }).first().click();
+  await openFromMenu(page, "Payments");
   await expect(references(page)).toHaveText(orders(21, 2));
   await expect(page.getByText("Page 1 of 2 · 21 payments")).toBeVisible();
   await page.getByRole("button", { name: "Next" }).click();
@@ -80,9 +80,9 @@ test("finds a payment among many", async ({ page }) => {
     .click();
   await page.getByRole("button", { name: "Cancel link" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Cancel link" }).click();
-  await expect(page.getByText("Link cancelled")).toHaveCount(2);
+  await expect(page.getByText("Link cancelled", { exact: true })).toHaveCount(2);
 
-  await page.getByRole("link", { name: "Payments", exact: true }).first().click();
+  await openFromMenu(page, "Payments");
   await page.getByRole("combobox", { name: "Status" }).click();
   await page.getByRole("option", { name: "Expired" }).click();
   await expect(references(page)).toHaveText(["order-12"]);
