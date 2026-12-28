@@ -1,8 +1,13 @@
 // Signing in as the gateway's owner, whose seed phrase the setup drew for the run.
 import type { Page } from "@playwright/test";
 import { fillSecret, step } from "./account";
+import { adminKeyOf } from "./fee-settings";
 import { runValue } from "./ports";
 import { expect } from "./test";
+
+/** The admin's key, for calls outside the pages (`asAdmin`, `saveFeeSettings`). */
+export const adminKey = () =>
+  adminKeyOf(runValue("E2E_ADMIN_WORDS"), runValue("E2E_ADMIN_PASSPHRASE"));
 
 /** A browser not signed in yet ends on the disputes, the key unlocked. */
 export async function signInAsAdmin(page: Page) {

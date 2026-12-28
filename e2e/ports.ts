@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+
 const PROFILES = ["default", "windows", "lightning"] as const;
 export type Profile = (typeof PROFILES)[number];
 
@@ -30,3 +32,6 @@ export const APP_URL = `http://localhost:${APP_PORT}`;
 /** The stand-in for the Arkade operator (`operator.ts`). */
 export const OPERATOR_PORT = Number(process.env.E2E_OPERATOR_PORT) || 3301;
 export const OPERATOR_URL = `http://localhost:${OPERATOR_PORT}`;
+
+/** A client address of its own (`x-real-ip`), for the rate limits counted per address. */
+export const newClientAddress = () => `10.${[...randomBytes(3)].join(".")}`;

@@ -120,7 +120,9 @@ checks). After a reload the key is gone: `unlock` answers the dialog, for a merc
 for the admin.
 
 **The admin** is the owner the setup saved the fees with (`e2e-owner`). `signInAsAdmin` (`e2e/admin.ts`) restores
-the account through `/restore` and ends on `/admin/disputes`.
+the account through `/restore` and ends on `/admin/disputes`. Outside the pages, `asAdmin` (`e2e/fee-settings.ts`)
+signs requests as the admin, with the key `adminKey` gives: how a test puts back what it changed for the whole
+gateway.
 
 **Addresses.** `newArkadeAddress` (`e2e/operator.ts`) is a valid Arkade address of nobody's wallet, for a form
 that asks for one.

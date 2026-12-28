@@ -93,10 +93,11 @@ export async function createAccountWithWords(page: Page) {
 /** By the menu: loading the address would lock the key. */
 export async function openFromMenu(
   page: Page,
-  title: "Payments" | "Settings" | "Webhooks" | "API keys"
+  title: "Payments" | "Settings" | "Webhooks" | "API keys" | "Merchants",
+  heading: string = title
 ) {
   await page.getByRole("link", { name: title, exact: true }).first().click();
-  await expect(step(page, title)).toBeVisible();
+  await expect(step(page, heading)).toBeVisible();
 }
 
 export async function signOut(page: Page) {

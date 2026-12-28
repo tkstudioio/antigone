@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   test as base,
   expect,
@@ -7,7 +6,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { createFundedWallet, type TestWallet } from "../scripts/lib/test-wallet";
-import { APP_URL, OPERATOR_URL } from "./ports";
+import { APP_URL, newClientAddress, OPERATOR_URL } from "./ports";
 
 /** What a signed-in page logs because no operator answers: its wallet cannot start or follow coins. */
 function isOperatorOffline(message: ConsoleMessage) {
@@ -24,7 +23,7 @@ function isOperatorOffline(message: ConsoleMessage) {
  * refuse the header.
  */
 async function ownClientAddress(context: BrowserContext) {
-  const address = `10.${[...randomBytes(3)].join(".")}`;
+  const address = newClientAddress();
   await context.route(`${APP_URL}/api/**`, (route) =>
     route.continue({ headers: { ...route.request().headers(), "x-real-ip": address } })
   );
