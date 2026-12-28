@@ -1551,6 +1551,77 @@ describe("syncPayment: a second coin the buyer also disputed", () => {
     }
   );
 
+  /** Settled early, with `count` coins of the buyer's left at the open script, already recorded. */
+  const withExtras = async (count: number) => {
+    const { id, openScript } = await registered("released", before);
+    const own = spendIt(coin(openScript, 100_000));
+    const extras = Array.from({ length: count }, () =>
+      coin(openScript, 100_000, { expiresAt: inWindow() })
+    );
+    await db.payment.update({ where: { id }, data: { coinOutpoint: refOf(own) } });
+    const data = { extraCoins: listOf(extras) };
+    await db.payment.update({ where: { id }, data });
+    return { id, extras };
+  };
+  const listOf = (coins: FakeCoin[]) =>
+    JSON.stringify(coins.map((c) => ({ outpoint: refOf(c), value: c.value })));
+
+  it("keeps an extra coin whose renewal is not indexed yet, then follows its successor", async () => {
+    const { id, extras } = await withExtras(1);
+    const appear = renewIt(extras[0]);
+    await sync.syncPayment(id);
+    expect((await row(id)).extraCoins).toBe(listOf(extras));
+    expect((await listed()).tick).toEqual([id]);
+
+    const next = appear();
+    next.expiresAt = inWindow();
+    expect((await sync.syncPayment(id)).pending).toEqual([spend(id, "renew", next)]);
+    expect((await row(id)).extraCoins).toBe(listOf([next]));
+    chain.txs.set(spendIt(next).arkTxId!, fixture("open.refund").psbt);
+    await sync.syncPayment(id);
+    expect((await row(id)).extraCoins).toBeNull();
+    expect((await listed()).tick).toEqual([]);
+  });
+
+  it("keeps an extra coin reported spent before the transaction that spent it", async () => {
+    const { id, extras } = await withExtras(1);
+    Object.assign(extras[0], { isSpent: true, spentBy: "cd".repeat(32) });
+    await sync.syncPayment(id);
+    expect((await row(id)).extraCoins).toBe(listOf(extras));
+    chain.txs.set(spendIt(extras[0]).arkTxId!, fixture("open.refund").psbt);
+    await sync.syncPayment(id);
+    expect((await row(id)).extraCoins).toBeNull();
+  });
+
+  it.each(["open", "disputed"] as const)(
+    "two coins (%s script) renewed together: none forgotten while one renewal is not indexed",
+    async (at) => {
+      const { id, extras } = await withExtras(2);
+      if (at === "disputed") {
+        const { disputeScript } = await row(id);
+        for (const c of extras) c.script = disputeScript!;
+        const disputedExtras = JSON.stringify(extras.map(refOf));
+        await db.payment.update({ where: { id }, data: { extraCoins: null, disputedExtras } });
+      }
+      const refs = async () => {
+        const { extraCoins } = await row(id);
+        const open = extraCoins && (JSON.parse(extraCoins) as { outpoint: string }[]);
+        return open ? open.map((c) => c.outpoint) : await remembered(id);
+      };
+      const appear = renewIt(extras[0]);
+      Object.assign(extras[1], { isSpent: true, settledBy: extras[0].settledBy });
+      const first = appear();
+      await sync.syncPayment(id);
+      // The one indexed goes before the other is seen: the payment must still be there.
+      chain.txs.set(spendIt(first).arkTxId!, fixture("open.refund").psbt);
+      await sync.syncPayment(id);
+      expect(await refs()).toEqual(extras.map(refOf));
+      const second = appear();
+      await sync.syncPayment(id);
+      expect(await refs()).toEqual([refOf(second)]);
+    }
+  );
+
   it("does not take the payment's own disputed coin, shown before its spend, for another", async () => {
     const f = fixture("open.dispute");
     const id = await fromFixture(f, "paid");

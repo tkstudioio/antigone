@@ -192,14 +192,17 @@ put on-chain is flagged and let go.
   knows of goes in the transition's own write, so a crash in between does not lose it.
 - **An empty list** (`[]`) means "read the coins again": it is written when a payment settles on a
   [partial read](#crowded-addresses) that showed no such coin, and by the migration. It goes once the coins are read. Only
-  an address with more than 5,000 unspent coins keeps it for longer than an indexer's bad moment: the tick bounces them
-  a few at a time, so holding that one place takes keeping over 1.6 million sats locked there and sending them again.
+  an address with more unspent coins than can be read in 4 seconds, at most 5,000, keeps it for longer than an indexer's
+  bad moment. The tick bounces them a few at a time, so whoever holds that one place keeps those sats locked there (over
+  1.6 million for 5,000 coins, fewer when the indexer is slow) and has to send them again.
 - **Dropped** only when seen spent by an Arkade transaction, renewed into a coin that is here, put on-chain or swept.
   One the indexer does not show, or whose renewal is not indexed, stays: if that never changes it costs one place
   on the list, and no money.
 - **An extra coin just disputed**, whose new coin is not indexed yet, is remembered from its transaction. While the indexer
   does not return that transaction either, the coin stays in `extraCoins`. If it never does, and shows no coin
   it made at the payment's scripts, the payment keeps one place and one more read a run, and `extraCoins` still lists it.
+- **An extra coin just renewed or spent** stays in `extraCoins` in the same way while the indexer shows neither its renewal
+  (or not yet all of those renewed in the same commitment) nor the transaction that spent it. Its successor then replaces it.
 
 ## Following the coin
 

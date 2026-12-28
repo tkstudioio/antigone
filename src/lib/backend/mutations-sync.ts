@@ -625,7 +625,7 @@ async function advance(
       if (!c || view.partial) return false;
       if (!spent(c)) return Boolean(c.isSwept);
       if (c.arkTxId || isStranded(c)) return true;
-      return Boolean(c.settledBy) && renewalOf(contract, c, all).kind !== "none";
+      return Boolean(c.settledBy) && renewalOf(contract, c, all).kind === "renewed";
     };
     const refs = new Set([
       ...otherDisputed().map(outpoint),
@@ -923,7 +923,7 @@ async function advance(
     }
 
     // Known extra coins a partial view does not show are not gone, nor is one whose spend cannot be
-    // read yet: it may have been disputed, and then its new coin is still to be recorded.
+    // read yet: it may have been disputed or renewed, and then its new coin is still to be recorded.
     const listed = [...extras, ...moved.unread];
     if (!view.partial) extraCoins = listed.length > 0 ? JSON.stringify(listed) : null;
     if (extraCoins !== row.extraCoins) {
@@ -987,7 +987,8 @@ async function advance(
 /**
  * The recorded extra coins spent by a transaction whose outputs the indexer does not show at the
  * payment's scripts: `disputed`, the coins of those the buyer has just disputed, which nothing else
- * tells of; `unread`, those whose transaction it does not return (yet), which may be the same.
+ * tells of; `unread`, those whose transaction it does not return (yet), which may be the same, and
+ * those spent with neither a transaction nor a renewal of their own to show (yet).
  */
 async function movedExtras(
   row: WatchRow,
@@ -998,6 +999,14 @@ async function movedExtras(
   const recorded = new Set(extrasOf(row.extraCoins).map((extra) => extra.outpoint));
   const moved = coins.filter(
     (c) => c.arkTxId && recorded.has(outpoint(c)) && !coins.some((n) => n.txid === c.arkTxId)
+  );
+  const unknown = coins.filter(
+    (c) =>
+      recorded.has(outpoint(c)) &&
+      isCoinSpent(c) &&
+      !c.arkTxId &&
+      !isStranded(c) &&
+      renewalOf(contract, c, coins).kind !== "renewed"
   );
   const spends = await Promise.all(
     moved.map((c) =>
@@ -1010,9 +1019,10 @@ async function movedExtras(
   );
   return {
     disputed: moved.flatMap((c, i) => (spends[i]?.fn === "dispute" ? [`${c.arkTxId}:0`] : [])),
-    unread: moved.flatMap((c, i) =>
-      spends[i] === null ? [{ outpoint: outpoint(c), value: c.value }] : []
-    ),
+    unread: [...moved.filter((_, i) => spends[i] === null), ...unknown].map((c) => ({
+      outpoint: outpoint(c),
+      value: c.value,
+    })),
   };
 }
 
