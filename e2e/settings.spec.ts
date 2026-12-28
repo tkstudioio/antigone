@@ -79,7 +79,8 @@ test("the defaults reach the next payment", async ({ page, customerPage }) => {
   expect(expiresAt).toBeGreaterThan(before + lifetime - 60_000);
   expect(expiresAt).toBeLessThan(after + lifetime + 60_000);
 
-  // Read from the payment: the receipt, which links there, needs sats.
+  // Read from the gateway's answer: the link to it shows only on the receipt of a paid payment, which would
+  // take sats.
   const view = customerPage.waitForResponse(
     (answer) => new URL(answer.url()).pathname === `/api/pay/${paymentIdOf(link)}`
   );

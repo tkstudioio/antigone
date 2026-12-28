@@ -11,6 +11,9 @@ test("the admin signs in with the seed phrase and lands on the disputes", async 
   await signInAsAdmin(page);
   await expect(page).toHaveURL("/admin/disputes");
   await expect(step(page, "Disputes")).toBeVisible();
+  // Other tests may have opened some.
+  const disputes = page.getByRole("table", { name: "Disputes" });
+  await expect(disputes.or(page.getByText("No open disputes"))).toBeVisible();
   // An admin is not a merchant.
   await page.goto("/dashboard");
   await expect(page).toHaveURL("/admin/disputes");

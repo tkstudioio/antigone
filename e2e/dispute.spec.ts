@@ -1,6 +1,8 @@
 import type { Page } from "@playwright/test";
+import { unlock } from "./account";
 import { signInAsAdmin } from "./admin";
 import { chatMessage, DISPUTE_TIMEOUT_MS, reportProblem, say } from "./dispute";
+import { ADMIN_USERNAME } from "./fee-settings";
 import {
   createPaidPayment,
   expectRefundWallet,
@@ -85,7 +87,7 @@ test("the reviewer splits a disputed payment", async ({
   }
 
   // The admin's page asks again for a dispute that is over: the test below.
-  allowErrors(/status of 404/);
+  allowErrors(/status of 404/, /\/api\/admin\/disputes\//);
   await splitInHalf(adminPage);
   await expect(adminPage.getByText("Verdict signed and sent")).toBeVisible(settles);
 
@@ -109,6 +111,9 @@ test.fixme("the reviewer still sees the verdict they signed", async ({
   await splitInHalf(adminPage);
 
   await expect(paymentStatus(page, "Review closed")).toBeVisible(settles);
+  // Loaded again: the open page may still show the dispute as it was before the verdict settled.
+  await adminPage.reload();
+  await unlock(adminPage, ADMIN_USERNAME);
   await expect(adminPage.getByText("Verdict signed", { exact: true })).toBeVisible();
   await expect(adminPage.getByText("Dispute not found")).toBeHidden();
 });

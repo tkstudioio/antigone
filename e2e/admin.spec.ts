@@ -71,8 +71,8 @@ test("suspends a merchant and restores it", async ({
   await openFromMenu(page, "Merchants");
   await page.getByLabel("Search merchants").fill(name);
   const rows = page.getByRole("table", { name: "Merchants" }).getByRole("row");
-  // The search takes a moment to replace the table, and with it an open dialog: first it is in the address,
-  // then the table has the header and one row (which it may have had before, with one merchant only).
+  // The search replaces the table a moment later, and would close a dialog opened before. So wait for it: in
+  // the address first, as with a single merchant the whole list has two rows too (the header is one).
   await expect(page).toHaveURL(/search=/);
   await expect(rows).toHaveCount(2);
   const row = rows.filter({ hasText: name });

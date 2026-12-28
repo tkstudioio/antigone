@@ -28,13 +28,15 @@ async function chooseDestination(page: Page, method: WalletMethod, address: stri
   return dialog;
 }
 
-/** Withdraws `WITHDRAWAL` up to the click that sends it. */
+/** Withdraws `WITHDRAWAL` up to the click that sends it. The review warns of a fee on the Bitcoin network only. */
 async function withdraw(page: Page, method: WalletMethod, address: string, chip: string) {
   const dialog = await chooseDestination(page, method, address, chip);
   await dialog.getByLabel("Amount").fill(String(WITHDRAWAL));
   await dialog.getByRole("button", { name: "Continue" }).click();
   // The review: the whole address, to compare.
   await expect(dialog.getByText(address, { exact: true })).toBeVisible();
+  const fee = dialog.getByText("A small network fee applies");
+  await expect(fee).toBeVisible({ visible: method === "Bitcoin network" });
   await dialog.getByRole("button", { name: `Withdraw ${price(WITHDRAWAL)}` }).click();
   return dialog;
 }

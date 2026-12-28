@@ -47,9 +47,12 @@ function assertPortFree(port: number, variable: string) {
 }
 
 export default async function globalSetup() {
-  // It becomes `NEXT_DIST_DIR`: a directory of the checkout, and Next may delete what is in it.
-  if (!/^\.?[\w-][\w.-]*$/.test(DIST_DIR)) {
-    throw new Error(`E2E_DIST_DIR is "${DIST_DIR}": a directory name, without a path`);
+  // It becomes `NEXT_DIST_DIR`: a directory of the checkout, and Next may delete what is in it. Git and the
+  // linters ignore the names that start like this.
+  if (!/^\.next-playwright[\w.-]*$/.test(DIST_DIR)) {
+    throw new Error(
+      `E2E_DIST_DIR is "${DIST_DIR}": a name starting with .next-playwright, no path`
+    );
   }
   await assertPortFree(APP_PORT, "E2E_APP_PORT");
   await assertPortFree(DB_PORT, "E2E_DB_PORT");

@@ -116,12 +116,21 @@ test("an expired link", async ({ page, customerPage }) => {
 });
 
 test("an unknown payment", async ({ customerPage, allowErrors }) => {
-  allowErrors(/status of 404/);
+  allowErrors(/status of 404/, /\/api\/pay\/pay_0+$/);
   const zeros = "0".repeat(32);
   await customerPage.goto(`/pay/pay_${zeros}#c=${zeros}.${zeros}`);
   await expect(customerPage.getByText("Payment not found")).toBeVisible(AFTER_RETRIES);
   await expectNothingToPay(customerPage);
 });
+
+/** Two more answers of the gateway, which the page asks for every 10 s: at the second it has shown the first. */
+async function askAgainTwice(page: Page, url: string) {
+  for (let i = 0; i < 2; i++) {
+    const answer = page.waitForResponse(url);
+    await page.clock.fastForward(10_000);
+    await answer;
+  }
+}
 
 type Contract = { address: string; params: PaymentParams };
 
@@ -144,12 +153,16 @@ async function expectContractRefused(
   await lie<{ contract: Contract | null }>(customerPage, view, async (answer) => {
     if (answer.contract) await swap(answer.contract);
   });
+  await customerPage.clock.install();
   await customerPage.goto(link);
   await payButton(customerPage).click();
 
   await expect(safetyCheckFailed(customerPage)).toBeVisible();
   await customerPage.getByRole("button", { name: "Technical details" }).click();
   await expect(customerPage.getByRole("listitem")).toHaveText([MISMATCH_LABELS[mismatch]]);
+  await expectNothingToPay(customerPage);
+  await askAgainTwice(customerPage, view);
+  await expect(safetyCheckFailed(customerPage)).toBeVisible();
   await expectNothingToPay(customerPage);
 
   // The swap alone was refused.

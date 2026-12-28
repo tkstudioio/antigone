@@ -7,7 +7,9 @@ export async function startReceiver() {
   const calls: { body: string; signature: string }[] = [];
   let status = 200;
   const server = createServer(async (request, response) => {
-    const body = await text(request);
+    const body = await text(request).catch(() => null);
+    // Cut short by the sender: not a call.
+    if (body === null) return;
     calls.push({ body, signature: String(request.headers["x-gateway-signature"]) });
     response.writeHead(status).end();
   });

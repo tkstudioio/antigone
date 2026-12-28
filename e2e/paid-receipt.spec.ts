@@ -42,12 +42,18 @@ test("the receipt code opens the receipt and its refund anywhere", async ({
   await expect(other.getByText(PAYMENT.reason)).toBeVisible();
   await expect(other.getByText(business).first()).toBeVisible();
 
+  // The code is not kept: a reload asks for it again.
+  await other.reload();
+  await expect(locked).toBeVisible();
+  await openReceipt(other, code);
+  await expect(report).toBeVisible();
+
   await other.getByRole("button", { name: "Lock this receipt" }).click();
   await expect(locked).toBeVisible();
   await expect(report).toHaveCount(0);
+  await expect(other.getByText(PAYMENT.reason)).toHaveCount(0);
 
   await refundEverything(page, PAYMENT.sats);
-  // The code was not kept: a reload asks for it too.
   await other.reload();
   await expect(locked).toBeVisible();
   await openReceipt(other, code);

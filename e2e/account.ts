@@ -90,6 +90,17 @@ export async function createAccountWithWords(page: Page) {
   return { username, words };
 }
 
+/** From the sign-in page to the restore form, filled in and sent. */
+export async function submitRestore(page: Page, words: string, passphrase: string) {
+  // The link is rendered by the browser only, so from here on React answers.
+  await page.goto("/login");
+  await page.getByRole("link", { name: "Restore from seed phrase" }).click();
+  await expect(step(page, "Restore your account")).toBeVisible();
+  await fillSecret(page.getByLabel("Seed phrase"), words, "the seed phrase");
+  await fillSecret(page.getByLabel("Passphrase", { exact: true }), passphrase, "the passphrase");
+  await page.getByRole("button", { name: "Restore account" }).click();
+}
+
 /** By the menu: loading the address would lock the key. */
 export async function openFromMenu(
   page: Page,

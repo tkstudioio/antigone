@@ -114,6 +114,7 @@ test.fixme("a customer reloads the page before paying the invoice", async ({
   await payFromOutside(bolt11);
 
   await expectReceipt(customerPage);
+  await openSoldPayment(page, link);
 });
 
 test("one merchant withdraws to the invoice of another", async ({ page, openBrowser, wallet }) => {
@@ -160,30 +161,31 @@ test("a customer sends a refund to Lightning", async ({ page, customerPage, wall
     /^([\d,]+)$/
   );
   // The merchant's own wallet makes the invoice. It asks for the deposit and a fee on top, which a first
-  // one tells: the second then asks for what the card says.
+  // one tells. The fee grows with the amount, by a sat at most here: the second asks for what the card says,
+  // or a sat less.
   await openFromMenu(page, "Wallet");
   await expectEmptyHistory(page);
-  const first = await createLightningDeposit(page, most - 100);
+  const first = await createLightningDeposit(page, most);
   await first.dialog.getByRole("button", { name: "Close" }).click();
-  const sats = most - (first.asks - (most - 100));
+  const sats = most - (first.asks - most);
   const deposit = await createLightningDeposit(page, sats);
-  expect(deposit.asks).toBe(most);
+  expect([most - 1, most]).toContain(deposit.asks);
 
   await customerPage.getByLabel("Lightning invoice or address").fill(deposit.bolt11);
   await customerPage.getByRole("button", { name: "Review Lightning payment" }).click();
   const review = customerPage.getByRole("alertdialog", {
-    name: `Send ${price(most)} over Lightning?`,
+    name: `Send ${price(deposit.asks)} over Lightning?`,
   });
   await expect(review).toBeVisible();
   const leaves = await row(review, "Leaves this wallet");
   const fee = await row(review, "Lightning fee");
-  expect(await row(review, "The recipient gets")).toBe(most);
-  expect(leaves).toBe(most + fee);
+  expect(await row(review, "The recipient gets")).toBe(deposit.asks);
+  expect(leaves).toBe(deposit.asks + fee);
   expect(leaves + (await row(review, "Stays in this wallet"))).toBe(PAYMENT.sats);
   await review.getByRole("button", { name: "Send", exact: true }).click();
 
   await expect(
-    customerPage.getByText(`Sent ${price(most)} over Lightning (fee ${price(fee)}).`)
+    customerPage.getByText(`Sent ${price(deposit.asks)} over Lightning (fee ${price(fee)}).`)
   ).toBeVisible(swaps);
   await expectDeposit(deposit.dialog, sats);
 });

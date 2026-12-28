@@ -73,14 +73,13 @@ test("a customer pays too little", async ({ page, customerPage, wallet }) => {
   await customerPage.goto(link);
   const { address } = await startPayment(customerPage, PAYMENT.sats);
 
-  const learned = learnsOf(page, paymentIdOf(link), SHORT);
   await wallet.pay(address, SHORT);
 
   await expect(customerPage.getByText("We received 1,990 sats of 2,000 sats")).toBeVisible(settles);
   await expect(paymentQr(customerPage)).toBeHidden();
 
-  // At the next answer the dialog has shown what it makes of the first; "Paid", once said, stays.
-  await learned;
+  // At the second answer the dialog has shown what it makes of the first; "Paid", once said, stays.
+  await learnsOf(page, paymentIdOf(link), SHORT);
   await learnsOf(page, paymentIdOf(link), SHORT);
   const sale = page.getByRole("dialog");
   await expect(sale.getByRole("heading", { name: "Customer is paying…" })).toBeVisible();
@@ -108,8 +107,8 @@ test("a customer pays twice", async ({ page, customerPage, wallet }) => {
   await expect(page.getByText("Refund sent to the customer")).toBeVisible(settles);
 
   // Only the extra one went back: the payment itself stands, on both pages.
-  await expect(page.getByRole("button", { name: "Refund extra" })).toBeHidden(settles);
   await expect(paymentStatus(page, "Paid")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Refund extra" })).toBeHidden(settles);
   await customerPage.reload();
   await expectRefundWallet(customerPage, "2,000 sats");
   await expect(customerPage.getByRole("button", { name: "Report a problem" })).toBeVisible(settles);
@@ -118,7 +117,8 @@ test("a customer pays twice", async ({ page, customerPage, wallet }) => {
 });
 
 // The app is wrong: the dialog goes away with the extra payment, before it says "Refund sent", and the page
-// still says "Paid twice: … Refund the extra one".
+// still says "Paid twice: … Refund the extra one". Once fixed, make this part of "a customer pays twice", which
+// must then close the dialog: the wallet has no sats for both.
 test.fixme("the merchant is told that the extra payment went back", async ({
   page,
   customerPage,

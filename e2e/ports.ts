@@ -15,7 +15,6 @@ export const PROFILE: Profile = profile();
 const SUFFIX = PROFILE === "default" ? "" : `-${PROFILE}`;
 /** The build directory of the run's `next dev`: one per profile, as their bundles differ. */
 export const DIST_DIR = process.env.E2E_DIST_DIR || `.next-playwright${SUFFIX}`;
-export const LOG_NAME = `antigone-pay-playwright-next${SUFFIX}.log`;
 
 /** What the setup drew for this run and left in the environment of the tests (never print it). */
 export function runValue(name: string) {
@@ -27,6 +26,8 @@ export function runValue(name: string) {
 // Away from every other script's ports (docs/testing.md); a second checkout can move them.
 export const APP_PORT = Number(process.env.E2E_APP_PORT) || 3300;
 export const DB_PORT = Number(process.env.E2E_DB_PORT) || 5440;
+/** With the port, since the temporary directory is shared by every checkout. */
+export const LOG_NAME = `antigone-pay-playwright-next${SUFFIX}-${APP_PORT}.log`;
 /** The one address the app is opened at: signatures and links are bound to it. */
 export const APP_URL = `http://localhost:${APP_PORT}`;
 /** The stand-in for the Arkade operator (`operator.ts`). */

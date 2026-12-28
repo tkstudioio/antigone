@@ -4,6 +4,7 @@ import {
   createAccount,
   createMerchant,
   expectDashboard,
+  openFromMenu,
   PASSPHRASE,
   signOut,
   step,
@@ -67,7 +68,11 @@ test("locks after 15 minutes without activity", async ({ page, allowErrors }) =>
 
   const dialog = page.getByRole("dialog", { name: `Unlock ${username}` });
   await expect(dialog).toBeHidden();
-  // Nothing is signed after this: the server would refuse a time 16 minutes ahead of its own.
+  // Nothing is signed after this: the server would refuse a time so far ahead of its own.
+  await page.clock.fastForward("14:00");
+  // Not locked yet: the dialog would cover the menu. Using it starts the 15 minutes again.
+  await openFromMenu(page, "API keys");
+
   // The jump also runs the wallet's periodic pass, which the lock cuts short: the SDK logs that.
   allowErrors(/: Error: The wallet is locked/);
   await page.clock.fastForward("16:00");

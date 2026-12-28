@@ -1,25 +1,21 @@
 // Restoring an account on a browser that does not have it, from its seed phrase and passphrase.
-import type { Page } from "@playwright/test";
-import { createAccountWithWords, expectDashboard, newUsername, PASSPHRASE, step } from "./account";
+import {
+  createAccountWithWords,
+  expectDashboard,
+  newUsername,
+  PASSPHRASE,
+  step,
+  submitRestore,
+} from "./account";
 import { expect, test } from "./test";
 
 test.use({ operatorOffline: true });
-
-async function submitRestore(page: Page, words: string[], passphrase: string) {
-  // The link is rendered by the browser only, so from here on React answers.
-  await page.goto("/login");
-  await page.getByRole("link", { name: "Restore from seed phrase" }).click();
-  await expect(step(page, "Restore your account")).toBeVisible();
-  await page.getByLabel("Seed phrase").fill(words.join(" "));
-  await page.getByLabel("Passphrase", { exact: true }).fill(passphrase);
-  await page.getByRole("button", { name: "Restore account" }).click();
-}
 
 test("restores an account on another device", async ({ page, openBrowser }) => {
   const { username, words } = await createAccountWithWords(page);
 
   const other = await openBrowser();
-  await submitRestore(other, words, PASSPHRASE);
+  await submitRestore(other, words.join(" "), PASSPHRASE);
   await expectDashboard(other, username);
 });
 
@@ -29,7 +25,7 @@ test("says so when no account matches", async ({ page, openBrowser, allowErrors 
 
   // Signing in with a key the server does not know is refused, and the browser logs it.
   allowErrors(/Failed to load resource: .*401/);
-  await submitRestore(other, words, "amber falcon ribbon meadow");
+  await submitRestore(other, words.join(" "), "amber falcon ribbon meadow");
   const notFound = step(other, "No account found");
   await expect(notFound).toBeVisible();
 
@@ -53,7 +49,7 @@ test("refuses a seed phrase with a typo", async ({ page }) => {
   });
 
   const words = "abandon ".repeat(11).concat("about").split(" ");
-  await submitRestore(page, words.with(3, "zzzz"), PASSPHRASE);
+  await submitRestore(page, words.with(3, "zzzz").join(" "), PASSPHRASE);
 
   await expect(page.getByText("These words are not a valid seed phrase.")).toBeVisible();
   expect(challenges).toEqual([]);

@@ -9,8 +9,8 @@ import { createFundedWallet, type TestWallet } from "../scripts/lib/test-wallet"
 import { APP_URL, newClientAddress, OPERATOR_URL } from "./ports";
 
 /**
- * For all the tests of a file. The most one pays is 10,000 (`wallet-money.spec.ts`, two deposits), and the
- * faucet has a daily limit.
+ * For all the tests of a file. The most one needs is 8,000 (`wallet-money.spec.ts`: two deposits of 5,000, and
+ * 2,000 come back in between), and the faucet has a daily limit.
  */
 const WALLET_FUNDS = 10_000;
 
@@ -63,7 +63,14 @@ async function noOperator(context: BrowserContext) {
 }
 
 /** What a test's browsers report, and the console errors it expects. */
-type Errors = { problems: string[]; allowed: RegExp[] };
+type Errors = { problems: string[]; allowed: AllowedError[] };
+
+/** A console error by its text and, for a request that failed, by the address asked for. */
+type AllowedError = { text: RegExp; url?: RegExp };
+
+// `search`, unlike `test`, does not depend on where a global pattern stopped last.
+const isAllowed = (message: ConsoleMessage, { text, url }: AllowedError) =>
+  message.text().search(text) >= 0 && (!url || message.location().url.search(url) >= 0);
 
 /** Prepares a browser for a test and collects in `problems` what goes wrong in its page. */
 async function preparePage(
@@ -78,8 +85,7 @@ async function preparePage(
   page.on("pageerror", (error) => problems.push(`uncaught: ${error.stack ?? error.message}`));
   page.on("console", (message) => {
     if (options.operatorOffline && isOperatorOffline(message)) return;
-    // `search`, unlike `test`, does not depend on where a global pattern stopped last.
-    if (allowed.some((pattern) => message.text().search(pattern) >= 0)) return;
+    if (allowed.some((error) => isAllowed(message, error))) return;
     if (message.type() === "error") problems.push(`console: ${message.text()}`);
   });
   await page.exposeFunction("reportCspViolation", (violation: string) => {
@@ -138,8 +144,8 @@ export const test = base.extend<
     operatorOffline: boolean;
     mutinynet: boolean;
     pageProblems: string[];
-    allowedErrors: RegExp[];
-    allowErrors: (pattern: RegExp) => void;
+    allowedErrors: AllowedError[];
+    allowErrors: (text: RegExp, url?: RegExp) => void;
     openBrowser: () => Promise<Page>;
     customerPage: Page;
     wallet: TestWallet;
@@ -182,7 +188,7 @@ export const test = base.extend<
     await provide([]);
   },
   allowErrors: async ({ allowedErrors }, provide) => {
-    await provide((pattern) => allowedErrors.push(pattern));
+    await provide((text, url) => allowedErrors.push({ text, url }));
   },
   pageProblems: [
     async ({ page, allowedErrors, operatorOffline, mutinynet }, use) => {

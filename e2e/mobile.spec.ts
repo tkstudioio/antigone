@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { createMerchant, openFromMenu, step } from "./account";
+import { createApiKey } from "./api";
 import { createPaymentLink, paymentIdOf, price } from "./payment";
 import { expect, test } from "./test";
 
@@ -29,11 +30,13 @@ test("works on a small screen", async ({ page, customerPage }) => {
   await expectFits(page);
 
   await openFromMenu(page, "Webhooks");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
   await expect(page.getByText("No webhook events yet")).toBeVisible();
   await expectFits(page);
 
-  await openFromMenu(page, "API keys");
-  await expect(page.getByText("No API keys yet")).toBeVisible();
+  await createApiKey(page, "Shop server");
+  const keys = page.getByRole("table", { name: "API keys" });
+  await expect(keys.getByRole("row", { name: /Shop server/ })).toBeVisible();
   await expectFits(page);
 
   await openFromMenu(page, "Payments");

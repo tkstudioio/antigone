@@ -44,6 +44,8 @@ test("the merchant gives a disputed payment back", async ({ page, customerPage, 
   await expectUnderReview(page);
 
   await refundEverything(page, PAYMENT.sats);
+  // The word is there twice: the title, then the caption of the amount.
+  await expect(paymentStatus(page, "Refunded").first()).toBeVisible(settles);
 
   // A receipt under review does not ask the gateway again by itself.
   await customerPage.reload();
@@ -71,6 +73,7 @@ test("both agree on a part during the review", async ({
   await openRefundOffer(customerPage, business, SPLIT);
   await acceptRefund(customerPage, business, SPLIT);
   await expectRefunded(customerPage, "800 sats");
+  await expect(paymentStatus(page, "Partially refunded")).toBeVisible(settles);
 
   await adminPage.reload();
   await unlock(adminPage, ADMIN_USERNAME);

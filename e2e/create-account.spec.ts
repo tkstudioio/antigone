@@ -5,6 +5,7 @@ import {
   newUsername,
   PASSPHRASE,
   setPassphrase,
+  signOut,
   step,
 } from "./account";
 import { expect, test } from "./test";
@@ -13,10 +14,7 @@ import { expect, test } from "./test";
 test.use({ operatorOffline: true });
 
 async function signOutAndIn(page: Page, username: string) {
-  await page.getByRole("button", { name: "Account menu" }).click();
-  await page.getByRole("menuitem", { name: "Sign out" }).click();
-
-  await expect(page).toHaveURL("/login");
+  await signOut(page);
   await expect(step(page, "Welcome back")).toBeVisible();
   await expect(page.getByText(username, { exact: true })).toBeVisible();
   // Really signed out: the dashboard sends back here.

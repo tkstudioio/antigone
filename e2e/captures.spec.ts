@@ -1,7 +1,7 @@
 // Not a test of the app: retakes the dashboard's screens in public/landing, for the public site
 // (docs/testing.md#captures). `CAPTURE=1 pnpm test:e2e captures`, then look at the three files.
 import type { Locator, Page } from "@playwright/test";
-import { chooseUsername, setPassphrase, step } from "./account";
+import { chooseUsername, openFromMenu, setPassphrase, step } from "./account";
 import {
   createPaymentLink,
   hasFaucetToken,
@@ -60,7 +60,6 @@ test("the dashboard's screens for the public site", async ({ page, customerPage,
   await expect(step(page, "Payments")).toBeVisible();
 
   const dialog = page.getByRole("dialog");
-  const payments = () => page.getByRole("link", { name: "Payments", exact: true }).first().click();
 
   // One given back, one paid and on hold, then three the customer has not opened.
   const refunded = await createPaymentLink(page, { sats: 1_800, reason: "Gift box, small" });
@@ -71,7 +70,7 @@ test("the dashboard's screens for the public site", async ({ page, customerPage,
   await dialog.getByRole("button", { name: "Refund 1,800 sats" }).click();
   await expect(dialog.getByRole("heading", { name: "Refund sent" })).toBeVisible(settles);
   await dialog.getByRole("button", { name: "Done" }).click();
-  await payments();
+  await openFromMenu(page, "Payments");
 
   const paid = await createPaymentLink(page, { sats: 2_400, reason: "Coffee beans 250 g" });
   await customerPage.goto(paid);
@@ -89,7 +88,7 @@ test("the dashboard's screens for the public site", async ({ page, customerPage,
   });
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
-  await payments();
+  await openFromMenu(page, "Payments");
 
   for (const payment of [
     { sats: 36_000, reason: "Barista course, one seat" },

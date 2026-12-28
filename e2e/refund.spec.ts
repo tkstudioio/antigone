@@ -78,7 +78,9 @@ test("a merchant refunds one of the items", async ({ page, customerPage, wallet 
   await acceptRefund(customerPage, business, SPLIT);
   await expectRefunded(customerPage, "800 sats");
 
-  const line = (name: string) => page.getByRole("listitem").filter({ hasText: name });
-  await expect(line("Croissant")).toContainText("800 sats refunded", settles);
-  await expect(line("Coffee")).not.toContainText("refunded", { ignoreCase: true });
+  for (const reader of [customerPage, page]) {
+    const line = (name: string) => reader.getByRole("listitem").filter({ hasText: name });
+    await expect(line("Croissant")).toContainText("800 sats refunded", settles);
+    await expect(line("Coffee")).not.toContainText("refunded", { ignoreCase: true });
+  }
 });
