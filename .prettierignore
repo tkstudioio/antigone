@@ -20,3 +20,5 @@ public/openapi.json
 # Frozen artifacts of earlier contract versions and their bundle, byte-exact.
 contracts/archive/
 contracts/archive.generated.ts
+# Git worktrees: whole copies of the repo, on other branches.
+.claude/worktrees

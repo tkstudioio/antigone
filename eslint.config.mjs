@@ -34,8 +34,10 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
-    // `pnpm e2e:happy`'s own build directory.
-    ".next-e2e/**",
+    // Git worktrees: whole copies of the repo, build output included. Each is linted from its own root.
+    ".claude/worktrees/**",
+    // The build directories of `pnpm e2e:happy` and `pnpm e2e:dispute`.
+    ".next-e2e*/**",
     // `pnpm test:e2e`: its build directories (one per profile) and what it reports.
     ".next-playwright*/**",
     "playwright-report*/**",
