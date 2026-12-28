@@ -255,6 +255,31 @@ export function provesDispute(history: Pick<PastCoin, "funded" | "at">[]): boole
   return history.some((c) => c.at === "disputed" && c.funded);
 }
 
+/** The spends that end a dispute. */
+export type DisputeEnd = Extract<
+  SpendFunction,
+  "arbitrate" | "fallback" | "refund" | "partialRefund"
+>;
+const isDisputeEnd = (fate: CoinFate): fate is DisputeEnd =>
+  fate === "arbitrate" || fate === "fallback" || fate === "refund" || fate === "partialRefund";
+
+/**
+ * How the dispute ended: the spend that took the funded coin out of the disputed contract. With
+ * several coins, the end of the one the gateway follows (`followed`), else the one they all share.
+ * Null while one is still there, or when how it left is not known.
+ */
+export function disputeEndOf<C extends HistoryCoin>(
+  history: PastCoin<C>[],
+  followed: string | null
+): DisputeEnd | null {
+  const disputed = history.filter((c) => c.at === "disputed" && c.funded && c.fate !== "renew");
+  if (disputed.some((c) => c.fate === "live")) return null;
+  const own = disputed.find((c) => outpointOf(c.coin) === followed);
+  const fates = new Set((own ? [own] : disputed).map((c) => c.fate));
+  const [fate] = fates;
+  return fates.size === 1 && isDisputeEnd(fate) ? fate : null;
+}
+
 /**
  * The Arkade transaction that put the payment on hold: the `dispute` that spent a funded open coin.
  * Not the disputed coin's own txid, which a renewal replaces with a commitment. With several, the

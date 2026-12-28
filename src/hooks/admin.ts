@@ -23,7 +23,14 @@ import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { backend } from "@/lib/backend";
 import { syncPaymentNow } from "@/lib/sync-payment";
 import { PaymentCoinError, pickPaymentCoin, readPaymentCoins } from "@/lib/contract/coins";
-import { liveOf, provesDispute, readContractHistory, strandedOf } from "@/lib/contract/history";
+import {
+  disputeEndOf,
+  liveOf,
+  provesDispute,
+  readContractHistory,
+  strandedOf,
+  type DisputeEnd,
+} from "@/lib/contract/history";
 import { sameId } from "@/lib/same-id";
 import { CONTRACT_DUST } from "@/lib/contract/fee";
 import {
@@ -169,6 +176,8 @@ export function useAdminDispute(id: string) {
     queryKey: ["admin", "dispute", id],
     queryFn: async () =>
       sameId(id, (await backend.get<AdminDisputeDetail>(`/admin/disputes/${id}`)).data),
+    // The parties can end it while the page is open.
+    refetchInterval: (query) => (query.state.data?.status === "disputed" ? 60_000 : false),
   });
 }
 
@@ -280,6 +289,8 @@ export type DisputeCheck =
       coin: VirtualCoin | null;
       /** The disputed coin put on-chain, where no verdict can move it, when there is no `coin`. */
       stranded: VirtualCoin | null;
+      /** How the dispute ended, as the network shows it: null while it is open, or not known. */
+      ended: DisputeEnd | null;
       proven: boolean;
       /** Why there is no coin; null while it is still being read, or when there is one. */
       coinError: string | null;
@@ -317,6 +328,7 @@ export function useDisputeCheck(d: AdminDisputeDetail): DisputeCheck {
     queryFn: async (): Promise<{
       coin: VirtualCoin | null;
       stranded: VirtualCoin | null;
+      ended: DisputeEnd | null;
       proven: boolean;
       error: string | null;
     }> => {
@@ -326,11 +338,12 @@ export function useDisputeCheck(d: AdminDisputeDetail): DisputeCheck {
         const { params } = verified!;
         const coins = liveOf(history);
         const found = pickPaymentCoin({ coins, params, hint: d.coinOutpoint, at: "disputed" });
-        return { coin: found.coin, stranded: null, proven, error: null };
+        return { coin: found.coin, stranded: null, ended: null, proven, error: null };
       } catch (error) {
         if (error instanceof PaymentCoinError) {
           const stranded = strandedOf(history.filter((c) => c.at === "disputed"));
-          return { coin: null, stranded, proven, error: error.message };
+          const ended = disputeEndOf(history, d.coinOutpoint);
+          return { coin: null, stranded, ended, proven, error: error.message };
         }
         throw error;
       }
@@ -354,6 +367,7 @@ export function useDisputeCheck(d: AdminDisputeDetail): DisputeCheck {
     verified: contract.data,
     coin: coin.data?.coin ?? null,
     stranded: coin.data?.stranded ?? null,
+    ended: coin.data?.ended ?? null,
     proven: coin.data?.proven ?? false,
     coinError: coin.isError
       ? "The Arkade operator could not be reached to read the disputed funds"
@@ -515,8 +529,12 @@ export function useSubmitVerdict(id: string) {
     },
     onSuccess: () => toast.success("Verdict signed and sent"),
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ["admin", "dispute", id] });
-      void queryClient.invalidateQueries({ queryKey: ["admin", "dispute-coin"] });
+      // The coin first: with the record but the old coin the page would say that the verdict failed.
+      void queryClient
+        .invalidateQueries({ queryKey: ["admin", "dispute-coin"] })
+        .then(() => queryClient.invalidateQueries({ queryKey: ["admin", "dispute", id] }));
+      // A closed dispute's chat takes no more messages.
+      void queryClient.invalidateQueries({ queryKey: ["chat", id] });
     },
     onError: (err) =>
       toast.error(err instanceof Error ? err.message : "Could not sign the verdict"),

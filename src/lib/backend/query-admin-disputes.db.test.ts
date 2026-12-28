@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import type { PaymentStatus } from "@/lib/payment-status";
 import { testKey } from "@/test/sign-request";
 
 // The session the guards see: set per test.
@@ -12,6 +13,7 @@ type Db = typeof import("@/db").db;
 let db: Db;
 let list: typeof import("@/app/api/admin/disputes/route");
 let detail: typeof import("@/app/api/admin/disputes/[id]/route");
+let transition: typeof import("@/lib/backend/mutations-sync").transition;
 
 const admin = testKey();
 const asAdmin = () => (session = { user: { pubkey: admin.pubkey, isAdmin: true } });
@@ -40,7 +42,7 @@ async function merchant(name: string) {
 let seq = 0;
 async function payment(
   merchantPubkey: string,
-  status: "paid" | "disputed",
+  status: PaymentStatus,
   arbitrateByMin: number,
   flags: string | null = null
 ) {
@@ -79,6 +81,7 @@ beforeAll(async () => {
   ({ db } = await import("@/db"));
   list = await import("@/app/api/admin/disputes/route");
   detail = await import("@/app/api/admin/disputes/[id]/route");
+  ({ transition } = await import("@/lib/backend/mutations-sync"));
 });
 
 describe("admin disputes", () => {
@@ -119,6 +122,41 @@ describe("admin disputes", () => {
       disputeAction: null,
       coinValue: 1000,
     });
+  });
+
+  it.each(["resolved", "refunded"] as const)(
+    "detail: a dispute stays open to the arbiter once %s, but leaves the list and its count",
+    async (end) => {
+      asAdmin();
+      const id = await payment(await merchant("Shop"), "paid", 5);
+      expect(await transition(id, "paid", "disputed")).toBe(true);
+      const before = (await get()).total;
+      expect(await transition(id, "disputed", end)).toBe(true);
+
+      const res = await getDetail(id);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ id, status: end });
+      const open = await get();
+      expect(open.total).toBe(before - 1);
+      expect(open.data.map((r: { id: string }) => r.id)).not.toContain(id);
+      const attention = await get("?filter=attention");
+      expect(attention.data.map((r: { id: string }) => r.id)).not.toContain(id);
+    }
+  );
+
+  it("detail: 404 for a payment that ended without a dispute, whatever the buyer wrote", async () => {
+    asAdmin();
+    const m = await merchant("Shop");
+    for (const end of ["released", "refunded"] as const) {
+      const id = await payment(m, "paid", 5);
+      // A reason alone is the buyer's word: the watcher never saw this payment disputed.
+      await db.payment.update({
+        where: { id, merchantPubkey: m },
+        data: { disputeReason: "Never arrived" },
+      });
+      expect(await transition(id, "paid", end)).toBe(true);
+      expect((await getDetail(id)).status).toBe(404);
+    }
   });
 
   it("rejects a non-admin session (403) and no session (401)", async () => {

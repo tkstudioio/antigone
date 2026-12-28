@@ -326,7 +326,7 @@ the watcher's own code (`classifySpend`, `renewalOf`). A spend that cannot be re
 proves nothing. On it rest: `receivedState` (did the customer pay, and since when: a renewed coin counts
 from its first one), `everFunded` (never ask for money again), `provesDispute` (is a dispute's contract
 a real one), `pickExtraCoin` (a second coin is an extra only next to the payment's, or after one that
-was released, claimed, refunded or decided) and `disputeTxidOf`.
+was released, claimed, refunded or decided), `disputeTxidOf` and `disputeEndOf` (how a dispute ended).
 
 Notes:
 

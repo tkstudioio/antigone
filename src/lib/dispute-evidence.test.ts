@@ -84,6 +84,7 @@ describe("disputeAccess", () => {
     proven: true,
     coinLive: true,
     stranded: false,
+    ended: false,
     verdictSigned: false,
     status: "disputed",
   };
@@ -93,23 +94,47 @@ describe("disputeAccess", () => {
       trust: "consistent",
       chat: false,
       verdictForm: true, // offered, but with no coin nothing can be signed
+      closed: false,
     });
     expect(disputeAccess({ ...base, verified: false })).toEqual({
       trust: "claimed",
       chat: false,
       verdictForm: false,
+      closed: false,
     });
   });
 
   it("a closed dispute stays proven, with nothing left to decide", () => {
     expect(
       disputeAccess({ ...base, coinLive: false, verdictSigned: true, status: "resolved" })
-    ).toEqual({ trust: "proven", chat: true, verdictForm: false });
+    ).toEqual({ trust: "proven", chat: true, verdictForm: false, closed: true });
+  });
+
+  it("closes as soon as the network shows how it ended, before the gateway's status moves", () => {
+    expect(disputeAccess({ ...base, coinLive: false, ended: true })).toEqual({
+      trust: "proven",
+      chat: true,
+      verdictForm: false,
+      closed: true,
+    });
+  });
+
+  it("the gateway's word closes nothing while the funds are there", () => {
+    expect(disputeAccess({ ...base, status: "resolved" })).toMatchObject({
+      verdictForm: true,
+      closed: false,
+    });
+    expect(disputeAccess({ ...base, coinLive: false, status: "refunded" }).closed).toBe(true);
   });
 
   it("offers no verdict on a coin put on-chain, but keeps the chat; another live coin is decided", () => {
     const gone = { ...base, coinLive: false, stranded: true };
-    expect(disputeAccess(gone)).toEqual({ trust: "proven", chat: true, verdictForm: false });
+    expect(disputeAccess(gone)).toEqual({
+      trust: "proven",
+      chat: true,
+      verdictForm: false,
+      closed: false,
+    });
     expect(disputeAccess({ ...gone, coinLive: true }).verdictForm).toBe(true);
   });
 

@@ -75,7 +75,8 @@ row goes only when all of these hold (`pruneSignedActions`, `mutations-prune.ts`
 Everything else is kept for ever, including what nothing refers to any more: every settings `PUT`
 (the merchant detail lists past payout settings, [merchant.md](merchant.md#payments-dashboard)),
 release, refund offer, payment creation, verdicts and chat messages. A new signed path is kept until
-someone lists it.
+someone lists it. `webhook_event` rows are kept too: `payment.disputed` is the only record that a settled payment
+was disputed ([admin.md](admin.md#disputes-read-only)).
 
 ## Connections
 

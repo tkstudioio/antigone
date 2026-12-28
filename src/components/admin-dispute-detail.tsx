@@ -4,7 +4,7 @@ import { use, useMemo } from "react";
 import { isAxiosError } from "axios";
 import Link from "next/link";
 import { ChevronDown, Gavel, ShieldAlert, ShieldCheck } from "lucide-react";
-import { match } from "ts-pattern";
+import { match, P } from "ts-pattern";
 import {
   Alert,
   Badge,
@@ -29,9 +29,16 @@ import { PageHeader } from "@/components/page-header";
 import { PaymentFlags, PaymentStatusBadge } from "@/components/payment-status-badge";
 import { useMerchantKey } from "@/hooks/accounts";
 import { formatDateTime } from "@/components/common/format";
-import { useAdminDispute, useDisputeCheck, type DisputeCheck } from "@/hooks/admin";
+import {
+  useAdminDispute,
+  useDisputeCheck,
+  useSubmitVerdict,
+  VerdictNotRecordedError,
+  type DisputeCheck,
+} from "@/hooks/admin";
 import type { AdminDisputeDetail as Dispute } from "@/lib/backend/query-admin-disputes";
 import { outpointOf } from "@/lib/contract/coins";
+import type { DisputeEnd } from "@/lib/contract/history";
 import { MISMATCH_LABELS } from "@/lib/contract/verify";
 import { disputeAccess, verifyDisputeReason, verifyVerdictRecord } from "@/lib/dispute-evidence";
 import type { PaymentStatus } from "@/lib/payment-status";
@@ -42,10 +49,10 @@ function awaitingVerdict(d: Dispute): boolean {
   return d.status === "disputed" && !d.verdictAction;
 }
 
-/** Not for a coin put on-chain: there is no verdict to go to. */
+/** Not for a coin put on-chain or already gone: there is no verdict to go to. */
 function GoToVerdict({ dispute }: { dispute: Dispute }) {
   const check = useDisputeCheck(dispute);
-  if (check.status === "verified" && check.stranded) return null;
+  if (check.status === "verified" && (check.stranded || check.ended)) return null;
   return (
     <Button asChild variant="outline" action="muted">
       <a href="#verdict">
@@ -54,6 +61,18 @@ function GoToVerdict({ dispute }: { dispute: Dispute }) {
       </a>
     </Button>
   );
+}
+
+/** The gateway's status, except for a dispute this browser found ended: the watcher learns of it later. */
+function DisputeStatus({ dispute }: { dispute: Dispute }) {
+  const check = useDisputeCheck(dispute);
+  const ended = check.status === "verified" ? check.ended : null;
+  const status = match(ended)
+    .with(null, () => dispute.status as PaymentStatus)
+    .with("arbitrate", "fallback", () => "resolved" as const)
+    .with("refund", "partialRefund", () => "refunded" as const)
+    .exhaustive();
+  return <PaymentStatusBadge status={status} />;
 }
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
@@ -86,13 +105,15 @@ export function AdminDisputeDetail({ params }: { params: Promise<{ id: string }>
         description={
           dispute.data ? (
             <span className="flex flex-wrap items-center gap-2">
-              <PaymentStatusBadge status={dispute.data.status as PaymentStatus} />
+              <DisputeStatus dispute={dispute.data} />
               <span>{dispute.data.description}</span>
             </span>
           ) : undefined
         }
       />
       {match(dispute)
+        // First: a refresh that failed does not take the page away.
+        .with({ data: P.nonNullable }, ({ data }) => <DisputeView dispute={data} />)
         .with({ isPending: true }, () => <Skeleton className="h-96 w-full" />)
         .with({ isError: true }, ({ error }) => (
           <Alert action="negative">
@@ -103,12 +124,11 @@ export function AdminDisputeDetail({ params }: { params: Promise<{ id: string }>
             </AlertTitle>
             <AlertDescription>
               {isAxiosError(error) && error.response?.status === 404
-                ? "It may have been resolved, or the link is wrong."
+                ? "The link is wrong, or nobody disputed this payment."
                 : "Reload the page to try again."}
             </AlertDescription>
           </Alert>
         ))
-        .with({ isSuccess: true }, ({ data }) => <DisputeView dispute={data} />)
         .otherwise(() => null)}
     </>
   );
@@ -126,16 +146,64 @@ function VerdictSigned({ body }: { body: { buyerAmount: number; txid: string } }
   );
 }
 
+/** The verdict was sent but its record did not reach the gateway: only the record is sent again. */
+function VerdictNotRecorded({
+  dispute,
+  submit,
+}: {
+  dispute: Dispute;
+  submit: ReturnType<typeof useSubmitVerdict>;
+}) {
+  const { error } = submit;
+  if (!(error instanceof VerdictNotRecordedError)) return null;
+  const { txid, buyerAmount, message } = error;
+  return (
+    <Alert action="negative">
+      <AlertTitle>The verdict is on the operator but not recorded</AlertTitle>
+      <AlertDescription>
+        <div className="flex flex-col gap-2">
+          <p className="font-mono text-xs break-all">{txid}</p>
+          <p>{message}</p>
+          <Button
+            size="sm"
+            className="self-start"
+            onClick={() => submit.mutate({ dispute, buyerAmount, txid })}
+          >
+            Retry recording
+          </Button>
+        </div>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+const ENDED_TEXT: Record<DisputeEnd, string> = {
+  arbitrate: "The disputed funds were split by a verdict signed with your key.",
+  fallback:
+    "Nobody decided before the deadline: the disputed funds went back to the buyer, minus the gateway fee.",
+  refund: "The merchant gave the whole payment back to the buyer, without a verdict.",
+  partialRefund:
+    "The merchant and the buyer agreed on how to split the disputed funds, without a verdict.",
+};
+
 /** What this browser established about the dispute, and what is still only the gateway's word. */
 function CheckBanner({ check }: { check: DisputeCheck }) {
   return match(check)
-    .with({ status: "verified" }, ({ coin, stranded, coinError, proven }) =>
+    .with({ status: "verified" }, ({ coin, stranded, ended, coinError, proven }) =>
       coin ? (
         <Alert action="positive" icon={<ShieldCheck />}>
           <AlertTitle>Checked in this browser</AlertTitle>
           <AlertDescription>
             The contract names your key and this payment, and {formatPrice(coin.value)} are held in
             it on the network. Names and the description are the gateway&apos;s words.
+          </AlertDescription>
+        </Alert>
+      ) : ended ? (
+        <Alert action="muted" icon={<ShieldCheck />}>
+          <AlertTitle>This dispute is closed</AlertTitle>
+          <AlertDescription>
+            {ENDED_TEXT[ended]} This browser read it from the network: there is nothing left to
+            decide. Names and the description are the gateway&apos;s words.
           </AlertDescription>
         </Alert>
       ) : stranded ? (
@@ -287,6 +355,7 @@ function ReasonCard({
 function DisputeView({ dispute: d }: { dispute: Dispute }) {
   const key = useMerchantKey();
   const check = useDisputeCheck(d);
+  const submit = useSubmitVerdict(d.id);
   const verified = check.status === "verified" ? check.verified : null;
   const coin = check.status === "verified" ? check.coin : null;
   const params = verified?.params ?? null;
@@ -299,6 +368,7 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
     proven: check.status === "verified" && check.proven,
     coinLive: coin !== null,
     stranded: check.status === "verified" && check.stranded !== null,
+    ended: check.status === "verified" && check.ended !== null,
     verdictSigned: verdict?.ok ?? false,
     status: d.status,
   });
@@ -332,7 +402,11 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
           proven={access.trust === "proven"}
         />
 
-        {verdict?.ok ? <VerdictSigned body={verdict.body} /> : null}
+        {verdict?.ok ? (
+          <VerdictSigned body={verdict.body} />
+        ) : (
+          <VerdictNotRecorded dispute={d} submit={submit} />
+        )}
         {d.verdictAction && verdict && !verdict.ok ? (
           <Alert action="negative" icon={<ShieldAlert />}>
             <AlertTitle>The gateway shows a verdict you did not sign</AlertTitle>
@@ -372,7 +446,12 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
 
         {/* The evidence (reason, chat) comes first; the decision follows it. */}
         {params && access.verdictForm && (
-          <AdminVerdictForm dispute={d} params={params} coinValue={coin?.value ?? null} />
+          <AdminVerdictForm
+            dispute={d}
+            params={params}
+            coinValue={coin?.value ?? null}
+            submit={submit}
+          />
         )}
       </div>
 
@@ -431,9 +510,11 @@ function DisputeView({ dispute: d }: { dispute: Dispute }) {
               <Fact label="Arbitration deadline">
                 <span className="flex flex-wrap items-center gap-2">
                   <span>{formatDateTime(facts.arbitrateBy)}</span>
-                  <Badge variant="soft" action={timeLeftAction(facts.arbitrateBy)}>
-                    {timeLeft(facts.arbitrateBy)}
-                  </Badge>
+                  {!access.closed && (
+                    <Badge variant="soft" action={timeLeftAction(facts.arbitrateBy)}>
+                      {timeLeft(facts.arbitrateBy)}
+                    </Badge>
+                  )}
                 </span>
               </Fact>
               <Fact label="Last updated">{formatDateTime(d.disputedAt)}</Fact>

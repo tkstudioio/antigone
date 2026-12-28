@@ -33,7 +33,7 @@ import {
 } from "@tkstudio/design-system";
 
 import { useMerchantKey } from "@/hooks/accounts";
-import { VerdictNotRecordedError, useSubmitVerdict, useVerdictPreview } from "@/hooks/admin";
+import { useVerdictPreview, type useSubmitVerdict } from "@/hooks/admin";
 import type { AdminDisputeDetail } from "@/lib/backend/query-admin-disputes";
 import type { PaymentParams } from "@/lib/contract/params";
 import { CONTRACT_DUST } from "@/lib/contract/fee";
@@ -71,10 +71,13 @@ export function AdminVerdictForm({
   dispute,
   params,
   coinValue,
+  submit,
 }: {
   dispute: AdminDisputeDetail;
   params: Pick<PaymentParams, "amount" | "fee">;
   coinValue: number | null;
+  /** The page's: its outcome must outlive this form, which goes away with the coin. */
+  submit: ReturnType<typeof useSubmitVerdict>;
 }) {
   const { amount, fee } = params;
   const max = Math.max((coinValue ?? 0) - fee, 0);
@@ -83,7 +86,6 @@ export function AdminVerdictForm({
   const [open, setOpen] = useState(false);
   const key = useMerchantKey();
   const { data: session } = useSession();
-  const submit = useSubmitVerdict(dispute.id);
 
   // What the buyer gets: null until a choice is made.
   const buyerAmount: number | null = match(preset)
@@ -113,7 +115,6 @@ export function AdminVerdictForm({
 
   const locked = key === null;
   const mismatch = !locked && !!session && session.user.pubkey !== key.pubkey;
-  const notRecorded = submit.error instanceof VerdictNotRecordedError ? submit.error : null;
 
   return (
     <Card id="verdict" className="scroll-mt-6">
@@ -190,31 +191,6 @@ export function AdminVerdictForm({
             <AlertDescription>
               The unlocked key is not the signed-in account&apos;s. Unlock the right account or sign
               out.
-            </AlertDescription>
-          </Alert>
-        )}
-        {notRecorded && (
-          <Alert action="negative">
-            <AlertTitle>The verdict is on the operator but not recorded</AlertTitle>
-            <AlertDescription>
-              <div className="flex flex-col gap-2">
-                <p className="font-mono text-xs break-all">{notRecorded.txid}</p>
-                <p>{notRecorded.message}</p>
-                <Button
-                  size="sm"
-                  className="self-start"
-                  loading={submit.isPending}
-                  onClick={() =>
-                    submit.mutate({
-                      dispute,
-                      buyerAmount: notRecorded.buyerAmount,
-                      txid: notRecorded.txid,
-                    })
-                  }
-                >
-                  Retry recording
-                </Button>
-              </div>
             </AlertDescription>
           </Alert>
         )}

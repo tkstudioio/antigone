@@ -10,6 +10,7 @@ import {
 } from "@/lib/backend/signed-action-record";
 import { contractVersionOf } from "@/lib/contract/versions";
 import { parseFlags, type PaymentFlag } from "@/lib/payment-flags";
+import { EVENT_TYPE_FOR } from "@/lib/webhooks/events";
 
 export const ADMIN_DISPUTES_PAGE_SIZE = 20;
 
@@ -35,8 +36,17 @@ const WHERE: Record<AdminDisputeFilter, Prisma.PaymentWhereInput> = {
   disputed: { status: "disputed" },
   attention: { OR: [{ flags: { contains: "swept" } }, { flags: { contains: "unrolled" } }] },
 };
-// What the detail accepts: either view.
-const DETAIL_WHERE: Prisma.PaymentWhereInput = { OR: [WHERE.disputed, WHERE.attention] };
+// What the detail accepts: either view, and a dispute that is over, however it ended (verdict, nobody's
+// decision, a refund by the parties): the arbiter may have it open. The `payment.disputed` event says so,
+// written with the status by the watcher alone and never pruned. Not the buyer's reason: a payment nobody
+// disputed on the network can have one.
+const DETAIL_WHERE: Prisma.PaymentWhereInput = {
+  OR: [
+    WHERE.disputed,
+    WHERE.attention,
+    { webhookEvents: { some: { type: EVENT_TYPE_FOR.disputed } } },
+  ],
+};
 
 /** Disputes by arbitration deadline, soonest first (`GET /api/admin/disputes`). */
 export async function listAdminDisputes(
@@ -92,7 +102,7 @@ export type AdminDisputeDetail = AdminDisputeRow & {
   verdictAction: SignedActionRecord | null;
 };
 
-/** One disputed, swept or unrolled payment, or null (404). */
+/** One payment that is or was disputed, or is swept or unrolled; else null (404). */
 export async function getAdminDispute(id: string): Promise<AdminDisputeDetail | null> {
   const p = await lenientDb.payment.findFirst({
     where: { id, ...DETAIL_WHERE },

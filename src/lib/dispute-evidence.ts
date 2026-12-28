@@ -1,5 +1,6 @@
 import { verifySignedAction, type SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import type { Verified } from "@/lib/merchant/settings";
+import { SETTLED } from "@/lib/payment-status";
 import {
   disputeSchema,
   verdictSchema,
@@ -54,6 +55,8 @@ export function disputeAccess(input: {
   coinLive: boolean;
   /** The disputed coin was put on-chain: no verdict can move it. */
   stranded: boolean;
+  /** The network shows the spend that ended the dispute (`disputeEndOf`). */
+  ended: boolean;
   /** A verdict record signed by this arbiter for this payment. */
   verdictSigned: boolean;
   status: string;
@@ -62,6 +65,8 @@ export function disputeAccess(input: {
   chat: boolean;
   /** A live coin always leaves the verdict open: a record without its spend decided nothing. */
   verdictForm: boolean;
+  /** Over, so no deadline runs: by the network or, with no coin found, by the gateway's status. */
+  closed: boolean;
 } {
   const { verified, coinLive } = input;
   const proven = verified && input.proven;
@@ -70,6 +75,8 @@ export function disputeAccess(input: {
     chat: proven,
     verdictForm:
       verified &&
-      (coinLive || (!input.stranded && input.status === "disputed" && !input.verdictSigned)),
+      (coinLive ||
+        (!input.stranded && !input.ended && input.status === "disputed" && !input.verdictSigned)),
+    closed: !coinLive && (input.ended || (SETTLED as readonly string[]).includes(input.status)),
   };
 }

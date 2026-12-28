@@ -6,6 +6,7 @@ import { deriveContract, offlineClient, type DerivedContract } from "./derive";
 import { OPERATOR, PAYMENT_PARAMS } from "./fixtures";
 import {
   buildHistory,
+  disputeEndOf,
   disputeTxidOf,
   everFunded,
   isOwnCoinStranded,
@@ -64,6 +65,8 @@ beforeAll(async () => {
   await make("dispute", "open");
   await make("fallback", "disputed");
   await make("arbitrate", "disputed", 50_000);
+  await make("refund", "disputed");
+  await make("partialRefund", "disputed", 50_000);
 });
 
 type Extra = Record<string, unknown>;
@@ -263,6 +266,41 @@ describe("everFunded and provesDispute", () => {
     expect(provesDispute(history([atDisputed("1", { value: 400 })]))).toBe(false);
     expect(provesDispute(history([atDisputed("1")]))).toBe(true);
     expect(provesDispute(history([atDisputed("1", spentBy("fallback", "disputed"))]))).toBe(true);
+  });
+});
+
+describe("disputeEndOf", () => {
+  const ended = (id: string, fn: FunctionName) => atDisputed(id, spentBy(fn, "disputed"));
+  const at = (id: string) => `${id.repeat(64)}:0`;
+
+  it("is how the disputed coin was spent, read from the network", () => {
+    for (const fn of ["arbitrate", "fallback", "refund", "partialRefund"] as const) {
+      expect(disputeEndOf(history([ended("1", fn)]), at("1"))).toBe(fn);
+    }
+  });
+
+  it("is null while a disputed coin is live, on-chain or spent by an unread transaction", () => {
+    expect(disputeEndOf(history([atDisputed("1")]), at("1"))).toBeNull();
+    expect(disputeEndOf(history([atDisputed("1", { isUnrolled: true })]), at("1"))).toBeNull();
+    expect(disputeEndOf(history([ended("1", "arbitrate")], new Map()), at("1"))).toBeNull();
+    expect(disputeEndOf(history([]), null)).toBeNull();
+  });
+
+  it("ignores the end of an open coin and of dust", () => {
+    expect(disputeEndOf(history([coin("1", spentBy("refund"))]), at("1"))).toBeNull();
+    const dust = atDisputed("1", { value: 400, ...spentBy("refund", "disputed") });
+    expect(disputeEndOf(history([dust]), at("1"))).toBeNull();
+  });
+
+  it("with several, is the end of the coin the gateway follows, or the one they share", () => {
+    const both = history([ended("1", "arbitrate"), ended("2", "fallback")]);
+    expect(disputeEndOf(both, at("2"))).toBe("fallback");
+    expect(disputeEndOf(both, null)).toBeNull();
+    const same = history([ended("1", "fallback"), ended("2", "fallback")]);
+    expect(disputeEndOf(same, null)).toBe("fallback");
+    // A second one still there: not over, whatever outpoint the gateway names.
+    const half = history([ended("1", "fallback"), atDisputed("2")]);
+    expect(disputeEndOf(half, at("1"))).toBeNull();
   });
 });
 

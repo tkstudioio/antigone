@@ -45,7 +45,7 @@ export type SeenCoin = {
   sinceMs?: number;
 };
 
-const SETTLED: readonly PaymentStatus[] = ["released", "refunded", "resolved"];
+export const SETTLED: readonly PaymentStatus[] = ["released", "refunded", "resolved"];
 
 /**
  * The status the buyer's page shows: the gateway's, except that a coin this browser found in the

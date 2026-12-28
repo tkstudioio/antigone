@@ -34,7 +34,10 @@ a bad query) lists payments by `arbitrateBy` ascending: the default `filter=disp
 Rows: `{ id, merchantName, amount, fee, disputedAt, arbitrateBy, flag }`; the time left is computed
 in the browser (`timeLeft`). `disputedAt` is the row's `updatedAt` (the watcher's last write), since
 no column records the dispute time. `GET /api/admin/disputes/[id]` answers 404 unless the payment is
-`disputed` or flagged `swept` or `unrolled`; it returns the row fields plus the stored `contractParams`,
+`disputed`, flagged `swept` or `unrolled`, or **was** disputed: it has the `payment.disputed` event the watcher
+writes with that status, so a dispute stays readable however it ended (verdict, `fallback`, a refund by the
+parties), while a payment with only a buyer's reason does not. A dispute that is over leaves the list and the
+sidebar's count. It returns the row fields plus the stored `contractParams`,
 `contractAddress`, the coin (`coinOutpoint`, `coinValue` = `paidAmount`, as the watcher stores them),
 `reference` and `nonce` (with the id, the inputs of `paymentRef`),
 and `disputeReason` / `disputeAction` (set by the buyer's `POST /api/pay/[id]/dispute`, [checkout.md](checkout.md#after-payment); null until the buyer sends a reason, `disputeAction` being that signed request). The detail shows
@@ -64,12 +67,20 @@ merchant ([crypto/chat.md](crypto/chat.md)) is mounted below it (`DisputeChatThr
 | Merchant and buyer keys, amounts, date | the checked parameters; before the check the card is labelled "As the gateway says"                                                                        |
 | Coin and its value                     | the network                                                                                                                                                |
 | Verdict signed                         | the record signed by this browser's own key for this payment (`verifyVerdictRecord`); any other is ignored, with a warning                                 |
-| Merchant name, description, status     | the gateway's words, never checked                                                                                                                         |
+| How a closed dispute ended             | the spend of the disputed coin, read from the network (`disputeEndOf`)                                                                                     |
+| Merchant name, description, status     | the gateway's words, never checked (the status badge follows the network once that shows the end)                                                          |
 
 The verdict form shows for a checked contract as long as a disputed coin is there, even when a verdict of
 this arbiter is already recorded (the record moves no money, its spend does), and for a payment the
-gateway reports as disputed with no recorded verdict. Its choices use the coin's value on the network;
-without a coin nothing can be signed.
+gateway reports as disputed with no recorded verdict, unless the network shows that it ended. Its choices use
+the coin's value on the network; without a coin nothing can be signed.
+
+**A closed dispute.** The spent coin still proves the contract (`provesDispute`), so the buyer's reason, the
+keys and the chat stay as they were. "This dispute is closed" says how it ended: the arbiter's verdict, nobody's
+decision (`fallback`), the merchant's refund or a split the parties agreed on; when the spend cannot be read,
+only that the funds have moved on. "Go to verdict", the form and the time left are gone (`disputeAccess`,
+`closed`), and the server takes no more messages ([crypto/chat.md](crypto/chat.md#who-when)). An open page
+follows by itself: it reads the coin, and an open dispute from the gateway, every minute.
 
 ## Dispute detail layout
 
@@ -124,8 +135,9 @@ equal the session pubkey:
 **A disputed coin put on-chain** (`strandedOf`, at the disputed script) takes no verdict: "Go to verdict" and the form
 are hidden and the page says that only the merchant and the buyer can move it, together; the chat stays open.
 
-If the operator accepted the spend but the record could not be posted, the form says the verdict is
-on the operator with its txid and offers to retry only the record (`VerdictNotRecordedError`).
+If the operator accepted the spend but the record could not be posted, the page says the verdict is
+on the operator with its txid and offers to retry only the record (`VerdictNotRecordedError`); the notice is the
+page's, not the form's, which goes away with the coin.
 
 `POST /api/admin/disputes/[id]/verdict` (`signedRoute`, signer `admin`; non-admin session 403, none
 401), body `{ buyerAmount, txid }` (`verdictSchema`: integer 0..2,000,000,000, 64-hex txid; 422
