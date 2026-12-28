@@ -1,5 +1,11 @@
 import type { Page } from "@playwright/test";
-import { createPaidPayment, hasFaucetToken, PAYING_TIMEOUT_MS, settles } from "./payment";
+import {
+  createPaidPayment,
+  expectRefundWallet,
+  hasFaucetToken,
+  PAYING_TIMEOUT_MS,
+  settles,
+} from "./payment";
 import { expect, test } from "./test";
 
 // Real test sats, as in pay-payment.spec.ts. Of 2,000 the service fee takes 330.
@@ -8,15 +14,14 @@ const PAYMENT = { sats: 2_000, reason: "Haircut and beard" };
 test.use({ mutinynet: true });
 test.skip(!hasFaucetToken(), "needs test sats: run `pnpm faucet login` once");
 
-/** The money is in the wallet of the customer's receipt, as their browser reads it from the network. */
+/** The receipt says so, and the money is there. */
 async function expectRefunded(customerPage: Page, sats: string) {
   await expect(customerPage.getByRole("heading", { level: 1, name: "Refunded" })).toBeVisible(
     settles
   );
   await expect(customerPage.getByText(`${sats} is back with you`)).toBeVisible();
-  await expect(customerPage.getByText("Your refund", { exact: true })).toBeVisible(settles);
   await expect(customerPage.getByRole("button", { name: "Report a problem" })).toBeHidden();
-  await expect(customerPage.locator("p.text-3xl", { hasText: sats })).toBeVisible(settles);
+  await expectRefundWallet(customerPage, sats);
 }
 
 /** What the merchant is left with: the status on the page and in the list, and nothing more to refund. */

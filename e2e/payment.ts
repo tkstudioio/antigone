@@ -131,6 +131,12 @@ export async function pay(customerPage: Page, wallet: TestWallet, sats: number) 
   await expect(paymentQr(customerPage)).toBeHidden();
 }
 
+/** The money is in the wallet of the customer's receipt, as their browser reads it from the network. */
+export async function expectRefundWallet(customerPage: Page, sats: string) {
+  await expect(customerPage.getByText("Your refund", { exact: true })).toBeVisible(settles);
+  await expect(customerPage.locator("p.text-3xl", { hasText: sats })).toBeVisible(settles);
+}
+
 /** A new merchant on the page of a payment of theirs, just paid; the customer is on its receipt. */
 export async function createPaidPayment(
   page: Page,
@@ -144,7 +150,7 @@ export async function createPaidPayment(
   await pay(customerPage, wallet, payment.sats);
 
   await openSoldPayment(page, link);
-  return { business };
+  return { business, link };
 }
 
 /** From the dialog of a new payment, once the merchant's browser found the money, to its page. */

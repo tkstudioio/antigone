@@ -142,7 +142,7 @@ checks that nothing is wider than a 360 px screen; `openFromMenu` opens the navi
 
 <a id="paying"></a>
 
-**Paying.** Two files move real [test sats](#test-sats), 2,000 a payment, from a wallet the faucet filled (the `wallet`
+**Paying.** Three files move real [test sats](#test-sats), 2,000 a payment, from a wallet the faucet filled (the `wallet`
 fixture: one per file, so its tests run in turn and wait for the faucet once):
 
 - `e2e/pay-payment.spec.ts`: the merchant creates the payment, a customer without an account opens the link and pays the
@@ -150,11 +150,13 @@ fixture: one per file, so its tests run in turn and wait for the faucet once):
 - `e2e/refund.spec.ts`: the merchant refunds everything, or offers a part that the customer accepts on the receipt. The money is
   then in the wallet of the receipt, as the customer's browser reads it from the network, and the merchant sees the
   status on the payment and in the list.
+- `e2e/dispute.spec.ts`: the customer reports a problem, the three parties write in the chat (`reportProblem` and `say`,
+  `e2e/dispute.ts`), and the admin splits the payment in a third browser; the customer's half is then in the receipt's wallet.
 
 `createPaidPayment` (`e2e/payment.ts`) starts such a test from a paid payment, both browsers on their page of it. It
 says `test.use({ mutinynet: true })`: the wallets reach the real operator, and any error they log fails it. The operator
 and the explorer answer 429 to an address that asks too often, so runs one after the other can fail for that alone. These tests
-take one to three minutes and are **skipped without a faucet token**, so in CI too until the job gets one.
+take one to four minutes and are **skipped without a faucet token**, so in CI too until the job gets one.
 
 To save time in tests of other pages, a Playwright [setup project](https://playwright.dev/docs/auth) could create an account
 the same way and save the browser state (none yet). The in-memory key is gone after every load, so such a test goes through the unlock dialog
