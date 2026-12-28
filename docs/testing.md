@@ -172,7 +172,8 @@ fixture: one per file, with 10,000 sats for all its tests, which run in turn and
   [profile's](#profiles) deadlines): with no tick, the merchant collects, the customer pays the merchant out or takes
   back a payment nobody decided on, and a renewal the operator charges for is refused.
 - `e2e/lightning/lightning.spec.ts` (`pnpm test:e2e:lightning`): a customer pays an invoice of the pay page, which the faucet
-  settles (`payInvoice`: its about 2,060 sats count towards the daily limit too); a merchant withdraws to the invoice of another
+  settles (`payInvoice`: its about 2,060 sats count towards the daily limit too), and one of 700 sats after a reload; an
+  invoice the page can no longer follow is never called unpaid (no sats); a merchant withdraws to the invoice of another
   (`createLightningDeposit`, `e2e/wallet.ts`); a customer sends a refund on to Lightning. The swaps are the solver's, a third
   party: without its answer or a route these tests fail with no fault of the app. When the faucet did not say that it
   paid, its error is an annotation of the test in the report, and the page decides.
@@ -226,7 +227,7 @@ most of a run's time.
 
 **What a run takes** (measured on 2026-12-28, a developer's machine): about 5 minutes for the default files that
 need no token, one at a time. With the token, 27 minutes for the default profile, 18 for `windows` and 6 for
-`lightning`, and about 92,000 sats in all, of the [1,000,000](#test-sats) the faucet gives in any 24 hours.
+`lightning`, and about 93,000 sats in all, of the [1,000,000](#test-sats) the faucet gives in any 24 hours.
 Tests run one at a time when there is a faucet token, as the operator, the explorer and the solver limit an
 address, and two at a time without it (`playwright.config.ts`; `--workers` overrides it).
 
@@ -247,11 +248,10 @@ The tests found these faults of the app, still open on 2026-12-28. Those with a 
 with what should happen: **when you fix one, turn it into a test**, as the comment above it says. Until
 then the docs of these pages describe the intended behaviour.
 
-| `test.fixme`                                                                 | Expected                                                  | Actual                                                                                                | Cause                                                                                                                                            |
-| ---------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `windows/deadlines`: the merchant's open page follows the payout             | **Claim now** opens at its date, then "Paid out just now" | disabled until a reload; the button goes away before the text shows (**Renew now** has the same code) | two: the button reads the clock once, as it is mounted; and the button is unmounted when the refetch removes the coin, and its text with it      |
-| `windows/deadlines`: the customer is told that nobody decided                | no mention of a decision, and "Sent just now"             | "The reviewer decided…", and the button goes away before the text shows                               | `src/components/payment-page.tsx` does not pass the view's `verdict` on, and `receiptHeroText` takes none; the missing text: as in the row above |
-| `lightning/lightning`: a customer reloads the page before paying the invoice | the receipt                                               | the invoice is paid, the merchant is not                                                              | `src/hooks/refund-wallet.ts` keeps the swap's contract in memory only ([limit](checkout/lightning.md#known-limits))                              |
+| `test.fixme`                                                     | Expected                                                  | Actual                                                                                                | Cause                                                                                                                                            |
+| ---------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `windows/deadlines`: the merchant's open page follows the payout | **Claim now** opens at its date, then "Paid out just now" | disabled until a reload; the button goes away before the text shows (**Renew now** has the same code) | two: the button reads the clock once, as it is mounted; and the button is unmounted when the refetch removes the coin, and its text with it      |
+| `windows/deadlines`: the customer is told that nobody decided    | no mention of a decision, and "Sent just now"             | "The reviewer decided…", and the button goes away before the text shows                               | `src/components/payment-page.tsx` does not pass the view's `verdict` on, and `receiptHeroText` takes none; the missing text: as in the row above |
 
 Without a test of their own:
 
@@ -263,8 +263,6 @@ Without a test of their own:
 - The customer's **Pay the merchant now** answers "Paid out to your wallet".
 - An unknown page under `/docs` answers HTTP 200.
 - An account that locks while its wallet is at work logs "The wallet is locked" errors in the console.
-- A **Send to Lightning** that fails is not taken back after a reload ([limit](checkout/lightning.md#known-limits);
-  from a script).
 
 <a id="captures"></a>
 

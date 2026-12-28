@@ -97,13 +97,7 @@ test("a customer pays with Lightning", async ({ page, customerPage }) => {
   await openSoldPayment(page, link);
 });
 
-// The app cannot resume a swap after a reload: the wallet of the pay page forgets the swap's contract
-// ("could not restore rfq swap", LockupContractMissing), and the sats never arrive. Once fixed, make it a `test`: it needs no `wallet`, the faucet
-// pays the invoice.
-test.fixme("a customer reloads the page before paying the invoice", async ({
-  page,
-  customerPage,
-}) => {
+test("a customer reloads the page before paying the invoice", async ({ page, customerPage }) => {
   test.setTimeout(PAYING_TIMEOUT_MS);
   await createMerchant(page);
   const link = await createPaymentLink(page, { ...PAYMENT, sats: 700 });
@@ -116,6 +110,30 @@ test.fixme("a customer reloads the page before paying the invoice", async ({
 
   await expectReceipt(customerPage);
   await openSoldPayment(page, link);
+});
+
+test("an invoice the page can no longer follow is never called unpaid", async ({
+  page,
+  customerPage,
+}) => {
+  await createMerchant(page);
+  const link = await createPaymentLink(page, { ...PAYMENT, sats: 700 });
+  await customerPage.goto(link);
+  const bolt11 = await startLightningPayment(customerPage, 700);
+
+  // What a browser holds of an invoice made before the covenants were stored.
+  await customerPage.evaluate(() => {
+    const key = Object.keys(localStorage).find((k) => /^ln:.*:contracts$/.test(k));
+    if (!key) throw new Error("no covenant was stored");
+    localStorage.removeItem(key);
+  });
+  await customerPage.reload();
+  await expect(
+    customerPage.getByText(/can.t tell whether your last Lightning invoice/)
+  ).toBeVisible();
+  await expect(customerPage.getByTitle(bolt11)).toBeHidden();
+  await customerPage.getByRole("button", { name: /new invoice/ }).click();
+  await expect(customerPage.getByText(/^Pay exactly/)).toBeVisible({ timeout: 60_000 });
 });
 
 test("one merchant withdraws to the invoice of another", async ({ page, openBrowser, wallet }) => {
