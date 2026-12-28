@@ -172,7 +172,7 @@ fixture: one per file, with 10,000 sats for all its tests, which run in turn and
   [profile's](#profiles) deadlines): with no tick, the merchant collects, the customer pays the merchant out or takes
   back a payment nobody decided on, and a renewal the operator charges for is refused.
 - `e2e/lightning/lightning.spec.ts` (`pnpm test:e2e:lightning`): a customer pays an invoice of the pay page, which the faucet
-  settles (`payInvoice`: its about 2,060 sats count towards the daily limit too), and one of 700 sats after a reload; an
+  settles (`payInvoice`: its about 2,060 sats count towards the daily limit too), and one of 700 sats after a reload, and another with the page closed; an
   invoice the page can no longer follow is never called unpaid (no sats); a merchant withdraws to the invoice of another
   (`createLightningDeposit`, `e2e/wallet.ts`); a customer sends a refund on to Lightning. The swaps are the solver's, a third
   party: without its answer or a route these tests fail with no fault of the app. When the faucet did not say that it
@@ -227,7 +227,7 @@ most of a run's time.
 
 **What a run takes** (measured on 2026-12-28, a developer's machine): about 5 minutes for the default files that
 need no token, one at a time. With the token, 27 minutes for the default profile, 18 for `windows` and 6 for
-`lightning`, and about 93,000 sats in all, of the [1,000,000](#test-sats) the faucet gives in any 24 hours.
+`lightning`, and about 94,000 sats in all, of the [1,000,000](#test-sats) the faucet gives in any 24 hours.
 Tests run one at a time when there is a faucet token, as the operator, the explorer and the solver limit an
 address, and two at a time without it (`playwright.config.ts`; `--workers` overrides it).
 

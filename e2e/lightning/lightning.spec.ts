@@ -1,6 +1,8 @@
 // Lightning swaps with the mutinynet solver, which is somebody else's service: when it does not answer or
 // has no route, these tests fail and the app is not at fault. Its fee can change, so none is written here.
+import { RestIndexerProvider } from "@arkade-os/sdk";
 import type { Page } from "@playwright/test";
+import { OPERATOR_URL } from "@/lib/ark/operator";
 import { invoiceSats } from "@/lib/lightning/guards";
 import { FaucetError, payInvoice } from "../../scripts/lib/faucet";
 import { createMerchant, openFromMenu } from "../account";
@@ -14,6 +16,7 @@ import {
   PAYING_TIMEOUT_MS,
   price,
   refundEverything,
+  settles,
   startPayment,
 } from "../payment";
 import { expect, test } from "../test";
@@ -112,6 +115,38 @@ test("a customer reloads the page before paying the invoice", async ({ page, cus
   await openSoldPayment(page, link);
 });
 
+test("a customer closes the page, pays the invoice and comes back", async ({
+  page,
+  customerPage,
+}) => {
+  test.setTimeout(PAYING_TIMEOUT_MS);
+  await createMerchant(page);
+  const link = await createPaymentLink(page, { ...PAYMENT, sats: 700 });
+  await customerPage.goto(link);
+  const bolt11 = await startLightningPayment(customerPage, 700);
+  const lockup = await customerPage.evaluate(() => {
+    const key = Object.keys(localStorage).find((k) => /^ln:pay_[0-9a-f]+$/.test(k))!;
+    return JSON.parse(localStorage.getItem(key)!).records[0].lockupPkScript as string;
+  });
+
+  // Another address ends the page like closing it, and keeps this browser's errors watched.
+  await customerPage.goto("about:blank");
+  // The faucet answers only once the page has collected the sats: do not wait for it here.
+  const paid = payFromOutside(bolt11);
+  const indexer = new RestIndexerProvider(OPERATOR_URL);
+  const locked = () =>
+    indexer.getVtxos({ scripts: [lockup] }).then(
+      ({ vtxos }) => vtxos.length > 0,
+      () => false
+    );
+  await expect.poll(locked, settles).toBe(true);
+
+  await customerPage.goto(link);
+  await expectReceipt(customerPage);
+  await paid;
+  await openSoldPayment(page, link);
+});
+
 test("an invoice the page can no longer follow is never called unpaid", async ({
   page,
   customerPage,
@@ -128,12 +163,16 @@ test("an invoice the page can no longer follow is never called unpaid", async ({
     localStorage.removeItem(key);
   });
   await customerPage.reload();
-  await expect(
-    customerPage.getByText(/can.t tell whether your last Lightning invoice/)
-  ).toBeVisible();
+  const notice = customerPage.getByText("Did you already pay a Lightning invoice?");
+  await expect(customerPage.getByText("This invoice is no longer valid.")).toBeVisible();
+  await expect(notice).toBeVisible();
+  await customerPage.getByRole("radio", { name: "Arkade" }).click();
+  await expect(notice).toBeVisible();
+  await customerPage.getByRole("radio", { name: "Lightning" }).click();
   await expect(customerPage.getByTitle(bolt11)).toBeHidden();
   await customerPage.getByRole("button", { name: /new invoice/ }).click();
-  await expect(customerPage.getByText(/^Pay exactly/)).toBeVisible({ timeout: 60_000 });
+  await expect(customerPage.getByText(/^Pay exactly/)).toBeVisible(settles);
+  await expect(notice).toBeVisible();
 });
 
 test("one merchant withdraws to the invoice of another", async ({ page, openBrowser, wallet }) => {
