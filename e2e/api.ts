@@ -52,7 +52,9 @@ export async function createPaymentByApi(
     }),
   });
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a payment or an error: tests assert it
-  const data: any = await response.json();
+  const data: any = await response.json().catch(() => {
+    throw new Error(`POST /api/v1/payments answered ${response.status} without JSON`);
+  });
   return { status: response.status, data };
 }
 
