@@ -82,7 +82,9 @@ funds. The spent coin still proves the contract (`provesDispute`), so the buyer'
 keys and the chat stay as they were. "This dispute is closed" says how it ended: the arbiter's verdict, nobody's
 decision (`fallback`), the merchant's refund or a split the parties agreed on; when the spend cannot be read,
 only that the funds have moved on. "Go to verdict", the form and the time left are gone (`disputeAccess`,
-`closed`), and the server takes no more messages ([crypto/chat.md](crypto/chat.md#who-when)). An open page
+`closed`), and the server takes no more messages ([crypto/chat.md](crypto/chat.md#who-when)). When the spend cannot be read and
+the gateway still says disputed, the dispute is not closed: the page keeps the form and says that no funds to
+decide on were found now. An open page
 follows by itself: it reads the coin, and an open dispute from the gateway, every minute, and says "Could not
 refresh" when that fails over what it already shows.
 

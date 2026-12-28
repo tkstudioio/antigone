@@ -3,7 +3,7 @@ import { testKey } from "@/test/sign-request";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { hex } from "@scure/base";
 import { bodySha256Hex, canonicalSignedMessage } from "./signed-envelope";
-import { SignedRequestError, postSigned } from "./signed-request";
+import { SignedRequestError, isConflict, postSigned } from "./signed-request";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -50,5 +50,22 @@ describe("postSigned", () => {
     );
     expect(error).toBeInstanceOf(SignedRequestError);
     expect(error).toMatchObject({ status: 409, message: "Not on this contract version" });
+  });
+});
+
+describe("isConflict", () => {
+  const refused = (status: number) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ error: "No" }, { status }))
+    );
+    return postSigned("/x", {}, testKey().privateKey).catch((e: unknown) => e);
+  };
+
+  it("is true for the 409 postSigned throws, and for nothing else", async () => {
+    expect(isConflict(await refused(409))).toBe(true);
+    expect(isConflict(await refused(429))).toBe(false);
+    expect(isConflict(await refused(503))).toBe(false);
+    expect(isConflict(new TypeError("Failed to fetch"))).toBe(false);
   });
 });

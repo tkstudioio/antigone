@@ -24,6 +24,11 @@ export class SignedRequestError extends Error {
   }
 }
 
+/** Refused with a conflict (409): what it acts on has moved on, so sending it again cannot help. */
+export function isConflict(error: unknown): boolean {
+  return error instanceof SignedRequestError && error.status === 409;
+}
+
 function freshNonce(): string {
   // Browser + modern Node both expose crypto.randomUUID.
   return crypto.randomUUID();

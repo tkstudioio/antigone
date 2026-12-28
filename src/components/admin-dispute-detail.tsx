@@ -166,7 +166,7 @@ const ENDED_TEXT: Record<DisputeEnd, string> = {
 };
 
 /** What this browser established about the dispute, and what is still only the gateway's word. */
-function CheckBanner({ check }: { check: DisputeCheck }) {
+function CheckBanner({ check, closed }: { check: DisputeCheck; closed: boolean }) {
   return match(check)
     .with(
       { status: "verified" },
@@ -224,8 +224,10 @@ function CheckBanner({ check }: { check: DisputeCheck }) {
           <Alert action="muted" icon={<ShieldCheck />}>
             <AlertTitle>The disputed funds have moved on</AlertTitle>
             <AlertDescription>
-              They were in this contract on the network, so its keys are those of a real payment,
-              but there is nothing left to decide on.
+              They were in this contract on the network, so its keys are those of a real payment.{" "}
+              {closed
+                ? "There is nothing left to decide on."
+                : "No funds to decide on were found now: this browser looks again every minute."}
             </AlertDescription>
           </Alert>
         ) : (
@@ -233,7 +235,7 @@ function CheckBanner({ check }: { check: DisputeCheck }) {
             <AlertTitle>The contract is consistent, but no disputed funds were found</AlertTitle>
             <AlertDescription>
               {coinError}. Without them nothing proves that the buyer and the merchant shown here
-              are real: the gateway could have made them up. There is nothing to decide on.
+              are real: the gateway could have made them up. No funds to decide on were found now.
             </AlertDescription>
           </Alert>
         )
@@ -427,7 +429,7 @@ function DisputeView({ dispute: d, refreshFailed }: { dispute: Dispute; refreshF
             }}
           />
 
-          <CheckBanner check={check} />
+          <CheckBanner check={check} closed={access.closed} />
 
           <ReasonCard
             dispute={d}

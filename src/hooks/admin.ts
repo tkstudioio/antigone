@@ -3,7 +3,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { SingleKey, type VirtualCoin } from "@arkade-os/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { isAxiosError } from "axios";
 import { useSession } from "next-auth/react";
 import { useMemo } from "react";
 import { useForm } from "react-hook-form";
@@ -12,7 +11,7 @@ import * as z from "zod";
 import { signingKey, useMerchantKey } from "@/hooks/accounts";
 import { useOperatorInfo } from "@/hooks/checkout";
 import { getOperatorInfo, type OperatorInfo } from "@/lib/ark/operator";
-import { postSigned, requestSigned } from "@/lib/auth/signed-request";
+import { isConflict, postSigned, requestSigned } from "@/lib/auth/signed-request";
 import type {
   AdminDisputeDetail,
   AdminDisputeFilter,
@@ -372,7 +371,8 @@ export function useDisputeCheck(d: AdminDisputeDetail): DisputeCheck {
   if (session?.user.pubkey && session.user.pubkey !== key.pubkey) {
     return { status: "identity-mismatch" };
   }
-  if (operator.isError) {
+  // Not for a failed refresh: what was checked stays, and so does a half-made choice.
+  if (operator.isError && !operator.data) {
     return { status: "error", detail: "The Arkade operator could not be reached." };
   }
   if (contract.isError) return { status: "error", detail: "The check did not complete." };
@@ -535,13 +535,8 @@ export function useSubmitVerdict(id: string) {
       try {
         await postSigned(`/admin/disputes/${id}/verdict`, { buyerAmount, txid }, key.privateKey);
       } catch (error) {
-        const detail = isAxiosError<{ error?: string }>(error)
-          ? (error.response?.data?.error ?? error.message)
-          : error instanceof Error
-            ? error.message
-            : "unknown error";
-        const final = isAxiosError(error) && error.response?.status === 409;
-        throw new VerdictNotRecordedError(txid, buyerAmount, detail, final);
+        const detail = error instanceof Error ? error.message : "unknown error";
+        throw new VerdictNotRecordedError(txid, buyerAmount, detail, isConflict(error));
       }
       await syncPaymentNow(id);
       return { sentAt: Date.now() };
