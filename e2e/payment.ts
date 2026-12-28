@@ -4,7 +4,7 @@ import { parseCheckoutKeys } from "@/lib/checkout-key";
 import { codeFromHex, formatReceiptCode } from "@/lib/receipt-code";
 import { githubToken } from "../scripts/lib/faucet";
 import type { TestWallet } from "../scripts/lib/test-wallet";
-import { createMerchant } from "./account";
+import { createMerchant, fillSecret } from "./account";
 import { expect } from "./test";
 
 /** "25,000 sats", as the pages write it. */
@@ -120,6 +120,12 @@ export async function receiptCodeOf(customerPage: Page, paymentId: string) {
   // No assertion on what is stored: a failure would print it.
   if (!code) throw new Error("This browser keeps no receipt code of the payment");
   return formatReceiptCode(code);
+}
+
+/** On a pay page that asks for the receipt code. */
+export async function openReceipt(page: Page, code: string) {
+  await fillSecret(page.getByLabel("Receipt code"), code, "the receipt code");
+  await page.getByRole("button", { name: "Open receipt" }).click();
 }
 
 /** On the pay page, already open: starts the payment and pays, from `wallet`, the request it shows. */

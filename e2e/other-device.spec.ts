@@ -1,12 +1,12 @@
 // A buyer who moves to another device before paying: the receipt code carries the payment there.
-import type { Page } from "@playwright/test";
 import { parseStoredLink } from "@/lib/checkout-key";
 import { formatReceiptCode, newReceiptCode } from "@/lib/receipt-code";
-import { createMerchant, fillSecret } from "./account";
+import { createMerchant } from "./account";
 import {
   createPaymentLink,
   hasFaucetToken,
   openInWallet,
+  openReceipt,
   paymentIdOf,
   paymentQr,
   receiptCodeOf,
@@ -19,11 +19,6 @@ const PAYMENT = { sats: 2_000, reason: "Haircut and beard" };
 // The pay page asks mutinynet about the coins before it shows what to pay; no sats move.
 test.use({ mutinynet: true });
 test.skip(!hasFaucetToken(), "needs test sats: run `pnpm faucet login` once");
-
-async function openReceipt(page: Page, code: string) {
-  await fillSecret(page.getByLabel("Receipt code"), code, "the receipt code");
-  await page.getByRole("button", { name: "Open receipt" }).click();
-}
 
 /** Still in the right format: the last character belongs to the check group, which then refuses it. */
 const mistyped = (code: string) => code.slice(0, -1) + (code.endsWith("0") ? "1" : "0");

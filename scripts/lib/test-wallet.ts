@@ -32,6 +32,10 @@ async function wrap(wallet: Wallet, privateKey: string) {
     privateKey,
     address: await wallet.getAddress(),
     balance: async () => Number((await wallet.getBalance()).available),
+    /** Where the wallet receives on-chain. */
+    boardingAddress: await wallet.getBoardingAddress(),
+    /** `balance` and what is still on-chain, at `boardingAddress`. */
+    totalBalance: async () => Number((await wallet.getBalance()).total),
     /** Pays an Arkade address; returns the Arkade transaction id. */
     pay: (address: string, sats: number) => wallet.send({ address, amount: sats }),
     /** Stops what the SDK runs in the background, which would keep the process alive. */

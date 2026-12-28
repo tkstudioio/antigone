@@ -142,7 +142,7 @@ checks that nothing is wider than a 360 px screen; `openFromMenu` opens the navi
 
 <a id="paying"></a>
 
-**Paying.** Four files move real [test sats](#test-sats), 2,000 a payment, from a wallet the faucet filled (the `wallet`
+**Paying.** Six files move real [test sats](#test-sats), 2,000 a payment, from a wallet the faucet filled (the `wallet`
 fixture: one per file, so its tests run in turn and wait for the faucet once):
 
 - `e2e/pay-payment.spec.ts`: the merchant creates the payment, a customer without an account opens the link and pays the
@@ -154,6 +154,11 @@ fixture: one per file, so its tests run in turn and wait for the faucet once):
   `e2e/dispute.ts`), and the admin splits the payment in a third browser; the customer's half is then in the receipt's wallet.
 - `e2e/dispute-settled.spec.ts`: during the review the merchant refunds everything, or both agree on a part, which takes
   the dispute off the admin's list.
+- `e2e/paid-receipt.spec.ts`: the receipt code opens the receipt in another browser, without the whole link, and from
+  there a refund goes on to the customer's own wallet.
+- `e2e/wallet-money.spec.ts`: no payment, but 5,000 sats deposited into a merchant's wallet, then 2,000 withdrawn to
+  another Arkade wallet or, with the operator's next batch, to a Bitcoin address. What proves each is the balance the
+  receiving wallet reads (`expectBalance`, `e2e/wallet.ts`).
 
 `createPaidPayment` (`e2e/payment.ts`) starts such a test from a paid payment, both browsers on their page of it. It
 says `test.use({ mutinynet: true })`: the wallets reach the real operator, and any error they log fails it. The operator

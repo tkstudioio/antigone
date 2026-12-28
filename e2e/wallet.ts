@@ -1,5 +1,6 @@
 // The wallet page's dialogs, on a page that shows the wallet (`openFromMenu(page, "Wallet")`).
 import type { Locator, Page } from "@playwright/test";
+import { price, settles } from "./payment";
 import { expect } from "./test";
 
 export type WalletMethod = "Arkade" | "Bitcoin network";
@@ -25,3 +26,14 @@ export async function readDepositCode(dialog: Locator) {
   await expect(depositCode(dialog)).toBeVisible();
   return (await depositCode(dialog).getAttribute("title"))!;
 }
+
+/** The balance on the wallet page. The dialogs say 0 sats until it is loaded. */
+export const expectAvailable = (page: Page, sats: number) =>
+  expect(page.getByText("Available balance").locator("..")).toContainText(
+    `Available balance${price(sats)}`,
+    settles
+  );
+
+/** A test wallet has `sats`, as `read` finds on the network: asked again every few seconds. */
+export const expectBalance = (read: () => Promise<number>, sats: number) =>
+  expect(async () => expect(await read()).toBe(sats)).toPass({ ...settles, intervals: [3_000] });
