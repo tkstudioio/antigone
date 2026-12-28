@@ -83,8 +83,8 @@ It sends `amount`, or the whole balance when the change would be below dust.
 
 `localStorage` key `ln:<id>`: `{ records, rfqSwaps, swaps, forward?: { txid, at } }` (`records` hold
 the preimage salt: the receipt code alone cannot resume a swap). A reload with records reopens the
-client, which claims a paid swap. The records are **not** cleared after payment, so an older unpaid
-invoice stays claimable.
+client, which should then claim a paid swap: today it cannot ([known limits](#known-limits)). The records are
+**not** cleared after payment.
 
 ## Send to Lightning (refund wallet)
 
@@ -120,20 +120,21 @@ recipient gets, the Lightning fee, what leaves the wallet, what stays in it. **S
 **that quote** (`acceptSend`; a quote lasts about 2 minutes, an expired one says "review it
 again"): the swap record is stored first, then the wallet funds the solver's lockup.
 
-| Send (`sendStatus`) | Package outcome                 | The card shows                                                                |
-| ------------------- | ------------------------------- | ----------------------------------------------------------------------------- |
-| `sending`           | `accepted`, `funding`, `funded` | "Sending N sats…", what left the wallet and from when it comes back otherwise |
-| `paid`              | `paid`                          | "Sent N sats over Lightning (fee F)"                                          |
-| `returning`         | `refunding`                     | "did not go through", the sats are coming back, keep the page open            |
-| `returned`          | `refunded`                      | "did not go through: N sats came back to this wallet"                         |
-| `stuck`             | `failed`, `needs_recovery`      | the swap's failure text; reopen this page after the refund time               |
+| Send (`sendStatus`) | Package outcome                 | The card shows                                                                                          |
+| ------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `sending`           | `accepted`, `funding`, `funded` | "Sending N sats…", what left the wallet and from when it comes back otherwise                           |
+| `paid`              | `paid`                          | "Sent N sats over Lightning (fee F)"                                                                    |
+| `returning`         | `refunding`                     | "did not go through", the sats are coming back, keep the page open                                      |
+| `returned`          | `refunded`                      | "did not go through: N sats came back to this wallet"                                                   |
+| `stuck`             | `failed`, `needs_recovery`      | the swap's failure text; reopen this page after the refund time (no help today, [below](#known-limits)) |
 
 **Storage and recovery.** Sends have their own store, `localStorage` key `ln:<paymentId>:send`
 (`sendStoreId`, the same `LocalSwapRepository`), separate from the pay-side `ln:<paymentId>` so
 neither flow sees the other's swaps. A send that never completes is taken back by the swap client
 after the lockup's refund time (about 3.5 hours after the send), and only by a client opened over
 its record: `useLightningSend` reopens it whenever that key holds records, so reopening the payment
-page **in the same browser** is the recovery. The card therefore stays on the page while this browser
+page **in the same browser** is meant to be the recovery. Today only a page that was never reloaded can take
+a send back ([known limits](#known-limits)). The card therefore stays on the page while this browser
 holds a send of the payment, also at a balance of 0 (`hasLightningRecords(sendStoreId(paymentId))`).
 
 ## Known limits
@@ -142,8 +143,12 @@ holds a send of the payment, also at a balance of 0 (`hasLightningRecords(sendSt
   memory only (`useRefundWallet`), and without the swap's own the client cannot resume it (console:
   "could not restore rfq swap", `LockupContractMissing`), whatever is in `ln:<id>`. Seen on the pay page: the
   invoice shown again after a reload was paid, the solver locked the sats, and nothing claimed them
-  (`test.fixme` in `e2e/lightning/lightning.spec.ts`). An unfinished send, reopened the same way by a script, is
-  not resumed either, so it would not be taken back.
+  (`test.fixme` in `e2e/lightning/lightning.spec.ts`). The page then says "The invoice expired. Nothing was paid."
+  and offers **New invoice** to somebody who did pay, who may so pay twice. By the protocol the payer's sats go back
+  about 2 h after the invoice was made (never observed); the merchant is not paid.
+- **A send that fails after a reload is worse**: the customer's own sats sit in the swap's lockup, and nothing in the
+  app takes them back. A script with the same in-memory storage could not resume an unfinished send, and the code
+  is the same; not seen in a browser.
 - **The refund of a send that fails was never seen**, nor its texts. A send that arrives was: 1,944 of
   2,000 refunded sats, to the invoice of a merchant's wallet (`e2e/lightning/lightning.spec.ts`).
 - A send that fails is refundable only from the browser that made it (the record), like a swap.

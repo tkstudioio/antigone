@@ -19,7 +19,7 @@ pnpm test:e2e:lightning
 
 A failed test leaves a screenshot and a trace (DOM snapshots, console, network, step by step) in
 `test-results/` and in the report; `pnpm exec playwright show-trace <trace.zip>` opens one alone. The app's own
-output is in `antigone-pay-playwright-next.log` (`-windows.log`, `-lightning.log` for the other
+output is in `antigone-pay-playwright-next-<app port>.log` (`-next-windows-…`, `-next-lightning-…` for the other
 [profiles](#profiles)) in the system's temporary directory.
 
 ## How the app starts and stops
@@ -29,7 +29,7 @@ output is in `antigone-pay-playwright-next.log` (`-windows.log`, `-lightning.log
 1. it stops if one of its ports is taken;
 2. an embedded Postgres starts in a temporary directory and gets every migration;
 3. `next dev` starts with its own build directory, `.next-playwright/`, so a developer's `next dev` can keep
-   running (`E2E_DIST_DIR` names another one, without a path);
+   running (`E2E_DIST_DIR` names another one: it must start with `.next-playwright`, without a path);
 4. once it answers from the database, the fee settings are saved with the admin key of the run
    (`e2e/fee-settings.ts`: 1%), because a gateway without them takes no payments, and the tests begin.
 
@@ -92,12 +92,12 @@ database and run in parallel locally, so each creates the data it needs and coun
 The fixture also hides the badge of `next dev`, which would cover the account menu, and gives each test its own
 client address (`x-real-ip`), so that tests do not use up each other's [rate limits](ddos.md).
 
-| Fixture        | What it gives                                                                             |
-| -------------- | ----------------------------------------------------------------------------------------- |
-| `openBrowser`  | another browser that shares nothing with `page`, checked like it and closed at the end    |
-| `customerPage` | one of them, signed in to nothing                                                         |
-| `allowErrors`  | `allowErrors(/pattern/)`: console errors matching it, from then on, do not fail this test |
-| `wallet`       | [test sats](#test-sats) to pay with                                                       |
+| Fixture        | What it gives                                                                                                                                                       |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openBrowser`  | another browser that shares nothing with `page`, checked like it and closed at the end                                                                              |
+| `customerPage` | one of them, signed in to nothing                                                                                                                                   |
+| `allowErrors`  | `allowErrors(/text/, /url/)`: console errors matching it, from then on, do not fail this test; the second pattern, optional, is for the address of a failed request |
+| `wallet`       | [test sats](#test-sats) to pay with                                                                                                                                 |
 
 Uncaught exceptions and CSP violations fail a test whatever it allows.
 
@@ -111,7 +111,8 @@ page cannot start and logs errors: such a test says `test.use({ operatorOffline:
 errors only. Pages are server-rendered, and what is typed before React runs can be lost: start from something only
 the browser renders (the buttons and the form of `/login`) or wait for it.
 
-`e2e/account.ts` holds the steps (`createAccount`: a new account on its dashboard, setup still to do).
+`e2e/account.ts` holds the steps (`createAccount`: a new account on its dashboard, setup still to do;
+`submitRestore`: the restore form, filled in and sent).
 `e2e/onboarding.spec.ts` goes on from there through the setup wizard, also with the operator's info blocked
 (`page.route`) until the merchant tries again. `createMerchant`
 does both, and `e2e/create-payment.spec.ts` starts there; `createPaymentLink` (`e2e/payment.ts`) goes from the payments
@@ -165,7 +166,7 @@ fixture: one per file, with 10,000 sats for all its tests, which run in turn and
   [profile's](#profiles) deadlines): with no tick, the merchant collects, the customer pays the merchant out or takes
   back a payment nobody decided on, and a renewal the operator charges for is refused.
 - `e2e/lightning/lightning.spec.ts` (`pnpm test:e2e:lightning`): a customer pays an invoice of the pay page, which the faucet
-  settles (`payInvoice`: its 2,056 sats count towards the daily limit too); a merchant withdraws to the invoice of another
+  settles (`payInvoice`: its about 2,060 sats count towards the daily limit too); a merchant withdraws to the invoice of another
   (`createLightningDeposit`, `e2e/wallet.ts`); a customer sends a refund on to Lightning. The swaps are the solver's, a third
   party: without its answer or a route these tests fail with no fault of the app. When the faucet did not say that it
   paid, its error is an annotation of the test in the report, and the page decides.
@@ -178,6 +179,77 @@ take one to four minutes (those of `e2e/windows/` up to seven) and are **skipped
 To save time in tests of other pages, a Playwright [setup project](https://playwright.dev/docs/auth) could create an account
 the same way and save the browser state (none yet). The in-memory key is gone after every load, so such a test goes through the unlock dialog
 ([auth/keys-vault.md](auth/keys-vault.md)).
+
+<a id="coverage"></a>
+
+## What the tests cover
+
+| File (`e2e/`)         | Covers                                                                                             | Needs            |
+| --------------------- | -------------------------------------------------------------------------------------------------- | ---------------- |
+| `home`                | the homepage and where its links lead                                                              |                  |
+| `products`            | the three product pages, the header and the footer                                                 |                  |
+| `docs`                | every page of the sidebar of `/docs`, the search, the API reference                                |                  |
+| `create-account`      | `/create` with and without the seed phrase check, sign out, sign in                                |                  |
+| `accounts`            | a wrong passphrase, several accounts on a device, removing one, the lock after 15 idle minutes     |                  |
+| `restore`             | `/restore`: on another device, a key without an account, a typo in the words                       |                  |
+| `onboarding`          | the setup wizard, also with the operator out of reach                                              |                  |
+| `settings`            | the payout address, the defaults of new payments                                                   |                  |
+| `api-keys`            | a key is shown once, takes payments, is revoked; items by API                                      |                  |
+| `webhooks`            | signed deliveries, a retry, rotating the secret, turning them off                                  |                  |
+| `create-payment`      | a new payment and its link, opened by a customer                                                   |                  |
+| `manage-payments`     | a list of items, cancelling a link, searching, filters and pages                                   |                  |
+| `unsafe-links`        | the pay page refuses links, orders, contracts, addresses and reviewers that are not the right ones |                  |
+| `admin-access`        | who gets into the admin's pages                                                                    |                  |
+| `admin`               | the fee, suspending and restoring a merchant                                                       |                  |
+| `mobile`              | nothing is wider than a 360 px screen (webhook deliveries only as an empty list)                   |                  |
+| `wallet`              | the Deposit and Withdraw dialogs                                                                   | mutinynet, token |
+| `other-device`        | an unpaid payment continues on another device with its receipt code                                | mutinynet, token |
+| `pay-payment`         | a payment, its receipt and PDF, "Paid" at the merchant's                                           | sats             |
+| `refund`              | a refund of everything, of an amount, of an item                                                   | sats             |
+| `dispute`             | a problem reported, the chat of three, the verdict                                                 | sats             |
+| `dispute-settled`     | a dispute the merchant and the customer end themselves                                             | sats             |
+| `paid-receipt`        | the receipt on another device, locked again, and a refund sent on from it                          | sats             |
+| `wrong-payments`      | paid short, twice, late                                                                            | sats             |
+| `wallet-money`        | a deposit, a withdrawal on Arkade and one to a Bitcoin address                                     | sats             |
+| `windows/deadlines`   | what anyone may do once the deadlines pass, and a renewal refused for its fee                      | sats, profile    |
+| `lightning/lightning` | paying with Lightning, a withdrawal and a refund to a Lightning invoice                            | sats, profile    |
+
+"Token" is the faucet's: without it these files are skipped, also those that move no sats. The files that pay take
+most of a run's time.
+
+**Not covered.** A renewal that succeeds and **Refresh balance**: the operator renews for free only a coin that is
+about a day old, and the wallet offers the refresh 3 days before the coin expires, while a test's coins are minutes
+old (`windows/deadlines` covers what **Renew now** answers then). The legacy co-signed release (**Get paid now**)
+needs contract version `v1`, which no new payment uses. The mobile app's signed reads have database tests of their own.
+
+<a id="known-faults"></a>
+
+## Known faults
+
+The tests found these faults of the app, still open on 2026-12-28. Those with a test are written as `test.fixme`,
+with what should happen: **when you fix one, turn it into a test**, as the comment above it says. Until
+then the docs of these pages describe the intended behaviour.
+
+| `test.fixme`                                                                 | Expected                                                  | Actual                                                                                                | Cause                                                                                                               |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `dispute`: the reviewer still sees the verdict they signed                   | "Verdict signed" on the dispute's page                    | "Dispute not found" once the payment is `resolved`                                                    | `DETAIL_WHERE` in `src/lib/backend/query-admin-disputes.ts` leaves out `resolved`                                   |
+| `wrong-payments`: the merchant is told that the extra payment went back      | the dialog's "Refund sent", and no more "Paid twice"      | the dialog disappears, the page still says "Refund the extra one"                                     | the dialog lives in the row of the extra payment, which goes away; flags are never cleared                          |
+| `windows/deadlines`: the merchant's open page follows the payout             | **Claim now** opens at its date, then "Paid out just now" | disabled until a reload; the button goes away before the text shows (**Renew now** has the same code) | the button reads the clock once, as it is mounted                                                                   |
+| `windows/deadlines`: the customer is told that nobody decided                | no mention of a decision, and "Sent just now"             | "The reviewer decided…", and the button goes away before the text shows                               | `src/components/payment-page.tsx` does not pass the view's `verdict` on, and `receiptHeroText` takes none           |
+| `lightning/lightning`: a customer reloads the page before paying the invoice | the receipt                                               | the invoice is paid, the merchant is not                                                              | `src/hooks/refund-wallet.ts` keeps the swap's contract in memory only ([limit](checkout/lightning.md#known-limits)) |
+
+Without a test of their own:
+
+- An open receipt still says "Under review" after the verdict, until a reload.
+- **Max** to a Bitcoin address offers the whole balance, which leaves nothing for the operator's fee (0.2 %): the
+  SDK should refuse it after the confirmation. The refund wallet of the pay page offers the same amount and names no
+  fee. Read in the code, not run.
+- The review of a withdrawal to a Bitcoin address says that there is a fee, not how much.
+- The customer's **Pay the merchant now** answers "Paid out to your wallet".
+- An unknown page under `/docs` answers HTTP 200.
+- An account that locks while its wallet is at work logs "The wallet is locked" errors in the console.
+- A **Send to Lightning** that fails is not taken back after a reload ([limit](checkout/lightning.md#known-limits);
+  from a script).
 
 <a id="captures"></a>
 

@@ -31,7 +31,7 @@ buyer's "Pay {amount}" click, cancel an unopened link) are merged too, and so ar
 `@tkstudio/design-system`, line items with per-item refunds, the signed API for the mobile app (signer
 `merchant`), the landing page, and Lightning for buyers on the pay page (behind
 `NEXT_PUBLIC_LIGHTNING_ENABLED`: paying with Lightning, and sending the refund wallet to Lightning;
-the latter never run with funds yet). The app is built by porting from Antigone (see below).
+known limits in `docs/checkout/lightning.md`). The app is built by porting from Antigone (see below).
 
 ### Planned structure
 
@@ -105,6 +105,8 @@ pnpm build            # prisma generate + migrate deploy + next build (needs DAT
 pnpm test             # vitest unit project (*.test.ts, excluding *.db.test.ts)
 pnpm test:db          # vitest db project (*.db.test.ts); boots a throwaway embedded Postgres on :5434 (TEST_DB_PORT overrides)
 pnpm test:e2e         # Playwright browser tests (e2e/*.spec.ts): own Postgres :5440 + next dev :3300; once before: pnpm test:e2e:install (docs/testing.md)
+pnpm test:e2e:windows   # the browser tests of the deadlines, with short windows; needs test sats (docs/testing.md#profiles)
+pnpm test:e2e:lightning # the browser tests of Lightning, with its flag on; needs test sats
 pnpm faucet           # test sats on mutinynet from the public faucet: login (once), limits, send, check (docs/testing.md)
 pnpm db:start         # local dev Postgres (embedded, no Docker): data in .pgdata/, port 5433, foreground
 pnpm db:migrate:dev   # prisma migrate dev (create/apply a migration locally)

@@ -147,7 +147,8 @@ contract registry; their artifacts were never archived, so browsers cannot verif
 leaf needs the arbiter's and the operator's signatures. Refuses another function or a client without
 an identity; a coin the operator reports already spent returns `duplicate` (like `submitDispute`).
 The admin's browser builds `spend` from re-derived parameters and the coin read from the indexer
-([admin.md](admin.md#verdict-split-signed-in-the-browser)). Not yet exercised live on mutinynet.
+([admin.md](admin.md#verdict-split-signed-in-the-browser)). Exercised on mutinynet from
+the admin's page by `e2e/dispute.spec.ts` ([testing.md](testing.md#paying)).
 
 Live on mutinynet (Task 2.10, amount 700): one-round release with the app's `presignRelease` +
 `cosignRelease` `4690fa64…8510`; `submitRefund` `f7ab37c7…01ed`.

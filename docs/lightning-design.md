@@ -138,7 +138,9 @@ fresh repository on the same key finds 0 swaps, a copied record resumes **(verif
 a small `AssetSwapRepository` over `localStorage` key `ln:<paymentId>` = `{ records: [...],
 forward?: { txid, at } }`, next to `pay:<id>` (same storage, same caveats, [checkout.md](checkout.md#known-limits)).
 `receive` persists before it returns the invoice (package contract), so an invoice is never shown
-that this browser could not claim. A reload rebuilds the client from that record and resumes.
+that this browser could not claim. A reload rebuilds the client from that record and should resume. **It does not
+today**: the copied record above was resumed by a script, while the page's wallet also loses the swap's contract,
+kept in memory only ([known limits](checkout/lightning.md#known-limits)).
 
 ## Failure and recovery
 
@@ -146,7 +148,7 @@ that this browser could not claim. A reload rebuilds the client from that record
 | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Invoice not paid, expires                                  | nothing locked                                                                                                    | "Invoice expired", **New invoice** if the window allows, else the normal `expired` stage  |
 | Paid, solver never locks                                   | the held payment fails back to the payer at its timeout (**assumption**: hold invoice)                            | "Waiting for the Lightning payment to settle…", then "not completed, your wallet refunds" |
-| Paid, locked, tab closed, reopened before `refundLocktime` | the client resumes from `ln:<id>` and claims                                                                      | "Payment received, completing…"                                                           |
+| Paid, locked, tab closed, reopened before `refundLocktime` | the client should resume from `ln:<id>` and claim; today it cannot ([limit](checkout/lightning.md#known-limits))  | "Payment received, completing…"                                                           |
 | Paid, locked, never reopened in this browser before 2 h    | solver reclaims the lockup; the invoice was never settled, so the payer is refunded (**assumption**)              | (another device cannot help: the salt is only here)                                       |
 | Claimed, forward not done (closed tab, error)              | the coin sits in the buyer's wallet = refund wallet                                                               | **Complete payment** (this or any device with the receipt code), or Send to my wallet     |
 | Forward done, sync slow                                    | the watcher picks it up at the next poll/tick                                                                     | "Payment sent, confirming…" until `paid`                                                  |
