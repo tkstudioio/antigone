@@ -67,6 +67,7 @@ export function PayoutAddressField({
   onModeChange,
   ownAddress,
   hideLabel = false,
+  hideAddressError = false,
 }: {
   form: ReturnType<typeof useMerchantProfileForm>;
   mode: PayoutMode;
@@ -74,6 +75,8 @@ export function PayoutAddressField({
   ownAddress: ReturnType<typeof useOwnArkadeAddress>;
   /** The setup asks the question in its title. */
   hideLabel?: boolean;
+  /** The setup says it next to the button it disables. */
+  hideAddressError?: boolean;
 }) {
   const own = ownAddress.data;
   return (
@@ -94,7 +97,7 @@ export function PayoutAddressField({
                     You already have it: it opens with your account.{" "}
                     <span className="font-mono">{shortAddress(own)}</span>
                   </>
-                ) : ownAddress.isError ? (
+                ) : ownAddress.isError && !hideAddressError ? (
                   <>
                     We couldn&apos;t read your wallet address.{" "}
                     <Button

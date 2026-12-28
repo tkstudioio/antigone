@@ -170,9 +170,11 @@ action, and the watcher runs every 15 minutes).
 **Setup** (`PaymentsHome` → `MerchantSetup`, `src/components/merchant-setup.tsx`). A merchant with no settings row
 sees only a three-step wizard: no list, no New payment button. (1) _What is your business called?_, prefilled from the
 username. (2) _Where should your money arrive?_, the same choice as Settings (`PayoutAddressField`: this browser's
-wallet address from `useOwnArkadeAddress`, with "Try again" when it cannot be derived, or another Arkade address);
-**Finish setup** saves both answers with one signed `PUT /api/merchant/settings` (`useSaveMerchantSettings`), and is
-disabled while the key is locked. (3) _You're ready to get paid_: how a payment works, with the hold period from
+wallet address from `useOwnArkadeAddress`, or another Arkade address);
+**Finish setup** saves both answers with one signed `PUT /api/merchant/settings` (`useSaveMerchantSettings`). It is
+disabled while the key is locked and, with the wallet chosen, while its address is missing (it is derived from the
+operator's info); a notice above it says which: the account to unlock, the address on its way (`WalletAddressNotice`),
+or the address that could not be read, with **Try again** and the other choice as the way on. (3) _You're ready to get paid_: how a payment works, with the hold period from
 `GET /api/public/config`, then **Create your first payment** (opens New payment) or **Go to payments**. Nothing is saved
 before step 2 ends, so a reload starts again from step 1. The stepper and the step frame (`common/step-wizard.tsx`)
 are shared with the account creation wizard.

@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   Alert,
   AlertDescription,
+  AlertTitle,
   Button,
   Card,
   CardContent,
@@ -12,7 +13,7 @@ import {
   FieldLabel,
   Input,
 } from "@tkstudio/design-system";
-import { LockKeyhole, Plus, QrCode, ScanLine, Wallet } from "lucide-react";
+import { LockKeyhole, Plus, QrCode, RefreshCw, ScanLine, Wallet, WifiOff } from "lucide-react";
 import { Controller } from "react-hook-form";
 
 import { StepFooter, StepFrame, Stepper } from "@/components/common/step-wizard";
@@ -55,6 +56,8 @@ export function MerchantSetup({
   const locked = useMerchantKey() === null;
   const ownAddress = useOwnArkadeAddress();
   const save = useSaveMerchantSettings();
+  const addressNoticeId = useId();
+  const addressMissing = !locked && mode === "wallet" && !ownAddress.data;
 
   // Suggest the username, never over something already typed.
   useEffect(() => {
@@ -136,12 +139,14 @@ export function MerchantSetup({
               onModeChange={chooseMode}
               ownAddress={ownAddress}
               hideLabel
+              hideAddressError
             />
             {locked && (
               <Alert action="warning" icon={<LockKeyhole />}>
                 <AlertDescription>Unlock your account to continue.</AlertDescription>
               </Alert>
             )}
+            {addressMissing && <WalletAddressNotice id={addressNoticeId} ownAddress={ownAddress} />}
             <StepFooter>
               <Button
                 type="button"
@@ -157,7 +162,8 @@ export function MerchantSetup({
                 type="submit"
                 size="lg"
                 loading={save.isPending}
-                disabled={locked || (mode === "wallet" && !ownAddress.data)}
+                disabled={locked || addressMissing}
+                aria-describedby={addressMissing ? addressNoticeId : undefined}
               >
                 Finish setup
               </Button>
@@ -170,6 +176,54 @@ export function MerchantSetup({
         <ReadyStep mode={mode} onCreatePayment={onCreatePayment} onClose={onClose} />
       )}
     </div>
+  );
+}
+
+/**
+ * Why the setup cannot be finished yet: this wallet's address comes from the operator's info, which
+ * is still loading or could not be read. Stays up, with its button busy, while it is read again.
+ */
+function WalletAddressNotice({
+  id,
+  ownAddress,
+}: {
+  id: string;
+  ownAddress: ReturnType<typeof useOwnArkadeAddress>;
+}) {
+  // Offline the query waits, paused, instead of failing.
+  const failed = ownAddress.errorUpdateCount > 0 || ownAddress.fetchStatus === "paused";
+  if (!failed) {
+    return (
+      <Alert id={id} icon={<Wallet />}>
+        <AlertDescription>
+          Getting your wallet address. You can finish as soon as it is here, or choose another
+          Arkade address above.
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  return (
+    <Alert id={id} action="warning" icon={<WifiOff />}>
+      <AlertTitle>We couldn&apos;t get your wallet address</AlertTitle>
+      <AlertDescription>
+        <p>
+          You need it to finish the setup. Check your connection and try again, or choose another
+          Arkade address above.
+        </p>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          action="warning"
+          className="mt-2"
+          loading={ownAddress.isFetching}
+          onClick={() => void ownAddress.refetch()}
+        >
+          <RefreshCw />
+          Try again
+        </Button>
+      </AlertDescription>
+    </Alert>
   );
 }
 
