@@ -13,6 +13,7 @@
     "test:db": "vitest run --project db --passWithNoTests",
     "test:e2e": "playwright test",
     "test:e2e:install": "playwright install chromium",
+    "faucet": "tsx scripts/faucet.ts",
     "derive:pubkey": "tsx src/scripts/derive-pubkey.ts",
     "contract:compile": "tsx scripts/compile-contract.ts",
     "e2e:happy": "tsx scripts/e2e-happy-path.ts",

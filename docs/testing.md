@@ -67,6 +67,43 @@ state for the others. The in-memory key is gone after every load, so such a test
 key it passes as `ADMIN_PUBKEY` (now drawn and dropped). The wallet, and saving a payout address, also need an
 operator: a local one, or mutinynet through `NEXT_PUBLIC_ARK_OPERATOR_URL` in the setup.
 
+<a id="test-sats"></a>
+
+## Test sats
+
+A test that really pays needs sats on mutinynet. They come from the public
+[faucet](https://faucet.mutinynet.com), over the HTTP API that
+[mutinynet-cli](https://github.com/benthecarman/mutinynet-cli) uses (`scripts/lib/faucet.ts`; the CLI itself is not
+needed).
+
+```bash
+pnpm faucet login                  # once: a code to enter on GitHub
+pnpm faucet check                  # proves it works: funds a new wallet and pays from it
+pnpm faucet limits                 # what is left of the day
+pnpm faucet send <address> [sats]  # to a tb1… address; for the app's wallet: Deposit, Bitcoin network
+```
+
+In a test or a setup (`scripts/lib/test-wallet.ts`):
+
+```ts
+const wallet = await createFundedWallet(); // a new key with 20,000 sats
+await wallet.pay(address, 2_000); // the address the pay page shows
+await wallet.close();
+```
+
+- **Token.** `FAUCET_GITHUB_TOKEN`, from the environment (a secret in CI) or from `.env.e2e.local`, where `login` writes
+  it (ignored by git, not read by Next). Only a token of the faucet's own GitHub app works, not a personal access token.
+  It can read the email addresses of the GitHub account: prefer a dedicated one. `appEnv` does not pass it to the app.
+- **Limit.** 1,000,000 sats in 24 hours, per GitHub account and per IP address (CI runners share theirs).
+- **One wallet, one payer at a time.** Tests run in parallel: give each worker its own wallet, or open one again with
+  `openTestWallet(privateKey)` and pay in turn. Two payments at once may pick the same coin.
+- **About a minute.** The faucet pays on-chain and the sats enter Arkade with the operator's next batch (46 s
+  measured): the `wallet` fixture has a limit of its
+  own for it. The faucet also has `/api/arkade`, which would be
+  immediate, but on 2026-12-27 it answered "pending" and nothing arrived, so it is not used.
+- **Errors** start with `Mutinynet faucet:`. A request that may have paid is never sent again: `createFundedWallet`
+  waits up to three minutes for the coins instead.
+
 ## CI
 
 The `e2e` job of `.github/workflows/ci.yml` installs Chromium with its system libraries, runs the tests with one
