@@ -706,9 +706,10 @@ export function useAcceptPartialRefund(id: string) {
       await syncPaymentNow(id);
     },
     onSuccess: () => toast.success("Refund accepted: it is on its way to you"),
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: viewKey(id) });
-      queryClient.invalidateQueries({ queryKey: ["checkout", id, "refund-offer"] });
+    onSettled: (_data, error) => {
+      queryClient.invalidateQueries({ queryKey: viewKey(id), exact: true });
+      // Once accepted there is no offer left to read (404).
+      if (error) queryClient.invalidateQueries({ queryKey: ["checkout", id, "refund-offer"] });
       queryClient.invalidateQueries({ queryKey: ["refund-offer-coin"] });
       queryClient.invalidateQueries({ queryKey: ["receipt-coin"] });
     },
