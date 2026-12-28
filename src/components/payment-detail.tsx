@@ -301,7 +301,11 @@ function PaymentView({
                 paymentId={payment.id}
                 verified={verified}
                 outpoint={extra.outpoint}
-                lastSeenValue={network.data?.values[extra.outpoint] ?? null}
+                lastSeenValue={
+                  extra.state === "refundable" || extra.state === "review"
+                    ? (network.data?.values[extra.outpoint] ?? null)
+                    : null
+                }
                 refundAddress={payment.buyerRefundAddress}
                 label="Refund extra"
                 extra

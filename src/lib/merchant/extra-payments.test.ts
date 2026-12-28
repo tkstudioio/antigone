@@ -15,7 +15,7 @@ const network = (
 
 describe("extraPayments", () => {
   const states = (fate: CoinFate) =>
-    extraPayments([extra("b")], network({ b: fate }), null).extras.map((e) => e.state);
+    extraPayments([extra("b")], network({ a: "live", b: fate }), null).extras.map((e) => e.state);
 
   it("offers a refund only of a coin found live", () => {
     expect(states("live")).toEqual(["refundable"]);
@@ -36,10 +36,27 @@ describe("extraPayments", () => {
     expect(two.rows).toEqual(two.extras);
   });
 
+  it("offers no refund that would be refused: of the only payment the network still accounts for", () => {
+    const states = (own: CoinFate) => {
+      const facts = network({ a: own, b: "live" });
+      const reviewed = network({ a: own, d: "live" }, [extra("d")]);
+      return [
+        ...extraPayments([extra("b")], facts, null).extras,
+        ...extraPayments([], reviewed, null).extras,
+      ].map((e) => e.state);
+    };
+    for (const own of ["expired", "asset", "unrolled"] as const) {
+      expect(states(own)).toEqual(["stuck", "stuck"]);
+    }
+    // What became of the other is not known: nor is this one's case.
+    expect(states("unknown")).toEqual(["unchecked", "unchecked"]);
+    expect(states("release")).toEqual(["refundable", "review"]);
+  });
+
   it("adds the ones under review, which the gateway does not list", () => {
-    expect(extraPayments([], network({}, [extra("d")]), null).extras).toEqual([
-      { ...extra("d"), state: "review" },
-    ]);
+    expect(extraPayments([], network({ a: "live", d: "live" }, [extra("d")]), null).extras).toEqual(
+      [{ ...extra("d"), state: "review" }]
+    );
   });
 
   it("keeps the row of an open refund dialog, without counting it", () => {

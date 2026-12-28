@@ -12,7 +12,7 @@ import { ENDS, type CoinFate, type PastCoin } from "@/lib/contract/history";
 export type ExtraState = "refundable" | "review" | "stuck" | "unchecked";
 export type ExtraPayment = ExtraCoin & { state: ExtraState };
 
-/** What the network says about the coins of a payment. */
+/** What the network says about the funded coins of a payment. */
 export type ExtraFacts = { fates: Record<string, CoinFate>; underReview: ExtraCoin[] };
 
 const STATES: Partial<Record<CoinFate, ExtraState>> = {
@@ -46,14 +46,20 @@ export function extraPayments(
   network: ExtraFacts | undefined,
   refunding: ExtraPayment | null
 ): { extras: ExtraPayment[]; rows: ExtraPayment[] } {
+  // As `pickExtraCoin`: a coin is an extra only next to another one, still live or ended.
+  const fates = Object.values(network?.fates ?? {});
+  const another = fates.filter((f) => f === "live" || ENDS.includes(f)).length > 1;
+  const live = (state: ExtraState): ExtraState =>
+    another ? state : fates.includes("unknown") ? "unchecked" : "stuck";
   const extras: ExtraPayment[] = [
     ...listed.flatMap((extra) => {
       const fate = network?.fates[extra.outpoint];
       // Paid out or given back, or moved into the disputed contract as another coin.
       if (fate && (fate === "dispute" || ENDS.includes(fate))) return [];
-      return [{ ...extra, state: (fate && STATES[fate]) ?? "unchecked" }];
+      const state = (fate && STATES[fate]) ?? "unchecked";
+      return [{ ...extra, state: fate === "live" ? live(state) : state }];
     }),
-    ...(network?.underReview ?? []).map((extra) => ({ ...extra, state: "review" as const })),
+    ...(network?.underReview ?? []).map((extra) => ({ ...extra, state: live("review") })),
   ];
   const kept = refunding && !extras.some((extra) => extra.outpoint === refunding.outpoint);
   return { extras, rows: kept ? [...extras, refunding] : extras };

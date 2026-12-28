@@ -243,7 +243,9 @@ export function usePaymentCoin(verified: VerifiedPayment | null, hint: string | 
       const facts = {
         values: Object.fromEntries(coins.map(({ coin }) => [outpointOf(coin), coin.value])),
         extras: {
-          fates: Object.fromEntries(history.map((c) => [outpointOf(c.coin), c.fate])),
+          fates: Object.fromEntries(
+            history.filter((c) => c.funded).map((c) => [outpointOf(c.coin), c.fate])
+          ),
           underReview: extrasUnderReview(history, hint),
         },
         firstSeenMs: funded.length > 0 ? Math.min(...funded) : null,

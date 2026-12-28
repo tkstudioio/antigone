@@ -114,7 +114,9 @@ describe("a customer who paid twice", () => {
   it("says that an extra payment is what remains after a refund", () => {
     for (const extraCoins of [[listed], seen("refundable"), seen("review")]) {
       const { text } = flagText("extra_coin", { ...twice, status: "refunded", extraCoins });
-      expect(text).toMatch(/already went back.*nothing would be left/);
+      expect(text).toMatch(/already refunded.*still here/);
+      // The refund may have been partial, and left the merchant their share.
+      expect(text).not.toMatch(/nothing/);
     }
   });
 });

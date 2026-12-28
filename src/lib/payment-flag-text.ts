@@ -162,7 +162,7 @@ function extraCoinText(
   if (status === "refunded") {
     return {
       label: "Another payment left",
-      text: "One payment already went back to the customer, and this extra one is what remains. Refund it only if you mean to give that back too: nothing would be left for you here.",
+      text: "This payment was already refunded, and the extra one is still here. Refund it only if you mean to give that back too.",
       actionable: true,
     };
   }

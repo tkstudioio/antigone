@@ -240,6 +240,9 @@ extra coin can go back. The payment's page holds each listed coin against the ne
 | paid out or given back                                          | drops it, whatever the gateway still lists                                         |
 | not read yet, or its spend cannot be read                       | "not checked", button disabled                                                     |
 
+A live extra coin beside no other funded coin that is live or ended (the payment's own is swept, on-chain or carries an
+asset) is also "cannot be refunded from here": `pickExtraCoin` would refuse it, as it may be the payment itself.
+
 A list row has the flags only: beside `carries_asset` or `swept` it says "Check the extra payment".
 
 | Flag                | Set when                                                                                                                                                           |
@@ -615,6 +618,14 @@ windows 300 s / 150 s; about 4,000 sats) covers the dispute outcomes. Details:
   a terminal status (`released`, `refunded`, `resolved`), or after it left the tick's watch list
   (e.g. an `expired` payment past its `arbitrateBy`), is never read by the watcher: nothing lists a
   `bounce` or `claim` for it, nobody renews it, and the operator sweeps it at its batch expiry.
+- **A second coin the buyer also disputed is left alone.** The pay page lets a buyer who paid twice report a problem with
+  each coin. The jobs then renew and settle only the payment's own: the other, at the disputed script, is not in
+  `extraCoins` and gets neither `renew` nor `fallback`. With the default windows it expires (at most 7 days after it arrived)
+  before `arbitrateBy` (10 days after registration), and the operator can sweep it. Until that expiry the merchant can
+  refund it (**Refund extra** on the payment's page), and in the last `renewalWindow` before it anyone can `renew` it,
+  which starts a new batch; the pay page offers that under "Advanced" for one disputed coin at a time, the payment's own first. The contract
+  also allows `arbitrate` until `arbitrateBy`, `partialRefund`, and `fallback` after `arbitrateBy` if the coin was
+  renewed until then; the app offers the first two only for the payment's own coin.
 - **Merchants are cheap.** Taking turns by merchant does not stop somebody with many merchant accounts;
   the places per kind and the order by waiting time do, so such a flood slows the kind it is in (the
   `2n / p` bound) and no other.
