@@ -1,6 +1,6 @@
 "use client";
 
-import { use } from "react";
+import { use, useState } from "react";
 import {
   Alert,
   AlertDescription,
@@ -139,6 +139,7 @@ function PaymentView({
   const verified = verification.status === "verified" ? verification.verified : null;
   const key = useMerchantKey();
   const live = COIN_LIVE.includes(payment.status);
+  const [refunding, setRefunding] = useState(false);
   // The payment's funds as the network shows them at the verified contract. The gateway's own
   // outpoint is used only until that read answers, and its value never for a refund.
   const found = network.data?.coin ?? null;
@@ -229,16 +230,17 @@ function PaymentView({
           </span>
         }
         actions={
-          coin && (
+          (coin || refunding) && (
             <RefundDialog
               paymentId={payment.id}
               verified={verified}
-              outpoint={coin}
+              outpoint={coin ?? ""}
               lastSeenValue={found?.coin.value ?? null}
               refundAddress={payment.buyerRefundAddress}
               allowPartial={partialRefund}
               disputed={disputedNow}
               items={payment.items}
+              onOpenChange={setRefunding}
             />
           )
         }

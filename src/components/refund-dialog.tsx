@@ -43,6 +43,7 @@ export function RefundDialog({
   items = [],
   label = "Refund…",
   extra,
+  onOpenChange: onOpenChanged,
 }: {
   paymentId: string;
   verified: VerifiedPayment | null;
@@ -59,6 +60,8 @@ export function RefundDialog({
   label?: string;
   /** These funds are an extra payment, not the payment's own. */
   extra?: boolean;
+  /** A sent refund takes the funds away: the page keeps the dialog while it is open, for its result. */
+  onOpenChange?: (open: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<Mode>("full");
@@ -68,6 +71,7 @@ export function RefundDialog({
   function onOpenChange(next: boolean) {
     if (refund.isPending) return;
     setOpen(next);
+    onOpenChanged?.(next);
     if (!next) {
       setMode("full");
       setStep("choose");
