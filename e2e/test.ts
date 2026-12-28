@@ -8,6 +8,12 @@ import {
 import { createFundedWallet, type TestWallet } from "../scripts/lib/test-wallet";
 import { APP_URL, newClientAddress, OPERATOR_URL } from "./ports";
 
+/**
+ * For all the tests of a file. The most one pays is 10,000 (`wallet-money.spec.ts`, two deposits), and the
+ * faucet has a daily limit.
+ */
+const WALLET_FUNDS = 10_000;
+
 /** What a signed-in page logs because no operator answers: its wallet cannot start or follow coins. */
 function isOperatorOffline(message: ConsoleMessage) {
   return (
@@ -136,8 +142,9 @@ export const test = base.extend<
     allowErrors: (pattern: RegExp) => void;
     openBrowser: () => Promise<Page>;
     customerPage: Page;
+    wallet: TestWallet;
   },
-  { setupRunning: void; wallet: TestWallet }
+  { setupRunning: void; walletFor: (file: string) => Promise<TestWallet> }
 >({
   setupRunning: [
     async ({}, use) => {
@@ -146,14 +153,28 @@ export const test = base.extend<
     },
     { scope: "worker", auto: true },
   ],
-  // One for all the tests of a file, which run in turn: the sats take a minute or more to arrive.
-  wallet: [
+  // One for all the tests of a file, which run in turn: the sats take a minute or more to arrive. The next
+  // file gets its own, also when the same worker runs it.
+  walletFor: [
     async ({}, provide) => {
-      const wallet = await createFundedWallet();
-      await provide(wallet);
-      await wallet.close();
+      let last: { file: string; wallet: TestWallet } | null = null;
+      await provide(async (file) => {
+        if (last?.file === file) return last.wallet;
+        await last?.wallet.close();
+        last = null;
+        const wallet = await createFundedWallet(WALLET_FUNDS);
+        last = { file, wallet };
+        return wallet;
+      });
+      await (last as { wallet: TestWallet } | null)?.wallet.close();
     },
-    { scope: "worker", timeout: 240_000 },
+    { scope: "worker" },
+  ],
+  wallet: [
+    async ({ walletFor }, provide, testInfo) => {
+      await provide(await walletFor(testInfo.file));
+    },
+    { timeout: 240_000 },
   ],
   operatorOffline: [false, { option: true }],
   mutinynet: [false, { option: true }],
