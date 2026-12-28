@@ -50,9 +50,11 @@ export const arkadeAddressOf = (pubkey: string) =>
     unilateralExitDelay: BigInt(OPERATOR_INFO.unilateralExitDelay),
   });
 
+/** A valid key of nobody. */
+export const newPubkey = () => derivePubkey(mnemonicToPrivateKey(generateMnemonic(), ""));
+
 /** A valid address of nobody's wallet. */
-export const newArkadeAddress = () =>
-  arkadeAddressOf(derivePubkey(mnemonicToPrivateKey(generateMnemonic(), "")));
+export const newArkadeAddress = () => arkadeAddressOf(newPubkey());
 
 /** Passes a request on to mutinynet and its answer back as it comes (event streams never end). */
 function forward(request: IncomingMessage, response: ServerResponse) {
