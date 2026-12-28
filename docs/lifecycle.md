@@ -69,8 +69,8 @@ lost compare-and-set writes none, and two racing runs write exactly one. The tic
 events after the sync ([merchant/webhooks.md](merchant/webhooks.md)). `transition` takes a guard too: every transition the
 watcher makes also requires the coin it saw (`coinOutpoint`; `null` for `→ paid`, so two runs that
 saw different first coins cannot both record one). Non-status updates (expiry, renewal, underpaid
-coin, `extraCoins`) are compare-and-set too, on `status` and `coinOutpoint` (and the previous
-`extraCoins`). **A run that loses any compare-and-set stops for that payment**: it queues nothing,
+coin, `extraCoins`, `disputedExtras`) are compare-and-set too, on `status` and `coinOutpoint` (and the previous
+value). **A run that loses any compare-and-set stops for that payment**: it queues nothing,
 judges no other coin and adds no flag of its own observations, since its view is stale (R-P2-28);
 the flags tied to a write it already won (`underpaid`; `bounced` is written with its transition)
 are still saved (R-P2-29). Flags
@@ -176,6 +176,24 @@ needs: dust anybody sends there takes no slot of the tick.
 
 Coins with a non-integer or non-positive value, or a malformed outpoint, are ignored.
 
+<a id="disputed-extras"></a>
+
+**A second coin the buyer also disputed.** A buyer who paid twice can report a problem with each coin, or only with
+the extra one. Every **funded**, unspent coin at the **disputed** script other than the payment's own gets `renew` in its
+window and `fallback` after `arbitrateBy`, whatever the payment's status and also after it settled, until the coin is
+gone. Its spends move nothing of the payment: no status, `verdict`, `refundedAmount`, `txids` or webhook. An unfunded
+one is a stranger's and is ignored. One with an asset is renewed but gets no `fallback` (`carries_asset`); one swept or
+put on-chain is flagged and let go.
+
+- **Remembered in `disputedExtras`** (JSON `["txid:vout"]`, null when none), which keeps the payment on the watch list and
+  gives `storedSpends` its coins. Not in `extraCoins`: that is a public field, of coins at the open script, which
+  the merchant is told will be claimed.
+- **Written** by compare-and-set and without moving `updatedAt`, except when the payment settles: then in the
+  transition's own write, so no crash in between loses the coin.
+- **Dropped** only when seen spent by an Arkade transaction, renewed into a coin that is here, put on-chain or swept.
+  One the indexer does not show, or whose renewal is not indexed yet, stays for the next run. When a settled payment's
+  extra coin was just disputed and its new coin is not indexed yet, that coin is remembered from the transaction.
+
 ## Following the coin
 
 Once the payment has a coin (`paid`, `disputed`, or an underpaid `awaiting_payment`/`expired`),
@@ -215,7 +233,7 @@ reports `isSpent`, `spentBy`, `arkTxId`, `settledBy` or `isUnrolled` (`isCoinSpe
   payment leaves the renewal job's list (`coinDueAt` null). Only the merchant and the buyer together can move the
   coin ([contract.md](contract.md#what-the-contract-cannot-enforce)). The walk counts as unfinished, so other coins
   at the scripts are still renewed and settled. A funded extra coin put on-chain raises the same flag and leaves
-  `extraCoins`; dust does not. If the coins cannot be read, the stored spends of such a coin end as `duplicate`
+  `extraCoins` or `disputedExtras`; dust does not. If the coins cannot be read, the stored spends of such a coin end as `duplicate`
   (the spend job reads the coin first): nothing is submitted and nothing counts toward `spend_failing`;
 - anything else: left as it is.
 
@@ -254,7 +272,7 @@ A list row has the flags only: beside `carries_asset` or `swept` it says "Check 
 | `late`              | the payment was paid by a coin created after its pay deadline (`expiresAt`); written with the transition, so `payment.paid` carries it                             |
 | `extra_coin`        | other funded coins sit at the payment's address (`extraCoins`)                                                                                                     |
 | `bounced`           | the payment's own coin was bounced back to the buyer                                                                                                               |
-| `swept`             | the operator swept the batch of the payment's coin or of an extra coin                                                                                             |
+| `swept`             | the operator swept the batch of the payment's coin or of an extra coin, disputed or not                                                                            |
 | `unclassified`      | a spend of the payment's coin did not match a function that moves its status                                                                                       |
 | `no_watch_data`     | the payment has no stored `disputeScript`/`contractLeaves`: it cannot be watched                                                                                   |
 | `ambiguous_renewal` | the payment's coin was renewed with another coin and their renewals cannot be told apart                                                                           |
@@ -329,7 +347,7 @@ registered before these columns existed) is flagged `no_watch_data` and not watc
    to run is a backlog.** `webhooks` counts the deliveries (attempted, delivered, retrying, failed,
    noEndpoint, held). `pending` lists the keyless spends due: `bounce` (unfunded coins
    other than the payment's), `claim` (the payment's coin unless disputed, and extra coins, past
-   `claimAt`), `fallback` (`disputed`, past `arbitrateBy`), `renew` (any of these coins within
+   `claimAt`), `fallback` (the payment's coin when `disputed`, and other disputed coins, past `arbitrateBy`), `renew` (any of these coins within
    `renewalWindow` of its expiry). `spends` is what this run did with each claim, bounce and
    fallback (outcomes below). The route answers counts only:
    `{ watched, covered, deferred, transitions, pending, spends: { <outcome>: n }, webhooks }`.
@@ -341,14 +359,14 @@ on reading the whole watch list, and no kind of payment, merchant or stuck payme
 others out. The watch list: `awaiting_payment`, `paid`, `disputed`; `expired` payments with a contract
 until their `arbitrateBy` (late payments), with a coin (an underpaid one: until it settles) or with a coin to
 bounce (until it is gone); any
-payment with `extraCoins`. Its kinds, in order:
+payment with `extraCoins` or [`disputedExtras`](#disputed-extras). Its kinds, in order:
 
-| Kind      | Payments                                                                                                                                                             | Places in turn |
-| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
-| `due`     | with a coin, and past `claimAt` (not disputed) or `arbitrateBy` (disputed), or with a coin in its renewal window (`coin_due_at`), or never read                      | 75             |
-| `money`   | any other with a coin (`paid`, `disputed`, underpaid, extra coins)                                                                                                   | 50             |
-| `waiting` | `awaiting_payment` without a coin; an expired one with a coin to bounce                                                                                              | 100            |
-| `tail`    | expired without a coin, only when due: on every tick for 2 h after the deadline, then every 6 h (`TAIL_INTERVAL_MS`), and once more in the hour before `arbitrateBy` | 100            |
+| Kind      | Payments                                                                                                                                                                      | Places in turn |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| `due`     | with a coin, and past `claimAt` (with a coin that can be claimed) or `arbitrateBy` (with a disputed one), or with a coin in its renewal window (`coin_due_at`), or never read | 75             |
+| `money`   | any other with a coin (`paid`, `disputed`, underpaid, extra coins, disputed or not)                                                                                           | 50             |
+| `waiting` | `awaiting_payment` without a coin; an expired one with a coin to bounce                                                                                                       | 100            |
+| `tail`    | expired without a coin, only when due: on every tick for 2 h after the deadline, then every 6 h (`TAIL_INTERVAL_MS`), and once more in the hour before `arbitrateBy`          | 100            |
 
 - **Places.** The page takes 75 `due`, 50 `money`, 100 `waiting`, 100 `tail`, then 75 `due` again, and
   so on. A kind with fewer payments leaves its places to the others. A run cut short by time has
@@ -618,14 +636,11 @@ windows 300 s / 150 s; about 4,000 sats) covers the dispute outcomes. Details:
   a terminal status (`released`, `refunded`, `resolved`), or after it left the tick's watch list
   (e.g. an `expired` payment past its `arbitrateBy`), is never read by the watcher: nothing lists a
   `bounce` or `claim` for it, nobody renews it, and the operator sweeps it at its batch expiry.
-- **A second coin the buyer also disputed is left alone.** The pay page lets a buyer who paid twice report a problem with
-  each coin. The jobs then renew and settle only the payment's own: the other, at the disputed script, is not in
-  `extraCoins` and gets neither `renew` nor `fallback`. With the default windows it expires (at most 7 days after it arrived)
-  before `arbitrateBy` (10 days after registration), and the operator can sweep it. Until that expiry the merchant can
-  refund it (**Refund extra** on the payment's page), and in the last `renewalWindow` before it anyone can `renew` it,
-  which starts a new batch; the pay page offers that under "Advanced" for one disputed coin at a time, the payment's own first. The contract
-  also allows `arbitrate` until `arbitrateBy`, `partialRefund`, and `fallback` after `arbitrateBy` if the coin was
-  renewed until then; the app offers the first two only for the payment's own coin.
+- **A second disputed coin is kept alive, not decided.** The jobs renew it and send it back after `arbitrateBy`
+  ([above](#disputed-extras)), but the app offers `partialRefund` only for the payment's own coin, and the arbiter's list
+  shows only payments in status `disputed` ([contract/dispute.md](contract/dispute.md#two-disputed-payments)).
+  A settled payment whose second coin was disputed before this was built, and that neither carries `extra_coin` nor
+  has a stored reason, was not found by the migration: until its coin expires, only the buyer's page and the merchant's reach it.
 - **Merchants are cheap.** Taking turns by merchant does not stop somebody with many merchant accounts;
   the places per kind and the order by waiting time do, so such a flood slows the kind it is in (the
   `2n / p` bound) and no other.
@@ -652,7 +667,7 @@ windows 300 s / 150 s; about 4,000 sats) covers the dispute outcomes. Details:
 ## Entities
 
 `Payment` columns the watcher writes: `status`, `paidAt`, `paidAmount` (BigInt, the payment's
-coin's value; a number in the API), `coinOutpoint`, `extraCoins` (JSON), `vtxoExpiresAt`,
+coin's value; a number in the API), `coinOutpoint`, `extraCoins` (JSON), `disputedExtras` (JSON, [above](#disputed-extras)), `vtxoExpiresAt`,
 `lastRenewedAt`, `settledAt`, `verdict` (`arbitrate` | `fallback`), `refundedAmount` (BigInt, on `refunded`), `refundedItems` (JSON, with it), `txids` (JSON
 array: the funding coin's txid, then each Arkade transaction that spent the payment's coin),
 `flags` (column `flag`, above), and the jobs' bookkeeping `lastSyncedAt`, `watchedAt`, `syncClaimedAt`,

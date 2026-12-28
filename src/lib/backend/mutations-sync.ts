@@ -17,7 +17,13 @@ import {
 import type { PaymentParams } from "@/lib/contract/params";
 import { CONTRACT_DUST, isCoinSpent, isFundedValue, isStranded } from "@/lib/contract/spend";
 import { parseRefundOffer } from "@/lib/backend/query-payments";
-import { claimPublicSync, publicSyncWait, setCoinDue, stampSynced } from "@/lib/backend/watch-list";
+import {
+  claimPublicSync,
+  publicSyncWait,
+  setCoinDue,
+  setDisputedExtras,
+  stampSynced,
+} from "@/lib/backend/watch-list";
 import { addFlag, type PaymentFlag } from "@/lib/payment-flags";
 import {
   fullItemRefunds,
@@ -203,6 +209,7 @@ const WATCH_SELECT = {
   coinOutpoint: true,
   paidAmount: true,
   extraCoins: true,
+  disputedExtras: true,
   txids: true,
   claimAt: true,
   arbitrateBy: true,
@@ -240,6 +247,7 @@ export async function storedSpends(ids: string[], now: Date): Promise<PendingSpe
       status: true,
       coinOutpoint: true,
       extraCoins: true,
+      disputedExtras: true,
       claimAt: true,
       arbitrateBy: true,
     },
@@ -259,6 +267,7 @@ export async function storedSpends(ids: string[], now: Date): Promise<PendingSpe
         : []),
       // Extra coins are at the open script whatever became of the payment.
       ...extrasOf(row.extraCoins).flatMap((extra) => spendsOf(extra.outpoint, false)),
+      ...disputedExtrasOf(row.disputedExtras).flatMap((coin) => spendsOf(coin, true)),
     ];
   });
 }
@@ -279,6 +288,10 @@ export async function withStoredSpends(
 }
 
 const extrasOf = (text: string | null) => (text ? (JSON.parse(text) as ExtraCoin[]) : []);
+const disputedExtrasOf = (text: string | null) => (text ? (JSON.parse(text) as string[]) : []);
+/** Whether a sync still has coins to follow: a settled payment only while an extra one is left. */
+const isWatched = (row: Pick<WatchRow, "status" | "extraCoins" | "disputedExtras">) =>
+  OPEN.includes(row.status) || row.extraCoins !== null || row.disputedExtras !== null;
 
 /** Same logic as the tick, for one payment, whenever it was last read. */
 export async function syncPayment(
@@ -310,12 +323,11 @@ export async function syncPublicPayment(
   const read = () =>
     db.payment.findUnique({
       where: { id: paymentId },
-      select: { status: true, contractAddress: true, extraCoins: true },
+      select: { status: true, contractAddress: true, extraCoins: true, disputedExtras: true },
     });
   const payment = await read();
   if (!payment) return null;
-  const canMove =
-    payment.contractAddress && (OPEN.includes(payment.status) || payment.extraCoins !== null);
+  const canMove = payment.contractAddress && isWatched(payment);
   if (!canMove) return { status: payment.status, read: false };
   if (await claimPublicSync(paymentId, now)) {
     const { skipped } = await syncPayment(paymentId, now, PUBLIC_SYNC_TIMEOUT_MS);
@@ -331,7 +343,7 @@ export async function syncPublicPayment(
 
 /**
  * Sync payments against the indexer: their coins (`readCoins`), then each payment on its own.
- * Watched: the open statuses, and any payment with extra coins (whatever its status). A payment
+ * Watched: the open statuses, and any payment with extra coins, disputed or not (`isWatched`). A payment
  * whose coins could not be read, whose walk took more than {@link PAYMENT_TIMEOUT_MS}, or that
  * throws, is logged, reported in `skipped` and left for the next run; the others go on. After
  * `timeoutMs` the rest is skipped: the reads get only {@link READ_SHARE} of it, so that the payments
@@ -357,7 +369,7 @@ export async function syncRows(
   const synced: string[] = [];
   const watched: { row: WatchRow; contract: WatchedContract }[] = [];
   for (const row of rows) {
-    if (!OPEN.includes(row.status) && !row.extraCoins) continue;
+    if (!isWatched(row)) continue;
     try {
       const contract = await watchedContract(row);
       if (contract) watched.push({ row, contract });
@@ -376,6 +388,7 @@ export async function syncRows(
       known: [
         ...(row.coinOutpoint ? [row.coinOutpoint] : []),
         ...extrasOf(row.extraCoins).map((extra) => extra.outpoint),
+        ...disputedExtrasOf(row.disputedExtras),
       ],
     })),
     timeoutMs * READ_SHARE
@@ -593,6 +606,33 @@ async function advance(
     return true;
   };
 
+  let disputedExtras = row.disputedExtras;
+  /** The live funded coins at the disputed script other than the payment's own. */
+  const otherDisputed = () =>
+    all
+      .filter((c) => c.script === contract.disputeScript && !spent(c) && !c.isSwept)
+      .filter((c) => outpoint(c) !== coinRef && isFunded(params, c.value))
+      .sort(byAge);
+  /**
+   * Those to remember (`disputed_extras`), plus the recorded ones not proven gone: spent by an Arkade
+   * transaction, put on-chain, swept, or renewed into a coin that is here. Nothing else keeps a
+   * settled payment on the watch list, so a coin the indexer does not show (yet) is not dropped.
+   */
+  const disputedToKeep = (alsoKnown: string[] = []): string | null => {
+    const isGone = (ref: string) => {
+      const c = all.find((other) => outpoint(other) === ref);
+      if (!c || view.partial) return false;
+      if (!spent(c)) return Boolean(c.isSwept);
+      if (c.arkTxId || isStranded(c)) return true;
+      return Boolean(c.settledBy) && renewalOf(contract, c, all).kind !== "none";
+    };
+    const refs = new Set([
+      ...otherDisputed().map(outpoint),
+      ...[...disputedExtrasOf(row.disputedExtras), ...alsoKnown].filter((ref) => !isGone(ref)),
+    ]);
+    return refs.size > 0 ? JSON.stringify([...refs]) : null;
+  };
+
   const isSound = (coin: IndexedCoin) => unsoundness(coin, now).length === 0;
   /** The coin the buyer sent, when `coin` is the renewal of one (of a renewal, and so on). */
   const originOf = (coin: IndexedCoin): IndexedCoin => {
@@ -746,6 +786,10 @@ async function advance(
         patch.settledAt = now;
         // Settled: no offer can apply any more.
         patch.merchantRefundOffer = null;
+        // With the status that takes the payment off the watch list, what must keep it there. Only
+        // ever added here: this write does not compare what another run may have recorded.
+        const left = disputedToKeep();
+        if (left) patch.disputedExtras = disputedExtras = left;
       }
       if (to === "refunded") {
         // What the buyer received: the whole coin for a refund or bounce, the buyer's leg of a
@@ -822,7 +866,7 @@ async function advance(
     break; // spent otherwise: nothing the watcher can classify
   }
   // The same for any other coin of the buyer's (dust says nothing about the payment).
-  if (openCoins.some((c) => isStranded(c) && isFunded(params, c.value))) flags.add("unrolled");
+  if (all.some((c) => isStranded(c) && isFunded(params, c.value))) flags.add("unrolled");
 
   // 3. Every other unspent coin at the open script, judged only when the walk reached the end of
   // the payment's chain (a coin after an unfinished walk may be the payment's own renewal).
@@ -852,6 +896,28 @@ async function advance(
       if (claimDue && submittable) others.push({ paymentId: row.id, action: "claim", coin: ref });
       if (renewDue(coin)) others.push({ paymentId: row.id, action: "renew", coin: ref });
     }
+    // 4. The other coins at the disputed script: the buyer paid more than once and reported a problem
+    // with another payment too. Renewed, and refunded by `fallback` after T2, like the payment's own
+    // disputed coin, until they are gone; their spends never move the status either. Not in
+    // `extraCoins`, which the API says are at the open script. Unfunded ones are a stranger's: ignored.
+    for (const coin of otherDisputed()) {
+      const ref = outpoint(coin);
+      if (carriesAsset(coin)) flags.add("carries_asset");
+      if (fallbackDue && isSubmittable(coin, now)) {
+        others.push({ paymentId: row.id, action: "fallback", coin: ref });
+      }
+      if (renewDue(coin)) others.push({ paymentId: row.id, action: "renew", coin: ref });
+    }
+    if (all.some((c) => c.isSwept && !spent(c) && isFunded(params, c.value))) flags.add("swept");
+    // Written before `extraCoins`: a coin that moved from one to the other is never in neither.
+    const known = OPEN.includes(status) ? [] : await disputedNotIndexed(row, contract, all, signal);
+    const keep = disputedToKeep(known);
+    if (keep !== disputedExtras) {
+      const seen = { status, coinOutpoint: coinRef, extraCoins, disputedExtras };
+      if (!(await setDisputedExtras(row.id, seen, keep))) return await lost();
+      disputedExtras = keep;
+    }
+
     // Known extra coins a partial view does not show are not gone.
     if (!view.partial) extraCoins = extras.length > 0 ? JSON.stringify(extras) : null;
     if (extraCoins !== row.extraCoins) {
@@ -896,20 +962,38 @@ async function advance(
 
   // No coin of its own, only some to bounce: the tick must come back until they are gone, however
   // long the payment has been expired.
-  if (!coinRef && !extraCoins && pending.some((p) => p.action === "bounce")) {
+  if (!coinRef && !extraCoins && !disputedExtras && pending.some((p) => p.action === "bounce")) {
     coinDueAt = row.coinDueAt ?? now;
   }
   let due = coinDueAt as Date | null; // assigned in a closure, which the compiler cannot see
   // The coin the recorded time is about may be one a partial view does not show.
   if (view.partial && row.coinDueAt && (!due || row.coinDueAt < due)) due = row.coinDueAt;
   if (due?.getTime() !== row.coinDueAt?.getTime()) {
-    const seen = { status, coinOutpoint: coinRef, extraCoins };
+    const seen = { status, coinOutpoint: coinRef, extraCoins, disputedExtras };
     if (!(await setCoinDue(row.id, seen, due))) return await lost();
   }
 
   for (const flag of wonFlags) flags.add(flag);
   await addFlags(row.id, flags);
   return { transitions, pending };
+}
+
+/**
+ * The disputed coins of a settled payment's extra coins that the indexer does not show yet: the buyer
+ * has just disputed them. With the extra coin gone, nothing else says that the payment has a coin left.
+ */
+async function disputedNotIndexed(
+  row: WatchRow,
+  contract: WatchedContract,
+  coins: IndexedCoin[],
+  signal: AbortSignal
+): Promise<string[]> {
+  const recorded = new Set(extrasOf(row.extraCoins).map((extra) => extra.outpoint));
+  const moved = coins.filter(
+    (c) => c.arkTxId && recorded.has(outpoint(c)) && !coins.some((n) => n.txid === c.arkTxId)
+  );
+  const spends = await Promise.all(moved.map((c) => classifyArkadeTx(contract, c, signal)));
+  return moved.flatMap((c, i) => (spends[i]?.fn === "dispute" ? [`${c.arkTxId}:0`] : []));
 }
 
 /**

@@ -62,7 +62,8 @@ const before = (now: Date, ms: number) => ts(new Date(now.getTime() - ms));
  * The payments whose coins the jobs follow: `awaiting_payment`, `paid`, `disputed`; `expired`
  * payments with a contract until their `arbitrateBy` (a late payment still moves `expired → paid`),
  * with a coin (one that did not make it paid, until it settles) or with a coin to bounce (until it
- * is gone); and any payment with extra coins, whatever its status.
+ * is gone); and any payment with extra coins, in the open contract or in the disputed one, whatever
+ * its status.
  *
  * Each branch has its own index (prisma/schema.prisma), because settled payments, which nobody
  * watches, are most of the table: keep the conditions as the partial indexes state them.
@@ -70,6 +71,7 @@ const before = (now: Date, ms: number) => ts(new Date(now.getTime() - ms));
 const watched = (now: Date) => Prisma.sql`(
   status IN ('awaiting_payment', 'paid', 'disputed')
   OR extra_coins IS NOT NULL
+  OR disputed_extras IS NOT NULL
   OR (status = 'expired' AND coin_outpoint IS NOT NULL)
   OR (status = 'expired' AND contract_address IS NOT NULL AND arbitrate_by > ${ts(now)})
   OR (status = 'expired' AND coin_due_at IS NOT NULL)
@@ -79,17 +81,24 @@ const watched = (now: Date) => Prisma.sql`(
 const HOLDS_COIN = Prisma.sql`(
   status IN ('paid', 'disputed')
   OR extra_coins IS NOT NULL
+  OR disputed_extras IS NOT NULL
   OR (status = 'awaiting_payment' AND coin_outpoint IS NOT NULL)
   OR (status = 'expired' AND coin_outpoint IS NOT NULL)
 )`;
 
-/** The kind of a watched payment, or null: an expired one without a coin, looked at recently. */
+/**
+ * The kind of a watched payment, or null: an expired one without a coin, looked at recently. A settled
+ * payment is due at `claim_at` only for a coin in the open contract: one with nothing but a disputed
+ * coin left must not hold a place among the money due until `arbitrate_by`.
+ */
 const tier = (now: Date) => Prisma.sql`CASE
   WHEN ${HOLDS_COIN} AND (
     last_synced_at IS NULL
     OR coin_due_at <= ${ts(now)}
-    OR (status <> 'disputed' AND claim_at <= ${ts(now)})
-    OR (status = 'disputed' AND arbitrate_by <= ${ts(now)})
+    OR (claim_at <= ${ts(now)}
+      AND (status IN ('awaiting_payment', 'paid', 'expired')
+        OR (status <> 'disputed' AND extra_coins IS NOT NULL)))
+    OR (arbitrate_by <= ${ts(now)} AND (status = 'disputed' OR disputed_extras IS NOT NULL))
   ) THEN 'due'
   WHEN ${HOLDS_COIN} THEN 'money'
   WHEN status = 'awaiting_payment' OR coin_due_at IS NOT NULL THEN 'waiting'
@@ -293,21 +302,45 @@ export async function publicSyncWait(id: string, now: Date, inFlightMs = 0): Pro
   return row?.in_flight ? Math.min(wait, PUBLIC_SYNC_INTERVAL_MS) : wait;
 }
 
+/** What a sync judged a payment's coins by: its bookkeeping writes are compare-and-set on all of it. */
+export type SeenCoins = {
+  status: string;
+  coinOutpoint: string | null;
+  extraCoins: string | null;
+  disputedExtras: string | null;
+};
+
+const unchanged = (seen: SeenCoins) => Prisma.sql`(
+  status = ${seen.status}::payment_status
+  AND coin_outpoint IS NOT DISTINCT FROM ${seen.coinOutpoint}::text
+  AND extra_coins IS NOT DISTINCT FROM ${seen.extraCoins}::text
+  AND disputed_extras IS NOT DISTINCT FROM ${seen.disputedExtras}::text
+)`;
+
+/** Record the payment's other disputed coins (`disputed_extras`); false when another run was first. */
+export async function setDisputedExtras(
+  id: string,
+  seen: SeenCoins,
+  disputedExtras: string | null
+): Promise<boolean> {
+  const count = await db.$executeRaw`
+    UPDATE payment SET disputed_extras = ${disputedExtras}::text
+    WHERE id = ${id} AND ${unchanged(seen)}`;
+  return count === 1;
+}
+
 /**
  * Record when a job must next act on one of the payment's coins (`coin_due_at`). A compare-and-set
  * on everything the caller judged the coins by; false when another run changed it meanwhile.
  */
 export async function setCoinDue(
   id: string,
-  seen: { status: string; coinOutpoint: string | null; extraCoins: string | null },
+  seen: SeenCoins,
   dueAt: Date | null
 ): Promise<boolean> {
   const count = await db.$executeRaw`
     UPDATE payment SET coin_due_at = ${dueAt ? ts(dueAt) : Prisma.sql`NULL`}
-    WHERE id = ${id}
-      AND status = ${seen.status}::payment_status
-      AND coin_outpoint IS NOT DISTINCT FROM ${seen.coinOutpoint}::text
-      AND extra_coins IS NOT DISTINCT FROM ${seen.extraCoins}::text`;
+    WHERE id = ${id} AND ${unchanged(seen)}`;
   return count === 1;
 }
 

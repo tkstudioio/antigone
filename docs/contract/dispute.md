@@ -38,6 +38,16 @@ The server enforces the same cut-offs on the records (`storeDispute`: `claimAt >
 `storeVerdict`: `arbitrateBy > now`); the operator's clock enforces them on the spends. Both
 records are evidence only: the status moves when the watcher sees the transaction.
 
+<a id="two-disputed-payments"></a>
+
+**Two disputed payments.** A buyer who paid twice can dispute both coins, or only the extra one. The jobs renew each and
+send it back with `fallback` after T2 ([lifecycle.md](../lifecycle.md#disputed-extras)); the merchant can refund each. The
+payment's status, verdict and webhooks follow its own coin only. The arbiter's page decides on one coin at a time, the
+payment's own first. While another funded one is there the page still offers a verdict on it, which the contract allows until T2,
+but the gateway keeps one verdict record per payment (409 for a second). Once the payment is `resolved` it is off the
+list and opens only by its address. A payment whose extra coin alone is disputed is not `disputed`: the arbiter
+cannot open it.
+
 ## What each browser verifies
 
 - **Buyer**: the whole contract (`verifyPaymentContract`) before it signs `dispute`; the coin must be

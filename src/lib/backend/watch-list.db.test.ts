@@ -92,6 +92,11 @@ describe("watchPage", () => {
       [await one({ ...COIN, coinDueAt: at(-1) })]: "due",
       [await one({ ...COIN, ...NEVER })]: "due",
       [await one({ status: "released", extraCoins: "[]", claimAt: at(-1) })]: "due",
+      [await one({ status: "resolved", disputedExtras: "[]", arbitrateBy: at(-1) })]: "due",
+      [await one({ status: "paid", disputedExtras: "[]", arbitrateBy: at(-1) })]: "due",
+      [await one({ status: "released", disputedExtras: "[]", coinDueAt: at(-1) })]: "due",
+      // Nothing to do with a disputed coin between T and T2.
+      [await one({ status: "released", disputedExtras: "[]", claimAt: at(-1) })]: "money",
       [await one({ ...COIN, coinDueAt: at(DAY) })]: "money",
       [await one({ ...COIN, status: "disputed", claimAt: at(-1) })]: "money",
       [await one({ ...COIN, status: "expired", arbitrateBy: at(-1), claimAt: null })]: "money",
@@ -204,15 +209,22 @@ describe("renewalPage", () => {
       extraCoins: "[]",
       coinDueAt: at(-5 * HOUR),
     });
+    const byDisputed = await payments(m, 1, {
+      status: "resolved",
+      ...fresh,
+      disputedExtras: "[]",
+      coinDueAt: at(-6 * HOUR),
+    });
     const byExpiry = await payments(m, 1, { ...COIN, ...fresh, vtxoExpiresAt: at(2 * HOUR) });
     await payments(m, 1, { ...COIN, ...fresh, coinDueAt: at(HOUR) });
     await payments(m, 1, { status: "released", ...fresh, coinDueAt: at(-HOUR) }); // settled
 
     const page = await lists.renewalPage(NOW);
     const due = page.items.filter((i) => i.tier === "due").map((i) => i.id);
-    expect(new Set(due)).toEqual(new Set([...byWindow, ...byExtra, ...byExpiry]));
+    expect(new Set(due)).toEqual(new Set([...byWindow, ...byExtra, ...byDisputed, ...byExpiry]));
     expect(due[0]).toBe(byExpiry[0]);
-    expect(due[1]).toBe(byExtra[0]);
+    expect(due[1]).toBe(byDisputed[0]);
+    expect(due[2]).toBe(byExtra[0]);
     // Then money nobody has read, a bounded number.
     const stale = page.items.slice(due.length);
     expect(stale).toHaveLength(lists.RENEWAL_BACKSTOP);

@@ -222,6 +222,10 @@ model Payment {
   coinOutpoint        String?       @map("coin_outpoint")
   // Other unspent funded coins at the open script (JSON [{ outpoint, value }]); null when none.
   extraCoins          String?       @map("extra_coins")
+  // Other funded coins at the disputed script (JSON ["txid:vout"]): the buyer paid more than once and
+  // reported a problem with another payment too. Null when none. Not in the API. Like the jobs'
+  // bookkeeping below, it never moves `updatedAt` by itself.
+  disputedExtras      String?       @map("disputed_extras")
   settledAt           DateTime?     @map("settled_at") @db.Timestamp(6)
   txids               String?       @map("txids")
   verdict             String?       @map("verdict")
@@ -291,6 +295,7 @@ model Payment {
   @@index([arbitrateBy], name: "idx_payment_expired_until", where: raw("(status = 'expired'::payment_status)"))
   @@index([id], name: "idx_payment_expired_coin", where: raw("((status = 'expired'::payment_status) AND (coin_outpoint IS NOT NULL))"))
   @@index([id], name: "idx_payment_extra_coins", where: raw("(extra_coins IS NOT NULL)"))
+  @@index([id], name: "idx_payment_disputed_extras", where: raw("(disputed_extras IS NOT NULL)"))
   @@index([vtxoExpiresAt], name: "idx_payment_coin_expiry", where: raw("(coin_outpoint IS NOT NULL)"))
   @@map("payment")
 }
