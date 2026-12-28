@@ -8,7 +8,32 @@ import { join } from "node:path";
 import { appEnv, migrate, startNextDev, startPostgres } from "../scripts/lib/app-stack";
 import { newAdminKey, saveFeeSettings } from "./fee-settings";
 import { startOperator } from "./operator";
-import { APP_PORT, APP_URL, DB_PORT, OPERATOR_PORT, OPERATOR_URL } from "./ports";
+import {
+  APP_PORT,
+  APP_URL,
+  DB_PORT,
+  DIST_DIR,
+  LOG_NAME,
+  OPERATOR_PORT,
+  OPERATOR_URL,
+  PROFILE,
+  type Profile,
+} from "./ports";
+
+const DAY_SEC = 86_400;
+
+/** What each profile's app has on top of the default one's. */
+const PROFILE_ENV: Record<Profile, Record<string, string>> = {
+  default: {},
+  // Windows short enough for a test to wait out, and a renewal open from the start (a batch lasts 7 days).
+  windows: {
+    NEXT_PUBLIC_ALLOW_TEST_TIMING: "true",
+    DISPUTE_WINDOW_DAYS: String(180 / DAY_SEC),
+    ARBITRATION_DAYS: String(120 / DAY_SEC),
+    RENEW_WINDOW_HOURS: "167.98",
+  },
+  lightning: { NEXT_PUBLIC_LIGHTNING_ENABLED: "true" },
+};
 
 function assertPortFree(port: number, variable: string) {
   return new Promise<void>((resolve, reject) => {
@@ -22,6 +47,10 @@ function assertPortFree(port: number, variable: string) {
 }
 
 export default async function globalSetup() {
+  // It becomes `NEXT_DIST_DIR`: a directory of the checkout, and Next may delete what is in it.
+  if (!/^\.?[\w-][\w.-]*$/.test(DIST_DIR)) {
+    throw new Error(`E2E_DIST_DIR is "${DIST_DIR}": a directory name, without a path`);
+  }
   await assertPortFree(APP_PORT, "E2E_APP_PORT");
   await assertPortFree(DB_PORT, "E2E_DB_PORT");
   await assertPortFree(OPERATOR_PORT, "E2E_OPERATOR_PORT");
@@ -35,22 +64,29 @@ export default async function globalSetup() {
   };
   try {
     operator = await startOperator();
+    const cronSecret = randomBytes(24).toString("hex");
     const env = appEnv({
       DATABASE_URL: postgres.url,
       APP_URL,
       NEXTAUTH_URL: APP_URL,
       NEXTAUTH_SECRET: randomBytes(32).toString("hex"),
-      CRON_SECRET: randomBytes(24).toString("hex"),
+      CRON_SECRET: cronSecret,
       AT_REST_KEY: randomBytes(32).toString("base64"),
       ADMIN_PUBKEY: admin.pubkey,
       NEXT_PUBLIC_ARK_OPERATOR_URL: OPERATOR_URL,
-      NEXT_DIST_DIR: ".next-playwright",
+      NEXT_DIST_DIR: DIST_DIR,
       NEXT_TELEMETRY_DISABLED: "1",
+      ...PROFILE_ENV[PROFILE],
     });
     migrate(env);
-    const logFile = join(tmpdir(), "antigone-pay-playwright-next.log");
+    const logFile = join(tmpdir(), LOG_NAME);
     app = await startNextDev({ port: APP_PORT, env, logFile });
     await saveFeeSettings(admin);
+    // For the tests: the workers inherit this process's environment, the app does not (`appEnv`).
+    process.env.E2E_ADMIN_WORDS = admin.words;
+    process.env.E2E_ADMIN_PASSPHRASE = admin.passphrase;
+    process.env.E2E_CRON_SECRET = cronSecret;
+    process.env.E2E_DATABASE_URL = postgres.url;
     return stop;
   } catch (error) {
     await stop();

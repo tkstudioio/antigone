@@ -32,7 +32,11 @@
     ".next-e2e/types/**/*.ts",
     ".next-e2e/dev/types/**/*.ts",
     ".next-playwright/types/**/*.ts",
-    ".next-playwright/dev/types/**/*.ts"
+    ".next-playwright/dev/types/**/*.ts",
+    ".next-playwright-windows/types/**/*.ts",
+    ".next-playwright-windows/dev/types/**/*.ts",
+    ".next-playwright-lightning/types/**/*.ts",
+    ".next-playwright-lightning/dev/types/**/*.ts"
   ],
   "exclude": ["node_modules", "spike", ".next-e2e"]
 }

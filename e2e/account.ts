@@ -1,8 +1,10 @@
 // Creating an account through the pages, for every test that needs a signed-in merchant.
 import { randomBytes } from "node:crypto";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { validateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
+import { ADMIN_USERNAME } from "./fee-settings";
+import { runValue } from "./ports";
 import { expect } from "./test";
 
 export const PASSPHRASE = "violet harbor cactus lantern";
@@ -11,6 +13,23 @@ export const step = (page: Page, title: string) =>
   page.getByRole("heading", { level: 1, name: title });
 
 export const newUsername = () => `e2e-${randomBytes(4).toString("hex")}`;
+
+/** `fill` for a secret of the run: a failure does not print what was being typed. */
+export async function fillSecret(field: Locator, value: string, what: string) {
+  await expect(field).toBeEditable();
+  await field.fill(value).catch(() => {
+    throw new Error(`Could not type ${what}`);
+  });
+}
+
+/** Answers the "Unlock {username}" dialog of a signed-in page whose key is gone (a reload). */
+export async function unlock(page: Page, username: string) {
+  const dialog = page.getByRole("dialog", { name: `Unlock ${username}` });
+  const passphrase = username === ADMIN_USERNAME ? runValue("E2E_ADMIN_PASSPHRASE") : PASSPHRASE;
+  await fillSecret(dialog.getByLabel("Passphrase", { exact: true }), passphrase, "the passphrase");
+  await dialog.getByRole("button", { name: "Unlock", exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
 
 /** From the sign-in page to the seed phrase; returns the words shown. */
 export async function chooseUsername(page: Page, username: string) {

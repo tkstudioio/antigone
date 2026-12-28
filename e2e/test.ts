@@ -57,10 +57,13 @@ async function noOperator(context: BrowserContext) {
   );
 }
 
+/** What a test's browsers report, and the console errors it expects. */
+type Errors = { problems: string[]; allowed: RegExp[] };
+
 /** Prepares a browser for a test and collects in `problems` what goes wrong in its page. */
 async function preparePage(
   page: Page,
-  problems: string[],
+  { problems, allowed }: Errors,
   options: { operatorOffline: boolean; mutinynet: boolean }
 ) {
   const context = page.context();
@@ -70,6 +73,8 @@ async function preparePage(
   page.on("pageerror", (error) => problems.push(`uncaught: ${error.stack ?? error.message}`));
   page.on("console", (message) => {
     if (options.operatorOffline && isOperatorOffline(message)) return;
+    // `search`, unlike `test`, does not depend on where a global pattern stopped last.
+    if (allowed.some((pattern) => message.text().search(pattern) >= 0)) return;
     if (message.type() === "error") problems.push(`console: ${message.text()}`);
   });
   await page.exposeFunction("reportCspViolation", (violation: string) => {
@@ -119,10 +124,20 @@ async function assertMutinynet() {
  * Content-Security-Policy (`src/lib/security-headers.ts`). Import `test` and `expect` from here.
  * A test that signs in says `test.use({ operatorOffline: true })`: the errors of the missing operator,
  * and only those, are then expected. One that moves test sats says `test.use({ mutinynet: true })` and
- * reaches the real operator; `wallet` has test sats to pay with. `customerPage` is a second browser, which shares nothing with `page`.
+ * reaches the real operator; `wallet` has test sats to pay with. `openBrowser` opens another browser, which
+ * shares nothing with `page`; `customerPage` is one of them. A test that provokes a console error says which
+ * with `allowErrors`; uncaught exceptions and CSP violations fail it all the same.
  */
 export const test = base.extend<
-  { operatorOffline: boolean; mutinynet: boolean; pageProblems: string[]; customerPage: Page },
+  {
+    operatorOffline: boolean;
+    mutinynet: boolean;
+    pageProblems: string[];
+    allowedErrors: RegExp[];
+    allowErrors: (pattern: RegExp) => void;
+    openBrowser: () => Promise<Page>;
+    customerPage: Page;
+  },
   { setupRunning: void; wallet: TestWallet }
 >({
   setupRunning: [
@@ -143,11 +158,18 @@ export const test = base.extend<
   ],
   operatorOffline: [false, { option: true }],
   mutinynet: [false, { option: true }],
+  allowedErrors: async ({}, provide) => {
+    await provide([]);
+  },
+  allowErrors: async ({ allowedErrors }, provide) => {
+    await provide((pattern) => allowedErrors.push(pattern));
+  },
   pageProblems: [
-    async ({ page, operatorOffline, mutinynet }, use) => {
+    async ({ page, allowedErrors, operatorOffline, mutinynet }, use) => {
       if (mutinynet) await assertMutinynet();
       const problems: string[] = [];
-      await preparePage(page, problems, { operatorOffline, mutinynet });
+      const errors = { problems, allowed: allowedErrors };
+      await preparePage(page, errors, { operatorOffline, mutinynet });
 
       await use(problems);
 
@@ -155,15 +177,23 @@ export const test = base.extend<
     },
     { auto: true },
   ],
-  customerPage: async (
-    { browser, contextOptions, pageProblems, operatorOffline, mutinynet },
+  openBrowser: async (
+    { browser, contextOptions, pageProblems, allowedErrors, operatorOffline, mutinynet },
     provide
   ) => {
-    const context = await browser.newContext(contextOptions);
-    const page = await context.newPage();
-    await preparePage(page, pageProblems, { operatorOffline, mutinynet });
-    await provide(page);
-    await context.close();
+    const contexts: BrowserContext[] = [];
+    await provide(async () => {
+      const context = await browser.newContext(contextOptions);
+      contexts.push(context);
+      const page = await context.newPage();
+      const errors = { problems: pageProblems, allowed: allowedErrors };
+      await preparePage(page, errors, { operatorOffline, mutinynet });
+      return page;
+    });
+    await Promise.all(contexts.map((context) => context.close()));
+  },
+  customerPage: async ({ openBrowser }, provide) => {
+    await provide(await openBrowser());
   },
 });
 

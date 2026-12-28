@@ -1,6 +1,6 @@
 .next
 .next-e2e
-.next-playwright
+.next-playwright*
 playwright-report
 test-results
 out

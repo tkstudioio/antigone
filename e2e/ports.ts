@@ -1,3 +1,27 @@
+const PROFILES = ["default", "windows", "lightning"] as const;
+export type Profile = (typeof PROFILES)[number];
+
+/** Which app the run starts, and which tests it runs against it (docs/testing.md#profiles). */
+function profile(): Profile {
+  const name = process.env.E2E_PROFILE || "default";
+  const known = PROFILES.find((value) => value === name);
+  if (!known) throw new Error(`E2E_PROFILE is "${name}": one of ${PROFILES.join(", ")}`);
+  return known;
+}
+
+export const PROFILE: Profile = profile();
+const SUFFIX = PROFILE === "default" ? "" : `-${PROFILE}`;
+/** The build directory of the run's `next dev`: one per profile, as their bundles differ. */
+export const DIST_DIR = process.env.E2E_DIST_DIR || `.next-playwright${SUFFIX}`;
+export const LOG_NAME = `antigone-pay-playwright-next${SUFFIX}.log`;
+
+/** What the setup drew for this run and left in the environment of the tests (never print it). */
+export function runValue(name: string) {
+  const value = process.env[name];
+  if (value) return value;
+  throw new Error(`${name} is not set: close Playwright (the --ui window too) and start it again`);
+}
+
 // Away from every other script's ports (docs/testing.md); a second checkout can move them.
 export const APP_PORT = Number(process.env.E2E_APP_PORT) || 3300;
 export const DB_PORT = Number(process.env.E2E_DB_PORT) || 5440;

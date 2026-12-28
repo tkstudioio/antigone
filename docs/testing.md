@@ -13,11 +13,14 @@ pnpm test:e2e -g "opens an account"    # the tests whose title matches
 pnpm test:e2e home --headed            # watch it
 pnpm test:e2e home --debug             # step through it with the inspector
 pnpm exec playwright show-report       # the last run's HTML report
+pnpm test:e2e:windows                  # the other profiles, same arguments
+pnpm test:e2e:lightning
 ```
 
 A failed test leaves a screenshot and a trace (DOM snapshots, console, network, step by step) in
 `test-results/` and in the report; `pnpm exec playwright show-trace <trace.zip>` opens one alone. The app's own
-output is in `antigone-pay-playwright-next.log` in the system's temporary directory.
+output is in `antigone-pay-playwright-next.log` (`-windows.log`, `-lightning.log` for the other
+[profiles](#profiles)) in the system's temporary directory.
 
 ## How the app starts and stops
 
@@ -26,7 +29,7 @@ output is in `antigone-pay-playwright-next.log` in the system's temporary direct
 1. it stops if one of its ports is taken;
 2. an embedded Postgres starts in a temporary directory and gets every migration;
 3. `next dev` starts with its own build directory, `.next-playwright/`, so a developer's `next dev` can keep
-   running;
+   running (`E2E_DIST_DIR` names another one, without a path);
 4. once it answers from the database, the fee settings are saved with the admin key of the run
    (`e2e/fee-settings.ts`: 1%), because a gateway without them takes no payments, and the tests begin.
 
@@ -63,6 +66,22 @@ directory and the lines `next dev` adds to `tsconfig.json`.
 The first run compiles the app and takes about a minute, later ones about half of it. Fonts come from Google at
 the first compile (`next/font`), so that one needs the internet.
 
+<a id="profiles"></a>
+
+## Profiles
+
+Some features need an app started differently. `E2E_PROFILE` chooses it, and with it which tests run; the two
+scripts set it (`scripts/e2e-profile.ts`). Each profile has its own build directory and log.
+
+| Profile     | Tests            | The app also gets                                                                 |
+| ----------- | ---------------- | --------------------------------------------------------------------------------- |
+| `default`   | `e2e/`           |                                                                                   |
+| `windows`   | `e2e/windows/`   | test timing: dispute window 180 s, arbitration 120 s, renewal open from the start |
+| `lightning` | `e2e/lightning/` | `NEXT_PUBLIC_LIGHTNING_ENABLED=true`                                              |
+
+The default run skips the two directories. The ports are the same for every profile: move them to run two at once.
+`playwright.config.ts` stops a run after 15 minutes in CI and after 60 elsewhere.
+
 ## Writing a test
 
 Files are `e2e/<what>.spec.ts`. Import `test` and `expect` from `./test`, not from Playwright: that `test` also
@@ -72,6 +91,15 @@ database and run in parallel locally, so each creates the data it needs and coun
 
 The fixture also hides the badge of `next dev`, which would cover the account menu, and gives each test its own
 client address (`x-real-ip`), so that tests do not use up each other's [rate limits](ddos.md).
+
+| Fixture        | What it gives                                                                             |
+| -------------- | ----------------------------------------------------------------------------------------- |
+| `openBrowser`  | another browser that shares nothing with `page`, checked like it and closed at the end    |
+| `customerPage` | one of them, signed in to nothing                                                         |
+| `allowErrors`  | `allowErrors(/pattern/)`: console errors matching it, from then on, do not fail this test |
+| `wallet`       | [test sats](#test-sats) to pay with                                                       |
+
+Uncaught exceptions and CSP violations fail a test whatever it allows.
 
 It runs a development build: the policy also allows `'unsafe-eval'` and local connections, and the report-only
 policy is not sent.
@@ -87,7 +115,19 @@ the browser renders (the buttons and the form of `/login`) or wait for it.
 `e2e/onboarding.spec.ts` goes on from there through the setup wizard, also with the operator's info blocked
 (`page.route`) until the merchant tries again. `createMerchant`
 does both, and `e2e/create-payment.spec.ts` starts there; `createPaymentLink` (`e2e/payment.ts`) goes from the payments
-page to the link of a new payment. `customerPage` is a second browser, signed in to nothing and checked for errors like `page`.
+page to the link of a new payment. After a reload the key is gone: `unlock` answers the dialog, for a merchant and
+for the admin.
+
+**The admin** is the owner the setup saved the fees with (`e2e-owner`). `signInAsAdmin` (`e2e/admin.ts`) restores
+the account through `/restore` and ends on `/admin/disputes`.
+
+**Outside the pages.** `e2e/api.ts`: `createApiKey` (through `/api-keys`, returns the secret), `createPaymentByApi`
+(`POST /api/v1/payments` with it, return URLs filled in) and `runTick` (the [tick](lifecycle.md#the-tick)).
+`sql` (`e2e/database.ts`) runs raw SQL on the run's database; sealed columns are ciphertext there.
+
+The setup hands the tests what it drew for the run in `E2E_ADMIN_WORDS`, `E2E_ADMIN_PASSPHRASE`,
+`E2E_CRON_SECRET` and `E2E_DATABASE_URL`; the app gets none of them. They are worth nothing after the run, and are
+not to be printed all the same: type them with `fillSecret` (`e2e/account.ts`), whose failure says no value.
 
 <a id="paying"></a>
 
@@ -107,8 +147,7 @@ take one to three minutes and are **skipped without a faucet token**, so in CI t
 
 To save time in tests of other pages, a Playwright [setup project](https://playwright.dev/docs/auth) could create an account
 the same way and save the browser state (none yet). The in-memory key is gone after every load, so such a test goes through the unlock dialog
-([auth/keys-vault.md](auth/keys-vault.md)). For tests of the admin pages, `global-setup.ts` must
-hand over the admin key it draws (now used for the fee settings and dropped).
+([auth/keys-vault.md](auth/keys-vault.md)).
 
 <a id="captures"></a>
 

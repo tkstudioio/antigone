@@ -13,15 +13,20 @@ import {
   SIGNATURE_HEADER,
   TIMESTAMP_HEADER,
 } from "@/lib/auth/signed-envelope";
-import { derivePubkey } from "@/lib/utils";
+import { derivePubkey, generateMnemonic, mnemonicToPrivateKey } from "@/lib/utils";
 import { OPERATOR_INFO } from "./operator";
 import { APP_URL } from "./ports";
 
 export const FEE_BPS = 100;
 
+export const ADMIN_USERNAME = "e2e-owner";
+
+/** Derived from words, so that a browser can restore the account (`e2e/admin.ts`). */
 export function newAdminKey() {
-  const privateKey = randomBytes(32).toString("hex");
-  return { privateKey, pubkey: derivePubkey(privateKey) };
+  const words = generateMnemonic();
+  const passphrase = randomBytes(12).toString("hex");
+  const privateKey = mnemonicToPrivateKey(words, passphrase);
+  return { words, passphrase, privateKey, pubkey: derivePubkey(privateKey) };
 }
 
 export async function saveFeeSettings({ privateKey, pubkey }: ReturnType<typeof newAdminKey>) {
@@ -62,7 +67,7 @@ export async function saveFeeSettings({ privateKey, pubkey }: ReturnType<typeof 
   }
 
   try {
-    await signed("POST", "/api/auth/register", { pubkey, username: "e2e-owner" });
+    await signed("POST", "/api/auth/register", { pubkey, username: ADMIN_USERNAME });
     const { nonce } = await json(await http.post("/api/auth/challenge", { data: { pubkey } }));
     const signature = signMessage(loginChallengeMessage(APP_URL, nonce, pubkey), privateKey);
     const { csrfToken } = await json(await http.get("/api/auth/csrf"));

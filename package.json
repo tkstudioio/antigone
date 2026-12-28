@@ -12,6 +12,8 @@
     "test": "vitest run --project unit",
     "test:db": "vitest run --project db --passWithNoTests",
     "test:e2e": "playwright test",
+    "test:e2e:windows": "tsx scripts/e2e-profile.ts windows",
+    "test:e2e:lightning": "tsx scripts/e2e-profile.ts lightning",
     "test:e2e:install": "playwright install chromium",
     "faucet": "tsx scripts/faucet.ts",
     "derive:pubkey": "tsx src/scripts/derive-pubkey.ts",
