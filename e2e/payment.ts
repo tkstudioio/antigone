@@ -1,5 +1,7 @@
 // A payment through the pages: the merchant creates it, the customer pays it.
 import type { Locator, Page } from "@playwright/test";
+import { parseCheckoutKeys } from "@/lib/checkout-key";
+import { codeFromHex, formatReceiptCode } from "@/lib/receipt-code";
 import { githubToken } from "../scripts/lib/faucet";
 import type { TestWallet } from "../scripts/lib/test-wallet";
 import { createMerchant } from "./account";
@@ -88,25 +90,43 @@ export const settles = { timeout: 60_000 };
 
 export const paymentIdOf = (link: string) => new URL(link).pathname.split("/").at(-1)!;
 
+export const paymentQr = (page: Page) =>
+  page.getByRole("img", { name: "QR code of the payment request" });
+
+export const openInWallet = (page: Page) => page.getByRole("link", { name: "Open in wallet" });
+
+/** On the pay page, already open: starts the payment; returns the request it shows. */
+export async function startPayment(customerPage: Page, sats: number) {
+  await customerPage.getByRole("button", { name: `Pay ${price(sats)}` }).click();
+  await expect(paymentQr(customerPage)).toBeVisible();
+  return (await openInWallet(customerPage).getAttribute("href")) ?? "";
+}
+
+/** The receipt code this browser keeps for a payment it started, as the receipt prints it. */
+export async function receiptCodeOf(customerPage: Page, paymentId: string) {
+  const stored = await customerPage.evaluate(
+    (key) => localStorage.getItem(key),
+    `pay:${paymentId}`
+  );
+  const hex = parseCheckoutKeys(stored, paymentId).at(-1)?.code;
+  const code = hex ? codeFromHex(hex) : null;
+  // No assertion on what is stored: a failure would print it.
+  if (!code) throw new Error("This browser keeps no receipt code of the payment");
+  return formatReceiptCode(code);
+}
+
 /** On the pay page, already open: starts the payment and pays, from `wallet`, the request it shows. */
 export async function pay(customerPage: Page, wallet: TestWallet, sats: number) {
-  await customerPage.getByRole("button", { name: `Pay ${price(sats)}` }).click();
-
   // The request a wallet gets from the QR and the button, for the whole amount.
-  const qr = customerPage.getByRole("img", { name: "QR code of the payment request" });
-  await expect(qr).toBeVisible();
-  const request = await customerPage
-    .getByRole("link", { name: "Open in wallet" })
-    .getAttribute("href");
-  const [, address, amount] =
-    /^bitcoin:\?ark=(tark1\w+)&amount=([\d.]+)$/.exec(request ?? "") ?? [];
+  const request = await startPayment(customerPage, sats);
+  const [, address, amount] = /^bitcoin:\?ark=(tark1\w+)&amount=([\d.]+)$/.exec(request) ?? [];
   expect(Math.round(Number(amount) * 1e8)).toBe(sats);
 
   await wallet.pay(address, sats);
 
   // The page becomes the receipt by itself.
   await expect(customerPage.getByRole("button", { name: "Download receipt" })).toBeVisible(settles);
-  await expect(qr).toBeHidden();
+  await expect(paymentQr(customerPage)).toBeHidden();
 }
 
 /** A new merchant on the page of a payment of theirs, just paid; the customer is on its receipt. */

@@ -8,7 +8,7 @@ import { MISMATCH_LABELS } from "@/lib/contract/verify";
 import { createMerchant } from "./account";
 import { sql } from "./database";
 import { newArkadeAddress, newPubkey } from "./operator";
-import { createPaymentLink, paymentIdOf, price } from "./payment";
+import { createPaymentLink, openInWallet, paymentIdOf, paymentQr, price } from "./payment";
 import { OPERATOR_URL } from "./ports";
 import { expect, test } from "./test";
 
@@ -25,9 +25,6 @@ async function newLink(page: Page) {
 }
 
 const payButton = (page: Page) => page.getByRole("button", { name: `Pay ${price(PAYMENT.sats)}` });
-
-const openInWallet = (page: Page) => page.getByRole("link", { name: "Open in wallet" });
-const paymentQr = (page: Page) => page.getByRole("img", { name: "QR code of the payment request" });
 
 const copyButtons = (page: Page) =>
   ["Copy payment request", "Copy address"].map((name) => page.getByRole("button", { name }));
