@@ -56,6 +56,15 @@ describe("requestSats", () => {
     await expect(requestSats("tb1x", 9, "t")).rejects.toMatchObject({ maybePaid: true });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it("knows that nothing was paid when the login does not answer", async () => {
+    fetchMock.mockRejectedValueOnce(new Error("timed out"));
+    await expect(requestSats("tb1x", 9, "t")).rejects.toMatchObject({
+      message: "Mutinynet faucet: faucet.mutinynet.com does not answer (timed out)",
+      maybePaid: false,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("payInvoice", () => {
@@ -75,6 +84,19 @@ describe("payInvoice", () => {
       maybePaid: true,
     });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["in JSON", (reason: string) => json({ error: reason }, 500)],
+    ["as text", (reason: string) => new Response(reason, { status: 500 })],
+  ])("keeps the invoice and a long text %s out of the error", async (_, answer) => {
+    const bolt11 = `lntbs10u1${"x".repeat(400)}`;
+    session().mockResolvedValueOnce(answer(`cannot pay ${bolt11}: ${"z".repeat(400)}`));
+    const error = await payInvoice(bolt11, "t").catch((reason: Error) => reason);
+    expect(error).toMatchObject({
+      message: expect.stringMatching(/^Mutinynet faucet: HTTP 500 cannot pay <invoice>: z+$/),
+    });
+    expect((error as Error).message.length).toBeLessThan(350);
   });
 
   it("reports the daily limit as not paid", async () => {

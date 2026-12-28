@@ -21,7 +21,11 @@ export class FaucetError extends Error {
   }
 }
 
-async function call(url: string, init: RequestInit = {}) {
+/** For an error's message: short, and with no invoice, which can still be paid. */
+const excerpt = (text: string) => text.replace(/\bln(bc|tb)\w+/gi, "<invoice>").slice(0, 300);
+
+/** `pays`: a request without an answer may have paid. */
+async function call(url: string, init: RequestInit = {}, pays = false) {
   let response: Response;
   let text: string;
   try {
@@ -29,7 +33,7 @@ async function call(url: string, init: RequestInit = {}) {
     text = await response.text();
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    throw new FaucetError(`${new URL(url).host} does not answer (${reason})`, true);
+    throw new FaucetError(`${new URL(url).host} does not answer (${reason})`, pays);
   }
   let data: Record<string, unknown> = {};
   try {
@@ -37,15 +41,24 @@ async function call(url: string, init: RequestInit = {}) {
   } catch {
     // not JSON: `text` says what went wrong
   }
-  return { status: response.status, ok: response.ok, data, text: text.slice(0, 300) };
+  return { status: response.status, ok: response.ok, data, text: excerpt(text) };
 }
 
-const post = (url: string, body: object, headers: Record<string, string> = {}) =>
-  call(url, {
-    method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json", ...headers },
-    body: JSON.stringify(body),
-  });
+const post = (
+  url: string,
+  body: object,
+  headers: Record<string, string> = {},
+  { pays = false } = {}
+) =>
+  call(
+    url,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json", ...headers },
+      body: JSON.stringify(body),
+    },
+    pays
+  );
 
 /** The GitHub token, from the environment (CI) or from the file `pnpm faucet login` wrote. */
 export function githubToken(file = CREDENTIAL_FILE): string {
@@ -123,9 +136,11 @@ export async function faucetLimits(token = githubToken()) {
  */
 async function requestPayment(path: string, body: object, token: string) {
   const headers = await authorization(token);
-  const { ok, status, data, text } = await post(`${FAUCET_URL}${path}`, body, headers);
+  const { ok, status, data, text } = await post(`${FAUCET_URL}${path}`, body, headers, {
+    pays: true,
+  });
   if (ok) return data;
-  const reason = typeof data.error === "string" ? data.error : text;
+  const reason = typeof data.error === "string" ? excerpt(data.error) : text;
   if (status === 429) throw new FaucetError(`daily limit reached. ${reason}`);
   throw new FaucetError(`HTTP ${status} ${reason}`, status >= 500);
 }
