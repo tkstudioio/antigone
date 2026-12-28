@@ -107,7 +107,7 @@ test("a customer pays twice", async ({ page, customerPage, wallet }) => {
   await expect(page.getByText("Refund sent to the customer")).toBeVisible(settles);
 
   // Only the extra one went back: the payment itself stands, on both pages.
-  await expect(paymentStatus(page, "Paid")).toBeVisible();
+  await expect(paymentStatus(page, "Paid")).toBeVisible(settles);
   await expect(page.getByRole("button", { name: "Refund extra" })).toBeHidden(settles);
   await customerPage.reload();
   await expectRefundWallet(customerPage, "2,000 sats");
