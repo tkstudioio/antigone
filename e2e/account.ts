@@ -1,0 +1,74 @@
+// Creating an account through the pages, for every test that needs a signed-in merchant.
+import { randomBytes } from "node:crypto";
+import type { Page } from "@playwright/test";
+import { validateMnemonic } from "@scure/bip39";
+import { wordlist } from "@scure/bip39/wordlists/english.js";
+import { expect } from "./test";
+
+export const PASSPHRASE = "violet harbor cactus lantern";
+
+export const step = (page: Page, title: string) =>
+  page.getByRole("heading", { level: 1, name: title });
+
+export const newUsername = () => `e2e-${randomBytes(4).toString("hex")}`;
+
+/** From the sign-in page to the seed phrase; returns the words shown. */
+export async function chooseUsername(page: Page, username: string) {
+  // The button is rendered by the browser only, so from here on React answers.
+  await page.goto("/login");
+  await page.getByRole("link", { name: "Create account" }).click();
+
+  await expect(step(page, "Choose a username")).toBeVisible();
+  await page.getByLabel("Username").fill(username);
+  await page.getByRole("button", { name: "Continue" }).click();
+
+  await expect(step(page, "Write down your seed phrase")).toBeVisible();
+  const items = page.getByRole("listitem").filter({ hasText: /^\d+[a-z]+$/ });
+  await expect(items).toHaveCount(12);
+  for (const item of await items.all()) await expect(item).toBeVisible();
+  const numbered = await items.allTextContents();
+  const words = numbered.map((text) => text.replace(/^\d+/, ""));
+  expect(numbered).toEqual(words.map((word, i) => `${i + 1}${word}`));
+  expect(validateMnemonic(words.join(" "), wordlist), "a valid BIP39 seed phrase").toBe(true);
+
+  await page.getByRole("button", { name: "I wrote them down" }).click();
+  await expect(step(page, "Check your copy")).toBeVisible();
+  return words;
+}
+
+/** The last step: the account is created and its owner lands on the dashboard, signed in. */
+export async function setPassphrase(page: Page, username: string) {
+  await expect(step(page, "Set a passphrase")).toBeVisible();
+  await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+  await page.getByLabel("Confirm passphrase", { exact: true }).fill(PASSPHRASE);
+  await page.getByRole("button", { name: "Create account" }).click();
+
+  await expect(page.getByText("Your account is ready")).toBeVisible();
+  await expectDashboard(page, username);
+}
+
+export async function expectDashboard(page: Page, username: string) {
+  await expect(page).toHaveURL("/dashboard");
+  // A new merchant is asked for the business first; an account that is not signed in or is locked is not.
+  await expect(step(page, "What is your business called?")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Account menu" })).toContainText(username);
+}
+
+/** A new account, signed in on its dashboard, with the setup still to do; returns its username. */
+export async function createAccount(page: Page) {
+  const username = newUsername();
+  await chooseUsername(page, username);
+  await page.getByRole("button", { name: "Skip for now" }).click();
+  await setPassphrase(page, username);
+  return username;
+}
+
+/** A new merchant with the setup done, on the payments page; returns the business name. */
+export async function createMerchant(page: Page) {
+  const username = await createAccount(page);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Finish setup" }).click();
+  await page.getByRole("button", { name: "Go to payments" }).click();
+  await expect(step(page, "Payments")).toBeVisible();
+  return username;
+}

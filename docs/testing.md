@@ -1,7 +1,8 @@
 # Browser tests (cross-cutting)
 
 `pnpm test:e2e` opens the app in a real browser with [Playwright](https://playwright.dev/docs/intro). It needs
-no `.env`, no running database and no Arkade operator. (`pnpm e2e:happy` and `pnpm e2e:dispute` are
+no `.env`, no running database and no Arkade operator; only the tests that [pay](#paying) need mutinynet and test sats, and are
+skipped without them. (`pnpm e2e:happy` and `pnpm e2e:dispute` are
 something else: scripts that move test sats on mutinynet, [lifecycle.md](lifecycle.md#end-to-end-check).)
 
 ```bash
@@ -22,21 +23,34 @@ output is in `antigone-pay-playwright-next.log` in the system's temporary direct
 
 `playwright.config.ts` runs `e2e/global-setup.ts` once per run, always with a new stack:
 
-1. it stops if one of its two ports is taken;
+1. it stops if one of its ports is taken;
 2. an embedded Postgres starts in a temporary directory and gets every migration;
 3. `next dev` starts with its own build directory, `.next-playwright/`, so a developer's `next dev` can keep
-   running, and the tests begin once it answers from the database.
+   running;
+4. once it answers from the database, the fee settings are saved with the admin key of the run
+   (`e2e/fee-settings.ts`: 1%), because a gateway without them takes no payments, and the tests begin.
+
+With `--ui` the setup runs **once, when the window opens**: edited tests are picked up, an edited setup
+(`global-setup.ts`, `operator.ts`, `ports.ts`) is not. Close the window and start it again. A window older than the
+stand-in operator below fails every test with that advice (`setupRunning` in `e2e/test.ts`).
+
+The Arkade operator the app talks to is a stand-in (`e2e/operator.ts`). It reads mutinynet's `GET /v1/info` once, as it
+starts (or uses a stored copy), and answers it itself: enough for addresses and fees. The rest it passes on to mutinynet, but
+the fixture of `e2e/test.ts` lets a browser ask for more than the info only in a test with `mutinynet: true`; in the
+others wallets have no operator and nothing can be paid.
+The public block explorer the wallet also reads is answered in the browser by the fixture of `e2e/test.ts` (empty).
 
 | What     | Port | Variable that moves it |
 | -------- | ---- | ---------------------- |
 | App      | 3300 | `E2E_APP_PORT`         |
 | Postgres | 5440 | `E2E_DB_PORT`          |
+| Operator | 3301 | `E2E_OPERATOR_PORT`    |
 
 **Environment.** The app gets only what `appEnv` (`scripts/lib/app-stack.ts`) and the setup put together: a few
 system variables of the shell, secrets drawn for the run, and an empty value for every other variable
 `.env.example` names. The empty values matter: Next and the Prisma CLI also read the checkout's `.env` files,
 which may point at a real database, but never over a variable that is set. **A new variable must be in
-`.env.example`**, or a developer's value reaches the tests. The operator URL points at a port nobody listens on.
+`.env.example`**, or a developer's value reaches the tests. The operator URL points at the stand-in.
 
 **Stopping.** The setup returns the function that stops both and deletes the database directory; it runs after a
 failed run too. On Ctrl+C the same is done as the process exits. On Windows it can take half a minute (`taskkill`
@@ -56,16 +70,45 @@ fails when the page throws, logs a console error or breaks the Content-Security-
 ([security-headers.md](security-headers.md)). Find elements by role and accessible name. Tests share one
 database and run in parallel locally, so each creates the data it needs and counts on no empty table.
 
+The fixture also hides the badge of `next dev`, which would cover the account menu, and gives each test its own
+client address (`x-real-ip`), so that tests do not use up each other's [rate limits](ddos.md).
+
 It runs a development build: the policy also allows `'unsafe-eval'` and local connections, and the report-only
 policy is not sent.
 
-**Signed-in tests** (none yet). There is no password to type: the session comes from a signature by a key that
-lives encrypted in the browser. A Playwright
-[setup project](https://playwright.dev/docs/auth) could create an account through `/create` and save the browser
-state for the others. The in-memory key is gone after every load, so such a test goes through the unlock dialog
-([auth/keys-vault.md](auth/keys-vault.md)). For the admin, `global-setup.ts` must keep the private key whose public
-key it passes as `ADMIN_PUBKEY` (now drawn and dropped). The wallet, and saving a payout address, also need an
-operator: a local one, or mutinynet through `NEXT_PUBLIC_ARK_OPERATOR_URL` in the setup.
+**Signed-in tests.** The session comes from a signature by a key that lives encrypted in the browser, so there is
+no shared account to log in with. `e2e/create-account.spec.ts` creates one through `/create`, with the seed phrase
+check and without it, then signs out and in again with the passphrase. With no working operator the wallet of a signed-in
+page cannot start and logs errors: such a test says `test.use({ operatorOffline: true })`, which accepts those
+errors only. Pages are server-rendered, and what is typed before React runs can be lost: start from something only
+the browser renders (the buttons and the form of `/login`) or wait for it.
+
+`e2e/account.ts` holds the steps (`createAccount`: a new account on its dashboard, setup still to do).
+`e2e/onboarding.spec.ts` goes on from there through the setup wizard, also with the operator's info blocked
+(`page.route`) until the merchant tries again. `createMerchant`
+does both, and `e2e/create-payment.spec.ts` starts there; `createPaymentLink` (`e2e/payment.ts`) goes from the payments
+page to the link of a new payment. `customerPage` is a second browser, signed in to nothing and checked for errors like `page`.
+
+<a id="paying"></a>
+
+**Paying.** Two files move real [test sats](#test-sats), 2,000 a payment, from a wallet the faucet filled (the `wallet`
+fixture: one per file, so its tests run in turn and wait for the faucet once):
+
+- `e2e/pay-payment.spec.ts`: the merchant creates the payment, a customer without an account opens the link and pays the
+  request the page shows; then the receipt (also after a reload), its PDF, and "Paid" and "Verified" in the merchant's browser.
+- `e2e/refund.spec.ts`: the merchant refunds everything, or offers a part that the customer accepts on the receipt. The money is
+  then in the wallet of the receipt, as the customer's browser reads it from the network, and the merchant sees the
+  status on the payment and in the list.
+
+`createPaidPayment` (`e2e/payment.ts`) starts such a test from a paid payment, both browsers on their page of it. It
+says `test.use({ mutinynet: true })`: the wallets reach the real operator, and any error they log fails it. The operator
+and the explorer answer 429 to an address that asks too often, so runs one after the other can fail for that alone. These tests
+take one to three minutes and are **skipped without a faucet token**, so in CI too until the job gets one.
+
+To save time in tests of other pages, a Playwright [setup project](https://playwright.dev/docs/auth) could create an account
+the same way and save the browser state (none yet). The in-memory key is gone after every load, so such a test goes through the unlock dialog
+([auth/keys-vault.md](auth/keys-vault.md)). For tests of the admin pages, `global-setup.ts` must
+hand over the admin key it draws (now used for the fee settings and dropped).
 
 <a id="test-sats"></a>
 
@@ -103,6 +146,8 @@ await wallet.close();
   immediate, but on 2026-12-27 it answered "pending" and nothing arrived, so it is not used.
 - **Errors** start with `Mutinynet faucet:`. A request that may have paid is never sent again: `createFundedWallet`
   waits up to three minutes for the coins instead.
+- **The browsers must reach mutinynet too**: `test.use({ mutinynet: true })`, [above](#paying). The explorer stays
+  stubbed, so a wallet in a browser sees no on-chain deposits.
 
 ## CI
 

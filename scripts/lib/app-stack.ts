@@ -95,7 +95,16 @@ export async function startPostgres({ port, database }: { port: number; database
   const stop = async () => {
     // `pg.stop()` never settles when the server is already gone.
     await Promise.race([pg.stop(), sleep(STOP_TIMEOUT_MS)]);
-    removeData();
+    // Windows can hold the directory for some seconds more (EBUSY).
+    for (let attempt = 1; ; attempt++) {
+      try {
+        removeData();
+        break;
+      } catch (error) {
+        if (attempt === 5) throw error;
+        await sleep(1_000);
+      }
+    }
     process.off("exit", onExit);
   };
   try {

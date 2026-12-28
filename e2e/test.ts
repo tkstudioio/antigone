@@ -1,28 +1,153 @@
-import { test as base, expect } from "@playwright/test";
+import { randomBytes } from "node:crypto";
+import {
+  test as base,
+  expect,
+  type BrowserContext,
+  type ConsoleMessage,
+  type Page,
+} from "@playwright/test";
+import { createFundedWallet, type TestWallet } from "../scripts/lib/test-wallet";
+import { APP_URL, OPERATOR_URL } from "./ports";
+
+/** What a signed-in page logs because no operator answers: its wallet cannot start or follow coins. */
+function isOperatorOffline(message: ConsoleMessage) {
+  return (
+    message.location().url.startsWith(`${OPERATOR_URL}/`) ||
+    message.text().startsWith("Wallet init failed (operator unreachable?)") ||
+    message.text().startsWith("ContractWatcher connection failed: ProviderUnavailableError")
+  );
+}
+
+/**
+ * Each test is a client of its own: the sign-in limit (10 a minute per address) would otherwise be
+ * shared by all of them, and by quick reruns in `--ui`. On the app's API only: another origin would
+ * refuse the header.
+ */
+async function ownClientAddress(context: BrowserContext) {
+  const address = `10.${[...randomBytes(3)].join(".")}`;
+  await context.route(`${APP_URL}/api/**`, (route) =>
+    route.continue({ headers: { ...route.request().headers(), "x-real-ip": address } })
+  );
+}
+
+/** Answers for the block explorer the wallet reads, a public server: no coins, no history, one block. */
+async function emptyExplorer(context: BrowserContext) {
+  const block = {
+    id: "00".repeat(32),
+    height: 1,
+    timestamp: 1_700_000_000,
+    mediantime: 1_700_000_000,
+  };
+  await context.route("https://mempool.mutinynet.arkade.sh/**", (route) =>
+    route.fulfill({
+      json: new URL(route.request().url()).pathname.endsWith("/blocks") ? [block] : [],
+      headers: { "access-control-allow-origin": "*" },
+    })
+  );
+  // Open and silent: no message ever comes.
+  await context.routeWebSocket("wss://mempool.mutinynet.arkade.sh/**", () => {});
+}
+
+/** Only the operator's info, enough for addresses and fees: a test's wallets are not mutinynet's business. */
+async function noOperator(context: BrowserContext) {
+  await context.route(`${OPERATOR_URL}/**`, (route) =>
+    new URL(route.request().url()).pathname === "/v1/info"
+      ? route.continue()
+      : route.abort("connectionrefused")
+  );
+}
+
+/** Prepares a browser for a test and collects in `problems` what goes wrong in its page. */
+async function preparePage(
+  page: Page,
+  problems: string[],
+  options: { operatorOffline: boolean; mutinynet: boolean }
+) {
+  const context = page.context();
+  await ownClientAddress(context);
+  await emptyExplorer(context);
+  if (!options.mutinynet) await noOperator(context);
+  page.on("pageerror", (error) => problems.push(`uncaught: ${error.stack ?? error.message}`));
+  page.on("console", (message) => {
+    if (options.operatorOffline && isOperatorOffline(message)) return;
+    if (message.type() === "error") problems.push(`console: ${message.text()}`);
+  });
+  await page.exposeFunction("reportCspViolation", (violation: string) => {
+    problems.push(`CSP: ${violation}`);
+  });
+  await page.addInitScript(() => {
+    // The badge of `next dev` covers what is in the bottom left corner (the account menu). What it
+    // would report fails the test anyway.
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync("nextjs-portal { display: none }");
+    document.adoptedStyleSheets.push(sheet);
+
+    document.addEventListener("securitypolicyviolation", (event) => {
+      const { reportCspViolation } = window as unknown as {
+        reportCspViolation: (violation: string) => void;
+      };
+      reportCspViolation(`${event.effectiveDirective} blocked ${event.blockedURI}`);
+    });
+  });
+}
+
+/**
+ * The setup runs once per Playwright process. A `--ui` window left open while the setup changed goes on
+ * with the old app, but with the new tests: better said at once than as a timeout.
+ */
+async function assertSetupRunning() {
+  const info = await fetch(`${OPERATOR_URL}/v1/info`).catch(() => null);
+  if (info?.ok) return;
+  throw new Error(
+    `The stand-in operator does not answer at ${OPERATOR_URL}: the app was started by an older setup, ` +
+      "or none. Close Playwright (the --ui window too) and start it again."
+  );
+}
+
+/** The operator's indexer, through the stand-in: any answer will do. */
+async function assertMutinynet() {
+  const answer = await fetch(`${OPERATOR_URL}/v1/indexer/vtxos`).catch(() => null);
+  if (answer && answer.status < 500) return;
+  throw new Error(
+    "Mutinynet's operator does not answer: it is down, or the app was started by an older setup " +
+      "(close Playwright, the --ui window too, and start it again)."
+  );
+}
 
 /**
  * Playwright's `test`, which also fails a test whose page threw, logged a console error or broke the
  * Content-Security-Policy (`src/lib/security-headers.ts`). Import `test` and `expect` from here.
+ * A test that signs in says `test.use({ operatorOffline: true })`: the errors of the missing operator,
+ * and only those, are then expected. One that moves test sats says `test.use({ mutinynet: true })` and
+ * reaches the real operator; `wallet` has test sats to pay with. `customerPage` is a second browser, which shares nothing with `page`.
  */
-export const test = base.extend<{ pageProblems: string[] }>({
+export const test = base.extend<
+  { operatorOffline: boolean; mutinynet: boolean; pageProblems: string[]; customerPage: Page },
+  { setupRunning: void; wallet: TestWallet }
+>({
+  setupRunning: [
+    async ({}, use) => {
+      await assertSetupRunning();
+      await use();
+    },
+    { scope: "worker", auto: true },
+  ],
+  // One for all the tests of a file, which run in turn: the sats take a minute or more to arrive.
+  wallet: [
+    async ({}, provide) => {
+      const wallet = await createFundedWallet();
+      await provide(wallet);
+      await wallet.close();
+    },
+    { scope: "worker", timeout: 240_000 },
+  ],
+  operatorOffline: [false, { option: true }],
+  mutinynet: [false, { option: true }],
   pageProblems: [
-    async ({ page }, use) => {
+    async ({ page, operatorOffline, mutinynet }, use) => {
+      if (mutinynet) await assertMutinynet();
       const problems: string[] = [];
-      page.on("pageerror", (error) => problems.push(`uncaught: ${error.stack ?? error.message}`));
-      page.on("console", (message) => {
-        if (message.type() === "error") problems.push(`console: ${message.text()}`);
-      });
-      await page.exposeFunction("reportCspViolation", (violation: string) => {
-        problems.push(`CSP: ${violation}`);
-      });
-      await page.addInitScript(() => {
-        document.addEventListener("securitypolicyviolation", (event) => {
-          const { reportCspViolation } = window as unknown as {
-            reportCspViolation: (violation: string) => void;
-          };
-          reportCspViolation(`${event.effectiveDirective} blocked ${event.blockedURI}`);
-        });
-      });
+      await preparePage(page, problems, { operatorOffline, mutinynet });
 
       await use(problems);
 
@@ -30,6 +155,16 @@ export const test = base.extend<{ pageProblems: string[] }>({
     },
     { auto: true },
   ],
+  customerPage: async (
+    { browser, contextOptions, pageProblems, operatorOffline, mutinynet },
+    provide
+  ) => {
+    const context = await browser.newContext(contextOptions);
+    const page = await context.newPage();
+    await preparePage(page, pageProblems, { operatorOffline, mutinynet });
+    await provide(page);
+    await context.close();
+  },
 });
 
 export { expect };

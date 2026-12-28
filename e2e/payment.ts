@@ -1,0 +1,97 @@
+// A payment through the pages: the merchant creates it, the customer pays it.
+import type { Page } from "@playwright/test";
+import { githubToken } from "../scripts/lib/faucet";
+import type { TestWallet } from "../scripts/lib/test-wallet";
+import { createMerchant } from "./account";
+import { expect } from "./test";
+
+/** "25,000 sats", as the pages write it. */
+export const price = (sats: number) => `${sats.toLocaleString("en-US")} sats`;
+
+/** From the payments page to the link of a new payment, whose dialog stays open; returns the link. */
+export async function createPaymentLink(page: Page, payment: { sats: number; reason: string }) {
+  // One question at a time.
+  await page.getByRole("button", { name: "New payment" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /A fixed total/ }).click();
+  await expect(dialog.getByRole("heading", { name: "How much?" })).toBeVisible();
+  await dialog.getByLabel("Amount").fill(String(payment.sats));
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog.getByRole("heading", { name: "What is it for?" })).toBeVisible();
+  await expect(dialog.getByText(price(payment.sats))).toBeVisible();
+  await dialog.getByLabel("Payment reason").fill(payment.reason);
+  await dialog.getByRole("button", { name: "Create payment link" }).click();
+
+  // The dialog shows a link only if it is the one of the order typed here (its pin).
+  await expect(dialog.getByRole("heading", { name: "Waiting for the customer…" })).toBeVisible();
+  await expect(dialog.getByText(price(payment.sats))).toBeVisible();
+  await expect(dialog.getByRole("img", { name: "QR code of the payment link" })).toBeVisible();
+  const link = await dialog.getByLabel("Payment link").inputValue();
+  expect(link).toMatch(
+    /^http:\/\/localhost:\d+\/pay\/pay_[0-9a-f]{32}#c=[0-9a-f]{32}\.[0-9a-f]{32}$/
+  );
+  return link;
+}
+
+/** For `test.skip`: a test that pays needs sats from the faucet (docs/testing.md#test-sats). */
+export function hasFaucetToken() {
+  try {
+    return Boolean(githubToken());
+  } catch {
+    return false;
+  }
+}
+
+/** The limit of a test that pays. */
+export const PAYING_TIMEOUT_MS = 180_000;
+
+/** For what waits on the network and on the polls of both pages. */
+export const settles = { timeout: 60_000 };
+
+export const paymentIdOf = (link: string) => new URL(link).pathname.split("/").at(-1)!;
+
+/** On the pay page, already open: starts the payment and pays, from `wallet`, the request it shows. */
+export async function pay(customerPage: Page, wallet: TestWallet, sats: number) {
+  await customerPage.getByRole("button", { name: `Pay ${price(sats)}` }).click();
+
+  // The request a wallet gets from the QR and the button, for the whole amount.
+  const qr = customerPage.getByRole("img", { name: "QR code of the payment request" });
+  await expect(qr).toBeVisible();
+  const request = await customerPage
+    .getByRole("link", { name: "Open in wallet" })
+    .getAttribute("href");
+  const [, address, amount] =
+    /^bitcoin:\?ark=(tark1\w+)&amount=([\d.]+)$/.exec(request ?? "") ?? [];
+  expect(Math.round(Number(amount) * 1e8)).toBe(sats);
+
+  await wallet.pay(address, sats);
+
+  // The page becomes the receipt by itself.
+  await expect(customerPage.getByRole("button", { name: "Download receipt" })).toBeVisible(settles);
+  await expect(qr).toBeHidden();
+}
+
+/** A new merchant on the page of a payment of theirs, just paid; the customer is on its receipt. */
+export async function createPaidPayment(
+  page: Page,
+  customerPage: Page,
+  wallet: TestWallet,
+  payment: { sats: number; reason: string }
+) {
+  const business = await createMerchant(page);
+  const link = await createPaymentLink(page, payment);
+  await customerPage.goto(link);
+  await pay(customerPage, wallet, payment.sats);
+
+  await openSoldPayment(page, link);
+  return { business };
+}
+
+/** From the dialog of a new payment, once the merchant's browser found the money, to its page. */
+export async function openSoldPayment(page: Page, link: string) {
+  const sale = page.getByRole("dialog");
+  await expect(sale.getByText("Paid", { exact: true })).toBeVisible(settles);
+  await sale.getByRole("link", { name: "View payment" }).click();
+  await expect(page).toHaveURL(`/payments/${paymentIdOf(link)}`);
+  await expect(page.getByText("Verified", { exact: true })).toBeVisible();
+}
