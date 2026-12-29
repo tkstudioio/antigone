@@ -435,3 +435,14 @@ model RateLimit {
   @@index([resetAt], name: "idx_rate_limit_reset")
   @@map("rate_limit")
 }
+
+// The last price DIA signed, one row per symbol, shared by every instance (src/lib/backend/rates.ts).
+// `quote` is null until a read succeeded; `claimedAt` is the last time an instance took the right to
+// read DIA. Public data: it is verified again on every load.
+model OracleQuote {
+  symbol    String   @id @map("symbol")
+  quote     String?  @map("quote")
+  claimedAt DateTime @map("claimed_at") @db.Timestamp(6)
+
+  @@map("oracle_quote")
+}

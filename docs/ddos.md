@@ -59,6 +59,7 @@ address counts as its /64. Behind another host, the proxy must overwrite `x-real
 | `GET /api/pay/[id]/refund-offer`                             | 60         | IP                      | yes    |
 | `GET`/`POST /api/pay/[id]/sync`                              | 30         | IP (payment without IP) | yes    |
 | `GET /api/public/config` (cached, so no shared row)          | 120        | IP                      | no     |
+| `GET /api/public/rates` (cached, so no shared row)           | 120        | IP                      | no     |
 | `GET /api/docs/search` (no database; query ≤ 300 characters) | 120        | IP                      | no     |
 
 ## 3. Caching
@@ -66,6 +67,7 @@ address counts as its /64. Behind another host, the proxy must overwrite `x-real
 | Response                                | `Cache-Control`                                             | Why                                                                                                                                                               |
 | --------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/public/config`                | `public, max-age=0, s-maxage=60, stale-while-revalidate=60` | The same for everyone. Each instance also reuses its read for 30 s. A fee change shows within about 2.5 minutes; a payment's own fee settings travel in its view. |
+| `GET /api/public/rates`                 | `public, max-age=0, s-maxage=10`; `no-store` when empty     | DIA's signed quotes, the same for everyone and verified by the browser. No `stale-while-revalidate`: an old price is useless. An empty answer is not kept.        |
 | `GET /api/pay/[id]`, refund offer, sync | `no-store`                                                  | The page reads them right after the buyer's own action (registration, release, report, the flip to `paid`); a CDN copy could not be purged.                       |
 | session `GET`s                          | `no-store`                                                  | Private.                                                                                                                                                          |
 
@@ -73,6 +75,9 @@ address counts as its /64. Behind another host, the proxy must overwrite `x-real
 
 - Request bodies of signed routes are capped (32 KiB by default); lists are paged (20 a page,
   `page` ≤ 10,000, `search` ≤ 128 characters); the API key list stops at 100.
+- DIA's RPC (`DIA_RPC_URL`): at most one read per symbol every 10 s across all instances, whoever
+  asks (`oracle_quote.claimed_at`), so no traffic reaches its request limit; a call ends within 3 s, a
+  wait for another instance's read included (`src/lib/backend/rates.ts`).
 - Operator `GET /v1/info`: 8 s timeout, reused for 60 s by the server. Indexer reads: 20 s.
 - Database: pool of 10 per instance, 10 s to connect, 15 s per query
   ([data.md](data.md#connections)).

@@ -89,6 +89,13 @@ export const ROUTES: readonly RouteEntry[] = [
   },
   // Hosted checkout and receipt (buyer's browser)
   {
+    path: "/api/public/rates",
+    method: "GET",
+    audience: "hosted-checkout",
+    auth: "none (120/min per IP)",
+    summary: "Signed exchange rate quotes, which the browser verifies",
+  },
+  {
     path: "/api/pay/{id}/contract",
     method: "POST",
     audience: "hosted-checkout",

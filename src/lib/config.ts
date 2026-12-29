@@ -42,6 +42,9 @@ export const config = {
   // Read from NEXT_PUBLIC_ARK_OPERATOR_URL so the buyer's browser sees the same operator.
   operatorUrl: OPERATOR_URL,
   emulatorUrl: process.env.ARK_EMULATOR_URL || "https://emulator.mutinynet.arkade.sh",
+  // The JSON-RPC of DIA's chain, where the signed prices are read. A provider's URL with an API key
+  // belongs here: server only.
+  diaRpcUrl: process.env.DIA_RPC_URL || "https://rpc.diadata.org/",
   // Default lifetime of a payment link, until the customer clicks "Pay now" (the env name is kept).
   // A payment, or the merchant's settings, may choose another one.
   // Clamped to the bounds a request may ask for, so the dashboard can always send it back.
