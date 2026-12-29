@@ -303,8 +303,9 @@ registration); the other figures (service fee, you receive, customer paid, refun
 `rateCheck` `ok` do they carry their value at the payment's rate (`valueText`), and Technical details gain
 "Exchange rate" and "Rate fixed". A `bad` rate shows sats only, with `ExchangeRateWarning`, and pauses no action.
 While the contract is not verified the price is shown as reported, with no value and no rate. The line items are in
-the currency whatever the rate (they are the order), with no refund marks; "Part of it" in the refund dialog takes a
-plain amount in sats, never item by item.
+the currency whatever the rate (they are the order). Their refund marks, and "Part of it" in the currency, need a
+`rateCheck` `ok` ([partial refund](#partial-refund-priced)); without it the dialog takes a plain amount in sats,
+never item by item, and no line is marked.
 
 **Detail layout** (`PaymentDetail`, organised by task). A status hero (`PaymentHero` on `common/status-hero.tsx`: tone,
 icon, title, one line on what happens next, the amount) answers "did I get paid, how much do I receive (amount minus the
@@ -378,14 +379,27 @@ Arkade transaction and every checkpoint with the unlocked merchant key (`presign
 `{ merchantShare, psbt, checkpoints }`. On a disputed coin the same offer settles the dispute without the arbiter
 (the buyer's contract leaf is `PaymentDisputed.partialRefund`).
 
+<a id="partial-refund-priced"></a>
+**A priced payment.** With a verified rate the form, the plain amount and each line, is typed in the payment's
+currency (a comma or a dot, never floats, `parseMoney`): `sats = satsForPart(cents, { price, amount })`, at the
+payment's rate, with `amount` from the verified contract (`typedRefundSats`, `src/lib/partial-refund.ts`). That is
+only a way to type it: the split is in sats, of the coin as the network shows it, through the same
+`computeVerdictSplit`, whose refusals show under the field. Every cent of the price is refused there and points to
+**Everything**. The review lists the exact sats of each output with their value and says "At the rate of the payment.
+These sats may be worth more or less today." With a bad rate the form is in sats, without items. **Everything** is
+always there.
+
 **Per item.** For a payment with line items the "Part of it" choice reads **Some items**: next to each line
 the merchant types the sats of it to give back (**All** = the whole line, a smaller number = part of it, empty
 = none; `ItemPicker`). The refund is their sum and goes through the same split, review and signing; the choice
-is posted with the offer as `items: [{ index, amount }]` (`itemRefundsSchema`). "Enter a plain amount instead"
+is posted with the offer as `items: [{ index, amount }]`, or on a priced payment `[{ index, value }]` with `value`
+in cents (`itemRefundsSchema`: one kind per list). "Enter a plain amount instead"
 falls back to the single field (no breakdown). Every line selected in full exceeds `value − fee`, so the form
 points to **Everything** (the whole coin back, no fee, no buyer signature). The breakdown is a note, never
-trusted for funds: the server only checks that it fits the payment's items (`validItemRefunds`, 422 otherwise),
-and every screen shows it only when it sums to exactly the buyer's leg (`refundBreakdown`). When the refund
+trusted for funds: the server only checks that it fits the payment's items and unit (`validItemRefunds`: `value` on a priced payment,
+`amount` on any other; 422 otherwise),
+and every screen shows it only when it sums to exactly the buyer's leg (`refundBreakdown`; on a priced payment
+`satsForPart` of the summed cents, so only with a verified rate). When the refund
 settles the watcher records it as `refundedItems` ([lifecycle.md](lifecycle.md#statuses-and-transitions)).
 
 **Endpoint.** `POST /api/merchant/payments/[id]/refund-offer` (`signedRoute`, signer `session`, `refundOfferSchema`,
@@ -517,7 +531,8 @@ anyone may claim it (it then settles, paying the merchant less). `flags` lists t
 `ambiguous_renewal`, `renew_fee`, `renew_overdue`, `unspendable`, `spend_failing`, `unreadable`; see
 [lifecycle.md](lifecycle.md#flags)). `refundedAmount` is the sats the buyer received when the payment was refunded (the whole coin for a
 refund, the buyer's leg for a partial refund; null otherwise). `items` are the line items sent at creation and
-`refundedItems` which of them a refund gave back (`[{ index, amount }]`; both empty arrays when none). `extraCoins` lists other funded coins at the same address
+`refundedItems` which of them a refund gave back (`[{ index, amount }]`, or `[{ index, value }]` in cents on a priced
+payment; both empty arrays when none). `extraCoins` lists other funded coins at the same address
 (`[{ outpoint, value }]`, e.g. a buyer who paid twice), which the merchant may refund before the
 dispute window ends; otherwise they are claimed for the merchant after it. `paidAt` is when a paid
 payment's coin was created, `settledAt` when the watcher saw the payment settle, and `txids` lists

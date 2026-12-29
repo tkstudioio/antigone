@@ -68,6 +68,8 @@ import {
   type PaymentItem,
 } from "@/lib/payment-items";
 import { computeVerdictSplit } from "@/lib/verdict";
+import { typedRefundSats } from "@/lib/partial-refund";
+import type { RatedAmount } from "@/lib/amount-unit";
 import {
   MAX_PAYMENT_AMOUNT,
   type MerchantCreatePaymentInput,
@@ -433,8 +435,11 @@ export function partialRefundSplit(terms: PartialRefundTerms, buyerAmount: numbe
   });
 }
 
-/** The partial refund form: the sats the buyer gets back, checked against the contract's rules. */
-export function usePartialRefundForm(terms: PartialRefundTerms) {
+/**
+ * The partial refund form: what the buyer gets back, typed in sats or, with `whole`, in the payment's
+ * currency, and checked as sats against the contract's rules.
+ */
+export function usePartialRefundForm(terms: PartialRefundTerms, whole: RatedAmount | null) {
   const { value, fee, amount } = terms;
   const schema = useMemo(
     () =>
@@ -442,10 +447,9 @@ export function usePartialRefundForm(terms: PartialRefundTerms) {
         buyerAmount: z
           .string()
           .trim()
-          .regex(/^\d+$/, "Enter a whole number of sats")
           .superRefine((text, ctx) => {
             try {
-              partialRefundSplit({ value, fee, amount }, Number(text));
+              partialRefundSplit({ value, fee, amount }, typedRefundSats(text, whole));
             } catch (err) {
               ctx.addIssue({
                 code: "custom",
@@ -454,7 +458,7 @@ export function usePartialRefundForm(terms: PartialRefundTerms) {
             }
           }),
       }),
-    [value, fee, amount]
+    [value, fee, amount, whole]
   );
   return useForm<{ buyerAmount: string }>({
     defaultValues: { buyerAmount: "" },
@@ -487,7 +491,7 @@ export function useOfferPartialRefund(id: string) {
       buyerAmount: number;
       /** The payouts the merchant reviewed: the signed build must be exactly these. */
       expected?: Payout[];
-      /** Which items the refund is for (sats per line): a note stored with the offer. */
+      /** Which items the refund is for (per line, sats or cents if priced): a note stored with the offer. */
       items?: ItemRefund[];
     }) => {
       if (!key) throw new Error("Unlock your account to offer a refund");

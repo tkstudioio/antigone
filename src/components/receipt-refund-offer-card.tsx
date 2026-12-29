@@ -35,6 +35,7 @@ import {
 } from "@/hooks/checkout";
 import { ReleaseMismatchError, ReleaseStaleCoinError, buildSpend } from "@/lib/contract/spend";
 import type { VerifiedPayment } from "@/lib/contract/verify";
+import type { RatedAmount } from "@/lib/amount-unit";
 import { refundBreakdown } from "@/lib/payment-items";
 import { formatPrice } from "@/lib/utils";
 
@@ -49,11 +50,14 @@ export function ReceiptRefundOfferCard({
   verified,
   privateKey,
   merchant,
+  rated = null,
 }: {
   view: CheckoutView;
   verified: VerifiedPayment;
   privateKey: string;
   merchant: string;
+  /** A priced payment's verified rate; without it its offer shows sats alone. */
+  rated?: RatedAmount | null;
 }) {
   const offer = useRefundOffer(view.id, view.refundOffer !== null);
   const coin = useOfferCoin(verified, view.coinOutpoint);
@@ -102,12 +106,9 @@ export function ReceiptRefundOfferCard({
   const fee = sum(params.feeScript);
   // What the merchant says the refund is for: shown only when it adds up to exactly what this
   // browser's own build pays back (a note, never a reason to trust the amount).
-  // A priced payment's lines are in cents and the offer's in sats: the amounts alone there.
-  const offeredItems = view.price
-    ? null
-    : outputs
-      ? refundBreakdown(view.items, view.refundOffer?.items, toYou)
-      : null;
+  const offeredItems = outputs
+    ? refundBreakdown(view.items, view.refundOffer?.items, toYou, rated ?? undefined)
+    : null;
   const outpoint = `${coin.data.coin.txid}:${coin.data.coin.vout}`;
   const mismatch = accept.error instanceof ReleaseMismatchError ? accept.error : null;
   const underReview = coin.data.at === "disputed";
@@ -139,10 +140,12 @@ export function ReceiptRefundOfferCard({
                 <p className="text-sm text-muted-foreground">{merchant} says it is for:</p>
                 <PaymentItemsList
                   items={view.items.filter((_, i) => offeredItems.some((r) => r.index === i))}
-                  refunds={offeredItems.map((r, position) => ({
-                    index: position,
-                    amount: r.amount,
-                  }))}
+                  refunds={offeredItems.map((r, position) => ({ ...r, index: position }))}
+                  priced={
+                    view.price
+                      ? { price: view.price, amount: params.amount, unit: "currency" }
+                      : null
+                  }
                   refundLabel="back"
                 />
               </div>

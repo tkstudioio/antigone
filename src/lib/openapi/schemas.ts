@@ -4,7 +4,7 @@ import type { CheckoutView, LimitedCheckoutView } from "@/lib/backend/query-chec
 import type { PaymentDto } from "@/lib/backend/query-payments";
 import type { PaymentParams } from "@/lib/contract/params";
 import { PAYMENT_FLAGS } from "@/lib/payment-flags";
-import { itemRefundSchema, paymentItemSchema } from "@/lib/payment-items";
+import { paymentItemSchema, satsItemRefundSchema, type ItemRefund } from "@/lib/payment-items";
 import { PAYMENT_STATUSES } from "@/lib/payment-status";
 import { PAYMENT_EVENT_TYPES, type PaymentEvent } from "@/lib/webhooks/sign";
 
@@ -79,11 +79,13 @@ export const paymentItemOpenApiSchema = paymentItemSchema.meta({
     "One line of what was sold: `quantity` × `unitPrice` sats of `name`. The lines' total is the payment's `amount`.",
 });
 
-export const itemRefundOpenApiSchema = itemRefundSchema.meta({
+// The cents of a priced payment's entry (`value`) are not published yet, like `price`: the cast keeps the
+// equality check with the type.
+export const itemRefundOpenApiSchema = satsItemRefundSchema.meta({
   id: "ItemRefund",
   description:
     "Sats refunded of one line: `index` is the line's position in the payment's `items` (0-based), `amount` at most that line's total.",
-});
+}) as unknown as z.ZodType<ItemRefund>;
 
 export const paymentSchema = z
   .object({

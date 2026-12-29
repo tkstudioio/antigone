@@ -141,6 +141,39 @@ describe("POST /api/merchant/payments/:id/refund-offer", () => {
     expect((await call(bare, { ...OFFER, items: breakdown })).status).toBe(422);
   });
 
+  it("takes a priced payment's breakdown in cents only, and never a mixed list", async () => {
+    const items = [
+      { name: "Coffee", unitPrice: 1_000, quantity: 2 },
+      { name: "Cake", unitPrice: 3_000, quantity: 1 },
+    ];
+    const id = await payment("paid", {
+      items: JSON.stringify(items),
+      currency: "EUR",
+      priceValue: 5_000,
+      rate: "r",
+      quoteMac: "00",
+    });
+    for (const bad of [
+      [{ index: 0, amount: 1_000 }],
+      [
+        { index: 0, value: 1_000 },
+        { index: 1, amount: 1_000 },
+      ],
+      [{ index: 0, value: 2_001 }],
+    ]) {
+      expect((await call(id, { ...OFFER, items: bad })).status).toBe(422);
+    }
+    expect((await db.payment.findUniqueOrThrow({ where: { id } })).merchantRefundOffer).toBeNull();
+    const breakdown = [{ index: 0, value: 2_000 }];
+    expect((await call(id, { ...OFFER, items: breakdown })).status).toBe(200);
+    const row = await db.payment.findUniqueOrThrow({ where: { id } });
+    expect(queries.parseRefundOffer(row.merchantRefundOffer)?.items).toEqual(breakdown);
+
+    // A sats payment takes no cents.
+    const sats = await payment("paid", { items: JSON.stringify(items) });
+    expect((await call(sats, { ...OFFER, items: breakdown })).status).toBe(422);
+  });
+
   it("a new offer replaces the previous one", async () => {
     const id = await payment("paid");
     expect((await call(id, OFFER)).status).toBe(200);

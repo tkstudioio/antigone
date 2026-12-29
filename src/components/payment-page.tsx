@@ -306,7 +306,8 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   // rate the sats are shown, and before there are any, the price.
   const price = v?.price ?? null;
   const [chosenUnit, chooseUnit] = useAmountUnit();
-  const goodRate = rateCheck?.status === "ok" ? rateCheck.rate : null;
+  const rated = rateCheck?.status === "ok" ? rateCheck : null;
+  const goodRate = rated?.rate ?? null;
   const ticketAmount = price ? (verified?.params.amount ?? null) : null;
   const ticketUnit: AmountUnit = badRate ? "sats" : "currency";
   const receiptUnit: AmountUnit = price && !goodRate ? "sats" : chosenUnit;
@@ -591,6 +592,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
               verified={verified}
               privateKey={key.privateKey}
               merchant={merchantName}
+              rated={rated}
             />
           )}
           <ReceiptTicket
@@ -612,7 +614,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
             items={v.items}
             refundedItems={
               v.status === "refunded"
-                ? refundBreakdown(v.items, v.refundedItems, v.refundedAmount)
+                ? refundBreakdown(v.items, v.refundedItems, v.refundedAmount, rated ?? undefined)
                 : null
             }
             amount={verified.params.amount}

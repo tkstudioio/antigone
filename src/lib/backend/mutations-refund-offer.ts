@@ -25,7 +25,7 @@ export class RefundItemsError extends Error {
  * Compare-and-set on `status in (paid, disputed)` and ownership. Throws `CheckoutNotFoundError`
  * (unknown payment or another merchant's) and `CheckoutConflictError` (no buyer yet, a contract
  * without the `partialRefund` leaf, or a status that cannot be refunded this way) and
- * `RefundItemsError` (an item breakdown that does not fit the payment's items). The breakdown is
+ * `RefundItemsError` (an item breakdown that does not fit the payment's items or its unit). The breakdown is
  * a note: whether it adds up to the buyer's leg is checked by whoever shows it.
  */
 export async function storeRefundOffer(
@@ -35,7 +35,7 @@ export async function storeRefundOffer(
 ): Promise<void> {
   const row = await db.payment.findFirst({
     where: { id: paymentId, merchantPubkey },
-    select: { buyerPubkey: true, contractLeaves: true, items: true },
+    select: { buyerPubkey: true, contractLeaves: true, items: true, currency: true },
   });
   if (!row) throw new CheckoutNotFoundError();
   if (!row.buyerPubkey) throw new CheckoutConflictError("No buyer registered for this payment");
@@ -44,7 +44,8 @@ export async function storeRefundOffer(
       "This payment's contract was created before partial refunds existed"
     );
   }
-  if (offer.items && !validItemRefunds(parseItems(row.items), offer.items)) {
+  // Cents on a priced payment, sats on any other: the row decides, not the body.
+  if (offer.items && !validItemRefunds(parseItems(row.items), offer.items, row.currency !== null)) {
     throw new RefundItemsError();
   }
   const { count } = await db.payment.updateMany({

@@ -21,17 +21,19 @@ export function PaymentItemsList({
   /** The word after a refunded line's sats: "refunded" once settled, "offered back" before. */
   refundLabel?: string;
   /**
-   * For a payment priced in a currency, whose lines are in cents: how to show them. Its refunds are in
-   * sats and are not marked on the lines.
+   * For a payment priced in a currency, whose lines and refunds are in cents: how to show them. Refunds
+   * in the other unit are not marked.
    */
   priced?: { price: Price; amount: number | null; unit: AmountUnit } | null;
   className?: string;
 }) {
   if (items.length === 0) return null;
   const text = (value: number) => (priced ? lineText({ ...priced, value }) : formatPrice(value));
+  // A sats figure is never set against cents, nor cents against sats.
+  const marks = refunds?.filter((r) => (r.value !== undefined) === (priced !== null));
   return (
     <ul className={cn("flex flex-col divide-y divide-border", className)}>
-      {itemLines(items, priced ? null : refunds).map((line) => {
+      {itemLines(items, marks).map((line) => {
         const whole = line.refunded > 0 && line.refunded >= line.total;
         return (
           <li key={line.index} className="flex items-start justify-between gap-3 py-2 text-sm">
@@ -51,7 +53,7 @@ export function PaymentItemsList({
                 <span className="text-xs text-negative-text tabular-nums">
                   {whole
                     ? refundLabel.charAt(0).toUpperCase() + refundLabel.slice(1)
-                    : `${formatPrice(line.refunded)} ${refundLabel}`}
+                    : `${text(line.refunded)} ${refundLabel}`}
                 </span>
               )}
             </div>

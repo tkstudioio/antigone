@@ -18,6 +18,7 @@ import { CircleCheck, Undo2 } from "lucide-react";
 import { DetailList, DetailRow } from "@/components/common/detail-row";
 import { PartialRefundFlow } from "@/components/partial-refund-dialog";
 import { useRefundCoin } from "@/hooks/payments";
+import type { RatedAmount } from "@/lib/amount-unit";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import type { PaymentItem } from "@/lib/payment-items";
 import { formatPrice } from "@/lib/utils";
@@ -41,6 +42,7 @@ export function RefundDialog({
   allowPartial = false,
   disputed = false,
   items = [],
+  rated = null,
   label = "Refund…",
   extra,
   onOpenChange: onOpenChanged,
@@ -57,6 +59,8 @@ export function RefundDialog({
   disputed?: boolean;
   /** The payment's line items: "Part of it" then picks what to refund item by item. */
   items?: readonly PaymentItem[];
+  /** A priced payment with a verified rate: "Part of it" is then typed in its currency. */
+  rated?: RatedAmount | null;
   label?: string;
   /** These funds are an extra payment, not the payment's own. */
   extra?: boolean;
@@ -134,6 +138,7 @@ export function RefundDialog({
               lastSeenValue={lastSeenValue}
               disputed={disputed}
               items={items}
+              rated={rated}
               onCancel={() => onOpenChange(false)}
               onSent={() => setStep("sent-offer")}
             />

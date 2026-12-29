@@ -22,62 +22,52 @@ import { partialRefundSplit, useOfferPartialRefund, usePartialRefundForm } from 
 import { PaymentItemsList } from "@/components/payment-items-list";
 import { buildSpend } from "@/lib/contract/spend";
 import type { VerifiedPayment } from "@/lib/contract/verify";
-import { itemsTotal, lineTotal, type ItemRefund, type PaymentItem } from "@/lib/payment-items";
+import { withValue, type RatedAmount } from "@/lib/amount-unit";
+import { itemsTotal, lineTotal, type PaymentItem } from "@/lib/payment-items";
+import {
+  moneyInputText,
+  pickedRefund,
+  readPicks,
+  typedRefundSats,
+  type Picks,
+} from "@/lib/partial-refund";
+import { CURRENCY_SIGNS, formatMoney, type Currency } from "@/lib/rate/money";
 import { formatPrice } from "@/lib/utils";
 
-/** What the merchant typed next to each line: sats to give back of it (absent = none). */
-type Picks = Record<number, string>;
-
-/** The typed sats of one line: a whole number from 1 to the line's total, else null. */
-function pickedAmount(item: PaymentItem, text: string | undefined): number | null {
-  const value = (text ?? "").trim();
-  if (!/^\d+$/.test(value)) return null;
-  const amount = Number(value);
-  return amount > 0 && amount <= lineTotal(item) ? amount : null;
-}
-
-/** The breakdown the picks give, and whether every non-empty pick is valid. */
-function readPicks(items: readonly PaymentItem[], picks: Picks) {
-  const refunds: ItemRefund[] = [];
-  let valid = true;
-  items.forEach((item, index) => {
-    const text = picks[index]?.trim();
-    if (!text) return;
-    const amount = pickedAmount(item, text);
-    if (amount === null) valid = false;
-    else refunds.push({ index, amount });
-  });
-  return { refunds, valid, total: refunds.reduce((sum, r) => sum + r.amount, 0) };
-}
-
 /**
- * The item picker of a partial refund: next to each line, the sats to give back of it. "All" fills
- * the line's total; a smaller number refunds the line in part; empty leaves it alone.
+ * The item picker of a partial refund: next to each line, how much of it to give back, in sats or,
+ * on a priced payment (`currency`), in its currency. "All" fills the line's total; a smaller amount
+ * refunds the line in part; empty leaves it alone.
  */
 function ItemPicker({
   items,
   picks,
+  currency,
   onPick,
 }: {
   items: readonly PaymentItem[];
   picks: Picks;
+  currency: Currency | null;
   onPick: (index: number, text: string) => void;
 }) {
+  const priced = currency !== null;
+  const show = (value: number) =>
+    currency ? formatMoney({ currency, value }) : formatPrice(value);
   return (
     <ul className="flex flex-col divide-y divide-border rounded-md border border-border">
       {items.map((item, index) => {
         const text = picks[index] ?? "";
         const total = lineTotal(item);
-        const invalid = text.trim() !== "" && pickedAmount(item, text) === null;
-        const whole = pickedAmount(item, text) === total;
+        const invalid = pickedRefund(item, text, priced) === null;
+        const whole = pickedRefund(item, text, priced) === total;
         return (
           <li key={index} className="flex flex-col gap-1 p-3">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="break-words text-sm text-foreground">{item.name}</p>
                 <p className="text-xs text-muted-foreground tabular-nums">
-                  {item.quantity > 1 ? `${item.quantity} × ${formatPrice(item.unitPrice)} · ` : ""}
-                  {formatPrice(total)}
+                  {item.quantity > 1 ? `${item.quantity} × ${show(item.unitPrice)} · ` : ""}
+                  {show(total)}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
@@ -87,7 +77,9 @@ function ItemPicker({
                   variant={whole ? "solid" : "outline"}
                   action="muted"
                   aria-pressed={whole}
-                  onClick={() => onPick(index, whole ? "" : String(total))}
+                  onClick={() =>
+                    onPick(index, whole ? "" : priced ? moneyInputText(total) : String(total))
+                  }
                 >
                   All
                 </Button>
@@ -95,20 +87,20 @@ function ItemPicker({
                   <InputGroupInput
                     value={text}
                     onChange={(event) => onPick(index, event.target.value)}
-                    inputMode="numeric"
+                    inputMode={priced ? "decimal" : "numeric"}
                     autoComplete="off"
                     placeholder="0"
-                    aria-label={`Sats to refund of ${item.name}`}
+                    aria-label={`${priced ? "Amount" : "Sats"} to refund of ${item.name}`}
                     aria-invalid={invalid}
                     className="tabular-nums"
                   />
-                  <InputGroupAddon>sats</InputGroupAddon>
+                  <InputGroupAddon>{currency ? CURRENCY_SIGNS[currency] : "sats"}</InputGroupAddon>
                 </InputGroup>
               </div>
             </div>
             {invalid && (
               <p className="text-right text-xs text-negative-text">
-                Enter 1 to {formatPrice(total)}
+                {priced ? `Enter up to ${show(total)}` : `Enter 1 to ${show(total)}`}
               </p>
             )}
           </li>
@@ -118,14 +110,20 @@ function ItemPicker({
   );
 }
 
-/** The exact outputs the signed spend will pay, in mono and tabular figures. */
-function Outputs({ payouts }: { payouts: { label: string; amount: number }[] }) {
+/** The exact outputs the signed spend will pay, with their value on a priced payment. */
+function Outputs({
+  payouts,
+  rated,
+}: {
+  payouts: { label: string; amount: number }[];
+  rated: RatedAmount | null;
+}) {
   return (
     <div className="rounded-md border border-border bg-muted p-3">
       <DetailList className="divide-transparent">
         {payouts.map((p) => (
           <DetailRow key={p.label} label={p.label}>
-            <span className="font-mono tabular-nums">{formatPrice(p.amount)}</span>
+            <span className="font-mono tabular-nums">{withValue(p.amount, rated)}</span>
           </DetailRow>
         ))}
       </DetailList>
@@ -141,6 +139,9 @@ function Outputs({ payouts }: { payouts: { label: string; amount: number }[] }) 
  *
  * The split is previewed from the funds as last seen; when you confirm, this browser reads them
  * again and refuses if the outputs changed since you reviewed them.
+ *
+ * On a priced payment with a verified rate (`rated`) the amounts are typed in its currency; what is
+ * signed is in sats, at the payment's rate.
  */
 export function PartialRefundFlow({
   paymentId,
@@ -149,6 +150,7 @@ export function PartialRefundFlow({
   lastSeenValue,
   disputed,
   items = [],
+  rated = null,
   onCancel,
   onSent,
 }: {
@@ -161,6 +163,8 @@ export function PartialRefundFlow({
   disputed: boolean;
   /** The payment's line items: the refund is then chosen item by item (or as a plain amount). */
   items?: readonly PaymentItem[];
+  /** A priced payment whose rate this browser verified; null for sats, and without a good rate. */
+  rated?: RatedAmount | null;
   onCancel: () => void;
   onSent: () => void;
 }) {
@@ -171,19 +175,22 @@ export function PartialRefundFlow({
     fee: verified?.params.fee ?? 0,
     amount: verified?.params.amount ?? 0,
   };
-  const form = usePartialRefundForm(terms);
+  const form = usePartialRefundForm(terms, rated);
+  const currency = rated?.price.currency ?? null;
+  const priced = currency !== null;
   const text = useWatch({ control: form.control, name: "buyerAmount" });
   // With items the refund is picked line by line and the amount is their sum; "a plain amount"
   // falls back to the single field (a goodwill refund that is no item's).
   const [byItem, setByItem] = useState(items.length > 0);
   const [picks, setPicks] = useState<Picks>({});
-  const picked = readPicks(items, picks);
+  const picked = readPicks(items, picks, priced);
 
   function onPick(index: number, value: string) {
     const next = { ...picks, [index]: value };
     setPicks(next);
-    const { total } = readPicks(items, next);
-    form.setValue("buyerAmount", total > 0 ? String(total) : "", { shouldValidate: total > 0 });
+    const { total } = readPicks(items, next, priced);
+    const typed = total > 0 ? (priced ? moneyInputText(total) : String(total)) : "";
+    form.setValue("buyerAmount", typed, { shouldValidate: total > 0 });
   }
 
   function switchMode(next: boolean) {
@@ -201,9 +208,9 @@ export function PartialRefundFlow({
   let split: ReturnType<typeof partialRefundSplit> | null = null;
   let payouts: { label: string; amount: number }[] = [];
   let outputs: { script: string; amount: number }[] = [];
-  if (verified && lastSeenValue !== null && /^\d+$/.test(text.trim())) {
+  if (verified && lastSeenValue !== null) {
     try {
-      split = partialRefundSplit(terms, Number(text));
+      split = partialRefundSplit(terms, typedRefundSats(text.trim(), rated));
       outputs = buildSpend("partialRefund", {
         params: verified.params,
         vtxo: { txid: "00".repeat(32), vout: 0, value: lastSeenValue },
@@ -228,7 +235,7 @@ export function PartialRefundFlow({
     return (
       <>
         <DialogHeader>
-          <DialogTitle>Offer {formatPrice(split?.buyer ?? 0)} back?</DialogTitle>
+          <DialogTitle>Offer {withValue(split?.buyer ?? 0, rated)} back?</DialogTitle>
           <DialogDescription>
             The customer can accept it from their receipt until the payment moves on. It cannot be
             withdrawn, only replaced by a new offer, so make sure you agreed on it.
@@ -237,12 +244,18 @@ export function PartialRefundFlow({
         {itemRefunds.length > 0 && (
           <PaymentItemsList
             items={items.filter((_, index) => itemRefunds.some((r) => r.index === index))}
-            refunds={itemRefunds.map((r, position) => ({ index: position, amount: r.amount }))}
+            refunds={itemRefunds.map((r, position) => ({ ...r, index: position }))}
+            priced={rated ? { price: rated.price, amount: rated.amount, unit: "currency" } : null}
             refundLabel="back"
             className="rounded-md border border-border px-3"
           />
         )}
-        <Outputs payouts={payouts} />
+        <Outputs payouts={payouts} rated={rated} />
+        {rated && (
+          <p className="text-sm text-muted-foreground">
+            At the rate of the payment. These sats may be worth more or less today.
+          </p>
+        )}
         <DialogFooter className="flex-col-reverse sm:flex-row">
           <Button
             type="button"
@@ -299,7 +312,7 @@ export function PartialRefundFlow({
       >
         {byItem ? (
           <>
-            <ItemPicker items={items} picks={picks} onPick={onPick} />
+            <ItemPicker items={items} picks={picks} currency={currency} onPick={onPick} />
             {everyItem ? (
               <p className="text-sm text-negative-text">
                 To refund every item, choose Everything: it sends the whole payment back, with no
@@ -311,8 +324,8 @@ export function PartialRefundFlow({
             )}
             <p className="text-sm text-muted-foreground">
               You keep the rest
-              {lastSeenValue === null ? "" : ` of ${formatPrice(lastSeenValue)}`}, minus the service
-              fee of {formatPrice(terms.fee)}.
+              {lastSeenValue === null ? "" : ` of ${withValue(lastSeenValue, rated)}`}, minus the
+              service fee of {withValue(terms.fee, rated)}.
             </p>
           </>
         ) : (
@@ -325,18 +338,18 @@ export function PartialRefundFlow({
                 <InputGroup>
                   <InputGroupInput
                     {...field}
-                    inputMode="numeric"
+                    inputMode={priced ? "decimal" : "numeric"}
                     autoComplete="off"
-                    placeholder="e.g. 20000"
+                    placeholder={priced ? "e.g. 20.00" : "e.g. 20000"}
                     className="tabular-nums"
                     autoFocus
                   />
-                  <InputGroupAddon>sats</InputGroupAddon>
+                  <InputGroupAddon>{currency ? CURRENCY_SIGNS[currency] : "sats"}</InputGroupAddon>
                 </InputGroup>
                 <FieldDescription>
                   You keep the rest
-                  {lastSeenValue === null ? "" : ` of ${formatPrice(lastSeenValue)}`}, minus the
-                  service fee of {formatPrice(terms.fee)}.
+                  {lastSeenValue === null ? "" : ` of ${withValue(lastSeenValue, rated)}`}, minus
+                  the service fee of {withValue(terms.fee, rated)}.
                 </FieldDescription>
                 {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
               </Field>
@@ -356,7 +369,7 @@ export function PartialRefundFlow({
           </Button>
         )}
         {payouts.length > 0 ? (
-          <Outputs payouts={payouts} />
+          <Outputs payouts={payouts} rated={rated} />
         ) : (
           <p className="rounded-md border border-dashed border-border p-3 text-sm text-muted-foreground">
             {byItem

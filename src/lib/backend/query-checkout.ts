@@ -115,7 +115,7 @@ export type CheckoutView = {
    * arbiter's verdict (the buyer's leg); else null.
    */
   refundedAmount: number | null;
-  /** Which items the refund gave back (sats per line, by position in `items`); empty when none. */
+  /** Which items the refund gave back (per line, by position in `items`; cents if priced); empty when none. */
   refundedItems: ItemRefund[];
   /**
    * How a dispute ended (`resolved`): `arbitrate`, the arbiter's verdict; `fallback`, no verdict

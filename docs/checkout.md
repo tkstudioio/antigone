@@ -156,8 +156,9 @@ priced line is never printed as sats.
 | rate bad with money there   | everything in sats, no switch, "We could not verify the exchange rate of this payment"; every action stays                                                                                                                                                            |
 | PDF                         | the fiat total, the sats, the rate and its time; with a bad rate, sats and "Exchange rate: Could not be verified"                                                                                                                                                     |
 
-Refunded, offered and coin amounts are always sats. A refund's per-item marks and an offer's item list are not
-drawn on a priced payment (their sats cannot be set against lines in cents). The estimate comes from
+Refunded, offered and coin amounts are always sats. A refund's per-item marks and an offer's item list are cents
+on a priced payment: they are drawn only with a good rate, and only when their total at that rate
+(`refundBreakdown`) is the sats that come back; otherwise sats alone. The estimate comes from
 `GET /api/public/rates`, asked every 30 s only in `start`, verified here (`useCurrentRate`, `src/hooks/rates.ts`);
 it never decides the sats to pay.
 

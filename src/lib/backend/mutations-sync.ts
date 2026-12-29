@@ -16,7 +16,7 @@ import {
 } from "@/lib/contract/classify";
 import type { PaymentParams } from "@/lib/contract/params";
 import { CONTRACT_DUST, isCoinSpent, isFundedValue, isStranded } from "@/lib/contract/spend";
-import { parseRefundOffer } from "@/lib/backend/query-payments";
+import { parseRefundOffer, storedPrice } from "@/lib/backend/query-payments";
 import {
   claimPublicSync,
   publicSyncWait,
@@ -177,25 +177,34 @@ export async function addFlags(paymentId: string, flags: Iterable<PaymentFlag>):
  * Which items a refund of `received` sats gave back, or null when the payment has no items or the
  * breakdown does not add up: every line for a whole refund (the coin covers their total), the
  * merchant's offer's breakdown for a partial one, kept only when it sums to exactly what the
- * transaction paid the buyer. Read at the transition, before the offer is dropped.
+ * transaction paid the buyer. On a priced payment the entries are cents, set against `amount` (the
+ * contract's sats) at the payment's rate. Read at the transition, before the offer is dropped.
  */
 async function refundedItemsOf(
   paymentId: string,
   partial: boolean,
-  received: number
+  received: number,
+  amount: number
 ): Promise<ItemRefund[] | null> {
   // Display data: items that do not open must not stop the refund from being recorded.
   const row = await lenientDb.payment.findUnique({
     where: { id: paymentId },
-    select: { items: true, merchantRefundOffer: true },
+    select: { items: true, merchantRefundOffer: true, currency: true, priceValue: true },
   });
+  const price = row ? storedPrice(row) : null;
   const items = parseItems(row?.items);
   if (items.length === 0) return null;
-  if (!partial) return received >= itemsTotal(items) ? fullItemRefunds(items) : null;
+  if (!partial) {
+    // The whole coin covers the lines: their total in sats, or the sats the price was fixed at.
+    return received >= (price ? amount : itemsTotal(items))
+      ? fullItemRefunds(items, price !== null)
+      : null;
+  }
   return refundBreakdown(
     items,
     parseRefundOffer(row?.merchantRefundOffer ?? null)?.items,
-    received
+    received,
+    price ? { price, amount } : undefined
   );
 }
 
@@ -802,7 +811,12 @@ async function advance(
           fn === "partialRefund" ? buyerAmountOf(contract, classified.psbt) : coin.value;
         if (received !== null) {
           patch.refundedAmount = BigInt(received);
-          const items = await refundedItemsOf(row.id, fn === "partialRefund", received);
+          const items = await refundedItemsOf(
+            row.id,
+            fn === "partialRefund",
+            received,
+            params.amount
+          );
           if (items) patch.refundedItems = JSON.stringify(items);
         }
       }

@@ -58,7 +58,7 @@ export type PaymentDto = {
   refundedAmount: number | null;
   /** The line items sold (their total is `amount`); empty for a payment created without items. */
   items: PaymentItem[];
-  /** Which items the refund gave back (sats per line, by position in `items`); empty when none. */
+  /** Which items the refund gave back (per line, by position in `items`; cents if priced); empty when none. */
   refundedItems: ItemRefund[];
   settledAt: string | null;
   txids: string[];

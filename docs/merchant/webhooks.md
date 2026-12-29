@@ -86,7 +86,8 @@ the buyer disputes sends `payment.disputed` the same way.
   leg for a partial one, which the merchant and the buyer both signed; a value below `paidAmount` is partial;
   null on every other event, and absent in events from before partial refunds: treat absent as null); `items`
   (the payment's line items, `{ name, unitPrice, quantity }`, empty without items) and `refundedItems` (on
-  `payment.refunded`: which lines went back, `{ index, amount }`, empty otherwise; both absent in events from
+  `payment.refunded`: which lines went back, `{ index, amount }`, or `{ index, value }` in cents on a priced
+  payment, empty otherwise; both absent in events from
   before items existed; display data, the contract knows only `amount`); `flags` as in the
   payments API ([../lifecycle.md](../lifecycle.md#flags)); `txids`: the funding coin's txid, then each
   Arkade transaction that spent the payment's coin.

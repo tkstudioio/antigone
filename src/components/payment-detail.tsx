@@ -242,24 +242,22 @@ function PaymentView({
   const showNet =
     !short && ["created", "awaiting_payment", "paid", "released"].includes(payment.status);
   // A breakdown is shown only when it adds up to the sats it claims to explain: what the buyer
-  // received (settled), or the buyer's leg of the pending offer.
-  // Not on a priced payment: its lines are cents, the refunds sats.
+  // received (settled), or the buyer's leg of the pending offer. On a priced payment its entries are
+  // cents, so it takes a verified rate to add them up.
+  const whole = rated ?? undefined;
   const refundedItems =
-    !payment.price && payment.status === "refunded"
-      ? refundBreakdown(payment.items, payment.refundedItems, payment.refundedAmount)
+    payment.status === "refunded"
+      ? refundBreakdown(payment.items, payment.refundedItems, payment.refundedAmount, whole)
       : null;
   const offerOpen =
     payment.refundOffer !== null && (payment.status === "paid" || payment.status === "disputed");
   const offeredItems =
-    !payment.price &&
-    offerOpen &&
-    payment.refundOffer &&
-    payment.paidAmount !== null &&
-    terms.fee !== null
+    offerOpen && payment.refundOffer && payment.paidAmount !== null && terms.fee !== null
       ? refundBreakdown(
           payment.items,
           payment.refundOffer.items,
-          payment.paidAmount - terms.fee - payment.refundOffer.merchantShare
+          payment.paidAmount - terms.fee - payment.refundOffer.merchantShare,
+          whole
         )
       : null;
 
@@ -294,8 +292,10 @@ function PaymentView({
               refundAddress={payment.buyerRefundAddress}
               allowPartial={partialRefund}
               disputed={disputedNow}
-              // Item by item would take cents for sats: a priced payment is refunded by amount.
-              items={payment.price ? [] : payment.items}
+              // Without a good rate the lines of a priced payment (cents) cannot be refunded one
+              // by one: the refund is then a plain amount in sats.
+              items={payment.price && !rated ? [] : payment.items}
+              rated={rated}
               onOpenChange={setRefunding}
             />
           )

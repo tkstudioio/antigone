@@ -82,11 +82,15 @@ export type PaymentEvent = {
     refundAmount?: number | null;
     /**
      * The payment's line items (`{ name, unitPrice, quantity }`), empty when it has none, and which
-     * of them a refund gave back (`{ index, amount }`: sats per line, by position in `items`).
+     * of them a refund gave back (`{ index, amount }`, sats per line by position in `items`; a payment
+     * priced in a currency has `{ index, value }`, in cents).
      * Absent in events sent before items existed. Display data: the contract knows only `amount`.
      */
     items?: { name: string; unitPrice: number; quantity: number }[];
-    refundedItems?: { index: number; amount: number }[];
+    refundedItems?: (
+      | { index: number; amount: number; value?: never }
+      | { index: number; value: number; amount?: never }
+    )[];
     /**
      * The watcher's flags as of the change (docs/lifecycle.md#flags). `late`: paid by a coin created
      * after the pay deadline; it is on `payment.paid` and on every later event of that payment.

@@ -3053,6 +3053,91 @@ describe("syncPayment: partial refund and refunded amounts", () => {
     });
   });
 
+  // A euro payment of the same sats: €50.00, lines in cents.
+  const LINES = [
+    { name: "Coffee", unitPrice: 2_000, quantity: 1 },
+    { name: "Cake", unitPrice: 3_000, quantity: 1 },
+  ];
+  async function makePriced(id: string) {
+    const { rawDb } = await import("@/db");
+    const { paymentQuoteMac } = await import("@/lib/crypto/payment-seal");
+    const row = await db.payment.findUniqueOrThrow({ where: { id } });
+    const termsMac = paymentTermsMac({ ...terms(row), currency: "EUR", priceValue: 5_000 });
+    const quoteMac = paymentQuoteMac({ id, amount: row.amount!, fee: row.fee!, rate: "r" });
+    await rawDb.payment.update({
+      where: { id },
+      data: { currency: "EUR", priceValue: 5_000, rate: "r", quoteMac, termsMac },
+    });
+    await giveItems(id, LINES);
+  }
+
+  /** €20.00 of the €50.00: 40,000 of the 100,000 sats. */
+  async function pricedOffer(breakdown: unknown) {
+    const merchantShare = PAYMENT_PARAMS.amount - PAYMENT_PARAMS.fee - 40_000;
+    const made = await partiallyRefunded("open", merchantShare);
+    await makePriced(made.id);
+    await db.payment.update({
+      where: { id: made.id },
+      data: {
+        merchantRefundOffer: JSON.stringify({
+          ...JSON.parse(OFFER),
+          merchantShare,
+          items: breakdown,
+        }),
+      },
+    });
+    await sync.syncPayment(made.id);
+    return made.id;
+  }
+
+  it("records a priced payment's lines in cents when they are the buyer's sats", async () => {
+    const id = await pricedOffer([{ index: 0, value: 2_000 }]);
+    expect(await row(id)).toMatchObject({
+      status: "refunded",
+      refundedAmount: BigInt(40_000),
+      refundedItems: JSON.stringify([{ index: 0, value: 2_000 }]),
+    });
+    const [event] = await db.webhookEvent.findMany({ where: { paymentId: id } });
+    expect(JSON.parse(event.payload!).data).toMatchObject({
+      refundedItems: [{ index: 0, value: 2_000 }],
+    });
+  });
+
+  it("records the refund without a breakdown that is wrong, whatever is wrong with it", async () => {
+    for (const bad of [
+      [{ index: 0, value: 1_999 }],
+      [{ index: 0, amount: 40_000 }],
+      [
+        { index: 0, value: 1_000 },
+        { index: 1, amount: 1_000 },
+      ],
+      "nonsense",
+      [null],
+    ]) {
+      const id = await pricedOffer(bad);
+      expect(await row(id), JSON.stringify(bad)).toMatchObject({
+        status: "refunded",
+        refundedAmount: BigInt(40_000),
+        refundedItems: null,
+      });
+    }
+  });
+
+  it("a full refund of a priced payment records every line in cents", async () => {
+    const f = fixture("open.refund");
+    const id = await fromFixture(f, "paid");
+    await makePriced(id);
+    onChain(f);
+    await sync.syncPayment(id);
+    expect(await row(id)).toMatchObject({
+      status: "refunded",
+      refundedItems: JSON.stringify([
+        { index: 0, value: 2_000 },
+        { index: 1, value: 3_000 },
+      ]),
+    });
+  });
+
   it("a full refund records the whole coin as refunded", async () => {
     const f = fixture("open.refund");
     const id = await fromFixture(f, "paid");

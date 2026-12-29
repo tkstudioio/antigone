@@ -161,7 +161,7 @@ export const refundOfferSchema = z.object({
   psbt: psbtSchema,
   checkpoints: z.array(psbtSchema).min(1).max(4),
   /**
-   * Which items the refund is for (sats per line): a note for the buyer and the records, never
+   * Which items the refund is for (per line, sats or, on a priced payment, cents): a note for the buyer and the records, never
    * trusted for funds. Shown only when it adds up to the buyer's leg of the transaction.
    */
   items: itemRefundsSchema.optional(),

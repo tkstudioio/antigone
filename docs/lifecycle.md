@@ -46,7 +46,10 @@ always carries it; a refund below `paidAmount` is partial. For a payment with li
 records **which items** went back (`Payment.refundedItems`, `refundedItemsOf` in `mutations-sync.ts`):
 every line in full for a `refund` / `bounce` whose coin covers the items' total, and for a `partialRefund`
 the breakdown the merchant stored with its offer, kept only when it sums to exactly the buyer's leg read
-from the transaction (`refundBreakdown`); otherwise null. It is the right model because the money
+from the transaction (`refundBreakdown`); otherwise null. On a payment priced in a currency the entries are
+`{ index, value }` in cents: every line when the coin covers the contract's `amount`, and a partial breakdown only
+when `satsForPart` of its total is the buyer's leg. A stored breakdown that is malformed, mixed or in the wrong unit
+records null and never stops the transition. It is the right model because the money
 trail, the terminal state and the webhook are those of a refund; a separate status would add a state
 machine branch for no behavioural difference. The watcher classifies `partialRefund` by its tap leaf (the
 layouts are arbitrate's, so the leaf, not the outputs, tells them apart) on the open contract, the
