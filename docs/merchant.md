@@ -22,7 +22,7 @@ webhook), webhooks and API keys.
 
 `Merchant` (`merchant` table): `pubkey` (PK, FK `Account`), `displayName`, `payoutAddress` (Arkade
 address), `webhookUrl?`, `webhookSecretEnc?`, `settingsActionId` (FK `SignedAction`),
-`webhookActionId?` (FK `SignedAction`), `defaultLinkTtlMinutes?` + `defaultLinkTtlActionId?` (default lifetime of new payment links, minutes, null = the gateway's `CHECKOUT_TTL_MINUTES`), `defaultSuccessUrl?` + `defaultCancelUrl?` (default return URLs of new payments, null = none); `defaultCurrency?` (the currency new payments are priced in, `USD` or `EUR`, null = sats); these defaults are set together by their own signed `PUT /api/merchant/checkout-settings` (`defaultLinkTtlActionId` is the evidence of the last one, all of them), never part of the settings body the checkout verifies), `suspendedAt?`. The row is created by the first settings
+`webhookActionId?` (FK `SignedAction`), `defaultLinkTtlMinutes?` + `defaultLinkTtlActionId?` (default lifetime of new payment links, minutes, null = the gateway's `CHECKOUT_TTL_MINUTES`), `defaultSuccessUrl?` + `defaultCancelUrl?` (default return URLs of new payments, null = none); `defaultCurrency?` (the currency new payments are priced in, `USD` or `EUR`, null = sats); these defaults are set together by their own signed `PUT /api/merchant/checkout-settings` (`defaultLinkTtlActionId` is the signed action of the last one; a body without `defaultCurrency` does not name the stored currency), never part of the settings body the checkout verifies), `suspendedAt?`. The row is created by the first settings
 `PUT` (upsert); a merchant with no row sees an empty form and a hint that a payout address is
 required before accepting payments. The dashboard's setup wizard does that first save
 (`MerchantSetup`, see Payments dashboard).
@@ -583,7 +583,7 @@ Creation stores the price and no sats: `amount` and `fee` are null until the buy
 `rate` is the signed quotes that fixed them (null before, and always for a sats payment). Neither the oracle
 nor the operator is asked, so the minimum below is not checked at creation. The link's pin commits to the
 currency and the cents ([checkout.md](checkout.md#the-payment-link)). The published API reference does not
-describe `price` yet: `price` and `rate` are documented as null.
+describe `price` yet: `price` and `rate` are documented as null. The rate: [checkout/rates.md](checkout/rates.md).
 
 **Minimum amount.** The amount is refused (422, with `minimum` in the JSON) unless
 `amount − fee − 4 × maxRenewFee ≥ dust`, with `maxRenewFee = ceil(amount × 0.2 %)`: the contract's

@@ -82,6 +82,7 @@ use the x-only form (BIP340).
 | Payment seal           | HMAC-SHA256, under a key derived from `AT_REST_KEY`, of a payment's frozen terms ([data.md](data.md#sealed-payments))              | `src/lib/crypto/payment-seal.ts`         |
 | Quote seal             | the same, of the id and the `amount`, `fee` and `rate` a priced payment got at registration ([data.md](data.md#sealed-payments))   | `payment-seal.ts`                        |
 | Buyer seal             | the same, of the id and the key that registered: only that key reads the order without the link                                    | `payment-seal.ts`                        |
+| Price quote            | DIA's EIP-712 `OracleIntent`, secp256k1 signature by a key pinned in the app ([checkout/rates.md](checkout/rates.md))              | `src/lib/rate/quote.ts`                  |
 | Body hash              | `sha256(raw body bytes)` hex, inside every signed envelope                                                                         | `bodySha256Hex`                          |
 
 ## What each party verifies

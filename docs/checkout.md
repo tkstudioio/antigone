@@ -143,7 +143,7 @@ saved receipt code could not be read, so no payment details are shown): no QR.
 
 <a id="priced-payments"></a>
 
-**A payment priced in a currency** (`price`; [the rate check](contract.md#rate-check)). `amount` stays sats and the line items are in
+**A payment priced in a currency** (`price`; [the rate end to end](checkout/rates.md), [the rate check](contract.md#rate-check)). `amount` stays sats and the line items are in
 cents; `amountText` / `lineText` (`src/lib/amount-unit.ts`) are the one place that chooses what is printed, and a
 priced line is never printed as sats.
 

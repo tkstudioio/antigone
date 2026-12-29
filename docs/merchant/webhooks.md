@@ -288,7 +288,9 @@ It throws when the indexer cannot be read: answer 5xx and let the gateway retry.
 
 There is no package. Copy these files with their relative layout and replace the `@/` imports (a test,
 `copy-list.test.ts`, keeps the list complete). Copy `contracts/*.generated.ts` again after a contract
-upgrade: events name their contract version and an unknown one is refused.
+upgrade: events name their contract version and an unknown one is refused. Copy `src/lib/rate/quote.ts` again when
+the price oracle's signer keys change ([rates](../checkout/rates.md#signer-keys)): they are pinned in it, and priced
+events signed with a new key are refused.
 
 ```text title="Files to copy"
 contracts/archive.generated.ts

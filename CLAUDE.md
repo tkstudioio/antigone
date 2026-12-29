@@ -31,7 +31,8 @@ buyer's "Pay {amount}" click, cancel an unopened link) are merged too, and so ar
 `@tkstudio/design-system`, line items with per-item refunds, the signed API for the mobile app (signer
 `merchant`), the landing page, and Lightning for buyers on the pay page (behind
 `NEXT_PUBLIC_LIGHTNING_ENABLED`: paying with Lightning, and sending the refund wallet to Lightning;
-known limits in `docs/checkout/lightning.md`). The app is built by porting from Antigone (see below).
+known limits in `docs/checkout/lightning.md`). Prices in dollars and euros are built behind
+`NEXT_PUBLIC_FIAT_PRICING_ENABLED` and left out of the public docs (`docs/checkout/rates.md`). The app is built by porting from Antigone (see below).
 
 ### Planned structure
 
@@ -79,7 +80,8 @@ is built, and reference it here as `docs/<file>.md` (a plain path, not an `@` im
 `docs/wallet.md`, `docs/contract.md`, `docs/lifecycle.md`, `docs/data.md`, `docs/crypto.md`, @docs/glossary.md (the one import: always loaded), `docs/security-headers.md` (CSP and the other browser headers) and `docs/ddos.md` (rate limits, caching, timeouts and the
 platform firewall settings). L3 merchant-facing: `docs/merchant/webhooks.md` (webhook events,
 signature, retries, `verifyPaymentEvent`); `docs/crypto/chat.md` (E2E dispute chat); `docs/contract/dispute.md` (the dispute path end to end);
-`docs/checkout/lightning.md` (paying with Lightning).
+`docs/checkout/lightning.md` (paying with Lightning); `docs/checkout/rates.md` (the exchange rate of a priced
+payment).
 
 **Integration docs (external developers)** are a separate, public section of the app at **`/docs`**
 (Fumadocs): MDX guides in `content/docs/` (sidebar order in `meta.json` files; ```mermaid blocks
@@ -133,7 +135,8 @@ under `allowBuilds`. Git hooks (husky): pre-commit runs `lint-staged`, pre-push 
   version; browsers verify and spend each with its own version's bundled artifacts,
   `docs/contract.md#contract-versions`). Use current
   Arkade terminology (operator, batch swap, Arkade address, Arkade transaction).
-- **Amounts are integer satoshi**, displayed as `"1,234 sats"` via `formatPrice()`; never floats or fiat.
+- **Funds are always integer satoshi**, displayed as `"1,234 sats"` via `formatPrice()`; a price may be integer
+  cents of USD or EUR (`docs/checkout/rates.md`). Never floats.
 - Network: mutinynet operator `https://mutinynet.arkade.sh`, emulator
   `https://emulator.mutinynet.arkade.sh`. Mainnet later, behind config.
 - Frontend: authoritative skill `.claude/skills/fe-patterns/SKILL.md` — read it before building any

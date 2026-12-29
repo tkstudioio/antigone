@@ -79,7 +79,8 @@ address counts as its /64. Behind another host, the proxy must overwrite `x-real
   asks (`oracle_quote.claimed_at`), so no traffic reaches its request limit. The read and the wait for
   another instance's read end within 3 s; a caller's total, a slow database included, within 3.5 s (a query
   it left behind runs to the database's own timeout). Callers of one instance share one read per symbol, and
-  an instance that found nothing answers so for 1.5 s without a query (`src/lib/backend/rates.ts`).
+  an instance that found nothing answers so for 1.5 s without a query (`src/lib/backend/rates.ts`,
+  [checkout/rates.md](checkout/rates.md#reading-dia)).
 - Operator `GET /v1/info`: 8 s timeout, reused for 60 s by the server. Indexer reads: 20 s.
 - Database: pool of 10 per instance, 10 s to connect, 15 s per query
   ([data.md](data.md#connections)).

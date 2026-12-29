@@ -298,7 +298,7 @@ A payment priced in a currency has the sats of its contract fixed from DIA's sig
 (`Payment.rate`, [data.md](data.md)). Both browsers check them with `checkRate`, **apart from the
 contract**: a result of its own (`none` for a sats payment, `ok`, or `bad` with a reason), never one
 more contract mismatch, because the rate says nothing about who the contract pays. It takes the
-VERIFIED contract's parameters and never throws.
+VERIFIED contract's parameters and never throws. Source, keys and limits: [checkout/rates.md](checkout/rates.md).
 
 | Reason       | Check                                                                                                                                                                                                                                                                                                             |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
