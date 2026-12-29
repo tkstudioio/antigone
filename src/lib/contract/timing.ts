@@ -12,6 +12,9 @@ export type GatewayTiming = {
   payWindowSec: number;
 };
 
+/** What the clocks of the parties, and of whoever dates a registration, may differ by. */
+export const CLAIM_AT_TOLERANCE_SEC = 600;
+
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;

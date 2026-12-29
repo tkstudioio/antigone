@@ -72,6 +72,11 @@ the buyer disputes sends `payment.disputed` the same way.
 }
 ```
 
+- `price` and `rate` are sent only for a payment priced in a currency; a payment in sats has neither field, and
+  events written before them verify as before. `price` is `{ currency: "USD" | "EUR", value }`, `value` in
+  integer cents. `rate` is `{ fixedAt, quotes }`: DIA's signed quotes and the second the buyer's registration used
+  them, null before it. `amount` and `fee` stay sats: they are null only in the `payment.expired` of a priced
+  link nobody opened, which has a `price` and no rate. The merchant's `late` valuation (`lateRate`) is never sent.
 - `sequence` numbers the events of one payment, 1, 2, 3, …, in the order the changes happened
   ([ordering](#ordering)). Absent in events written before it existed.
 - `flags` are the payment's flags as of the change, on every event type. `payment.paid` contains
@@ -182,7 +187,8 @@ the slowest request (`deliverDue`, `src/lib/webhooks/deliver.ts`).
 - An event whose **payment** does not open, or is not the one created (flag `altered`), is held too, on its own: the
   merchant's other events go out. It uses no attempt and is looked at again after `HOLD_RETRY_MS` (15 minutes).
   The status change never waits for it: the row is written without `payload`, with `facts`, what the payload says
-  besides the order, as of the change; the delivery run builds the payload once the order opens. The seal is
+  besides the order (reference, nonce, sats, items, and a priced
+  payment's price and rate), as of the change; the delivery run builds the payload once the order opens. The seal is
   checked again before every send, so a payment repointed to another merchant is not sent to it.
 
 The **Deliveries** table on the Webhooks page lists every event of your payments, newest first:
@@ -225,7 +231,9 @@ skipped by an unset environment variable. Then, in order (any mismatch throws):
 1. the HMAC (constant time) and `t` within `toleranceSec`;
 2. the event's shape: known `type`, `data.status` matching it, integer sats, `flags`/`txids`
    arrays, a 64-hex `contractVersion`. Only `payment.expired` may carry no contract
-   (`params` and `contractAddress` both null);
+   (`params` and `contractAddress` both null). A `price`, when present, is a supported currency and positive
+   integer cents, and a `rate` never comes without it. `amount` and `fee` are null only, and always, in a
+   priced `payment.expired` without a contract (which has no rate either);
 3. **your evidence**: `params.merchantPk` is `options.merchantPk`, `params.merchantScript` is one of
    `options.payoutScripts` (case-insensitive);
 4. `data.amount` / `data.fee` equal `params.amount` / `params.fee`;
@@ -243,10 +251,18 @@ skipped by an unset environment variable. Then, in order (any mismatch throws):
    that version's artifacts) gives `data.contractAddress`;
 8. `params.claimAt` is at most one dispute window (plus 10 minutes) from now: the registration it counts
    from is in the past, so a later one would keep your money open to a dispute for longer than published.
-   An earlier or past `claimAt` is fine: a late event has one, and it pays you sooner.
+   An earlier or past `claimAt` is fine: a late event has one, and it pays you sooner;
+9. of a priced payment (`checkRate`, `src/lib/rate/check.ts`): `rate` holds the quotes its currency needs, signed
+   by a DIA key pinned in the code, recent at `fixedAt`, and `claimAt − fixedAt` is 1 to 14 days (else
+   "rate does not verify"); the price converts at it to exactly `amount` (else "amount is not the price at the
+   event's rate"). No extra option is needed. Unlike the pay page, this check has no clock of the sale: it
+   proves the rate was DIA's shortly before `fixedAt`, not when the sale was made.
 
-It returns the parsed event. What remains for you: compare `reference` / `amount` with your order,
-and check the coin.
+It returns the parsed event. What remains for you: compare `reference` with your order, then what you asked
+for, and check the coin. An order priced in a currency compares `data.price` (currency and cents) with its own: a
+good rate says nothing about the price asked, and an event without `price` is not that order's. An order in sats
+compares `data.amount` and expects no `price`. In TypeScript `amount` and `fee` are `number | null`; a payment in
+sats always has numbers.
 
 ### Check the coin
 
@@ -287,12 +303,17 @@ src/lib/contract/payment-ref.ts
 src/lib/contract/timing.ts
 src/lib/contract/versions.ts
 src/lib/memoize.ts
+src/lib/rate/check.ts
+src/lib/rate/money.ts
+src/lib/rate/quote.ts
+src/lib/rate/rate.ts
 src/lib/webhooks/sign.ts
 src/lib/webhooks/verify-coin.ts
 ```
 
 Dependencies: `node:crypto`, `@scure/base`, `@noble/hashes` (`computePaymentRef`,
-`contractVersionOf`) and `@arkade-os/sdk` with the compiled contract (`deriveContract`,
+`contractVersionOf`, the rate's digest), `@noble/curves` 2.x (the rate's signatures), `zod` 4.x (the
+rate's shape) and `@arkade-os/sdk` with the compiled contract (`deriveContract`,
 `contracts/artifacts.generated.ts`, `contracts/archive.generated.ts`). It derives with the contract version
 each event names, found in its registry (`src/lib/contract/versions.ts`); a standalone copy must keep
 every released artifact set and pick it by `contractVersion`.
@@ -338,7 +359,12 @@ export async function POST(request: Request) {
     // Not this shop's (a point of sale or dashboard payment of the same account): nothing to do, and
     // nothing a retry would change, so a 2xx.
     if (!order) return new Response(null, { status: 200 });
-    if (order.amountSats !== event.data.amount) {
+    // What you asked for: cents and currency for a priced order, else sats and no price.
+    const { price, amount } = event.data;
+    const asked = order.price
+      ? price?.currency === order.price.currency && price.value === order.price.value
+      : !price && amount === order.amountSats;
+    if (!asked) {
       await holdForReview(order, "amount");
       return new Response(null, { status: 200 });
     }

@@ -1,8 +1,8 @@
 // The buyer's and the merchant's check of the rate a priced payment was fixed at. It is not part of the
 // contract's verification: the rate says nothing about who the contract pays, so a bad one may only
 // stop a new payment, never an action on money.
-import { TIMING_BOUNDS, testTimingAllowed } from "@/lib/contract/timing";
-import { CLAIM_AT_TOLERANCE_SEC } from "@/lib/contract/verify";
+// NO server-only import and few dependencies: merchants copy it with `verifyPaymentEvent`.
+import { CLAIM_AT_TOLERANCE_SEC, TIMING_BOUNDS, testTimingAllowed } from "@/lib/contract/timing";
 import type { Price } from "./money";
 import { satsForPrice, verifyRate, type VerifiedRate } from "./rate";
 

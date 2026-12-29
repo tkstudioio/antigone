@@ -1,11 +1,12 @@
 import { hex } from "@scure/base";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readContractArtifacts } from "@/lib/contract/artifacts";
 import { deriveContract } from "@/lib/contract/derive";
 import { OPERATOR, PAYMENT_PARAMS } from "@/lib/contract/fixtures";
 import type { PaymentParams } from "@/lib/contract/params";
 import { computePaymentRef } from "@/lib/contract/payment-ref";
 import { CONTRACT_VERSIONS } from "@/lib/contract/versions";
+import { TEST_RATE_PUBKEY, testQuote } from "@/test/dia-oracle";
 import {
   CURRENT_CONTRACT_VERSION,
   contractVersionOf,
@@ -345,6 +346,97 @@ describe("verifyPaymentEvent", () => {
     await expect(
       verify(event({ status: "release_signed" }, "payment.release_signed"))
     ).rejects.toThrow(/status/);
+  });
+
+  describe("of a payment priced in a currency", () => {
+    beforeEach(() => {
+      vi.stubEnv("NEXT_PUBLIC_TEST_RATE_SIGNER", TEST_RATE_PUBKEY);
+      vi.stubEnv("NEXT_PUBLIC_ALLOW_TEST_TIMING", "");
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    /** One bitcoin is $50,000 at the test oracle: one cent is 20 sats. */
+    const price = () => ({ currency: "USD", value: params.amount / 20 });
+    /** Fixed when the buyer registered: one dispute window before `claimAt`. */
+    const rate = (fixedAt = params.claimAt - 604_800) => ({
+      fixedAt,
+      quotes: [testQuote("BTC/USD", fixedAt)],
+    });
+    const priced = (data: Record<string, unknown> = {}, type?: string) =>
+      event({ price: price(), rate: rate(), ...data }, type);
+    const bare = { contractAddress: null, params: null, txids: [], paidAmount: null };
+    const unopened = { ...bare, status: "expired", amount: null, fee: null };
+
+    it("returns the price and the rate that give the contract's amount", async () => {
+      const sent = rate();
+      const result = await verify(priced({ rate: sent }));
+      expect(result.data.price).toEqual(price());
+      expect(result.data.rate).toEqual(sent);
+    });
+
+    it("rejects a rate that does not verify", async () => {
+      const good = rate();
+      const [quote] = good.quotes;
+      const signature = (quote.signature[0] === "0" ? "1" : "0") + quote.signature.slice(1);
+      await expect(
+        verify(priced({ rate: { ...good, quotes: [{ ...quote, signature }] } }))
+      ).rejects.toThrow("rate does not verify");
+      // Signed, but not made for this contract: its window is not 1 to 14 days after the rate.
+      for (const fixedAt of [params.claimAt - 15 * 86_400, params.claimAt - 3_600]) {
+        await expect(verify(priced({ rate: rate(fixedAt) }))).rejects.toThrow(
+          "rate does not verify"
+        );
+      }
+    });
+
+    it("rejects an amount that is not the price at the rate", async () => {
+      await expect(
+        verify(priced({ price: { currency: "USD", value: params.amount / 20 + 1 } }))
+      ).rejects.toThrow("amount is not the price at the event's rate");
+    });
+
+    it("rejects a price without its rate, a rate without a price and a price that is none", async () => {
+      await expect(verify(priced({ rate: null }))).rejects.toThrow("rate does not verify");
+      await expect(verify(priced({ rate: undefined }))).rejects.toThrow("rate does not verify");
+      await expect(verify(event({ rate: rate() }))).rejects.toThrow(/Malformed event: rate/);
+      for (const bad of [
+        { currency: "GBP", value: 5000 },
+        { currency: "USD", value: 1.5 },
+        { currency: "USD" },
+        "50.00",
+      ]) {
+        await expect(verify(priced({ price: bad }))).rejects.toThrow(/Malformed event: price/);
+      }
+    });
+
+    it("accepts payment.expired of a payment nobody opened: a price and no sats", async () => {
+      const body = priced({ ...unopened, rate: null }, "payment.expired");
+      await expect(verify(body)).resolves.toMatchObject({
+        data: { amount: null, fee: null, price: price() },
+      });
+      for (const extra of [{ amount: 100 }, { fee: 1 }, { rate: rate() }]) {
+        const data = { ...unopened, rate: null, ...extra };
+        await expect(verify(priced(data, "payment.expired"))).rejects.toThrow(/Malformed event/);
+      }
+    });
+
+    it("rejects a null amount or fee on any other event", async () => {
+      for (const data of [{ amount: null }, { fee: null }]) {
+        await expect(verify(priced(data))).rejects.toThrow(/Malformed event: amount/);
+        await expect(verify(event(data))).rejects.toThrow(/Malformed event: amount/);
+      }
+      await expect(verify(priced({ ...unopened, status: "paid" }))).rejects.toThrow(
+        /Malformed event: amount/
+      );
+      // In sats there are always sats, an expired checkout included.
+      await expect(verify(event(unopened, "payment.expired"))).rejects.toThrow(
+        /Malformed event: amount/
+      );
+    });
+
+    it("accepts the price fields set to null on a sats event", async () => {
+      await expect(verify(event({ price: null, rate: null }))).resolves.toBeTruthy();
+    });
   });
 
   it("rejects a malformed event: type, status, amounts, flags, txids, version", async () => {

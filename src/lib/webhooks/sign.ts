@@ -21,6 +21,9 @@ import {
 import { computePaymentRef } from "@/lib/contract/payment-ref";
 import { timingViolations } from "@/lib/contract/timing";
 import { CURRENT_VERSION, contractVersionOf, findContractVersion } from "@/lib/contract/versions";
+import { checkRate } from "@/lib/rate/check";
+import { CURRENCIES, type Price } from "@/lib/rate/money";
+import type { Rate } from "@/lib/rate/rate";
 
 /** The header that carries the signature. */
 export const SIGNATURE_HEADER = "x-gateway-signature";
@@ -72,6 +75,12 @@ export type PaymentEvent = {
      */
     amount: number | null;
     fee: number | null;
+    /**
+     * Only on a payment priced in a currency: the price (cents) and the signed rate its sats were
+     * fixed at, null before the buyer registered. A payment in sats has neither field.
+     */
+    price?: Price | null;
+    rate?: Rate | null;
     /** Sats of the payment's coin, or null before one was seen. */
     paidAmount: number | null;
     /**
@@ -193,6 +202,11 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const isSats = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const isPrice = (value: unknown): value is Price =>
+  isObject(value) &&
+  CURRENCIES.some((currency) => currency === value.currency) &&
+  isSats(value.value) &&
+  value.value > 0;
 const isStringArray = (value: unknown, item = /^.+$/): value is string[] =>
   Array.isArray(value) && value.every((v) => typeof v === "string" && item.test(v));
 
@@ -241,7 +255,21 @@ function assertShape(event: unknown): asserts event is PaymentEvent {
   }
   if (data.reference !== null && typeof data.reference !== "string") fail("reference");
   if (typeof data.nonce !== "string" || !HEX32.test(data.nonce)) fail("nonce");
-  if (!isSats(data.amount) || !isSats(data.fee)) fail("amount");
+  const priced = data.price != null;
+  if (priced && !isPrice(data.price)) fail("price");
+  if (data.rate != null && !priced) fail("rate");
+  // A priced checkout nobody opened has no sats yet: the one event without them.
+  if (
+    priced &&
+    event.type === "payment.expired" &&
+    data.params === null &&
+    data.contractAddress === null
+  ) {
+    if (data.amount !== null || data.fee !== null) fail("amount");
+    if (data.rate != null) fail("rate");
+  } else if (!isSats(data.amount) || !isSats(data.fee)) {
+    fail("amount");
+  }
   if (data.paidAmount !== null && !isSats(data.paidAmount)) fail("paidAmount");
   if (data.refundAmount != null && !isSats(data.refundAmount)) fail("refundAmount");
   if (!isStringArray(data.flags)) fail("flags");
@@ -269,10 +297,12 @@ function assertShape(event: unknown): asserts event is PaymentEvent {
  *    paymentId ‖ len ‖ reference ‖ nonce)` equals `params.paymentRef` (the contract is this
  *    payment's, not another order's); `contractVersion` is one this code knows, and
  *    `deriveContract(params, operator, version)` gives `contractAddress`.
+ * 5. Of a payment priced in a currency (`data.price`): `data.rate` carries DIA's signatures, was
+ *    fixed 1 to 14 days before `claimAt`, and converts the price to exactly `amount`.
  *
  * Only `payment.expired` may come without a contract (a checkout that expired before the buyer
  * registered). Async: deriving the address goes through the Arkade SDK. What remains for the
- * merchant: compare `reference`/`amount` with its order and call `verifyPaymentCoin`
+ * merchant: compare `reference`/`amount` (of a priced order, `price`) with its order and call `verifyPaymentCoin`
  * (`verify-coin.ts`) before shipping: a valid event is not proof that a coin exists.
  */
 export async function verifyPaymentEvent(
@@ -373,7 +403,22 @@ export async function verifyPaymentEvent(
     throw new Error("contractAddress is not the address params derive to");
   }
   assertClaimWindow(params.claimAt, options);
+  assertRate(data.price ?? null, data.rate, params);
   return event;
+}
+
+/**
+ * The sats of a priced payment are its price at DIA's signed rate, made 1 to 14 days before
+ * `claimAt`. A payment in sats has nothing to check.
+ */
+function assertRate(price: Price | null, rate: unknown, params: PaymentParams): void {
+  const check = checkRate({ price, rate, params });
+  if (check.status !== "bad") return;
+  throw new Error(
+    check.reason === "conversion"
+      ? "amount is not the price at the event's rate"
+      : "rate does not verify"
+  );
 }
 
 /** The longest dispute window accepted when the merchant recorded none: 14 days. */

@@ -6,7 +6,9 @@ import { currentAudience } from "@/lib/auth/audience";
 import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelope";
 import { signMessage } from "@/lib/auth/signature";
 import { testKey } from "@/test/sign-request";
+import { testQuote } from "@/test/dia-oracle";
 import type { WebhookRequest, WebhookSender } from "./send";
+import type { PaymentEvent } from "./sign";
 
 // The indexer reports no coins: the tick only expires checkouts here.
 vi.mock("@/lib/ark/indexer", () => ({
@@ -603,6 +605,92 @@ describe("deliverDue", () => {
       httpStatus: null,
       error: "not_public_address",
     });
+  });
+});
+
+describe("events of a payment priced in a currency", () => {
+  const price = { currency: "EUR", value: 5_000 };
+  const rate = { fixedAt: 1_800_000_000, quotes: [testQuote("BTC/USD", 1_800_000_000)] };
+
+  /** A registered priced payment, sealed as its creation and registration would have. */
+  async function priced(pubkey: string) {
+    const { paymentQuoteMac } = await import("@/lib/crypto/payment-seal");
+    const id = await payment(pubkey, "created", {
+      amount: null,
+      fee: null,
+      currency: price.currency,
+      priceValue: price.value,
+    });
+    const { amount, fee } = PAYMENT_PARAMS;
+    const quote = { id, amount, fee, rate: JSON.stringify(rate) };
+    // The one write of a term the client allows: the registration's.
+    await db.payment.update({
+      where: { id, status: "created", currency: { not: null } },
+      data: {
+        status: "awaiting_payment",
+        amount,
+        fee,
+        rate: quote.rate,
+        quoteMac: paymentQuoteMac(quote),
+      },
+    });
+    await db.payment.update({
+      where: { id },
+      data: { contractAddress: address, contractParams: JSON.stringify(PAYMENT_PARAMS) },
+    });
+    return id;
+  }
+
+  const dataOf = async (id: string) => {
+    const [event] = await events(id);
+    return (JSON.parse(event.payload!) as PaymentEvent).data;
+  };
+
+  it("carries the price and the rate, and neither on a payment in sats", async () => {
+    const pubkey = await merchant();
+    const id = await priced(pubkey);
+    await sync.transition(id, "awaiting_payment", "paid", {});
+    expect(await dataOf(id)).toMatchObject({ amount: PAYMENT_PARAMS.amount, price, rate });
+
+    const sats = await payment(pubkey);
+    await sync.transition(sats, "awaiting_payment", "paid", {});
+    expect(Object.keys(await dataOf(sats))).not.toContain("price");
+    expect(Object.keys(await dataOf(sats))).not.toContain("rate");
+  });
+
+  it("says the price, and no sats, when a checkout nobody opened expires", async () => {
+    const pubkey = await merchant();
+    const id = await payment(pubkey, "created", {
+      amount: null,
+      fee: null,
+      currency: price.currency,
+      priceValue: price.value,
+    });
+    await sync.transition(id, "created", "expired", {});
+    expect(await dataOf(id)).toMatchObject({
+      amount: null,
+      fee: null,
+      price,
+      rate: null,
+      params: null,
+    });
+  });
+
+  it("builds a held event, with its price and rate, once the payment opens", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const t0 = new Date();
+    const id = await priced(await merchant());
+    const { rawDb } = await import("@/db");
+    const where = { id };
+    await rawDb.payment.update({ where, data: { priceValue: 100 } });
+    await sync.transition(id, "awaiting_payment", "paid", {}, {}, { at: t0 });
+    expect((await events(id))[0].payload).toBeNull();
+    const { send, calls } = endpoint(200);
+    expect(await deliver.deliverDue(t0, { send })).toMatchObject({ attempted: 0, held: 1 });
+    await rawDb.payment.update({ where, data: { priceValue: price.value } });
+    const later = new Date(t0.getTime() + deliver.HOLD_RETRY_MS);
+    expect(await deliver.deliverDue(later, { send })).toMatchObject({ delivered: 1 });
+    expect((JSON.parse(calls[0].body) as PaymentEvent).data).toMatchObject({ price, rate });
   });
 });
 

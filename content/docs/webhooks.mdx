@@ -249,12 +249,17 @@ src/lib/contract/payment-ref.ts
 src/lib/contract/timing.ts
 src/lib/contract/versions.ts
 src/lib/memoize.ts
+src/lib/rate/check.ts
+src/lib/rate/money.ts
+src/lib/rate/quote.ts
+src/lib/rate/rate.ts
 src/lib/webhooks/sign.ts
 src/lib/webhooks/verify-coin.ts
 ```
 
 Install the same versions the gateway uses: `@arkade-os/sdk` **0.5.20** (exact: another SDK
-version may derive other addresses), `@noble/hashes` and `@scure/base` 2.x. Set
+version may derive other addresses), `@noble/curves`, `@noble/hashes` and `@scure/base` 2.x, and
+`zod` 4.x. Set
 `NEXT_PUBLIC_ARK_OPERATOR_URL=https://mutinynet.arkade.sh` or pass `options.operator`. Re-copy
 after a gateway contract upgrade.
 

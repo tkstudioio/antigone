@@ -220,7 +220,13 @@ export const paymentEventSchema = z
     }),
   })
   .meta({ id: "PaymentEvent" });
-assertSame<Same<z.infer<typeof paymentEventSchema>, PaymentEvent>>();
+// `price` and `rate` are not published yet, and a payment in sats sends neither.
+type PublishedEvent = {
+  [K in keyof PaymentEvent]: K extends "data"
+    ? Omit<PaymentEvent["data"], "price" | "rate">
+    : PaymentEvent[K];
+};
+assertSame<Same<z.infer<typeof paymentEventSchema>, PublishedEvent>>();
 
 export const signedActionSchema = z
   .object({

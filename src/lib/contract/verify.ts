@@ -14,7 +14,12 @@ import { deriveContract, type DerivedContract } from "./derive";
 import { computeFee, computeMaxRenewFee } from "./fee";
 import { BATCH_LIFETIME_SEC, validatePaymentParams, type PaymentParams } from "./params";
 import { computePaymentRef } from "./payment-ref";
-import { TIMING_BOUNDS, timingViolations, type GatewayTiming } from "./timing";
+import {
+  CLAIM_AT_TOLERANCE_SEC,
+  TIMING_BOUNDS,
+  timingViolations,
+  type GatewayTiming,
+} from "./timing";
 import { CURRENT_VERSION, findContractVersion, type ContractVersion } from "./versions";
 
 // NO server-only import: this is the buyer's browser checking the contract the server built. Every
@@ -23,11 +28,8 @@ import { CURRENT_VERSION, findContractVersion, type ContractVersion } from "./ve
 
 export type { GatewayTiming };
 
-/**
- * How far `claimAt` may sit from "registration time + dispute window": clock skew between the
- * browser and the server plus the request's round trip.
- */
-export const CLAIM_AT_TOLERANCE_SEC = 600;
+/** Here: how far `claimAt` may sit from "registration time + dispute window". */
+export { CLAIM_AT_TOLERANCE_SEC };
 
 const sats = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const text = z.string().max(200);

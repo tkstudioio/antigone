@@ -312,6 +312,9 @@ The price itself is held by the link's pin ([checkout.md](checkout.md#the-paymen
   `rate`, in place of `pay` and `lightning-late`). Every stage with money in it is unchanged.
 - **Merchant**: `useMerchantVerification` answers its result with `rateCheck` beside it (null until the
   contract is verified); a bad rate leaves it `verified`, so refund, claim and renewal stay.
+- **Integrator**: `verifyPaymentEvent` runs it on a priced event, with no registration time, and throws on `bad`
+  ([merchant/webhooks.md](merchant/webhooks.md#verify-an-event-verifypaymentevent)). Merchants copy the module, so
+  it imports nothing heavy.
 
 <a id="timing-bounds"></a>
 

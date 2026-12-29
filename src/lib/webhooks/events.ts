@@ -2,6 +2,7 @@ import "server-only";
 
 import { randomBytes } from "node:crypto";
 import type { Prisma } from "@prisma/client";
+import { storedPrice, storedRate } from "@/lib/backend/query-payments";
 import type { PaymentParams } from "@/lib/contract/params";
 import { PAYMENT_TERMS_SELECT, hasSealedTerms } from "@/lib/crypto/payment-seal";
 import { AtRestError } from "@/lib/crypto/symmetric";
@@ -42,7 +43,7 @@ function parsed<T>(text: string | null): T | null {
 type EventData = PaymentEvent["data"];
 
 /** What an event says of the order: encrypted and sealed. */
-type EventOrder = Pick<EventData, "reference" | "nonce" | "amount" | "fee"> & {
+type EventOrder = Pick<EventData, "reference" | "nonce" | "amount" | "fee" | "price" | "rate"> & {
   items: NonNullable<EventData["items"]>;
 };
 
@@ -67,7 +68,10 @@ async function readOrder(
     });
     if (!hasSealedTerms(row)) return "altered";
     const { reference, nonce, amount, fee } = row;
-    return { reference, nonce, amount, fee, items: parseItems(row.items) };
+    // A payment in sats has neither field. The seal just checked covers both.
+    const price = storedPrice(row);
+    const priced = price ? { price, rate: storedRate(row.rate) } : {};
+    return { reference, nonce, amount, fee, ...priced, items: parseItems(row.items) };
   } catch (error) {
     if (!(error instanceof AtRestError)) throw error;
     return error.missingKey ? "unreadable" : "altered";
