@@ -19,7 +19,21 @@ export async function createPaymentLink(page: Page, payment: { sats: number; rea
   await expect(dialog.getByRole("heading", { name: "What is it for?" })).toBeVisible();
   await expect(dialog.getByText(price(payment.sats))).toBeVisible();
   await dialog.getByLabel("Payment reason").fill(payment.reason);
-  return confirmPaymentLink(dialog, payment.sats);
+  return confirmPaymentLink(dialog, price(payment.sats));
+}
+
+/** `createPaymentLink` for a merchant who prices in euros: `amount` as it is typed, e.g. "50.00". */
+export async function createEuroPaymentLink(
+  page: Page,
+  payment: { amount: string; reason: string }
+) {
+  const dialog = await openNewPayment(page, /A fixed total/);
+  await expect(dialog.getByRole("heading", { name: "How much?" })).toBeVisible();
+  await dialog.getByLabel("Amount").fill(payment.amount);
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog.getByRole("heading", { name: "What is it for?" })).toBeVisible();
+  await dialog.getByLabel("Payment reason").fill(payment.reason);
+  return confirmPaymentLink(dialog, `€${payment.amount}`);
 }
 
 export type Item = { name: string; quantity: number; price: number };
@@ -37,7 +51,7 @@ export async function createItemsPayment(page: Page, items: Item[]) {
   }
   await dialog.getByRole("button", { name: "Continue" }).click();
   await expect(dialog.getByRole("heading", { name: "What is it for?" })).toBeVisible();
-  return confirmPaymentLink(dialog, totalOf(items));
+  return confirmPaymentLink(dialog, price(totalOf(items)));
 }
 
 /** The lines of a payment, as the pay page and the payment's page list them. */
@@ -60,12 +74,12 @@ async function openNewPayment(page: Page, kind: RegExp) {
 }
 
 /** The last step of the dialog, which then shows the link of the payment; returns it. */
-async function confirmPaymentLink(dialog: Locator, sats: number) {
+async function confirmPaymentLink(dialog: Locator, total: string) {
   await dialog.getByRole("button", { name: "Create payment link" }).click();
 
   // The dialog shows a link only if it is the one of the order typed here (its pin).
   await expect(dialog.getByRole("heading", { name: "Waiting for the customer…" })).toBeVisible();
-  await expect(dialog.getByText(price(sats))).toBeVisible();
+  await expect(dialog.getByText(total, { exact: true })).toBeVisible();
   await expect(dialog.getByRole("img", { name: "QR code of the payment link" })).toBeVisible();
   const link = await dialog.getByLabel("Payment link").inputValue();
   expect(link).toMatch(
@@ -100,9 +114,37 @@ export const openInWallet = (page: Page) => page.getByRole("link", { name: "Open
 export const paymentStatus = (page: Page, title: string) =>
   page.getByRole("status").getByText(title, { exact: true });
 
+/** The copy buttons of the payment request. */
+export const copyButtons = (page: Page) =>
+  ["Copy payment request", "Copy address"].map((name) => page.getByRole("button", { name }));
+
+/** Only after the refusal is on the page: before it, nothing is there to pay either. */
+export async function expectNothingToPay(page: Page) {
+  await expect(page.getByRole("button", { name: /^Pay / })).toHaveCount(0);
+  // Either QR: of the request or of the address alone.
+  await expect(page.getByRole("img", { name: /^QR code of the payment/ })).toHaveCount(0);
+  await expect(openInWallet(page)).toHaveCount(0);
+  for (const button of copyButtons(page)) await expect(button).toHaveCount(0);
+}
+
+/** The gateway's answers at `url`, changed on their way to this browser. */
+export async function lie<T>(page: Page, url: string, change: (answer: T) => void | Promise<void>) {
+  await page.route(url, async (route) => {
+    const response = await route.fetch();
+    const answer = (await response.json()) as T;
+    await change(answer);
+    await route.fulfill({ response, json: answer });
+  });
+}
+
 /** On the pay page, already open: starts the payment; returns the request it shows, and its address. */
 export async function startPayment(customerPage: Page, sats: number) {
   await customerPage.getByRole("button", { name: `Pay ${price(sats)}` }).click();
+  return shownRequest(customerPage, sats);
+}
+
+/** The request the pay page shows, which must ask for `sats`; returns it, and its address. */
+export async function shownRequest(customerPage: Page, sats: number) {
   await expect(paymentQr(customerPage)).toBeVisible();
   // The request a wallet gets from the QR and the button, for the whole amount.
   const request = (await openInWallet(customerPage).getAttribute("href")) ?? "";

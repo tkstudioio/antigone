@@ -31,7 +31,7 @@ test("a merchant creates a payment and the customer opens its link", async ({
   await expect(page.getByText("Haircut and beard").first()).toBeVisible();
 });
 
-// The oracle is unreachable here: creating a priced payment and showing its link need no rate.
+// Creating a priced payment and showing its link need no rate (paying it does: currency.spec.ts).
 test("a merchant who prices in euros takes a payment in euros", async ({ page }) => {
   await createMerchant(page, "Euro (€)");
   await page.getByRole("button", { name: "New payment" }).click();

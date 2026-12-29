@@ -9,6 +9,7 @@ import { appEnv, migrate, startNextDev, startPostgres } from "../scripts/lib/app
 import { newAdminKey } from "./admin-session";
 import { saveFeeSettings } from "./fee-settings";
 import { startOperator } from "./operator";
+import { startOracle } from "./oracle";
 import {
   APP_PORT,
   APP_URL,
@@ -17,6 +18,7 @@ import {
   LOG_NAME,
   OPERATOR_PORT,
   OPERATOR_URL,
+  ORACLE_PORT,
   PROFILE,
   type Profile,
 } from "./ports";
@@ -47,6 +49,18 @@ function assertPortFree(port: number, variable: string) {
   });
 }
 
+/**
+ * `next dev` compiles a page the first time it is asked for: asked here, one at a time, the first tests do
+ * not pay for it within their timeout. A page that is slow or fails is left to its test.
+ */
+async function warmPages() {
+  for (const path of ["/login", "/create", "/dashboard", `/pay/pay_${"0".repeat(32)}`]) {
+    await fetch(`${APP_URL}${path}`, { signal: AbortSignal.timeout(120_000) })
+      .then((response) => response.arrayBuffer())
+      .catch(() => null);
+  }
+}
+
 export default async function globalSetup() {
   // It becomes `NEXT_DIST_DIR`: a directory of the checkout, and Next may delete what is in it. Git and the
   // linters ignore the names that start like this.
@@ -58,16 +72,19 @@ export default async function globalSetup() {
   await assertPortFree(APP_PORT, "E2E_APP_PORT");
   await assertPortFree(DB_PORT, "E2E_DB_PORT");
   await assertPortFree(OPERATOR_PORT, "E2E_OPERATOR_PORT");
+  await assertPortFree(ORACLE_PORT, "E2E_ORACLE_PORT");
 
   const admin = newAdminKey();
   const postgres = await startPostgres({ port: DB_PORT, database: "antigone_pay_playwright" });
   let operator: Awaited<ReturnType<typeof startOperator>> | undefined;
+  let oracle: Awaited<ReturnType<typeof startOracle>> | undefined;
   let app: Awaited<ReturnType<typeof startNextDev>> | undefined;
   const stop = async () => {
-    await Promise.all([app?.stop(), operator?.stop(), postgres.stop()]);
+    await Promise.all([app?.stop(), operator?.stop(), oracle?.stop(), postgres.stop()]);
   };
   try {
     operator = await startOperator();
+    oracle = await startOracle(ORACLE_PORT);
     const cronSecret = randomBytes(24).toString("hex");
     const env = appEnv({
       DATABASE_URL: postgres.url,
@@ -81,14 +98,17 @@ export default async function globalSetup() {
       NEXT_DIST_DIR: DIST_DIR,
       NEXT_TELEMETRY_DISABLED: "1",
       NEXT_PUBLIC_FIAT_PRICING_ENABLED: "true",
-      // The price oracle is a third party: nothing listens here, so no test reads it.
-      DIA_RPC_URL: "http://127.0.0.1:9",
+      // The price oracle is a third party: a stand-in answers for it, with quotes signed by a key of
+      // the run that only this app trusts.
+      DIA_RPC_URL: oracle.url,
+      NEXT_PUBLIC_TEST_RATE_SIGNER: oracle.signer,
       ...PROFILE_ENV[PROFILE],
     });
     migrate(env);
     const logFile = join(tmpdir(), LOG_NAME);
     app = await startNextDev({ port: APP_PORT, env, logFile });
     await saveFeeSettings(admin);
+    await warmPages();
     // For the tests: the workers inherit this process's environment, the app does not (`appEnv`).
     process.env.E2E_ADMIN_WORDS = admin.words;
     process.env.E2E_ADMIN_PASSPHRASE = admin.passphrase;

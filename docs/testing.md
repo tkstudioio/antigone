@@ -28,14 +28,17 @@ output is in `antigone-pay-playwright-next-<app port>.log` (`-next-windows-…`,
 `playwright.config.ts` runs `e2e/global-setup.ts` once per run, always with a new stack:
 
 1. it stops if one of its ports is taken;
-2. an embedded Postgres starts in a temporary directory and gets every migration;
+2. an embedded Postgres starts in a temporary directory and gets every migration, and the stand-ins for the
+   operator and the price oracle start;
 3. `next dev` starts with its own build directory, `.next-playwright/`, so a developer's `next dev` can keep
    running (`E2E_DIST_DIR` names another one: it must start with `.next-playwright`, without a path);
 4. once it answers from the database, the fee settings are saved with the admin key of the run
-   (`e2e/fee-settings.ts`: 1%), because a gateway without them takes no payments, and the tests begin.
+   (`e2e/fee-settings.ts`: 1%), because a gateway without them takes no payments;
+5. it asks once for `/login`, `/create`, `/dashboard` and a pay page, so that `next dev` has compiled them before
+   a test's time starts (a page that is slow or fails is left to its test), and the tests begin.
 
 With `--ui` the setup runs **once, when the window opens**: edited tests are picked up, an edited setup
-(`global-setup.ts`, `operator.ts`, `ports.ts`) is not. Close the window and start it again. A window older than the
+(`global-setup.ts`, `operator.ts`, `oracle.ts`, `ports.ts`) is not. Close the window and start it again. A window older than the
 stand-in operator below fails every test with that advice (`setupRunning` in `e2e/test.ts`).
 
 The Arkade operator the app talks to is a stand-in (`e2e/operator.ts`). It reads mutinynet's `GET /v1/info` once, as it
@@ -49,9 +52,18 @@ The public block explorer the wallet also reads is answered in the browser by th
 | App      | 3300 | `E2E_APP_PORT`         |
 | Postgres | 5440 | `E2E_DB_PORT`          |
 | Operator | 3301 | `E2E_OPERATOR_PORT`    |
+| Oracle   | 3302 | `E2E_ORACLE_PORT`      |
+
+The price oracle is a stand-in too (`e2e/oracle.ts`): the app's `DIA_RPC_URL` points at it, and it answers as
+DIA's registry does, with quotes signed by a key drawn for the run, which the app trusts through
+`NEXT_PUBLIC_TEST_RATE_SIGNER` (a production build ignores it). The private key stays in the setup's process. A
+bitcoin costs €2,491,818.18 there (`ORACLE_PRICES`), so €50.00 is 2,007 sats. `POST /down` makes it fail and
+`POST /up` answers again, for the whole app: only `e2e/currency.spec.ts` may read rates, and it also empties
+`oracle_quote`, as a stored quote is used for 60 s whatever the oracle does. `src/test/e2e-oracle.db.test.ts`
+(`pnpm test:db`) checks the stand-in against the server's own code.
 
 **Environment.** The app gets only what `appEnv` (`scripts/lib/app-stack.ts`) and the setup put together: a few
-system variables of the shell, secrets drawn for the run, `NEXT_PUBLIC_FIAT_PRICING_ENABLED=true` (every profile; `DIA_RPC_URL` is a closed local port, so no test reads the price oracle), and an empty value for every other variable
+system variables of the shell, secrets drawn for the run, `NEXT_PUBLIC_FIAT_PRICING_ENABLED=true` with the oracle's two variables (every profile), and an empty value for every other variable
 `.env.example` names. The empty values matter: Next and the Prisma CLI also read the checkout's `.env` files,
 which may point at a real database, but never over a variable that is set. **A new variable must be in
 `.env.example`**, or a developer's value reaches the tests. The operator URL points at the stand-in.
@@ -66,6 +78,21 @@ directory and the lines `next dev` adds to `tsconfig.json`.
 
 The first run compiles the app and takes about a minute, later ones about half of it. Fonts come from Google at
 the first compile (`next/font`), so that one needs the internet.
+
+<a id="groups"></a>
+
+**Memory.** A run's `next dev` can take about 15 GB, and on a machine that runs out it dies, taking the run's
+verdict with it. Run the suite in groups there, one after the other: each run starts a new app, which frees the
+memory of the one before. `--workers=1` also keeps the browsers to one.
+
+```bash
+pnpm test:e2e home products docs mobile --workers=1
+pnpm test:e2e create-account accounts restore onboarding --workers=1
+pnpm test:e2e settings api-keys webhooks admin --workers=1
+pnpm test:e2e create-payment manage-payments currency unsafe-links --workers=1
+pnpm test:e2e wallet other-device pay-payment refund --workers=1
+pnpm test:e2e dispute paid-receipt wrong-payments --workers=1
+```
 
 <a id="profiles"></a>
 
@@ -122,7 +149,7 @@ the browser renders (the buttons and the form of `/login`) or wait for it.
 (`page.route`) until the merchant tries again. `completeSetup` is the wizard (sats unless told a currency), `createMerchant`
 does both, and `e2e/create-payment.spec.ts` starts there; `createPaymentLink` (`e2e/payment.ts`) goes from the payments
 page to the link of a new payment (`createItemsPayment` the same for a list of items, whose lines `expectItems`
-checks). After a reload the key is gone: `unlock` answers the dialog, for a merchant and
+checks; `createEuroPaymentLink` for a merchant who prices in euros). After a reload the key is gone: `unlock` answers the dialog, for a merchant and
 for the admin.
 
 **The admin** is the owner the setup saved the fees with (`e2e-owner`). `signInAsAdmin` (`e2e/admin.ts`) restores
@@ -148,7 +175,7 @@ checks that nothing is wider than a 360 px screen; `openFromMenu` opens the navi
 
 <a id="paying"></a>
 
-**Paying.** Nine files move real [test sats](#test-sats), 2,000 a payment, from a wallet the faucet filled (the `wallet`
+**Paying.** Ten files move real [test sats](#test-sats), 2,000 a payment, from a wallet the faucet filled (the `wallet`
 fixture: one per file, with 10,000 sats for all its tests, which run in turn and wait for the faucet once):
 
 - `e2e/pay-payment.spec.ts`: the merchant creates the payment, a customer without an account opens the link and pays the
@@ -161,6 +188,10 @@ fixture: one per file, with 10,000 sats for all its tests, which run in turn and
   and the admin's page, also loaded again, shows the verdict and the conversation of the closed dispute.
 - `e2e/dispute-settled.spec.ts`: during the review the merchant refunds everything, or both agree on a part, which takes
   the dispute off the admin's list.
+- `e2e/currency.spec.ts`, its last test: a payment of €50.00 (2,007 sats), its receipt in sats and in euros, and
+  €20.00 of it offered back and accepted. The other tests of the file pay nothing: the price and the sats of the
+  pay page, the oracle down, a gateway that alters the rate, and the receipt of a payment the gateway is made to
+  call released, with and without the unit switch.
 - `e2e/paid-receipt.spec.ts`: the receipt code opens the receipt in another browser, without the whole link, and from
   there a refund goes on to the customer's own wallet.
 - `e2e/wrong-payments.spec.ts`: the customer pays 10 sats short, twice, or after the time to pay (moved into the past with
@@ -203,6 +234,7 @@ the same way and save the browser state (none yet). The in-memory key is gone af
 | `settings`            | the payout address, the defaults of new payments                                                   |                  |
 | `api-keys`            | a key is shown once, takes payments, is revoked; items by API                                      |                  |
 | `webhooks`            | signed deliveries, a retry, rotating the secret, turning them off                                  |                  |
+| `currency`            | a payment in euros: its sats, no rate, an altered rate, the unit switch; paid and part refunded    | the last: sats   |
 | `create-payment`      | a new payment and its link, opened by a customer                                                   |                  |
 | `manage-payments`     | a list of items, cancelling a link, searching, filters and pages                                   |                  |
 | `unsafe-links`        | the pay page refuses links, orders, contracts, addresses and reviewers that are not the right ones |                  |

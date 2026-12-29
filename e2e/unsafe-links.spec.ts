@@ -8,7 +8,16 @@ import { MISMATCH_LABELS } from "@/lib/contract/verify";
 import { createMerchant } from "./account";
 import { expirePayment, sql } from "./database";
 import { newArkadeAddress, newPubkey } from "./operator";
-import { createPaymentLink, openInWallet, paymentIdOf, paymentQr, price } from "./payment";
+import {
+  copyButtons,
+  createPaymentLink,
+  expectNothingToPay,
+  lie,
+  openInWallet,
+  paymentIdOf,
+  paymentQr,
+  price,
+} from "./payment";
 import { OPERATOR_URL } from "./ports";
 import { expect, test } from "./test";
 
@@ -26,33 +35,11 @@ async function newLink(page: Page) {
 
 const payButton = (page: Page) => page.getByRole("button", { name: `Pay ${price(PAYMENT.sats)}` });
 
-const copyButtons = (page: Page) =>
-  ["Copy payment request", "Copy address"].map((name) => page.getByRole("button", { name }));
-
-/** Only after the refusal is on the page: before it, nothing is there to pay either. */
-async function expectNothingToPay(page: Page) {
-  await expect(page.getByRole("button", { name: /^Pay / })).toHaveCount(0);
-  // Either QR: of the request or of the address alone.
-  await expect(page.getByRole("img", { name: /^QR code of the payment/ })).toHaveCount(0);
-  await expect(openInWallet(page)).toHaveCount(0);
-  for (const button of copyButtons(page)) await expect(button).toHaveCount(0);
-}
-
 const safetyCheckFailed = (page: Page) =>
   page.getByText("Don't pay — this payment didn't pass our safety check");
 
 const notTheOrder = (page: Page) =>
   page.getByText("Don't pay: this is not the order your link was made for");
-
-/** The gateway's answers at `url`, changed on their way to this browser. */
-async function lie<T>(page: Page, url: string, change: (answer: T) => void | Promise<void>) {
-  await page.route(url, async (route) => {
-    const response = await route.fetch();
-    const answer = (await response.json()) as T;
-    await change(answer);
-    await route.fulfill({ response, json: answer });
-  });
-}
 
 test("a link without its last part", async ({ page, customerPage, openBrowser }) => {
   const link = await newLink(page);
