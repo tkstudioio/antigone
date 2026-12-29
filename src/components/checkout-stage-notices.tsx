@@ -129,23 +129,35 @@ export function MismatchList({ names }: { names: string[] }) {
 
 export function CheckoutRegisterFailed({
   final,
+  note,
   merchant,
   onRetry,
 }: {
+  /** The exchange rate's own words, in place of the general ones. */
+  note: string | null;
   final: boolean;
   merchant: string;
   onRetry: () => void;
 }) {
   return final ? (
     <Alert action="negative" icon={<TriangleAlert />}>
-      <AlertTitle>This payment link is no longer valid</AlertTitle>
-      <AlertDescription>Nothing was paid. Ask {merchant} for a new payment link.</AlertDescription>
+      <AlertTitle>
+        {note ? "We couldn't start the payment" : "This payment link is no longer valid"}
+      </AlertTitle>
+      <AlertDescription>
+        {note
+          ? `${note} Nothing was paid.`
+          : `Nothing was paid. Ask ${merchant} for a new payment link.`}
+      </AlertDescription>
     </Alert>
   ) : (
     <Alert action="negative" icon={<TriangleAlert />}>
       <AlertTitle>We couldn&apos;t start the payment</AlertTitle>
       <AlertDescription className="space-y-2">
-        <p>Nothing was paid. Try again, or ask {merchant} for a new payment link.</p>
+        <p>
+          {note ? `${note} Nothing was paid.` : "Nothing was paid."} Try again, or ask {merchant}{" "}
+          for a new payment link.
+        </p>
         <Button type="button" variant="outline" action="muted" size="sm" onClick={onRetry}>
           <RefreshCw />
           Try again
@@ -192,6 +204,18 @@ export function CheckoutWorking({ children }: { children: React.ReactNode }) {
       <Spinner />
       {children}
     </div>
+  );
+}
+
+/** The money is there and its price could not be checked: sats are shown, and nothing is held back. */
+export function ExchangeRateWarning() {
+  return (
+    <Alert action="warning" icon={<TriangleAlert />}>
+      <AlertTitle>We could not verify the exchange rate of this payment</AlertTitle>
+      <AlertDescription>
+        Amounts are shown in bitcoin. Everything you can do with your money works as usual.
+      </AlertDescription>
+    </Alert>
   );
 }
 

@@ -20,6 +20,8 @@ type Props = {
   /** The VERIFIED contract: every value shown here was checked in this browser. */
   verified: VerifiedPayment;
   refundAddress: string;
+  /** Priced in a currency: the total above leads with it, so the sats to type are said again. */
+  priced?: boolean;
 };
 
 /** One labelled value with its copy button (the common icon button, which toasts "Copied"). */
@@ -61,7 +63,7 @@ export function QrBox({ value, title }: { value: string; title: string }) {
  * the "Open in wallet" button carry the same request, amount included; "address only" is a small
  * secondary choice.
  */
-export function CheckoutPayStep({ verified, refundAddress }: Props) {
+export function CheckoutPayStep({ verified, refundAddress, priced = false }: Props) {
   const [addressOnly, setAddressOnly] = useState(false);
   const { params, address } = verified;
   const request = `bitcoin:?ark=${address}&amount=${satsToBtc(params.amount)}`;
@@ -76,7 +78,7 @@ export function CheckoutPayStep({ verified, refundAddress }: Props) {
         />
         <p className="text-center text-sm text-muted-foreground" aria-live="polite">
           {addressOnly
-            ? "Address only: enter the amount in your wallet"
+            ? `Address only: enter ${priced ? formatPrice(params.amount) : "the amount"} in your wallet`
             : "Scan with an Arkade wallet"}
         </p>
       </div>

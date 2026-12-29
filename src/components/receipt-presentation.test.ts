@@ -70,6 +70,26 @@ describe("receiptHeroText", () => {
   });
 });
 
+describe("receiptHeroText of a priced payment", () => {
+  const price = { currency: "EUR" as const, value: 5000 };
+  const priced = { ...base, price, amount: 110_805 };
+  const line = (over: Partial<Parameters<typeof receiptHeroText>[0]>) =>
+    receiptHeroText({ ...priced, status: "refunded", ...over })?.line;
+
+  it("says a whole refund in the unit chosen", () => {
+    for (const refundedAmount of [null, 110_805]) {
+      expect(line({ refundedAmount, unit: "currency" })).toBe("€50.00 is back with you");
+      expect(line({ refundedAmount, unit: "sats" })).toBe("110,805 sats is back with you");
+    }
+  });
+  it("keeps any other sats amount in sats", () => {
+    expect(line({ refundedAmount: 800, unit: "currency" })).toBe("800 sats is back with you");
+    expect(line({ status: "resolved", refundedAmount: 800, unit: "currency" })).toContain(
+      "800 sats came back to you"
+    );
+  });
+});
+
 describe("canActOnOrder", () => {
   it("only while a coin is in the open contract and the payment is protected", () => {
     const coin = { value: 1000 };

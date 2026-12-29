@@ -233,3 +233,15 @@ export function registerFailure(error: unknown): "retry" | "final" {
   const status = error instanceof Error && "status" in error ? error.status : null;
   return status === 409 || status === 410 ? "final" : "retry";
 }
+
+/**
+ * What a failed registration can say about the exchange rate of a priced payment: that there is none
+ * right now, or the server's own sentence for a price that today's rate cannot pay. Else null.
+ */
+export function registerNote(error: unknown): string | null {
+  if (!(error instanceof Error) || !("status" in error)) return null;
+  const { status, message } = error;
+  const unavailable = "The exchange rate is not available right now.";
+  if (status === 503 && message.startsWith(unavailable)) return unavailable;
+  return status === 409 && message.startsWith("At the current exchange rate") ? message : null;
+}

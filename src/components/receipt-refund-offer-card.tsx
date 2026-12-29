@@ -102,7 +102,12 @@ export function ReceiptRefundOfferCard({
   const fee = sum(params.feeScript);
   // What the merchant says the refund is for: shown only when it adds up to exactly what this
   // browser's own build pays back (a note, never a reason to trust the amount).
-  const offeredItems = outputs ? refundBreakdown(view.items, view.refundOffer?.items, toYou) : null;
+  // A priced payment's lines are in cents and the offer's in sats: the amounts alone there.
+  const offeredItems = view.price
+    ? null
+    : outputs
+      ? refundBreakdown(view.items, view.refundOffer?.items, toYou)
+      : null;
   const outpoint = `${coin.data.coin.txid}:${coin.data.coin.vout}`;
   const mismatch = accept.error instanceof ReleaseMismatchError ? accept.error : null;
   const underReview = coin.data.at === "disputed";

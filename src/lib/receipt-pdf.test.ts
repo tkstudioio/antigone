@@ -1,3 +1,5 @@
+import { inflateSync } from "node:zlib";
+
 import { ArkAddress } from "@arkade-os/sdk";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { hex } from "@scure/base";
@@ -11,6 +13,7 @@ import type { CheckoutView } from "@/hooks/checkout";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import { isLinkOf, viewLinkTerms } from "@/lib/link-pin";
 import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
+import type { RateCheck } from "@/lib/rate/check";
 import { formatPrice } from "@/lib/utils";
 import { testKey } from "@/test/sign-request";
 
@@ -42,6 +45,8 @@ const data: ReceiptPdfData = {
   buyer: { pubkey: "03" + "c".repeat(64), refundAddress: "tark1" + "r".repeat(120) },
   description: "Two espressos",
   reference: "order-42",
+  price: null,
+  rate: null,
   amount: 100_000,
   fee: 2_500,
   feeBps: 250,
@@ -130,6 +135,71 @@ describe("buildReceiptPdf", () => {
   });
 });
 
+const priced: ReceiptPdfData = {
+  ...data,
+  price: { currency: "EUR", value: 5_000 },
+  rate: {
+    bitcoin: { currency: "EUR", value: 4_514_102 },
+    fixedAt: new Date("2026-12-13T09:58:00Z"),
+  },
+  amount: 110_766,
+  fee: 1_108,
+  items: [{ name: "Espresso", unitPrice: 2_500, quantity: 2 }],
+};
+
+/** The hex strings the pages draw, with the content streams inflated. */
+function drawnText(bytes: Uint8Array): string {
+  const raw = Buffer.from(bytes);
+  let out = "";
+  let from = 0;
+  for (;;) {
+    const start = raw.indexOf("stream\n", from);
+    if (start < 0) return out;
+    const end = raw.indexOf("endstream", start);
+    try {
+      out += inflateSync(raw.subarray(start + 7, end)).toString("latin1");
+    } catch {
+      // A stream that is not deflated (the image).
+    }
+    from = end + 9;
+  }
+}
+
+describe("receipt PDF of a priced payment", () => {
+  const rows = (input: ReceiptPdfData, title: string) =>
+    receiptPdfSections(input).find((s) => s.title === title)?.rows ?? [];
+
+  it("prints the fiat total, the sats, the rate and its time", () => {
+    expect(rows(priced, "Price")).toEqual([
+      ["Total to pay", "€50.00"],
+      ["In bitcoin", "110,766 sats"],
+      ["Exchange rate", "1 BTC = €45,141.02"],
+      ["Rate fixed", "2026-12-13 09:58 UTC"],
+      ["Gateway fee (paid by the merchant)", "1,108 sats"],
+      ["Merchant receives", "109,658 sats"],
+    ]);
+    expect(rows(priced, "Items")).toEqual([["€50.00", "2 x Espresso"]]);
+  });
+
+  it("stays in sats when the rate could not be verified", () => {
+    const bad = { ...priced, rate: null };
+    expect(rows(bad, "Price")).toEqual([
+      ["Amount", "110,766 sats"],
+      ["Gateway fee (paid by the merchant)", "1,108 sats"],
+      ["Merchant receives", "109,658 sats"],
+      ["Total to pay", "110,766 sats"],
+      ["Exchange rate", "Could not be verified"],
+    ]);
+    expect(rows(bad, "Items")).toEqual([["about 110,766 sats", "2 x Espresso"]]);
+  });
+
+  it("draws the euro sign", async () => {
+    const text = drawnText(await buildReceiptPdf(priced, PNG_1X1));
+    // "€50.00" in WinAnsi.
+    expect(text).toContain("<8035302E3030>");
+  });
+});
+
 describe("receiptPdfData", () => {
   const merchant = testKey();
   const buyer = testKey();
@@ -186,6 +256,8 @@ describe("receiptPdfData", () => {
     network: "mutinynet",
     accessToken: "ab".repeat(16),
     items: [],
+    price: null,
+    rate: null,
     successUrl: null,
     cancelUrl: null,
     merchant: { pubkey: "02" + "f".repeat(64), displayName: "Evil", payoutAction: action },
@@ -220,6 +292,35 @@ describe("receiptPdfData", () => {
     ).toBe(false);
     expect(data.claimAt).toEqual(new Date(1_800_604_800_000));
     expect(data.arbitrateBy).toEqual(new Date(1_800_864_000_000));
+  });
+
+  it("takes a price and its rate from the check, never a price that failed it", () => {
+    const price = { currency: "USD" as const, value: 5_000 };
+    const E18 = BigInt("1000000000000000000");
+    const rate = { btcUsd: BigInt(50_000) * E18, eurUsd: E18, fixedAt: 1_800_000_000 };
+    const pricedView = { ...view, price, rate: null } as CheckoutView;
+    const card = (check: RateCheck | null) =>
+      receiptPdfData(
+        pricedView,
+        verified,
+        "0123-AAAA",
+        "https://pay.example",
+        refundAddress,
+        at,
+        null,
+        check
+      );
+
+    expect(card({ status: "ok", price, amount: 100_000, rate })).toMatchObject({
+      price,
+      rate: {
+        bitcoin: { currency: "USD", value: 5_000_000 },
+        fixedAt: new Date(1_800_000_000_000),
+      },
+    });
+    for (const check of [{ status: "bad", reason: "signature" } as const, null]) {
+      expect(card(check)).toMatchObject({ price, rate: null, amount: 100_000 });
+    }
   });
 
   it("refuses a payout action that does not verify", () => {

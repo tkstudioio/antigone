@@ -2,10 +2,14 @@ import { PDFDocument, PDFString, StandardFonts, rgb, type PDFFont, type PDFPage 
 
 import type { CheckoutView } from "@/hooks/checkout";
 import type { VerifiedPayment } from "@/lib/contract/verify";
+import { lineText } from "@/lib/amount-unit";
 import { paymentLink, viewLinkTerms } from "@/lib/link-pin";
 import { recordPrivateKey, type CheckoutKeyRecord } from "@/lib/checkout-key";
 import { encodeContractBackup, type ContractBackup } from "@/lib/contract-backup";
 import { verifyPayoutAction } from "@/lib/merchant/settings";
+import type { RateCheck } from "@/lib/rate/check";
+import { formatMoney, type Price } from "@/lib/rate/money";
+import { bitcoinPrice } from "@/lib/rate/rate";
 import { codeFromHex, formatReceiptCode } from "@/lib/receipt-code";
 import { receiptLink } from "@/lib/receipt-link";
 import { lineTotal, type PaymentItem } from "@/lib/payment-items";
@@ -21,6 +25,10 @@ export type ReceiptPdfData = {
   /** The items bought, as the merchant listed them (display data); absent or empty when none. */
   items?: readonly PaymentItem[];
   reference: string | null;
+  /** The price of a payment priced in a currency (its items are then in cents); else null. */
+  price: Price | null;
+  /** The rate this browser verified for it; null when it could not be, and for sats. */
+  rate: { bitcoin: Price; fixedAt: Date } | null;
   amount: number;
   fee: number;
   feeBps: number;
@@ -75,6 +83,29 @@ function utc(date: Date): string {
   return date.toISOString().slice(0, 16).replace("T", " ") + " UTC";
 }
 
+/** In the currency only for a rate that verified; without one, sats (lines are then approximate). */
+function priceRows(data: ReceiptPdfData): [string, string][] {
+  const fee: [string, string][] = [
+    ["Gateway fee (paid by the merchant)", formatPrice(data.fee)],
+    ["Merchant receives", formatPrice(data.amount - data.fee)],
+  ];
+  if (data.price && data.rate) {
+    return [
+      ["Total to pay", formatMoney(data.price)],
+      ["In bitcoin", formatPrice(data.amount)],
+      ["Exchange rate", `1 BTC = ${formatMoney(data.rate.bitcoin)}`],
+      ["Rate fixed", utc(data.rate.fixedAt)],
+      ...fee,
+    ];
+  }
+  return [
+    ["Amount", formatPrice(data.amount)],
+    ...fee,
+    ["Total to pay", formatPrice(data.amount)],
+    ...(data.price ? ([["Exchange rate", "Could not be verified"]] as [string, string][]) : []),
+  ];
+}
+
 /** The exact text the PDF prints, section by section. Pure. */
 export function receiptPdfSections(data: ReceiptPdfData): ReceiptPdfSection[] {
   const s = winAnsiSafe;
@@ -110,7 +141,12 @@ export function receiptPdfSections(data: ReceiptPdfData): ReceiptPdfSection[] {
           {
             title: "Items",
             rows: data.items.map((item): [string, string] => [
-              formatPrice(lineTotal(item)),
+              lineText({
+                price: data.price,
+                amount: data.amount,
+                unit: data.rate ? "currency" : "sats",
+                value: lineTotal(item),
+              }),
               s(`${item.quantity} x ${item.name}`),
             ]),
           },
@@ -118,12 +154,7 @@ export function receiptPdfSections(data: ReceiptPdfData): ReceiptPdfSection[] {
       : []),
     {
       title: "Price",
-      rows: [
-        ["Amount", formatPrice(data.amount)],
-        ["Gateway fee (paid by the merchant)", formatPrice(data.fee)],
-        ["Merchant receives", formatPrice(data.amount - data.fee)],
-        ["Total to pay", formatPrice(data.amount)],
-      ],
+      rows: priceRows(data),
     },
     {
       title: "Terms",
@@ -314,7 +345,8 @@ export function receiptPdfData(
   origin: string,
   refundAddress: string,
   issuedAt: Date = new Date(),
-  recovery: string | null = null
+  recovery: string | null = null,
+  rateCheck: RateCheck | null = null
 ): ReceiptPdfData {
   const { params } = verified;
   const payout = verifyPayoutAction(view.merchant.payoutAction, params.merchantPk);
@@ -331,6 +363,15 @@ export function receiptPdfData(
     description: view.description,
     items: view.items,
     reference: view.reference,
+    price: view.price,
+    // A check that passed converted this very price into the contract's sats.
+    rate:
+      view.price && rateCheck?.status === "ok"
+        ? {
+            bitcoin: bitcoinPrice(view.price.currency, rateCheck.rate),
+            fixedAt: new Date(rateCheck.rate.fixedAt * 1000),
+          }
+        : null,
     amount: params.amount,
     fee: params.fee,
     feeBps: verified.feeBps,
@@ -362,7 +403,8 @@ export function receiptCodeCardData(
   verified: VerifiedPayment,
   record: CheckoutKeyRecord,
   origin: string,
-  backup: ContractBackup | null
+  backup: ContractBackup | null,
+  rateCheck: RateCheck | null = null
 ): { code: string; pdfData: ReceiptPdfData } | null {
   try {
     const bytes = record.code ? codeFromHex(record.code) : null;
@@ -378,7 +420,8 @@ export function receiptCodeCardData(
         origin,
         record.refundAddress,
         new Date(),
-        recovery
+        recovery,
+        rateCheck
       ),
     };
   } catch {

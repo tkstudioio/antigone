@@ -8,11 +8,15 @@ import {
   CollapsibleTrigger,
   Typography,
 } from "@tkstudio/design-system";
+import { PaymentAmountRows } from "@/components/common/payment-amount";
 import { Ticket, TicketSection } from "@/components/common/ticket";
 import { Identicon } from "@/components/identicon";
 import { PrintedOrder, PrintedRow } from "@/components/printed-order";
 import type { ReceiptHeroText } from "@/components/receipt-presentation";
+import type { AmountUnit } from "@/lib/amount-unit";
 import type { ItemRefund, PaymentItem } from "@/lib/payment-items";
+import type { Price } from "@/lib/rate/money";
+import type { VerifiedRate } from "@/lib/rate/rate";
 import { formatPrice } from "@/lib/utils";
 
 /**
@@ -30,6 +34,10 @@ export function ReceiptTicket({
   items = [],
   refundedItems = null,
   amount,
+  price = null,
+  unit = "currency",
+  rate = null,
+  unitSwitch = null,
   refundedAmount,
   dateLabel,
   reference,
@@ -46,6 +54,13 @@ export function ReceiptTicket({
   /** Which items were refunded (a breakdown that adds up to what came back), or null. */
   refundedItems?: readonly ItemRefund[] | null;
   amount: number;
+  /** Set for a payment priced in a currency: its total and lines show in `unit`. */
+  price?: Price | null;
+  unit?: AmountUnit;
+  /** The payment's verified rate; null when it could not be verified, or for sats. */
+  rate?: VerifiedRate | null;
+  /** The "€ | sats" switch. */
+  unitSwitch?: React.ReactNode;
   /** Sats that came back to the buyer, or null. */
   refundedAmount: number | null;
   /** When the payment was made, already formatted. */
@@ -81,6 +96,7 @@ export function ReceiptTicket({
       )}
 
       <TicketSection className="gap-6 py-2 font-mono">
+        {unitSwitch && <div className="flex justify-center font-sans">{unitSwitch}</div>}
         <PrintedOrder
           merchant={merchant}
           description={description}
@@ -88,7 +104,12 @@ export function ReceiptTicket({
           items={items}
           refunds={refundedItems}
           amount={amount}
+          price={price}
+          unit={unit}
         >
+          {price && rate && (
+            <PaymentAmountRows price={price} amount={amount} unit={unit} rate={rate} />
+          )}
           {refundedAmount !== null && refundedAmount > 0 && (
             <PrintedRow label="Refunded to you">{formatPrice(refundedAmount)}</PrintedRow>
           )}

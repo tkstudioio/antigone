@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SignedRequestError } from "@/lib/auth/signed-request";
-import { expiryProgress, payPageStage, registerFailure } from "@/lib/pay-page-stage";
+import { expiryProgress, payPageStage, registerFailure, registerNote } from "@/lib/pay-page-stage";
 
 const nowMs = 1_800_000_000_000;
 const nowSec = nowMs / 1000;
@@ -328,5 +328,29 @@ describe("payPageStage with a rate that does not verify", () => {
     expect(stage({ rateOk, coin: open })).toEqual({ kind: "arriving" });
     expect(stage({ rateOk, everFunded: true })).toEqual({ kind: "already-paid" });
     expect(stage({ rateOk, stranded: true })).toEqual({ kind: "stranded" });
+  });
+});
+
+describe("registerNote", () => {
+  const failure = (message: string, status: number) =>
+    Object.assign(new Error(message), { status });
+
+  it("says the rate is unavailable, and stays retryable", () => {
+    const error = failure(
+      "The exchange rate is not available right now. Try again in a moment.",
+      503
+    );
+    expect(registerNote(error)).toBe("The exchange rate is not available right now.");
+    expect(registerFailure(error)).toBe("retry");
+  });
+  it("shows the server's sentence for a price that today's rate cannot pay", () => {
+    const sentence =
+      "At the current exchange rate this amount cannot be paid in bitcoin. Ask the merchant for a new payment link.";
+    expect(registerNote(failure(sentence, 409))).toBe(sentence);
+  });
+  it("adds nothing to any other failure", () => {
+    expect(registerNote(failure("The gateway cannot take payments right now", 503))).toBeNull();
+    expect(registerNote(failure("Already registered", 409))).toBeNull();
+    expect(registerNote("boom")).toBeNull();
   });
 });

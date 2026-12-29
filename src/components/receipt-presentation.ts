@@ -1,3 +1,5 @@
+import { amountText, type AmountUnit } from "@/lib/amount-unit";
+import type { Price } from "@/lib/rate/money";
 import { formatPrice } from "@/lib/utils";
 
 /** "Dec 26, 2026, 3:04 PM": the one date format of the buyer's page. */
@@ -36,6 +38,9 @@ export type ReceiptHeroText = {
 export function receiptHeroText(input: {
   status: string;
   amount: number;
+  /** A payment priced in a currency, and the unit its total reads in. */
+  price?: Price | null;
+  unit?: AmountUnit;
   merchant: string;
   arbitrateByMs: number | null;
   refundedAmount: number | null;
@@ -44,6 +49,12 @@ export function receiptHeroText(input: {
   nowMs: number;
 }): ReceiptHeroText | null {
   const { status, merchant, nowMs } = input;
+  const total = () =>
+    amountText({
+      price: input.price ?? null,
+      amount: input.amount,
+      unit: input.unit ?? "currency",
+    });
   if (input.stranded && (status === "paid" || status === "disputed")) {
     return {
       title: "Needs you and the merchant",
@@ -74,7 +85,12 @@ export function receiptHeroText(input: {
     case "refunded":
       return {
         title: "Refunded",
-        line: `${formatPrice(input.refundedAmount ?? input.amount)} is back with you`,
+        // The whole payment reads like its total; any other figure is the sats that moved.
+        line: `${
+          input.refundedAmount === null || input.refundedAmount === input.amount
+            ? total()
+            : formatPrice(input.refundedAmount)
+        } is back with you`,
         hint: null,
       };
     case "resolved":
@@ -87,7 +103,7 @@ export function receiptHeroText(input: {
         hint: null,
       };
     default:
-      return { title: "Payment", line: `${formatPrice(input.amount)}`, hint: null };
+      return { title: "Payment", line: total(), hint: null };
   }
 }
 

@@ -5,6 +5,7 @@ import { isAxiosError } from "axios";
 import { Lock } from "lucide-react";
 import { match } from "ts-pattern";
 
+import { AmountUnitSwitch } from "@/components/amount-unit-switch";
 import { CheckoutPayStep } from "@/components/checkout-pay-step";
 import {
   CheckoutAlreadyPaid,
@@ -22,6 +23,7 @@ import {
   CheckoutUnconfirmed,
   CheckoutUnderpaid,
   CheckoutWorking,
+  ExchangeRateWarning,
   MismatchList,
 } from "@/components/checkout-stage-notices";
 import { CheckoutTicket } from "@/components/checkout-ticket";
@@ -57,7 +59,9 @@ import {
   type CheckoutView,
 } from "@/hooks/checkout";
 import { useLightningPayment } from "@/hooks/lightning";
+import { useCurrentRate } from "@/hooks/rates";
 import { useRefundWallet } from "@/hooks/refund-wallet";
+import { amountText, useAmountUnit, type AmountUnit } from "@/lib/amount-unit";
 import type { OperatorInfo } from "@/lib/ark/operator";
 import { samePubkey } from "@/lib/auth/verify-signed-action";
 import {
@@ -70,6 +74,8 @@ import { contractBackup } from "@/lib/contract-backup";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import { LIGHTNING_ENABLED } from "@/lib/lightning/config";
 import { checkBuyerRate } from "@/lib/rate/check";
+import { roundEstimate } from "@/lib/rate/current";
+import { satsForPrice } from "@/lib/rate/rate";
 import { lightningOffered } from "@/lib/lightning/guards";
 import { payPageStage, type PayPageStage, type VerificationState } from "@/lib/pay-page-stage";
 import { linkTtlLabel } from "@/lib/payment-link";
@@ -296,6 +302,25 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     lightning: lightning.activity,
   });
 
+  // A priced payment's figures come from the verified contract and its checked rate; without a good
+  // rate the sats are shown, and before there are any, the price.
+  const price = v?.price ?? null;
+  const [chosenUnit, chooseUnit] = useAmountUnit();
+  const goodRate = rateCheck?.status === "ok" ? rateCheck.rate : null;
+  const ticketAmount = price ? (verified?.params.amount ?? null) : null;
+  const ticketUnit: AmountUnit = badRate ? "sats" : "currency";
+  const receiptUnit: AmountUnit = price && !goodRate ? "sats" : chosenUnit;
+  // Only before "Pay": about what the price is worth now. It decides nothing.
+  const todayRate = useCurrentRate(stage.kind === "start" ? (price?.currency ?? null) : null);
+  let estimate: number | null = null;
+  if (price && todayRate) {
+    try {
+      estimate = roundEstimate(satsForPrice(price, todayRate));
+    } catch {
+      // A price that is no sum of sats: no estimate.
+    }
+  }
+
   // The PDF needs the receipt code: the one this browser saved at checkout, or the one typed on
   // this device (kept in memory by the unlock), so a buyer on another device can download it too.
   const pdfRecord = useMemo((): CheckoutKeyRecord | null => {
@@ -315,10 +340,11 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
             verified,
             pdfRecord,
             window.location.origin,
-            pinned?.contract ?? (operator.data ? contractBackup(v, verified, operator.data) : null)
+            pinned?.contract ?? (operator.data ? contractBackup(v, verified, operator.data) : null),
+            rateCheck
           )
         : null,
-    [v, verified, pdfRecord, operator.data, pinned]
+    [v, verified, pdfRecord, operator.data, pinned, rateCheck]
   );
 
   const lnFunds = lightning.activity === "funds-waiting" && verified && (
@@ -406,8 +432,15 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           onClick={startPayment.start}
           disabled={!operator.data}
         >
-          {v?.amount == null ? "Pay" : `Pay ${formatPrice(v.amount)}`}
+          {price
+            ? `Pay ${amountText({ price, amount: null, unit: "currency" })}`
+            : v?.amount == null
+              ? "Pay"
+              : `Pay ${formatPrice(v.amount)}`}
         </Button>
+        {estimate !== null && (
+          <p className="text-center text-sm text-muted-foreground">About {formatPrice(estimate)}</p>
+        )}
         <p className="text-center text-sm text-muted-foreground">
           You will have {linkTtlLabel(Math.round((timing?.payWindowSec ?? 0) / 60))} to pay.
         </p>
@@ -415,7 +448,12 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     ))
     .with({ kind: "registering" }, () => <CheckoutWorking>Preparing your payment…</CheckoutWorking>)
     .with({ kind: "register-failed" }, ({ final }) => (
-      <CheckoutRegisterFailed final={final} merchant={merchantName} onRetry={startPayment.retry} />
+      <CheckoutRegisterFailed
+        final={final}
+        note={startPayment.note}
+        merchant={merchantName}
+        onRetry={startPayment.retry}
+      />
     ))
     .with({ kind: "expired" }, () => <CheckoutExpired merchant={merchantName} />)
     .with({ kind: "lightning-late" }, () => (
@@ -496,7 +534,11 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
               amount={verified.params.amount}
               nowMs={nowMs}
               arkade={
-                <CheckoutPayStep verified={verified} refundAddress={contract.buyerRefundAddress} />
+                <CheckoutPayStep
+                  verified={verified}
+                  refundAddress={contract.buyerRefundAddress}
+                  priced={price !== null}
+                />
               }
             />
             {codeCard && !lnFunds && (
@@ -542,6 +584,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     .with({ kind: "manage" }, () =>
       v && verified && contract && key && operator.data ? (
         <div className="space-y-4">
+          {badRate && <ExchangeRateWarning />}
           {v.refundOffer && !stranded && (v.status === "paid" || v.status === "disputed") && (
             <ReceiptRefundOfferCard
               view={v}
@@ -554,6 +597,8 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
             hero={receiptHeroText({
               status,
               amount: verified.params.amount,
+              price,
+              unit: receiptUnit,
               merchant: merchantName,
               arbitrateByMs: verified.params.arbitrateBy * 1000,
               refundedAmount: v.refundedAmount,
@@ -571,6 +616,19 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
                 : null
             }
             amount={verified.params.amount}
+            price={price}
+            unit={receiptUnit}
+            rate={goodRate}
+            unitSwitch={
+              price &&
+              goodRate && (
+                <AmountUnitSwitch
+                  currency={price.currency}
+                  unit={receiptUnit}
+                  onChange={chooseUnit}
+                />
+              )
+            }
             refundedAmount={v.refundedAmount}
             dateLabel={record ? formatWhen(record.registeredAt * 1000) : null}
             reference={v.reference}
@@ -686,13 +744,20 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
 
   return (
     <div className="flex flex-col gap-4">
+      {badRate &&
+        stage.kind !== "manage" &&
+        (SHOWS_ACTIONS.includes(stage.kind) || stage.kind === "already-paid") && (
+          <ExchangeRateWarning />
+        )}
       {v && onTicket ? (
         <CheckoutTicket
           merchantPubkey={v.merchant.pubkey}
           merchant={merchantName}
           description={v.description}
           items={v.items}
-          amount={verified?.params.amount ?? v.amount}
+          amount={price ? ticketAmount : (verified?.params.amount ?? v.amount)}
+          price={price}
+          unit={ticketUnit}
           status={v.status}
           checked={verified !== null && !badRate}
         >

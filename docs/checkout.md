@@ -99,7 +99,7 @@ the stage, the `ExpiryBar` and the receipt's deadlines.
 Components: `checkout-ticket.tsx`, `printed-order.tsx` (the printed part shared with the receipt), `checkout-pay-step.tsx` (QR, Open in wallet, copy rows),
 `expiry-bar.tsx`, `checkout-stage-notices.tsx` (every non-happy stage, each with a next action),
 `receipt-ticket.tsx` (the paper receipt, on `common/ticket.tsx`), `receipt-presentation.ts`
-(pure copy and date helpers, unit-tested: `receiptHeroText`, `timeLeftLabel`, `canActOnOrder`),
+(pure copy and date helpers, unit-tested: `receiptHeroText`, `timeLeftLabel`, `canActOnOrder`), `common/payment-amount.tsx` and `amount-unit-switch.tsx` ([priced payments](#priced-payments)),
 `receipt-code-card.tsx` ("Keep your receipt", outside the paper receipt), `receipt-release-card.tsx`
 (`ReceiptOrderSection`: the footer of the paper receipt, download and report; `ReceiptReleaseCard`: coin trouble
 and "Advanced", under it), `receipt-dispute-dialog.tsx`, `receipt-refund-offer-card.tsx`,
@@ -140,6 +140,26 @@ Lightning switch and the Lightning steps), `lightning-send.tsx` (Send to Lightni
 `successUrl`. Fail closed: a non-finite `expiresAt` or clock counts as expired. A stored code that
 cannot be built into the card makes `pay` the safety-check headline (its folded details say the
 saved receipt code could not be read, so no payment details are shown): no QR.
+
+<a id="priced-payments"></a>
+
+**A payment priced in a currency** (`price`; [the rate check](contract.md#rate-check)). `amount` stays sats and the line items are in
+cents; `amountText` / `lineText` (`src/lib/amount-unit.ts`) are the one place that chooses what is printed, and a
+priced line is never printed as sats.
+
+| Where                       | Shows                                                                                                                                                                                                                                                                 |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start`                     | total and lines in the currency, **Pay €50.00**, "About 111,000 sats" (today's rate to three significant digits; no line without a recent verified rate)                                                                                                              |
+| `register-failed`           | a 503 of the rate: "The exchange rate is not available right now." with **Try again** (the link is not final); a price today's rate cannot pay (409): the server's sentence                                                                                           |
+| `pay` and the unpaid stages | the total in the currency, the verified contract's exact sats under it ("In bitcoin"). QR, copied values and Lightning are sats                                                                                                                                       |
+| receipt                     | total and lines in the unit of the **€ \| sats** switch (kept in `localStorage`, default the currency); under the total the sats (in sats view: the price), `1 BTC = €45,141.02` and when it was fixed. In sats the total is exact and each line is "about" its share |
+| rate bad with money there   | everything in sats, no switch, "We could not verify the exchange rate of this payment"; every action stays                                                                                                                                                            |
+| PDF                         | the fiat total, the sats, the rate and its time; with a bad rate, sats and "Exchange rate: Could not be verified"                                                                                                                                                     |
+
+Refunded, offered and coin amounts are always sats. A refund's per-item marks and an offer's item list are not
+drawn on a priced payment (their sats cannot be set against lines in cents). The estimate comes from
+`GET /api/public/rates`, asked every 30 s only in `start`, verified here (`useCurrentRate`, `src/hooks/rates.ts`);
+it never decides the sats to pay.
 
 **Copy rule:** the page speaks plainly. No "Sign and …" labels, and no gateway, contract, arbiter,
 coin, batch, operator, release, settle, renew, BIP21 or dispute window in the visible text (they

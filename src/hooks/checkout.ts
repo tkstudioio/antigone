@@ -19,7 +19,7 @@ import {
   type PaymentLink,
   viewLinkTerms,
 } from "@/lib/link-pin";
-import { registerFailure } from "@/lib/pay-page-stage";
+import { registerFailure, registerNote } from "@/lib/pay-page-stage";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import { backend } from "@/lib/backend";
 import { syncPaymentNow } from "@/lib/sync-payment";
@@ -409,7 +409,14 @@ function useRegisterBuyer(id: string) {
 export function useStartPayment(
   id: string,
   input: { operator: OperatorInfo | undefined }
-): { start(): void; started: boolean; failed: false | "retry" | "final"; retry(): void } {
+): {
+  start(): void;
+  started: boolean;
+  failed: false | "retry" | "final";
+  /** Why, when it was the exchange rate (`registerNote`). */
+  note: string | null;
+  retry(): void;
+} {
   const { mutate, reset, status, error } = useRegisterBuyer(id);
   const operatorRef = useRef(input.operator);
   useEffect(() => {
@@ -429,7 +436,7 @@ export function useStartPayment(
   }, [reset, start]);
 
   const failed = status === "error" ? registerFailure(error) : false;
-  return { start, started: status !== "idle", failed, retry };
+  return { start, started: status !== "idle", failed, note: registerNote(error), retry };
 }
 
 /**

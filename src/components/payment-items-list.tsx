@@ -1,5 +1,7 @@
+import { lineText, type AmountUnit } from "@/lib/amount-unit";
 import type { ItemRefund, PaymentItem } from "@/lib/payment-items";
 import { itemLines } from "@/lib/payment-items";
+import type { Price } from "@/lib/rate/money";
 import { cn, formatPrice } from "@/lib/utils";
 
 /**
@@ -11,18 +13,25 @@ export function PaymentItemsList({
   items,
   refunds,
   refundLabel = "refunded",
+  priced = null,
   className,
 }: {
   items: readonly PaymentItem[];
   refunds?: readonly ItemRefund[] | null;
   /** The word after a refunded line's sats: "refunded" once settled, "offered back" before. */
   refundLabel?: string;
+  /**
+   * For a payment priced in a currency, whose lines are in cents: how to show them. Its refunds are in
+   * sats and are not marked on the lines.
+   */
+  priced?: { price: Price; amount: number | null; unit: AmountUnit } | null;
   className?: string;
 }) {
   if (items.length === 0) return null;
+  const text = (value: number) => (priced ? lineText({ ...priced, value }) : formatPrice(value));
   return (
     <ul className={cn("flex flex-col divide-y divide-border", className)}>
-      {itemLines(items, refunds).map((line) => {
+      {itemLines(items, priced ? null : refunds).map((line) => {
         const whole = line.refunded > 0 && line.refunded >= line.total;
         return (
           <li key={line.index} className="flex items-start justify-between gap-3 py-2 text-sm">
@@ -30,13 +39,13 @@ export function PaymentItemsList({
               <p className="break-words text-foreground">{line.name}</p>
               {line.quantity > 1 && (
                 <p className="text-xs text-muted-foreground tabular-nums">
-                  {line.quantity} × {formatPrice(line.unitPrice)}
+                  {line.quantity} × {text(line.unitPrice)}
                 </p>
               )}
             </div>
             <div className="flex shrink-0 flex-col items-end">
               <span className={cn("tabular-nums", whole && "text-muted-foreground line-through")}>
-                {formatPrice(line.total)}
+                {text(line.total)}
               </span>
               {line.refunded > 0 && (
                 <span className="text-xs text-negative-text tabular-nums">
