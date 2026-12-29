@@ -590,7 +590,8 @@ describe("a payment priced in a currency", () => {
 
   beforeEach(async () => {
     await db.oracleQuote.deleteMany();
-    vi.mocked(fixRate).mockClear();
+    // Reset, not only cleared: a queued answer no test used must not reach the next one.
+    vi.mocked(fixRate).mockReset();
     vi.stubEnv("NEXT_PUBLIC_TEST_RATE_SIGNER", TEST_RATE_PUBKEY);
     fetchMock.mockReset().mockImplementation(diaFetch());
     vi.stubGlobal("fetch", fetchMock);
@@ -700,6 +701,8 @@ describe("a payment priced in a currency", () => {
     const both = [register(id), register(id)];
     const responses = await Promise.all(both.map((r) => r.response));
     expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
+    // Both were past every early refusal: the write itself decided between them.
+    expect(fixRate).toHaveBeenCalledTimes(2);
 
     const won = responses.findIndex((r) => r.status === 200);
     const { params } = (await responses[won].json()) as { params: PaymentParams };

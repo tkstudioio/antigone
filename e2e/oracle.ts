@@ -1,6 +1,6 @@
 // A stand-in for DIA's price registry: the JSON-RPC the app's server reads, answering quotes signed now
-// with the key of the run. The key never leaves the process that runs it; the app trusts its public half
-// through `NEXT_PUBLIC_TEST_RATE_SIGNER`, which a production build ignores.
+// with the constant test key (src/test/dia-oracle.ts). The app trusts its public half through
+// `NEXT_PUBLIC_TEST_RATE_SIGNER`, which a production build ignores.
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
@@ -23,7 +23,8 @@ const now = () => Math.floor(Date.now() / 1000);
 
 /**
  * Starts it on `port` (0: a free one). `POST /down` makes every call fail until `POST /up`: for the
- * whole app, so only one file of the tests may read rates (e2e/currency.spec.ts).
+ * whole app, so only one file of the tests may depend on the rate or stop it (e2e/currency.spec.ts);
+ * another may show an estimate.
  */
 export async function startOracle(port: number) {
   let down = false;

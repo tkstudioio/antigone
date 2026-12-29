@@ -51,10 +51,14 @@ function assertPortFree(port: number, variable: string) {
 
 /**
  * `next dev` compiles a page the first time it is asked for: asked here, one at a time, the first tests do
- * not pay for it within their timeout. A page that is slow or fails is left to its test.
+ * not pay for it within their timeout. A page that is slow or fails is left to its test. No merchant page:
+ * without a session it only redirects, and compiles nothing.
  */
 async function warmPages() {
-  for (const path of ["/login", "/create", "/dashboard", `/pay/pay_${"0".repeat(32)}`]) {
+  const id = `pay_${"0".repeat(32)}`;
+  // The last one takes no GET: the 405 comes once the route is compiled.
+  const paths = ["/login", "/create", `/pay/${id}`, "/api/public/rates", `/api/pay/${id}/contract`];
+  for (const path of paths) {
     await fetch(`${APP_URL}${path}`, { signal: AbortSignal.timeout(120_000) })
       .then((response) => response.arrayBuffer())
       .catch(() => null);

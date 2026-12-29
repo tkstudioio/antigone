@@ -1,6 +1,6 @@
 // A payment priced in euros, in the browser: the sats it is paid in, a price oracle that does not answer,
 // a gateway that lies about the rate, and the receipt in either unit. The rates are the stand-in's
-// (oracle.ts). Only this file may take it down: that is the whole app's oracle.
+// (oracle.ts). Only this file may depend on the rate or take the oracle down: that is the whole app's.
 import type { Page } from "@playwright/test";
 
 import { satsForPrice } from "@/lib/rate/rate";
@@ -40,7 +40,11 @@ const IN_SATS = `${SATS.toLocaleString("en-US")} sats`;
 // One after the other: one of them takes the oracle down.
 test.describe.configure({ mode: "default" });
 
-test.afterEach(() => setOracle("up"));
+// And no quote of this test's left for the next one.
+test.afterEach(async () => {
+  await setOracle("up");
+  await forgetQuotes();
+});
 
 async function setOracle(state: "up" | "down") {
   await fetch(`${ORACLE_URL}/${state}`, { method: "POST" });

@@ -4,7 +4,9 @@ import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { bytesToHex, hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js";
 import { quoteDigest, type RateSymbol, type SignedQuote } from "@/lib/rate/quote";
 
-const testKey = secp256k1.utils.randomSecretKey();
+// Constant: a browser run inlines the public half in the dev bundle, which its build directory keeps from
+// one run to the next. It signs nothing real: only a non-production app can be told to trust it.
+const testKey = new Uint8Array(32).fill(7);
 export const TEST_RATE_PUBKEY = bytesToHex(secp256k1.getPublicKey(testKey));
 
 const E18 = BigInt("1000000000000000000");

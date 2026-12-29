@@ -77,7 +77,7 @@ test("a currency that could not be saved is retried alone", async ({ page, allow
   });
   let failures = 1;
   await page.route("**/api/merchant/checkout-settings", (route) =>
-    failures-- > 0 ? route.fulfill({ status: 500, json: { error: "Not saved" } }) : route.continue()
+    failures-- > 0 ? route.fulfill({ status: 500, json: { error: "Not saved" } }) : route.fallback()
   );
   allowErrors(/500/, /checkout-settings/);
 

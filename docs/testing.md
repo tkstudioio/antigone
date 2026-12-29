@@ -34,7 +34,8 @@ output is in `antigone-pay-playwright-next-<app port>.log` (`-next-windows-…`,
    running (`E2E_DIST_DIR` names another one: it must start with `.next-playwright`, without a path);
 4. once it answers from the database, the fee settings are saved with the admin key of the run
    (`e2e/fee-settings.ts`: 1%), because a gateway without them takes no payments;
-5. it asks once for `/login`, `/create`, `/dashboard` and a pay page, so that `next dev` has compiled them before
+5. it asks once for `/login`, `/create`, a pay page and the two routes a priced one calls (the rates, and
+   the registration, where a `GET` answers 405), so that `next dev` has compiled them before
    a test's time starts (a page that is slow or fails is left to its test), and the tests begin.
 
 With `--ui` the setup runs **once, when the window opens**: edited tests are picked up, an edited setup
@@ -55,10 +56,12 @@ The public block explorer the wallet also reads is answered in the browser by th
 | Oracle   | 3302 | `E2E_ORACLE_PORT`      |
 
 The price oracle is a stand-in too (`e2e/oracle.ts`): the app's `DIA_RPC_URL` points at it, and it answers as
-DIA's registry does, with quotes signed by a key drawn for the run, which the app trusts through
-`NEXT_PUBLIC_TEST_RATE_SIGNER` (a production build ignores it). The private key stays in the setup's process. A
+DIA's registry does, with quotes signed by the constant test key of `src/test/dia-oracle.ts`, which the app trusts
+through `NEXT_PUBLIC_TEST_RATE_SIGNER` (a production build ignores it). Constant, because `next dev` inlines the public
+half in its bundle and `.next-playwright/` is kept between runs. A
 bitcoin costs €2,491,818.18 there (`ORACLE_PRICES`), so €50.00 is 2,007 sats. `POST /down` makes it fail and
-`POST /up` answers again, for the whole app: only `e2e/currency.spec.ts` may read rates, and it also empties
+`POST /up` answers again, for the whole app: only `e2e/currency.spec.ts` may depend on the rate or stop the
+oracle (`create-payment.spec.ts` only shows an estimate), and it also empties
 `oracle_quote`, as a stored quote is used for 60 s whatever the oracle does. `src/test/e2e-oracle.db.test.ts`
 (`pnpm test:db`) checks the stand-in against the server's own code.
 
