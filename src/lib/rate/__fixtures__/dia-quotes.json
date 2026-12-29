@@ -1,0 +1,34 @@
+[
+  {
+    "symbol": "BTC/USD",
+    "price": "48094854307246203994112",
+    "timestamp": 1798558497,
+    "nonce": "1797506864290495215",
+    "expiry": 1798562097,
+    "signature": "830ca61d1ce25d9123dfcef58d75b0112826356294cc4b03384eaa544ea7996a3e4a8e686a8d2557a6aa5fb2186a3c280198039907acb7447203692d8af8b734"
+  },
+  {
+    "symbol": "BTC/USD",
+    "price": "48078966469069010632704",
+    "timestamp": 1798558549,
+    "nonce": "1798546255000090794",
+    "expiry": 1798562149,
+    "signature": "d9c27ab6ec1b6234e5697e06d32a6c1aad6e64dd04f3d188899e52eef10a50b36b084eb1bc5652125679807b460ee97afb98abbb35c9cd682ca4b4105616af19"
+  },
+  {
+    "symbol": "EUR/USD",
+    "price": "1067657452782849280",
+    "timestamp": 1798558499,
+    "nonce": "1797506864290495217",
+    "expiry": 1798562099,
+    "signature": "9e12c5f0ec8a3d79a7f419b9052bd36342d5c647e598d1cde7115d98ed261c4d725a14f71f987a56b01ea70ee4174b21be443674597c980251eef550c49d624d"
+  },
+  {
+    "symbol": "EUR/USD",
+    "price": "1067657452782849280",
+    "timestamp": 1798558535,
+    "nonce": "1798546596076917636",
+    "expiry": 1798562135,
+    "signature": "bf77d3a8a79cb428c80ecc7914af810e1084e4aa469f0df8b1433885b6d51ceb396039087afa75c9207888d4c84d80adfff44c2cbef93688fde7e070fedb17fc"
+  }
+]
