@@ -85,12 +85,8 @@ export function receiptHeroText(input: {
     case "refunded":
       return {
         title: "Refunded",
-        // The whole payment reads like its total; any other figure is the sats that moved.
-        line: `${
-          input.refundedAmount === null || input.refundedAmount === input.amount
-            ? total()
-            : formatPrice(input.refundedAmount)
-        } is back with you`,
+        // Always the sats that moved: of a priced payment they may no longer be worth the price.
+        line: `${formatPrice(input.refundedAmount ?? input.amount)} is back with you`,
         hint: null,
       };
     case "resolved":

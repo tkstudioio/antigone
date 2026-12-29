@@ -746,9 +746,10 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     <div className="flex flex-col gap-4">
       {badRate &&
         stage.kind !== "manage" &&
-        (SHOWS_ACTIONS.includes(stage.kind) || stage.kind === "already-paid") && (
-          <ExchangeRateWarning />
-        )}
+        (SHOWS_ACTIONS.includes(stage.kind) ||
+          stage.kind === "already-paid" ||
+          // Expired for its rate, with what is left of a Lightning payment under the paper.
+          stage.kind === "expired") && <ExchangeRateWarning />}
       {v && onTicket ? (
         <CheckoutTicket
           merchantPubkey={v.merchant.pubkey}

@@ -10,6 +10,7 @@ import {
 import { RateUnavailableError } from "@/lib/backend/rates";
 import { GatewayNotConfiguredError } from "@/lib/backend/query-settings";
 import { INCOMPLETE_LINK } from "@/lib/link-pin";
+import { RATE_UNAVAILABLE_MESSAGE } from "@/lib/rate/messages";
 import { registerBuyerSchema } from "@/validators/payments";
 
 // POST /api/pay/:id/contract — the buyer registers the key its browser generated and its refund
@@ -37,10 +38,7 @@ export const POST = signedRoute({
       if (error instanceof CheckoutConflictError) return apiError(409, error.message);
       if (error instanceof InvalidRefundAddressError) return apiError(422, error.message);
       if (error instanceof RateUnavailableError) {
-        return apiError(
-          503,
-          "The exchange rate is not available right now. Try again in a moment."
-        );
+        return apiError(503, `${RATE_UNAVAILABLE_MESSAGE} Try again in a moment.`);
       }
       if (error instanceof GatewayNotConfiguredError) {
         console.error("[pay/contract]", error.message);

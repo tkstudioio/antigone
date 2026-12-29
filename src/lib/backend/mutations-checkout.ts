@@ -26,6 +26,7 @@ import { BATCH_LIFETIME_SEC, buildPaymentParams, type PaymentParams } from "@/li
 import { computePaymentRef, isPaymentId } from "@/lib/contract/payment-ref";
 import { verifyFeeSettings } from "@/lib/fee-address";
 import { verifyPayoutAction } from "@/lib/merchant/settings";
+import { PRICE_NOT_PAYABLE_MESSAGE } from "@/lib/rate/messages";
 import type { Price } from "@/lib/rate/money";
 import { satsForPrice, verifyRate, type Rate, type VerifiedRate } from "@/lib/rate/rate";
 import { MAX_PAYMENT_AMOUNT } from "@/validators/payments";
@@ -97,9 +98,7 @@ async function quotePrice(
   if (!verified) throw new RateUnavailableError();
   const amount = satsOrTooMany(price, verified);
   if (amount > MAX_PAYMENT_AMOUNT || !isPayableAmount(amount, feeBps, dust)) {
-    throw new CheckoutConflictError(
-      "At the current exchange rate this amount cannot be paid in bitcoin. Ask the merchant for a new payment link."
-    );
+    throw new CheckoutConflictError(PRICE_NOT_PAYABLE_MESSAGE);
   }
   return { rate, amount };
 }

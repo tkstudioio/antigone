@@ -2,6 +2,7 @@ import type { ReceiptKeySource } from "@/lib/checkout-key";
 import { CLAIM_AT_TOLERANCE_SEC } from "@/lib/contract/verify";
 import type { LinkPinState } from "@/lib/link-pin";
 import type { PaymentStatus, SeenCoin } from "@/lib/payment-status";
+import { PRICE_NOT_PAYABLE_MESSAGE, RATE_UNAVAILABLE_MESSAGE } from "@/lib/rate/messages";
 
 /** Where the browser's own verification of the contract stands. */
 export type VerificationState =
@@ -241,7 +242,8 @@ export function registerFailure(error: unknown): "retry" | "final" {
 export function registerNote(error: unknown): string | null {
   if (!(error instanceof Error) || !("status" in error)) return null;
   const { status, message } = error;
-  const unavailable = "The exchange rate is not available right now.";
-  if (status === 503 && message.startsWith(unavailable)) return unavailable;
-  return status === 409 && message.startsWith("At the current exchange rate") ? message : null;
+  if (status === 503 && message.startsWith(RATE_UNAVAILABLE_MESSAGE)) {
+    return RATE_UNAVAILABLE_MESSAGE;
+  }
+  return status === 409 && message === PRICE_NOT_PAYABLE_MESSAGE ? message : null;
 }

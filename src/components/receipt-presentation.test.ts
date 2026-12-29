@@ -76,10 +76,12 @@ describe("receiptHeroText of a priced payment", () => {
   const line = (over: Partial<Parameters<typeof receiptHeroText>[0]>) =>
     receiptHeroText({ ...priced, status: "refunded", ...over })?.line;
 
-  it("says a whole refund in the unit chosen", () => {
+  // What came back is a fixed number of sats, which may no longer be worth the price.
+  it("says a whole refund in sats, whatever the unit", () => {
     for (const refundedAmount of [null, 110_805]) {
-      expect(line({ refundedAmount, unit: "currency" })).toBe("€50.00 is back with you");
-      expect(line({ refundedAmount, unit: "sats" })).toBe("110,805 sats is back with you");
+      for (const unit of ["currency", "sats"] as const) {
+        expect(line({ refundedAmount, unit })).toBe("110,805 sats is back with you");
+      }
     }
   });
   it("keeps any other sats amount in sats", () => {
