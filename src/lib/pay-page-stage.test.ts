@@ -33,6 +33,7 @@ const base: Parameters<typeof payPageStage>[0] = {
   registeredAtSec: nowSec - 60,
   payWindowSec: 900,
   lightning: "none",
+  rateOk: true,
 };
 
 const stage = (o: Partial<typeof base>) => payPageStage({ ...base, ...o });
@@ -299,5 +300,33 @@ describe("registerFailure", () => {
   it("anything else can be retried", () => {
     expect(registerFailure(new SignedRequestError("x", 429))).toBe("retry");
     expect(registerFailure(new Error("network"))).toBe("retry");
+  });
+});
+
+describe("payPageStage with a rate that does not verify", () => {
+  const rateOk = false;
+  const blocked = { kind: "blocked", mismatches: ["rate"] };
+  const past = { expiresAtMs: nowMs - 1 };
+
+  it("asks for no money, over Arkade or Lightning", () => {
+    expect(stage({ rateOk })).toEqual(blocked);
+    for (const lightning of ["active", "funds-waiting"] as const) {
+      expect(stage({ rateOk, lightning, ...past })).toEqual(blocked);
+      expect(stage({ rateOk, lightning, status: "expired" })).toEqual(blocked);
+    }
+    expect(stage({ rateOk, ...past })).toEqual({ kind: "expired" });
+  });
+
+  it("locks nobody out of money", () => {
+    const open = { at: "open", value: 5000, sinceMs: nowMs } as const;
+    for (const status of ["paid", "released", "disputed", "refunded", "resolved"] as const) {
+      expect(stage({ rateOk, status })).toEqual({ kind: "manage" });
+    }
+    expect(stage({ rateOk, coin: { ...open, at: "disputed" } })).toEqual({ kind: "manage" });
+    expect(stage({ rateOk, paidAmount: 4000 })).toEqual({ kind: "underpaid" });
+    expect(stage({ rateOk, paidAmount: 5000 })).toEqual({ kind: "unconfirmed" });
+    expect(stage({ rateOk, coin: open })).toEqual({ kind: "arriving" });
+    expect(stage({ rateOk, everFunded: true })).toEqual({ kind: "already-paid" });
+    expect(stage({ rateOk, stranded: true })).toEqual({ kind: "stranded" });
   });
 });

@@ -23,6 +23,7 @@ signatures ([below](#what-the-contract-cannot-enforce)).
 | Spend classification   | `src/lib/contract/classify.ts` (`classifySpend`, `renewalOf`, `buyerAmountOf`, `supportsPartialRefund`; see [lifecycle.md](lifecycle.md))                                                          |
 | Spend builders         | `src/lib/contract/spend.ts` (`buildSpend`, `buildUnsignedTx`, `submitUnsigned`, release helpers; below)                                                                                            |
 | Browser verification   | `src/lib/contract/verify.ts` (`verifyPaymentContract`, `verifyMerchantPayment`, `MISMATCH_LABELS`)                                                                                                 |
+| Exchange rate check    | `src/lib/rate/check.ts` (`checkRate`), [below](#rate-check)                                                                                                                                        |
 | Operator info          | `src/lib/ark/operator.ts` (`getOperatorInfo`, browser and server)                                                                                                                                  |
 | Address helpers        | `src/lib/ark/address.ts` (`isArkadeAddress`, `isOnOperator`, `addressToScript`)                                                                                                                    |
 
@@ -288,6 +289,29 @@ source the server cannot forge. Any mismatch blocks the QR ([checkout.md](checko
 | `contractVersion`   | the payment's `contractVersion` is a version in this app's bundled registry ([above](#contract-versions))                                                                                  | the registry (the server sends a label, never artifacts)        |
 | `timing`            | dispute window, arbitration, renewal and pay window inside `TIMING_BOUNDS` ([below](#timing-bounds)), whatever the gateway publishes                                                       | constants bundled in this app                                   |
 | `address`           | `deriveContract(params, operator, version)` (the payment's version's bundled artifacts, browser's operator info) = the server's address                                                    | re-derivation in the browser                                    |
+
+<a id="rate-check"></a>
+
+## The exchange rate of a priced payment
+
+A payment priced in a currency has the sats of its contract fixed from DIA's signed quotes
+(`Payment.rate`, [data.md](data.md)). Both browsers check them with `checkRate`, **apart from the
+contract**: a result of its own (`none` for a sats payment, `ok`, or `bad` with a reason), never one
+more contract mismatch, because the rate says nothing about who the contract pays. It takes the
+VERIFIED contract's parameters and never throws.
+
+| Reason       | Check                                                                                                                                                                                                          |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `signature`  | `verifyRate`: exactly the quotes the currency needs, signed by a key **bundled in the app**, at most 120 s older and 30 s newer than `fixedAt`, not expired. A price without a readable rate is this too       |
+| `time`       | `claimAt − fixedAt` inside the app's dispute-window bounds (test timing lifts them; it must still be above 0); for the buyer, also `fixedAt` within 600 s of this browser's own registration time (`pay:<id>`) |
+| `conversion` | the price converted at those quotes, rounded up to the sat, is exactly the contract's `amount`                                                                                                                 |
+
+The price itself is held by the link's pin ([checkout.md](checkout.md#the-payment-link)).
+
+- **Buyer** ([checkout.md](checkout.md)): a bad rate asks for no money (stage `blocked`, mismatch
+  `rate`, in place of `pay` and `lightning-late`). Every stage with money in it is unchanged.
+- **Merchant**: `useMerchantVerification` answers its result with `rateCheck` beside it (null until the
+  contract is verified); a bad rate leaves it `verified`, so refund, claim and renewal stay.
 
 <a id="timing-bounds"></a>
 

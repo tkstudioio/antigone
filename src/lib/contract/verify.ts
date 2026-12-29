@@ -153,6 +153,8 @@ export const MISMATCH_LABELS: Record<string, string> = {
   operatorDust: "The Arkade operator's dust limit is above the contract's (330 sats)",
   address: "The address does not match the contract parameters",
   contractVersion: "The payment runs on a contract version this app does not know",
+  // Not a contract mismatch: the check of a priced payment's rate (`checkRate`).
+  rate: "The exchange rate could not be verified",
 };
 
 /** The same key in either parity: signatures and contract keys are x-only (BIP340). */

@@ -98,6 +98,7 @@ export function RefundWalletBody({
   wallet,
   expected,
   completePayment,
+  held = false,
 }: {
   /** The payment whose receipt key this wallet is: its Lightning sends are stored under it. */
   paymentId: string;
@@ -106,6 +107,8 @@ export function RefundWalletBody({
   expected: boolean;
   /** A Lightning payment waits in this wallet: send it on to pay the merchant. */
   completePayment?: { amount: number; onComplete(): void; pending: boolean };
+  /** A Lightning payment that is not sent on to the merchant: it is the buyer's to take back. */
+  held?: boolean;
 }) {
   const [destination, setDestination] = useState("");
   const [amount, setAmount] = useState("");
@@ -144,12 +147,14 @@ export function RefundWalletBody({
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Wallet className="size-4" />
-          {completePayment ? "Your payment wallet" : "Your refund"}
+          {completePayment || held ? "Your payment wallet" : "Your refund"}
         </CardTitle>
         <CardDescription>
           {completePayment
             ? "Your Lightning payment arrived here, but the merchant has not received it yet."
-            : "Refunds of this payment arrive here. Send them to your own wallet whenever you like."}
+            : held
+              ? "Money from a Lightning payment stays here and is not sent to the merchant. Send it to your own wallet."
+              : "Refunds of this payment arrive here. Send them to your own wallet whenever you like."}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

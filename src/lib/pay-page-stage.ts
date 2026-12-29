@@ -86,6 +86,11 @@ export function payPageStage(input: {
   hasLocalRecord: boolean;
   verification: VerificationState;
   /**
+   * False when the rate of a payment priced in a currency does not verify (`checkRate`): no money is
+   * asked for. Every stage with money in it is as with a good one.
+   */
+  rateOk: boolean;
+  /**
    * Unix seconds when the contract was registered: this browser's record, or without one what the
    * verified `claimAt` implies (`claimAt` − the published dispute window).
    */
@@ -137,8 +142,14 @@ export function payPageStage(input: {
   if (v.kind === "mismatch") return { kind: "blocked", mismatches: v.mismatches };
   if (v.kind === "error") return { kind: "unverifiable" };
 
+  const badRate: PayPageStage = { kind: "blocked", mismatches: ["rate"] };
   // Verified and no coin yet: a Lightning payment under way keeps the page alive.
-  const expired: PayPageStage = { kind: input.lightning === "none" ? "expired" : "lightning-late" };
+  const expired: PayPageStage =
+    input.lightning === "none"
+      ? { kind: "expired" }
+      : input.rateOk
+        ? { kind: "lightning-late" }
+        : badRate;
 
   const resting = input.status === "awaiting_payment" || input.status === "expired";
   if (resting && input.coin?.at === "disputed") return { kind: "manage" };
@@ -171,6 +182,7 @@ export function payPageStage(input: {
     // Never ask for money without having just looked whether it is already there.
     if (input.coinRead === "pending") return { kind: "verifying" };
     if (input.coinRead === "failed") return { kind: "unverifiable" };
+    if (!input.rateOk) return badRate;
     return { kind: "pay", remainingMs: input.expiresAtMs - input.nowMs };
   }
 

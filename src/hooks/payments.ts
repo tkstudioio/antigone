@@ -50,7 +50,8 @@ import {
 } from "@/lib/contract/spend";
 import { verifyMerchantPayment, type VerifiedPayment } from "@/lib/contract/verify";
 import { extrasUnderReview, type ExtraFacts } from "@/lib/merchant/extra-payments";
-import type { MerchantVerification } from "@/lib/merchant/verification";
+import { withRateCheck, type MerchantVerification } from "@/lib/merchant/verification";
+import type { RateCheck } from "@/lib/rate/check";
 import {
   MAX_ITEM_NAME_LENGTH,
   MAX_ITEM_QUANTITY,
@@ -128,7 +129,19 @@ export function wasCancelled(payment: {
 
 export function useMerchantVerification(
   payment: MerchantPaymentDetail | undefined
-): MerchantVerification {
+): MerchantVerification & { rateCheck: RateCheck | null } {
+  const verification = useContractCheck(payment);
+  // Verifies the quotes' signatures: once per answer, not per render.
+  const { status } = verification;
+  const verified = status === "verified" ? verification.verified : null;
+  const rated = useMemo(
+    () => (verified ? withRateCheck({ status: "verified", verified }, payment).rateCheck : null),
+    [verified, payment]
+  );
+  return { ...verification, rateCheck: rated };
+}
+
+function useContractCheck(payment: MerchantPaymentDetail | undefined): MerchantVerification {
   const key = useMerchantKey();
   const { data: session } = useSession();
   const gateway = useGatewayConfig();

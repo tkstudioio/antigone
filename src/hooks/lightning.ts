@@ -42,6 +42,11 @@ export function useLightningPayment(input: {
   /** Operator dust. */
   dust: number;
   nowMs: number;
+  /**
+   * The payment's rate does not verify: no invoice is made and nothing is sent on to the merchant.
+   * The client stays, so sats already paid are still collected into the buyer's own wallet.
+   */
+  held: boolean;
 }): {
   stage: LightningStage;
   activity: "none" | "active" | "funds-waiting";
@@ -54,7 +59,7 @@ export function useLightningPayment(input: {
   complete(): void;
   completing: boolean;
 } {
-  const { paymentId, verified, wallet, walletSats, dust, nowMs } = input;
+  const { paymentId, verified, wallet, walletSats, dust, nowMs, held } = input;
   const enabled = LIGHTNING_ENABLED && verified !== null && wallet !== null;
   const amount = verified?.params.amount ?? 0;
   const queryClient = useQueryClient();
@@ -189,7 +194,7 @@ export function useLightningPayment(input: {
   // wallet shows the coin (the claim can be ahead of the balance).
   const autoForwarded = useRef(false);
   const autoReady =
-    hasRecords && stage.kind === "claimed" && walletSats !== null && walletSats >= amount;
+    !held && hasRecords && stage.kind === "claimed" && walletSats !== null && walletSats >= amount;
   const { mutate: runForward } = forward;
   useEffect(() => {
     if (!autoReady || autoForwarded.current) return;
@@ -221,13 +226,13 @@ export function useLightningPayment(input: {
           ? "active"
           : running,
     prepare: () => {
-      if (quote.isPending || create.isPending) return;
+      if (held || quote.isPending || create.isPending) return;
       create.reset();
       forward.reset();
       quote.mutate();
     },
     createInvoice: () => {
-      if (create.isPending || live) return;
+      if (held || create.isPending || live) return;
       quote.reset();
       forward.reset();
       if (openError && hasRecords) {
@@ -240,7 +245,7 @@ export function useLightningPayment(input: {
       create.mutate();
     },
     complete: () => {
-      if (!forward.isPending) forward.mutate();
+      if (!held && !forward.isPending) forward.mutate();
     },
     completing: forward.isPending,
   };

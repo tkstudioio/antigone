@@ -264,7 +264,9 @@ verification, refund, claim and renewal use that version's artifacts, [contract.
 and the buyer's stored release (legacy, `buyerRelease`, see
 [checkout.md](checkout.md)).
 
-**Verification** (`useMerchantVerification` → `verifyMerchantPayment`, `src/lib/contract/verify.ts`):
+**Verification** (`useMerchantVerification` → `verifyMerchantPayment`, `src/lib/contract/verify.ts`;
+a priced payment's rate is checked beside it as `rateCheck`, which pauses nothing,
+[contract.md](contract.md#rate-check)):
 the same checks as the buyer's checkout ([contract.md](contract.md#how-the-buyers-browser-verifies-a-contract))
 except two: `merchantScript` must be the payout address of one of `payoutActions` **signed by the key
 held in this browser** (`useMerchantKey()`, never the session pubkey; a session for another key is

@@ -84,12 +84,15 @@ export function CheckoutBlocked({
   merchant,
   details,
   retry = false,
+  lightningUnderWay = false,
 }: {
   merchant: string;
   /** The technical reasons, folded away. */
   details: React.ReactNode;
   /** Verification did not finish (rather than failing): reloading can help. */
   retry?: boolean;
+  /** A Lightning payment may be on its way: "nothing was paid" cannot be said. */
+  lightningUnderWay?: boolean;
 }) {
   return (
     <Alert action="negative" icon={<ShieldAlert />}>
@@ -98,7 +101,9 @@ export function CheckoutBlocked({
         <p>
           {retry
             ? "The check did not finish, so no payment details are shown."
-            : `Nothing was paid. Ask ${merchant} for a new payment link.`}
+            : lightningUnderWay
+              ? `Do not pay again. If you already paid a Lightning invoice, keep this page open: the money arrives in your payment wallet below, not with ${merchant}.`
+              : `Nothing was paid. Ask ${merchant} for a new payment link.`}
         </p>
         {retry && <ReloadButton />}
         <Collapsible>

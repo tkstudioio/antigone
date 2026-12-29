@@ -69,6 +69,7 @@ import {
 import { contractBackup } from "@/lib/contract-backup";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import { LIGHTNING_ENABLED } from "@/lib/lightning/config";
+import { checkRate } from "@/lib/rate/check";
 import { lightningOffered } from "@/lib/lightning/guards";
 import { payPageStage, type PayPageStage, type VerificationState } from "@/lib/pay-page-stage";
 import { linkTtlLabel } from "@/lib/payment-link";
@@ -211,6 +212,23 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   const timing = gateway.data?.config.timing;
   const startPayment = useStartPayment(id, { operator: operator.data });
 
+  // A priced payment's rate, checked apart from the contract: bad, no money is asked for and nothing is
+  // sent on, and everything that acts on money already there stays.
+  const rateCheck = useMemo(
+    () =>
+      v && verified
+        ? checkRate({
+            price: v.price,
+            rate: v.rate,
+            params: verified.params,
+            // This browser's own record only, never what `claimAt` implies.
+            registeredAtSec: stored?.registeredAt,
+          })
+        : null,
+    [v, verified, stored]
+  );
+  const badRate = rateCheck?.status === "bad";
+
   // Lightning lives at page level: the swap client must survive `pay` -> `lightning-late`. Its wallet
   // is off once the payment has a coin, before the receipt starts its own for the same key.
   const unpaid =
@@ -236,6 +254,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     walletSats: lnWallet.balance.data?.available ?? null,
     dust: operator.data?.dust ?? 0,
     nowMs,
+    held: badRate,
   });
   const stage: PayPageStage = payPageStage({
     // A refetch that fails keeps the last view: a gateway that goes silent does not take the page
@@ -266,6 +285,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     keyFromLink: unlock.fromLink,
     hasLocalRecord: stored !== null,
     verification: verificationState,
+    rateOk: !badRate,
     registeredAtSec: stored
       ? stored.registeredAt
       : verified && timing
@@ -305,11 +325,16 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
       paymentId={id}
       wallet={lnWallet}
       expected
-      completePayment={{
-        amount: verified.params.amount,
-        onComplete: lightning.complete,
-        pending: lightning.completing,
-      }}
+      held={badRate}
+      completePayment={
+        badRate
+          ? undefined
+          : {
+              amount: verified.params.amount,
+              onComplete: lightning.complete,
+              pending: lightning.completing,
+            }
+      }
     />
   );
 
@@ -429,7 +454,11 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
       <CheckoutWorking>Checking this payment is safe…</CheckoutWorking>
     ))
     .with({ kind: "blocked" }, ({ mismatches }) => (
-      <CheckoutBlocked merchant={merchantName} details={<MismatchList names={mismatches} />} />
+      <CheckoutBlocked
+        merchant={merchantName}
+        lightningUnderWay={badRate && lightning.activity !== "none"}
+        details={<MismatchList names={mismatches} />}
+      />
     ))
     .with({ kind: "unverifiable" }, () => (
       <CheckoutBlocked
@@ -583,6 +612,16 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
 
   // What sits under the paper receipt of a stage before the payment: money and the receipt code.
   const below = match(stage)
+    // Blocked for its rate: a Lightning payment made before may still land in the buyer's own wallet.
+    .with({ kind: "blocked" }, () =>
+      badRate ? (
+        <>
+          {lnFunds ||
+            (lnKey && <RefundWalletBody paymentId={id} wallet={lnWallet} expected={false} held />)}
+          {codeCard && <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />}
+        </>
+      ) : null
+    )
     .with({ kind: "lightning-late" }, () => (
       <>
         {lnFunds}
@@ -646,7 +685,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           items={v.items}
           amount={verified?.params.amount ?? v.amount}
           status={v.status}
-          checked={verified !== null}
+          checked={verified !== null && !badRate}
         >
           {content}
         </CheckoutTicket>
