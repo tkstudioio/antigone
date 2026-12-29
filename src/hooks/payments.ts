@@ -53,6 +53,14 @@ import { extrasUnderReview, type ExtraFacts } from "@/lib/merchant/extra-payment
 import { withRateCheck, type MerchantVerification } from "@/lib/merchant/verification";
 import type { RateCheck } from "@/lib/rate/check";
 import {
+  MAX_PRICE_VALUE,
+  MIN_PRICE_VALUE,
+  formatMoney,
+  parseMoney,
+  type Currency,
+  type Price,
+} from "@/lib/rate/money";
+import {
   MAX_ITEM_NAME_LENGTH,
   MAX_ITEM_QUANTITY,
   MAX_PAYMENT_ITEMS,
@@ -629,22 +637,64 @@ const wholeSats = (max: number, message: string) =>
     .regex(/^\d+$/, "Enter a whole number")
     .refine((t) => Number(t) > 0 && Number(t) <= max, message);
 
-/** One line of the new payment form: text inputs, like the amount. */
-const itemFormSchema = z.object({
-  name: z.string().trim().min(1, "Name the item").max(MAX_ITEM_NAME_LENGTH),
-  unitPrice: wholeSats(MAX_PAYMENT_AMOUNT, "Enter a price in sats"),
-  quantity: wholeSats(MAX_ITEM_QUANTITY, `1 to ${MAX_ITEM_QUANTITY}`),
-});
+const UNREADABLE_MONEY = "Enter an amount like 12.50";
 
-export type ItemFormValues = z.infer<typeof itemFormSchema>;
+/** "from €1.00 to €100,000.00" */
+const moneyRange = (currency: Currency, min: number) =>
+  `from ${formatMoney({ currency, value: min })} to ${formatMoney({ currency, value: MAX_PRICE_VALUE })}`;
+
+/** What is wrong with a typed sum of money, `min` cents at least, or null. */
+function moneyProblem(text: string, currency: Currency, min: number): string | null {
+  const cents = parseMoney(text);
+  if (cents === null) return UNREADABLE_MONEY;
+  return cents >= min && cents <= MAX_PRICE_VALUE
+    ? null
+    : `Enter an amount ${moneyRange(currency, min)}`;
+}
+
+/** A line's price in the merchant's currency; only the total has the higher floor of a payment. */
+const linePrice = (currency: Currency) =>
+  z
+    .string()
+    .trim()
+    .superRefine((text, ctx) => {
+      const message = moneyProblem(text, currency, 1);
+      if (message) ctx.addIssue({ code: "custom", message });
+    });
+
+/** One line of the new payment form: text inputs, like the amount. */
+const itemFormSchema = (currency: Currency | null) =>
+  z.object({
+    name: z.string().trim().min(1, "Name the item").max(MAX_ITEM_NAME_LENGTH),
+    unitPrice: currency
+      ? linePrice(currency)
+      : wholeSats(MAX_PAYMENT_AMOUNT, "Enter a price in sats"),
+    quantity: wholeSats(MAX_ITEM_QUANTITY, `1 to ${MAX_ITEM_QUANTITY}`),
+  });
+
+export type ItemFormValues = z.infer<ReturnType<typeof itemFormSchema>>;
 
 /** A new, empty line of the form. */
 export const emptyItem = (): ItemFormValues => ({ name: "", unitPrice: "", quantity: "1" });
 
-/** The total of the form's lines that are filled in so far (the live total under the list). */
-export function formItemsTotal(items: readonly ItemFormValues[]): number {
+/** A typed unit price in sats, or in cents of `currency`; 0 for what cannot be one yet. */
+function unitPriceOf(text: string, currency: Currency | null): number {
+  if (!currency) return /^\d+$/.test(text.trim()) ? Number(text) : 0;
+  const cents = parseMoney(text) ?? 0;
+  // A line past the cap is refused anyway, and would take the total out of the safe integers.
+  return cents <= MAX_PRICE_VALUE ? cents : 0;
+}
+
+/**
+ * The total of the form's lines that are filled in so far (the live total under the list): sats, or
+ * cents of `currency`.
+ */
+export function formItemsTotal(
+  items: readonly ItemFormValues[],
+  currency: Currency | null
+): number {
   return items.reduce((sum, item) => {
-    const price = /^\d+$/.test(item.unitPrice.trim()) ? Number(item.unitPrice) : 0;
+    const price = unitPriceOf(item.unitPrice, currency);
     const quantity = /^\d+$/.test(item.quantity.trim()) ? Number(item.quantity) : 0;
     return sum + price * quantity;
   }, 0);
@@ -652,36 +702,49 @@ export function formItemsTotal(items: readonly ItemFormValues[]): number {
 
 /**
  * The new payment form: text inputs, turned into the signed body on submit. A fixed total has a typed
- * amount and a reason; a list of items adds up to the amount, and its title is optional.
+ * amount and a reason; a list of items adds up to the amount, and its title is optional. Amounts are
+ * sats, or money in `currency`.
  */
-export const createPaymentFormSchema = z
-  .object({
-    kind: z.enum(["total", "items"]),
-    amount: z.string().trim(),
-    items: z.array(itemFormSchema).max(MAX_PAYMENT_ITEMS),
-    description: z.string().trim().max(500),
-  })
-  .superRefine((v, ctx) => {
-    if (v.kind === "items") {
-      if (v.items.length === 0) {
-        ctx.addIssue({ code: "custom", path: ["amount"], message: "Add at least one item" });
+export const createPaymentFormSchema = (currency: Currency | null) =>
+  z
+    .object({
+      kind: z.enum(["total", "items"]),
+      amount: z.string().trim(),
+      items: z.array(itemFormSchema(currency)).max(MAX_PAYMENT_ITEMS),
+      description: z.string().trim().max(500),
+    })
+    .superRefine((v, ctx) => {
+      const amountIssue = (message: string) =>
+        ctx.addIssue({ code: "custom", path: ["amount"], message });
+      if (v.kind === "items") {
+        if (v.items.length === 0) amountIssue("Add at least one item");
+        const total = formItemsTotal(v.items, currency);
+        if (!currency) {
+          if (total > MAX_PAYMENT_AMOUNT) amountIssue("The total is too large");
+        } else if (
+          // Lines not filled in yet have their own messages.
+          v.items.every((item) => moneyProblem(item.unitPrice, currency, 1) === null) &&
+          v.items.length > 0 &&
+          (total < MIN_PRICE_VALUE || total > MAX_PRICE_VALUE)
+        ) {
+          amountIssue(`The total must be ${moneyRange(currency, MIN_PRICE_VALUE)}`);
+        }
+        return;
       }
-      if (formItemsTotal(v.items) > MAX_PAYMENT_AMOUNT) {
-        ctx.addIssue({ code: "custom", path: ["amount"], message: "The total is too large" });
+      if (!v.description) {
+        ctx.addIssue({ code: "custom", path: ["description"], message: "Say what it is for" });
       }
-      return;
-    }
-    if (!v.description) {
-      ctx.addIssue({ code: "custom", path: ["description"], message: "Say what it is for" });
-    }
-    if (!/^\d+$/.test(v.amount)) {
-      ctx.addIssue({ code: "custom", path: ["amount"], message: "Enter a whole number of sats" });
-    } else if (!(Number(v.amount) > 0 && Number(v.amount) <= MAX_PAYMENT_AMOUNT)) {
-      ctx.addIssue({ code: "custom", path: ["amount"], message: "Enter an amount in sats" });
-    }
-  });
+      if (currency) {
+        const message = moneyProblem(v.amount, currency, MIN_PRICE_VALUE);
+        if (message) amountIssue(message);
+      } else if (!/^\d+$/.test(v.amount)) {
+        amountIssue("Enter a whole number of sats");
+      } else if (!(Number(v.amount) > 0 && Number(v.amount) <= MAX_PAYMENT_AMOUNT)) {
+        amountIssue("Enter an amount in sats");
+      }
+    });
 
-export type CreatePaymentFormValues = z.infer<typeof createPaymentFormSchema>;
+export type CreatePaymentFormValues = z.infer<ReturnType<typeof createPaymentFormSchema>>;
 
 export const EMPTY_PAYMENT_FORM: CreatePaymentFormValues = {
   kind: "total",
@@ -690,18 +753,21 @@ export const EMPTY_PAYMENT_FORM: CreatePaymentFormValues = {
   description: "",
 };
 
-/** The form's lines as the payment's items. */
-export const formItems = (items: readonly ItemFormValues[]): PaymentItem[] =>
+/** The form's lines as the payment's items: unit prices in sats, or cents of `currency`. */
+export const formItems = (
+  items: readonly ItemFormValues[],
+  currency: Currency | null
+): PaymentItem[] =>
   items.map((item) => ({
     name: item.name.trim(),
-    unitPrice: Number(item.unitPrice),
+    unitPrice: unitPriceOf(item.unitPrice, currency),
     quantity: Number(item.quantity),
   }));
 
-export function useCreatePaymentForm() {
+export function useCreatePaymentForm(currency: Currency | null) {
   return useForm<CreatePaymentFormValues>({
     defaultValues: EMPTY_PAYMENT_FORM,
-    resolver: zodResolver(createPaymentFormSchema),
+    resolver: zodResolver(createPaymentFormSchema(currency)),
   });
 }
 
@@ -712,18 +778,29 @@ export type ReturnUrls = { successUrl: string | null; cancelUrl: string | null }
  * The signed body of `POST /api/merchant/payments` from the form's values. The link lifetime is left
  * out (the server uses the merchant's default). The return URLs are the merchant's defaults, sent
  * explicitly: the link's pin commits to them, so this browser must know them to check the link it gets.
+ * With a `currency` the body asks a `price` in its cents instead of an `amount` in sats.
  */
-export function createPaymentBody(v: CreatePaymentFormValues, urls: ReturnUrls) {
+export function createPaymentBody(
+  v: CreatePaymentFormValues,
+  urls: ReturnUrls,
+  currency: Currency | null
+) {
+  // What the schema accepted; 0 would only be refused by the server.
+  const typed =
+    v.kind === "items"
+      ? formItemsTotal(v.items, currency)
+      : currency
+        ? (parseMoney(v.amount) ?? 0)
+        : Number(v.amount);
+  const ask: { price: Price; amount?: undefined } | { amount: number; price?: undefined } = currency
+    ? { price: { currency, value: typed } }
+    : { amount: typed };
   if (v.kind === "total") {
-    return {
-      amount: Number(v.amount),
-      description: v.description,
-      ...urls,
-    } satisfies MerchantCreatePaymentInput;
+    return { ...ask, description: v.description, ...urls } satisfies MerchantCreatePaymentInput;
   }
   return {
-    amount: formItemsTotal(v.items),
-    items: formItems(v.items),
+    ...ask,
+    items: formItems(v.items, currency),
     // Without a title the server uses the items' summary.
     ...(v.description ? { description: v.description } : {}),
     ...urls,

@@ -16,6 +16,12 @@ export function setupSteps(fiat: boolean): { ids: SetupStep[]; labels: string[] 
     : { ids: ["business", "payout", "ready"], labels: ["Your business", "Your money", "Ready"] };
 }
 
+/** The currency new payments are asked in; null is sats. A stored one counts only where payments can have it. */
+export const pricingCurrency = (
+  fiat: boolean,
+  stored: Currency | null | undefined
+): Currency | null => (fiat ? (stored ?? null) : null);
+
 /**
  * The currency part of the checkout settings body. Empty without prices in a currency: the key is then not sent, so
  * a stored currency stays.

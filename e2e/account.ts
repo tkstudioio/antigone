@@ -132,10 +132,10 @@ export async function completeSetup(page: Page, currency = "Bitcoin (sats)") {
   await page.getByRole("button", { name: "Finish setup" }).click();
 }
 
-/** A new merchant with the setup done, on the payments page, pricing in sats; returns the business name. */
-export async function createMerchant(page: Page) {
+/** A new merchant with the setup done, on the payments page, pricing in sats unless told; returns the business name. */
+export async function createMerchant(page: Page, currency?: string) {
   const username = await createAccount(page);
-  await completeSetup(page);
+  await completeSetup(page, currency);
   await page.getByRole("button", { name: "Go to payments" }).click();
   await expect(step(page, "Payments")).toBeVisible();
   return username;

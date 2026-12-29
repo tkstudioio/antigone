@@ -6,11 +6,13 @@ import {
   saleSinceMs,
   type Sale,
 } from "./paid-check";
+import type { Price } from "@/lib/rate/money";
+import type { RateCheck } from "@/lib/rate/check";
 
-const sale: Sale = { amount: 100_000, startedAtMs: 1_800_000_000_000 };
+const sale: Sale = { ask: { amount: 100_000 }, startedAtMs: 1_800_000_000_000 };
 const base: Parameters<typeof checkSale>[0] = {
   sale,
-  created: { id: "pay_a", amount: 100_000 },
+  created: { id: "pay_a", amount: 100_000, price: null },
   linkMatches: true,
   gone: false,
   detail: { id: "pay_a", status: "paid" },
@@ -47,7 +49,7 @@ describe("checkSale", () => {
   it("refuses a payment created for another amount, even if everything else then agrees", () => {
     expect(
       kind({
-        created: { id: "pay_a", amount: 1_000 },
+        created: { id: "pay_a", amount: 1_000, price: null },
         verification: { status: "verified", amount: 1_000 },
       })
     ).toBe("problem");
@@ -99,6 +101,116 @@ describe("checkSale", () => {
         received: undefined,
       })
     ).toBe("waiting");
+  });
+});
+
+describe("checkSale, a sale priced in a currency", () => {
+  const price = { currency: "EUR", value: 1250 } as const;
+  const priced: Sale = { ask: { price }, startedAtMs: sale.startedAtMs };
+  const sinceSec = saleSinceMs(priced) / 1000;
+  const rateOk = (patch: { price?: Price; amount?: number; fixedAt?: number } = {}): RateCheck => ({
+    status: "ok",
+    price: patch.price ?? price,
+    amount: patch.amount ?? 27_691,
+    rate: { fixedAt: patch.fixedAt ?? sinceSec + 60, btcUsd: BigInt(1), eurUsd: BigInt(1) },
+  });
+  const verified = (rateCheck: RateCheck | null, amount = 27_691) => ({
+    status: "verified" as const,
+    amount,
+    rateCheck,
+  });
+  const good: Partial<typeof base> = {
+    sale: priced,
+    created: { id: "pay_a", amount: null, price },
+    verification: verified(rateOk()),
+  };
+  const pricedCheck = (patch: Partial<typeof base>) => check({ ...good, ...patch });
+  const HOLD_RATE =
+    "The exchange rate of this payment could not be verified. Don't hand over the goods.";
+
+  it("is paid with the verified sats when the price, the rate and the money agree", () => {
+    expect(pricedCheck({})).toEqual({ kind: "paid", amount: 27_691 });
+    expect(pricedCheck({ verification: verified(rateOk({ fixedAt: sinceSec })) }).kind).toBe(
+      "paid"
+    );
+  });
+
+  it("waits, with no amount yet, until the buyer registers", () => {
+    expect(
+      pricedCheck({
+        detail: { id: "pay_a", status: "created" },
+        verification: { status: "no-contract" },
+        received: undefined,
+      })
+    ).toEqual({ kind: "waiting" });
+  });
+
+  it("refuses at once a payment created for no price, another value or another currency", () => {
+    for (const other of [
+      null,
+      { currency: "EUR", value: 125 } as const,
+      { currency: "USD", value: 1250 } as const,
+    ]) {
+      expect(
+        pricedCheck({
+          created: { id: "pay_a", amount: null, price: other },
+          detail: undefined,
+        })
+      ).toMatchObject({ kind: "problem", text: expect.stringMatching(/another amount/) });
+    }
+  });
+
+  it("refuses a link that does not match", () => {
+    expect(pricedCheck({ linkMatches: false }).kind).toBe("problem");
+  });
+
+  it("is not paid until the contract is verified and its rate checked", () => {
+    expect(pricedCheck({ verification: { status: "loading" } }).kind).toBe("checking");
+    expect(pricedCheck({ verification: verified(null) }).kind).toBe("checking");
+    expect(pricedCheck({ verification: { status: "verified", amount: 27_691 } }).kind).toBe(
+      "checking"
+    );
+    expect(pricedCheck({ verification: { status: "blocked" } }).kind).toBe("problem");
+  });
+
+  it("never says paid on a rate that does not verify, and says so before payment too", () => {
+    for (const reason of ["signature", "conversion", "time"] as const) {
+      for (const status of ["awaiting_payment", "paid"]) {
+        expect(
+          pricedCheck({
+            detail: { id: "pay_a", status },
+            verification: verified({ status: "bad", reason }),
+          })
+        ).toEqual({ kind: "problem", text: HOLD_RATE });
+      }
+    }
+  });
+
+  it("refuses a rate older than the sale", () => {
+    expect(pricedCheck({ verification: verified(rateOk({ fixedAt: sinceSec - 1 })) })).toEqual({
+      kind: "problem",
+      text: HOLD_RATE,
+    });
+  });
+
+  it("refuses a rate that was checked for another price, or for other sats, than the sale's", () => {
+    for (const rateCheck of [
+      rateOk({ price: { currency: "EUR", value: 125 } }),
+      rateOk({ price: { currency: "USD", value: 1250 } }),
+      rateOk({ amount: 100 }),
+      { status: "none" } as const,
+    ]) {
+      expect(pricedCheck({ verification: verified(rateCheck) })).toMatchObject({
+        kind: "problem",
+        text: expect.stringMatching(/another amount/),
+      });
+    }
+  });
+
+  it("still needs the money on the network", () => {
+    expect(pricedCheck({ received: { state: "none", old: false } }).kind).toBe("checking");
+    expect(pricedCheck({ received: { state: "none", old: true } }).kind).toBe("problem");
+    expect(pricedCheck({ alreadyCounted: true }).kind).toBe("problem");
   });
 });
 

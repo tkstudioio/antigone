@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { currencyBody, setupSteps } from "./setup";
+import { currencyBody, pricingCurrency, setupSteps } from "./setup";
 
 describe("setupSteps", () => {
   it("asks the currency between the money and the end", () => {
@@ -27,5 +27,14 @@ describe("currencyBody", () => {
   it("leaves the key out with the flag off, so a stored currency stays", () => {
     expect(currencyBody(false, "EUR")).toStrictEqual({});
     expect(currencyBody(false, "sats")).toStrictEqual({});
+  });
+});
+
+describe("pricingCurrency", () => {
+  it("is the stored currency only where payments can have one", () => {
+    expect(pricingCurrency(true, "EUR")).toBe("EUR");
+    expect(pricingCurrency(true, null)).toBeNull();
+    expect(pricingCurrency(true, undefined)).toBeNull();
+    expect(pricingCurrency(false, "EUR")).toBeNull();
   });
 });

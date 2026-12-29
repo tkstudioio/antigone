@@ -35,6 +35,7 @@ import { StatusHero } from "@/components/common/status-hero";
 import { StepFooter, Stepper } from "@/components/common/step-wizard";
 import { useMerchantKey } from "@/hooks/accounts";
 import { useMerchantSettingsQuery } from "@/hooks/merchant";
+import { useCurrentRate } from "@/hooks/rates";
 import {
   createPaymentBody,
   emptyItem,
@@ -55,8 +56,12 @@ import {
   type ReturnUrls,
 } from "@/hooks/payments";
 import { holdIdleLock } from "@/lib/auth/idle-lock";
+import { FIAT_PRICING_ENABLED } from "@/lib/fiat-pricing";
+import { pricingCurrency } from "@/lib/merchant/setup";
 import { checkSale, createSaleBook, saleSinceMs, type Sale } from "@/lib/paid-check";
 import { MAX_PAYMENT_ITEMS, summarizeItems } from "@/lib/payment-items";
+import { estimateSats } from "@/lib/rate/current";
+import { CURRENCY_SIGNS, formatMoney, parseMoney, type Currency } from "@/lib/rate/money";
 import { formatPrice } from "@/lib/utils";
 
 /** How often the open dialog asks whether the customer has paid. */
@@ -66,13 +71,24 @@ const LIVE_POLL_MS = 2_500;
 const saleBook = createSaleBook();
 
 /** What the merchant asks for and when, kept here: the gateway's answers are held against it. */
-const startSale = (amount: number): Sale => ({ amount, startedAtMs: Date.now() });
+const startSale = (ask: Sale["ask"]): Sale => ({ ask, startedAtMs: Date.now() });
+
+/** A total of the form: cents of `currency`, or sats. */
+const totalText = (value: number, currency: Currency | null) =>
+  currency ? formatMoney({ currency, value }) : formatPrice(value);
+
+/** "About N sats" under a price, when there is a rate. It decides nothing. */
+function SatsEstimate({ currency, value }: { currency: Currency; value: number }) {
+  const sats = estimateSats({ currency, value }, useCurrentRate(currency));
+  if (sats === null) return null;
+  return <p className="text-sm text-muted-foreground">About {formatPrice(sats)}</p>;
+}
 
 /**
  * The created payment, live. While the customer has not paid it shows the QR to scan and what the
  * customer is doing; the moment the payment lands it flips to an unmistakable "Paid" with the
  * way to the payment. "Paid" is this browser's own finding (`checkSale`: the contract verified with the
- * merchant's key for the amount the merchant typed, the money read from the network and no older than
+ * merchant's key for the amount or price the merchant typed, the money read from the network and no older than
  * the sale), never the gateway's word: until then it says it is checking. Once found it stays. The dialog polls the payment for as long as it is open.
  */
 function LivePayment({
@@ -93,8 +109,9 @@ function LivePayment({
   const live = useMerchantPayment(payment.id, { pollMs: LIVE_POLL_MS });
   const status = live.data?.status ?? payment.status;
   const cancelled = live.data ? wasCancelled(live.data) : false;
-  // The merchant's own amount: the gateway's is compared with it, never shown.
-  const amount = formatPrice(sale.amount);
+  // The merchant's own amount or price: the gateway's is compared with it, never shown.
+  const price = "price" in sale.ask ? sale.ask.price : null;
+  const amount = "price" in sale.ask ? formatMoney(sale.ask.price) : formatPrice(sale.ask.amount);
 
   // The QR stands on the counter with nobody touching this device: do not lock over it.
   const expiresAt = live.data?.expiresAt ?? payment.expiresAt;
@@ -115,7 +132,7 @@ function LivePayment({
     gone: isGone(live.error),
     detail: live.data,
     verification: verified
-      ? { status: "verified", amount: verified.params.amount }
+      ? { status: "verified", amount: verified.params.amount, rateCheck: verification.rateCheck }
       : { status: verification.status === "verified" ? "loading" : verification.status },
     received: received.data,
     networkError: received.isError,
@@ -172,7 +189,7 @@ function LivePayment({
           icon={<CircleCheck />}
           title="Paid"
           description="The customer paid. It reaches your wallet automatically."
-          amount={formatPrice(paidAmount)}
+          amount={price ? amount : formatPrice(paidAmount)}
           actions={
             <>
               <Button asChild>
@@ -185,7 +202,11 @@ function LivePayment({
               </Button>
             </>
           }
-        />
+        >
+          {price && (
+            <p className="text-sm text-muted-foreground sm:text-right">{formatPrice(paidAmount)}</p>
+          )}
+        </StatusHero>
       </div>
     );
   }
@@ -273,12 +294,15 @@ type PaymentForm = ReturnType<typeof useCreatePaymentForm>;
 function ItemsEditor({
   form,
   items,
+  currency,
 }: {
+  currency: Currency | null;
   form: PaymentForm;
   items: ReturnType<typeof useFieldArray<CreatePaymentFormValues, "items">>;
 }) {
   const values = useWatch({ control: form.control, name: "items" });
-  const total = formItemsTotal(values ?? []);
+  const total = formItemsTotal(values ?? [], currency);
+  const unit = currency ? CURRENCY_SIGNS[currency] : "sats";
   const errors = form.formState.errors;
   return (
     <div className="flex flex-col gap-3">
@@ -313,14 +337,14 @@ function ItemsEditor({
                 <InputGroup>
                   <InputGroupInput
                     {...form.register(`items.${index}.unitPrice`)}
-                    inputMode="numeric"
-                    placeholder="0"
-                    aria-label={`Item ${index + 1} price in sats`}
+                    inputMode={currency ? "decimal" : "numeric"}
+                    placeholder={currency ? "0.00" : "0"}
+                    aria-label={`Item ${index + 1} price in ${currency ?? "sats"}`}
                     aria-invalid={Boolean(rowErrors?.unitPrice)}
                     autoComplete="off"
                     className="tabular-nums"
                   />
-                  <InputGroupAddon>sats</InputGroupAddon>
+                  <InputGroupAddon>{unit}</InputGroupAddon>
                 </InputGroup>
                 <Button
                   type="button"
@@ -353,7 +377,8 @@ function ItemsEditor({
         </Button>
         <div className="flex flex-col items-end">
           <span className="text-xs text-muted-foreground">Total</span>
-          <Amount>{formatPrice(total)}</Amount>
+          <Amount>{totalText(total, currency)}</Amount>
+          {currency && <SatsEstimate currency={currency} value={total} />}
         </div>
       </div>
       {errors.amount?.message && (
@@ -418,6 +443,7 @@ function CounterFlow({ onClose }: { onClose: () => void }) {
   return (
     <CounterWizard
       onClose={onClose}
+      currency={pricingCurrency(FIAT_PRICING_ENABLED, merchant?.defaultCurrency)}
       urls={{
         successUrl: merchant?.defaultSuccessUrl ?? null,
         cancelUrl: merchant?.defaultCancelUrl ?? null,
@@ -430,7 +456,19 @@ function CounterFlow({ onClose }: { onClose: () => void }) {
  * The counter flow, one question at a time: a total or a list, the price, what it is for; then the
  * live payment. The link lifetime and the return URLs are the merchant's defaults (Settings).
  */
-function CounterWizard({ onClose, urls }: { onClose: () => void; urls: ReturnUrls }) {
+function CounterWizard({
+  onClose,
+  urls,
+  currency: latestCurrency,
+}: {
+  onClose: () => void;
+  urls: ReturnUrls;
+  /** The merchant's now; the form keeps the one it started with. */
+  currency: Currency | null;
+}) {
+  // Taken when the price is started, not on every answer: a change in another tab must not reread
+  // typed text in another currency. What is on screen at submit is what is asked.
+  const [currency, setCurrency] = useState(latestCurrency);
   const key = useMerchantKey();
   const [created, setCreated] = useState<{
     payment: PaymentDto;
@@ -438,14 +476,19 @@ function CounterWizard({ onClose, urls }: { onClose: () => void; urls: ReturnUrl
     linkMatches: boolean;
   } | null>(null);
   const [step, setStep] = useState<Step>("kind");
-  const form = useCreatePaymentForm();
+  const form = useCreatePaymentForm(currency);
   const items = useFieldArray({ control: form.control, name: "items" });
   const kind = useWatch({ control: form.control, name: "kind" });
   const create = useCreatePayment();
   const isList = kind === "items";
 
   function choose(next: CreatePaymentFormValues["kind"]) {
-    if (next !== kind || (next === "items" && items.fields.length === 0)) {
+    if (
+      next !== kind ||
+      latestCurrency !== currency ||
+      (next === "items" && items.fields.length === 0)
+    ) {
+      setCurrency(latestCurrency);
       form.reset({
         ...EMPTY_PAYMENT_FORM,
         kind: next,
@@ -467,8 +510,8 @@ function CounterWizard({ onClose, urls }: { onClose: () => void; urls: ReturnUrl
   }
 
   async function onSubmit(values: CreatePaymentFormValues) {
-    const body = createPaymentBody(values, urls);
-    const sale = startSale(body.amount);
+    const body = createPaymentBody(values, urls, currency);
+    const sale = startSale(body.price ? { price: body.price } : { amount: body.amount });
     const payment = await create.mutateAsync(body).catch(() => null);
     if (payment) {
       const linkMatches = key !== null && isRequestedLink(payment, key.pubkey, body);
@@ -529,11 +572,13 @@ function CounterWizard({ onClose, urls }: { onClose: () => void; urls: ReturnUrl
           <DialogDescription>
             {isList
               ? "The customer sees the list before paying."
-              : "The amount the customer pays, in sats."}
+              : currency
+                ? `The price the customer pays, in ${currency}.`
+                : "The amount the customer pays, in sats."}
           </DialogDescription>
         </DialogHeader>
         {isList ? (
-          <ItemsEditor form={form} items={items} />
+          <ItemsEditor form={form} items={items} currency={currency} />
         ) : (
           <Controller
             control={form.control}
@@ -545,13 +590,16 @@ function CounterWizard({ onClose, urls }: { onClose: () => void; urls: ReturnUrl
                   <InputGroupInput
                     {...field}
                     autoFocus
-                    inputMode="numeric"
-                    placeholder="0"
+                    inputMode={currency ? "decimal" : "numeric"}
+                    placeholder={currency ? "0.00" : "0"}
                     autoComplete="off"
                     className="text-3xl tabular-nums"
                   />
-                  <InputGroupAddon>sats</InputGroupAddon>
+                  <InputGroupAddon>{currency ? CURRENCY_SIGNS[currency] : "sats"}</InputGroupAddon>
                 </InputGroup>
+                {currency && (
+                  <SatsEstimate currency={currency} value={parseMoney(field.value) ?? 0} />
+                )}
                 {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
               </Field>
             )}
@@ -568,6 +616,11 @@ function CounterWizard({ onClose, urls }: { onClose: () => void; urls: ReturnUrl
   }
 
   const values = form.getValues();
+  const total = isList
+    ? formItemsTotal(values.items, currency)
+    : currency
+      ? (parseMoney(values.amount) ?? 0)
+      : Number(values.amount);
   return (
     <form
       key="title"
@@ -588,9 +641,10 @@ function CounterWizard({ onClose, urls }: { onClose: () => void; urls: ReturnUrl
             ? `${items.fields.length} ${items.fields.length === 1 ? "item" : "items"}`
             : "Total"}
         </span>
-        <Amount>
-          {formatPrice(isList ? formItemsTotal(values.items) : Number(values.amount))}
-        </Amount>
+        <div className="flex flex-col items-end">
+          <Amount>{totalText(total, currency)}</Amount>
+          {currency && <SatsEstimate currency={currency} value={total} />}
+        </div>
       </div>
       <Controller
         control={form.control}
@@ -603,7 +657,9 @@ function CounterWizard({ onClose, urls }: { onClose: () => void; urls: ReturnUrl
               autoFocus
               maxLength={500}
               autoComplete="off"
-              placeholder={isList ? summarizeItems(formItems(values.items), 60) : "Haircut"}
+              placeholder={
+                isList ? summarizeItems(formItems(values.items, currency), 60) : "Haircut"
+              }
             />
             {fieldState.invalid ? (
               <FieldError errors={[fieldState.error]} />

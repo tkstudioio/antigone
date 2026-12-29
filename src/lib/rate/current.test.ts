@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import fixtures from "./__fixtures__/dia-quotes.json";
-import { currentRate, rateText, roundEstimate } from "./current";
+import { currentRate, estimateSats, rateText, roundEstimate } from "./current";
 import type { SignedQuote } from "./quote";
 
 const quotes = fixtures as SignedQuote[];
@@ -35,6 +35,21 @@ describe("roundEstimate", () => {
     [999_500, 1_000_000],
   ])("%i sats is about %i", (sats, about) => {
     expect(roundEstimate(sats)).toBe(about);
+  });
+});
+
+describe("estimateSats", () => {
+  const E18 = BigInt("1000000000000000000");
+  const rate = { btcUsd: BigInt(50_000) * E18, eurUsd: E18, fixedAt: 0 };
+  const price = (value: number) => ({ currency: "USD" as const, value });
+
+  it("is the sats of the price at that rate, rounded as an estimate", () => {
+    expect(estimateSats(price(1234), rate)).toBe(24_700);
+  });
+  it("is nothing without a rate or a price", () => {
+    expect(estimateSats(price(1234), null)).toBeNull();
+    expect(estimateSats(price(0), rate)).toBeNull();
+    expect(estimateSats(price(1234), { ...rate, btcUsd: BigInt(0) })).toBeNull();
   });
 });
 

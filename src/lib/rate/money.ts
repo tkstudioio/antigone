@@ -8,7 +8,7 @@ export type Price = { currency: Currency; value: number };
 export const MIN_PRICE_VALUE = 100;
 export const MAX_PRICE_VALUE = 10_000_000;
 
-const CURRENCY_SIGNS: Record<Currency, string> = { USD: "$", EUR: "€" };
+export const CURRENCY_SIGNS: Record<Currency, string> = { USD: "$", EUR: "€" };
 
 /** en-US: "€50.00", "$1,234.50". */
 export function formatMoney({ currency, value }: Price): string {

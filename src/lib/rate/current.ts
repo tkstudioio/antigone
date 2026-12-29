@@ -1,8 +1,8 @@
 // The rate of this moment, for display only: the estimate before "Pay" and the line that says what a
 // bitcoin cost. The sats of a payment are never decided here.
-import { formatMoney, type Currency } from "./money";
+import { formatMoney, type Currency, type Price } from "./money";
 import { quoteSchema } from "./quote";
-import { bitcoinPrice, symbolsOf, verifyRate, type VerifiedRate } from "./rate";
+import { bitcoinPrice, satsForPrice, symbolsOf, verifyRate, type VerifiedRate } from "./rate";
 
 /**
  * The rate `quotes` give at `nowSec`, verified with the bundled signers, or null: one missing, forged,
@@ -26,6 +26,16 @@ export function roundEstimate(sats: number): number {
   if (extra <= 0) return sats;
   const step = BigInt("1" + "0".repeat(extra));
   return Number(((BigInt(sats) + step / BigInt(2)) / step) * step);
+}
+
+/** About how many sats `price` is at `rate`, or null without a price or a rate that gives one. */
+export function estimateSats(price: Price, rate: VerifiedRate | null): number | null {
+  if (!rate || price.value <= 0) return null;
+  try {
+    return roundEstimate(satsForPrice(price, rate));
+  } catch {
+    return null;
+  }
 }
 
 /** "1 BTC = €45,141.02", or null for a rate that is no price. */

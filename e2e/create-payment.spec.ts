@@ -30,3 +30,22 @@ test("a merchant creates a payment and the customer opens its link", async ({
   await expect(page).toHaveURL(`/payments/${new URL(link).pathname.split("/").at(-1)}`);
   await expect(page.getByText("Haircut and beard").first()).toBeVisible();
 });
+
+// The oracle is unreachable here: creating a priced payment and showing its link need no rate.
+test("a merchant who prices in euros takes a payment in euros", async ({ page }) => {
+  await createMerchant(page, "Euro (€)");
+  await page.getByRole("button", { name: "New payment" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /A fixed total/ }).click();
+  await dialog.getByLabel("Amount").fill("12,50");
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog.getByText("€12.50", { exact: true })).toBeVisible();
+  await dialog.getByLabel("Payment reason").fill("Haircut");
+  await dialog.getByRole("button", { name: "Create payment link" }).click();
+
+  // The link is shown only if it is the one of the price typed here (its v2 pin).
+  await expect(dialog.getByRole("heading", { name: "Waiting for the customer…" })).toBeVisible();
+  await expect(dialog.getByText("€12.50", { exact: true })).toBeVisible();
+  await expect(dialog.getByRole("img", { name: "QR code of the payment link" })).toBeVisible();
+  await expect(dialog.getByLabel("Payment link")).toHaveValue(/\/pay\/pay_[0-9a-f]{32}#c=/);
+});

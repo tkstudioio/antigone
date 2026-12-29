@@ -190,7 +190,8 @@ in the page header.
 
 **Line items.** A payment can carry what is sold, line by line (`items`: `{ name, unitPrice, quantity }`,
 1..50 lines, `src/lib/payment-items.ts`, pure and shared with the browsers and the mobile app; column
-`Payment.items`, JSON text). Their total must equal `amount` (422 otherwise) and the description becomes
+`Payment.items`, JSON text). Their total must equal `amount`, or `price.value` in cents (422 otherwise),
+and the description becomes
 optional (default `summarizeItems`: "2× Coffee, Croissant"). Items are display data like the description: the
 contract knows only the total. In the New payment dialog **A list of items** opens an
 editor (`ItemsEditor`: name, quantity, unit price per line, the live total; at least one line); the detail shows an **Items** card (`PaymentItemsList`), with the lines of a pending offer
@@ -199,7 +200,8 @@ marked "offered back" and those of a settled refund "Refunded" / "X refunded".
 **New payment** (`CreatePaymentDialog`, the counter flow): a wizard, one question at a time with **Back** on each step.
 (1) _How do you want to set the price?_ **A fixed total** or **A list of items** (`ChoiceList`). (2) The amount, or the
 items ([above](#line-items)). (3) _What is it for?_ For a fixed total the payment reason, required; for a list an
-optional title (empty: the items' summary). Then "Create payment link". Nothing else is asked: the
+optional title (empty: the items' summary). Then "Create payment link". Amounts are sats, or the
+merchant's currency (below). Nothing else is asked: the
 merchant's defaults apply (Settings), and only the API sets a reference, a link lifetime or return URLs per payment.
 The body leaves the link lifetime to the server but carries the default return URLs (null for none): the link's pin
 commits to them, so this browser must know them to check the link it gets (`isRequestedLink`). The wizard therefore
@@ -226,6 +228,19 @@ different amount is reported even before the customer pays. Once shown, "Paid" s
 cannot be confirmed (locked account, failed check, network, a clock more than 5 minutes ahead) it says why and not to hand over the goods; a cancelled or expired link shows that instead. The footer while waiting is a quiet **Cancel link**
 and **Done**. One muted line under the QR says not to open the link on this device (paying from it would make this
 browser the payer).
+
+**In the merchant's currency** (with `NEXT_PUBLIC_FIAT_PRICING_ENABLED=true` and a stored `defaultCurrency`,
+`pricingCurrency`; otherwise the dialog, its body and its checks are the sats ones). The inputs show the currency
+(`inputMode="decimal"`, a comma or a dot, `parseMoney`; no float), a total from 1.00 to 100,000.00, and "About N sats"
+under each total when this browser has a verified rate (`useCurrentRate`; it decides nothing, and a payment is created
+without one). The body asks `price: { currency, value }` in cents, items' `unitPrice` in cents too. The form keeps the
+currency it was started with: a change in another tab applies from the next payment, and the sale remembers what was
+submitted (`Sale.ask`). The live dialog shows the typed price, and "Paid" also shows the sats under it. `checkSale`
+then asks, instead of the typed sats: the created `price` is the typed one (`amount` is null until the buyer
+registers), the link's v2 pin, the verified contract, a `rateCheck` of `ok` for that price and those sats
+([checkout.md](checkout.md)) with `fixedAt` no earlier than the sale (the same 5 minutes of tolerance), then the money
+on the network. A rate that does not verify, or is older than the sale, is reported even before payment: "The exchange
+rate of this payment could not be verified. Don't hand over the goods."; a rate not checked yet is never "Paid".
 
 **Cancel link** (the payment detail's hero and the dialog, behind an `AlertDialog`): `POST
 /api/merchant/payments/[id]/cancel` (signed, `session`, empty body) → `cancelPayment`: `created → expired`
