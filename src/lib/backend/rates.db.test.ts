@@ -264,8 +264,8 @@ describe("currentQuotes", () => {
 
     expect(await burst()).toEqual(Array(20).fill(null));
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    // The load, the claim and the mark that the read failed.
-    expect(queries.mock.calls.length).toBeLessThanOrEqual(3);
+    // The load and the claim: the mark that the read failed is no raw query.
+    expect(queries.mock.calls.length).toBeLessThanOrEqual(2);
 
     // The failure is remembered for a moment: no database work at all.
     queries.mockClear();
@@ -348,6 +348,44 @@ describe("currentQuotes", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     const after = await db.oracleQuote.findUnique({ where: { symbol: "BTC/USD" } });
     expect(after!.claimedAt).toEqual(claimedAt);
+  }, 10_000);
+
+  it("still reads DIA when the claim was slow and left it no time", async () => {
+    const { db: theirs } = await import("@/db");
+    const query = theirs.$queryRaw.bind(theirs) as (...a: never[]) => Promise<unknown>;
+    const spy = vi.spyOn(theirs, "$queryRaw");
+    // The load answers at once; the claim is taken, and its answer is 2.9 s late.
+    spy.mockImplementationOnce(query as never).mockImplementationOnce((async (...args: never[]) => {
+      const rows = await query(...args);
+      await sleep(2_900);
+      return rows;
+    }) as never);
+    fetchMock.mockImplementation(slowly(250, diaFetch()));
+
+    expect(await rates.currentQuotes(["BTC/USD"])).toHaveLength(1);
+  }, 10_000);
+
+  it("never replaces a quote it knows with an older one the table still holds", async () => {
+    const old = testQuote("BTC/USD", now() - 30);
+    await seed("BTC/USD", old);
+    await db.$executeRawUnsafe(`CREATE FUNCTION refuse_quote() RETURNS trigger AS
+      'BEGIN RAISE EXCEPTION ''no''; END' LANGUAGE plpgsql`);
+    await db.$executeRawUnsafe(`CREATE TRIGGER refuse_quote BEFORE UPDATE OF quote ON oracle_quote
+      FOR EACH ROW EXECUTE FUNCTION refuse_quote()`);
+    try {
+      const [read] = (await rates.currentQuotes(["BTC/USD"]))!;
+      expect(read.timestamp).toBeGreaterThan(old.timestamp);
+      // The store failed, so the next caller loads the old one.
+      expect(await rates.currentQuotes(["BTC/USD"])).toEqual([old]);
+
+      // With the database silent, what this instance knows is the answer.
+      const { db: theirs } = await import("@/db");
+      vi.spyOn(theirs, "$queryRaw").mockReturnValue(new Promise(() => {}) as never);
+      expect(await rates.currentQuotes(["BTC/USD"])).toEqual([read]);
+    } finally {
+      await db.$executeRawUnsafe("DROP TRIGGER refuse_quote ON oracle_quote");
+      await db.$executeRawUnsafe("DROP FUNCTION refuse_quote");
+    }
   }, 10_000);
 
   it("ends a caller within its bound when the database does not answer", async () => {

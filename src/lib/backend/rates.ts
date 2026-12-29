@@ -185,6 +185,12 @@ const seen = new Map<RateSymbol, SignedQuote>();
 /** Until when (ms) a symbol that had nothing usable is not asked about again. */
 const missedUntil = new Map<RateSymbol, number>();
 
+/** A table left behind by a store that failed must not take this instance back to an older quote. */
+function remember(symbol: RateSymbol, quote: SignedQuote): void {
+  const known = seen.get(symbol);
+  if (!known || quote.timestamp >= known.timestamp) seen.set(symbol, quote);
+}
+
 const usableAt = (quote: SignedQuote | null | undefined, atSec: number) =>
   quote && isUsable(quote, atSec) ? quote : null;
 
@@ -194,7 +200,7 @@ async function obtainQuote(symbol: RateSymbol, at: () => number): Promise<Signed
   const usable = (quote: SignedQuote | null) => usableAt(quote, at());
   const loadSeen = async () => {
     const row = await load(symbol);
-    if (row.quote) seen.set(symbol, row.quote);
+    if (row.quote) remember(symbol, row.quote);
     return row;
   };
 
@@ -204,13 +210,14 @@ async function obtainQuote(symbol: RateSymbol, at: () => number): Promise<Signed
 
   const free = row.claimAgeMs >= CLAIM_INTERVAL_MS && deadline - Date.now() >= MIN_READ_MS;
   if (free && (await claim(symbol))) {
-    const read = await readDia(symbol, deadline - Date.now());
+    // A slow claim may have used the time up: the read it bought is still tried.
+    const read = await readDia(symbol, Math.max(MIN_READ_MS, deadline - Date.now()));
     if (!read) {
       // Tells the instances waiting for it to stop.
       await record(symbol, { failed: true });
       return usable(stored);
     }
-    seen.set(symbol, read);
+    remember(symbol, read);
     await record(symbol, { quote: JSON.stringify(read) });
     return usable(read);
   }
