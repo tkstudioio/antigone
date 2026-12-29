@@ -29,7 +29,7 @@ export function CheckoutTicket({
   description: string;
   /** What is being bought, line by line (as the merchant listed it); empty when not itemised. */
   items?: readonly PaymentItem[];
-  amount: number;
+  amount: number | null;
   status: string;
   /** The contract passed verification in this browser. */
   checked: boolean;

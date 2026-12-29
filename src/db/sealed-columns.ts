@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import {
+  PAYMENT_QUOTE_FIELDS,
   PAYMENT_TERMS_FIELDS,
   buyerMac,
   paymentTermsMac,
@@ -161,11 +162,32 @@ function createData(name: string, given: Data): Data {
   };
 }
 
+/**
+ * The one update that writes a term: the registration of a priced payment, which gives it its sats, the
+ * rate they come from and their seal at once, and only while it has no buyer.
+ */
+function isRegistrationQuote(data: Data, where: Data | undefined): boolean {
+  const currency = where?.currency as { not?: unknown } | null | undefined;
+  return (
+    where?.status === "created" &&
+    currency?.not === null &&
+    PAYMENT_QUOTE_FIELDS.every((f) => typeof data[f] === "number" || typeof data[f] === "string")
+  );
+}
+
+function assertTermsKept(data: Data, where: Data | undefined) {
+  const written = [...PAYMENT_TERMS_FIELDS, ...PAYMENT_QUOTE_FIELDS].filter(
+    (field) => data[field] !== undefined
+  );
+  if (written.length === 0) return;
+  const quoted: readonly string[] = PAYMENT_QUOTE_FIELDS;
+  if (written.every((f) => quoted.includes(f)) && isRegistrationQuote(data, where)) return;
+  throw new Error("The terms of a payment are frozen at creation");
+}
+
 function updateData(name: string, given: Data, where: Data | undefined): Data {
   const data = normalized(name, given);
-  if (name === "Payment" && PAYMENT_TERMS_FIELDS.some((field) => data[field] !== undefined)) {
-    throw new Error("The terms of a payment are frozen at creation");
-  }
+  if (name === "Payment") assertTermsKept(data, where);
   const model = SEALED_MODELS[name];
   // What a value is bound to cannot change: what is stored would no longer open.
   const moved = model && boundTo(model).find((bound) => data[bound] !== undefined);

@@ -129,6 +129,11 @@ export async function registerBuyer(
   assertUnaltered(payment);
   assertRegistrable(payment, new Date());
   assertMerchantActive(payment.merchant);
+  // ponytail: registering a payment priced in a currency needs its rate, which nothing fixes yet.
+  const { amount } = payment;
+  if (amount === null) {
+    throw new CheckoutConflictError("Payments priced in a currency cannot be paid yet");
+  }
 
   // The payment pinned its contract version at creation; the buyer's browser derives with the
   // artifacts bundled in this app, so both must be the same text.
@@ -183,7 +188,7 @@ export async function registerBuyer(
   const claimAt = Math.floor(Date.now() / 1000) + timing.disputeWindowSec;
   const params = buildPaymentParams(
     {
-      amount: payment.amount,
+      amount,
       feeBps: payment.feeBps,
       merchantPk,
       buyerPk,

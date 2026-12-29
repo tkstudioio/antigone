@@ -36,8 +36,9 @@ export type PaymentDto = {
   reference: string | null;
   status: Payment["status"];
   checkoutUrl: string;
-  amount: number;
-  fee: number;
+  /** Sats; null on a payment priced in a currency until its buyer registers, like `fee`. */
+  amount: number | null;
+  fee: number | null;
   expiresAt: string;
   contractAddress: string | null;
   paidAt: string | null;

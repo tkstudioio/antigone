@@ -15,7 +15,7 @@ import {
 } from "@tkstudio/design-system";
 import { ReceiptCodeForm } from "@/components/receipt-code-form";
 import { MISMATCH_LABELS } from "@/lib/contract/verify";
-import { formatPrice } from "@/lib/utils";
+import { formatPrice, formatSats } from "@/lib/utils";
 
 const reload = () => window.location.reload();
 
@@ -232,13 +232,13 @@ export function CheckoutUnderpaid({
   merchant,
 }: {
   paid: number;
-  amount: number;
+  amount: number | null;
   merchant: string;
 }) {
   return (
     <Alert action="negative" icon={<TriangleAlert />}>
       <AlertTitle>
-        We received {formatPrice(paid)} of {formatPrice(amount)}
+        We received {formatPrice(paid)} of {formatSats(amount)}
       </AlertTitle>
       <AlertDescription>
         Do not send the difference: it would not complete this payment. Contact {merchant}, who can

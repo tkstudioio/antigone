@@ -90,7 +90,13 @@ describe("the payment link", () => {
 
   it("requestedTerms are the order as the server stores it", () => {
     const { id, merchantPubkey, amount, items, reference, successUrl, cancelUrl } = terms;
-    const body = { amount, items: [...items], reference: reference!, successUrl, cancelUrl };
+    const body = {
+      amount: amount as number,
+      items: [...items],
+      reference: reference!,
+      successUrl,
+      cancelUrl,
+    };
     expect(requestedTerms(id, merchantPubkey, body)).toEqual(terms);
   });
 });

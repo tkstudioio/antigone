@@ -28,7 +28,7 @@ import { StatusHero } from "@/components/common/status-hero";
 import { CosignReleaseCard } from "@/components/cosign-release-card";
 import { wasCancelled, type MerchantPaymentDetail } from "@/hooks/payments";
 import type { VerifiedPayment } from "@/lib/contract/verify";
-import { formatPrice } from "@/lib/utils";
+import { formatPrice, formatSats } from "@/lib/utils";
 
 const day = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString("en-US", { dateStyle: "medium" }) : null;
@@ -48,14 +48,16 @@ export function PaymentHero({
 }: {
   payment: MerchantPaymentDetail;
   verified: VerifiedPayment | null;
-  terms: { amount: number; fee: number; claimAt: string | null };
+  terms: { amount: number | null; fee: number | null; claimAt: string | null };
   coin: string | null;
   /** The payment's coin was put on-chain: nothing here can move it any more. Null: not known. */
   stranded: boolean | null;
   checkoutUrl: string;
 }) {
-  const net = formatPrice(terms.amount - terms.fee);
-  const gross = formatPrice(terms.amount);
+  const net = formatSats(
+    terms.amount === null || terms.fee === null ? null : terms.amount - terms.fee
+  );
+  const gross = formatSats(terms.amount);
   const arrives = day(terms.claimAt);
 
   if (stranded) {
@@ -95,7 +97,7 @@ export function PaymentHero({
     (payment.status === "awaiting_payment" || payment.status === "expired")
   ) {
     const arrived = formatPrice(payment.paidAmount);
-    if (payment.paidAmount >= terms.amount) {
+    if (terms.amount !== null && payment.paidAmount >= terms.amount) {
       return (
         <StatusHero
           tone="warning"

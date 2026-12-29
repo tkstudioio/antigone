@@ -38,7 +38,7 @@ import { PaymentStatusBadge, paymentStatusLabel } from "@/components/payment-sta
 import { useMerchantPayments } from "@/hooks/payments";
 import { actionableFlags, flagText, rowNeedsAttention } from "@/lib/payment-flag-text";
 import { PAYMENT_STATUSES } from "@/lib/payment-status";
-import { formatPrice } from "@/lib/utils";
+import { formatPrice, formatSats } from "@/lib/utils";
 
 /**
  * `attention` is not a status: the API filters by status only, so it is applied here, to the rows
@@ -303,7 +303,7 @@ function PaymentsContent() {
                         </div>
                       </TableCell>
                       <TableCell align="right" className="whitespace-nowrap tabular-nums">
-                        {formatPrice(row.amount)}
+                        {formatSats(row.amount)}
                         {row.paidAmount !== null && row.paidAmount !== row.amount && (
                           <span className="block text-xs text-muted-foreground">
                             received {formatPrice(row.paidAmount)}

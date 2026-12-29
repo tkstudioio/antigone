@@ -14,7 +14,8 @@ import type { MerchantCreatePaymentInput } from "@/validators/payments";
 export type LinkTerms = {
   id: string;
   merchantPubkey: string;
-  amount: number;
+  /** Null on a payment priced in a currency without sats yet: no sats link's pin matches it. */
+  amount: number | null;
   description: string;
   items: readonly PaymentItem[];
   reference: string | null;

@@ -17,7 +17,8 @@ export type FlagText = {
 /** Where the payment stands. */
 export type FlagContext = {
   status: PaymentStatus;
-  amount: number;
+  /** Null on a payment priced in a currency until its buyer registers. */
+  amount: number | null;
   /** Sats of the payment's own coin, or null before one. */
   paidAmount: number | null;
   /**
@@ -186,7 +187,7 @@ function extraCoinText(
 export function flagText(flag: PaymentFlag, payment: FlagContext): FlagText {
   const { status, amount, paidAmount, extraCoins } = payment;
   const base = BASE[flag];
-  const full = paidAmount !== null && paidAmount >= amount;
+  const full = paidAmount !== null && amount !== null && paidAmount >= amount;
   const unpaid = status === "awaiting_payment" || status === "expired";
 
   if (!unpaid && full) {

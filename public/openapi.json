@@ -1006,13 +1006,27 @@
             "description": "Hosted checkout page to send the buyer to: `${APP_URL}/pay/<id>#c=<pin>.<token>`. Use it exactly as returned: without the part after `#` the page cannot open the order and does not take the payment. Whoever has the whole link can read the order."
           },
           "amount": {
-            "type": "integer",
-            "minimum": 0,
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "description": "Amount the buyer pays, integer sats."
           },
           "fee": {
-            "type": "integer",
-            "minimum": 0,
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "description": "Gateway fee, sats, taken out of `amount` when the payment settles."
           },
           "expiresAt": {
@@ -1316,12 +1330,26 @@
                 "description": "Status after the change: `type` without `payment.`."
               },
               "amount": {
-                "type": "integer",
-                "minimum": 0
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "fee": {
-                "type": "integer",
-                "minimum": 0
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "paidAmount": {
                 "anyOf": [
@@ -1585,12 +1613,26 @@
             "type": "string"
           },
           "amount": {
-            "type": "integer",
-            "minimum": 0
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "fee": {
-            "type": "integer",
-            "minimum": 0
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "feeBps": {
             "type": "integer"
@@ -1851,8 +1893,15 @@
             "type": "string"
           },
           "amount": {
-            "type": "integer",
-            "minimum": 0
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "expiresAt": {
             "type": "string"

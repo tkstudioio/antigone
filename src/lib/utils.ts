@@ -22,6 +22,10 @@ export function formatPrice(sats: number): string {
   return `${Intl.NumberFormat("en-US").format(sats)} sats`;
 }
 
+/** {@link formatPrice}, or a dash where there are no sats yet (a payment priced in a currency). */
+export const formatSats = (sats: number | null): string =>
+  sats === null ? "—" : formatPrice(sats);
+
 /**
  * Integer sats as an exact BTC decimal string (`100000` → `"0.001"`), for BIP21 `amount=` only.
  * Integer arithmetic throughout: no float ever touches the amount.

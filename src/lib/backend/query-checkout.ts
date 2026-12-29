@@ -35,7 +35,7 @@ export type LimitedCheckoutView = {
   limited: true;
   id: string;
   status: string;
-  amount: number;
+  amount: number | null;
   expiresAt: string;
   merchant: { displayName: string };
 };
@@ -53,8 +53,9 @@ export type CheckoutView = {
   accessToken: string;
   id: string;
   status: string;
-  amount: number;
-  fee: number;
+  /** Sats; null on a payment priced in a currency until its buyer registers, like `fee`. */
+  amount: number | null;
+  fee: number | null;
   /** The fee rate frozen at creation, basis points. */
   feeBps: number;
   description: string;

@@ -44,7 +44,7 @@ import {
 } from "@/hooks/payments";
 import { extraPayments, type ExtraPayment, type ExtraState } from "@/lib/merchant/extra-payments";
 import { anchorVerification } from "@/lib/merchant/verification";
-import { cn, formatPrice } from "@/lib/utils";
+import { cn, formatPrice, formatSats } from "@/lib/utils";
 
 /** Statuses in which the payment's own funds are still in a contract (refundable, renewable). */
 const COIN_LIVE = ["awaiting_payment", "expired", "paid", "disputed"];
@@ -199,12 +199,15 @@ function PaymentView({
   const showReceipt = payment.status !== "created" && payment.status !== "expired";
   // The net is certain only while the full payment heads to the merchant, or once it got there: a
   // review, a refund or a short payment changes it.
-  const short = payment.paidAmount !== null && payment.paidAmount < terms.amount;
+  const short =
+    payment.paidAmount !== null && terms.amount !== null && payment.paidAmount < terms.amount;
   // A full refund carries no service fee.
   const refundedInFull =
     payment.status === "refunded" &&
     payment.refundedAmount !== null &&
     payment.refundedAmount === payment.paidAmount;
+  // Null where a payment priced in a currency has no sats yet.
+  const net = terms.amount === null || terms.fee === null ? null : terms.amount - terms.fee;
   const showNet =
     !short && ["created", "awaiting_payment", "paid", "released"].includes(payment.status);
   // A breakdown is shown only when it adds up to the sats it claims to explain: what the buyer
@@ -216,7 +219,7 @@ function PaymentView({
   const offerOpen =
     payment.refundOffer !== null && (payment.status === "paid" || payment.status === "disputed");
   const offeredItems =
-    offerOpen && payment.refundOffer && payment.paidAmount !== null
+    offerOpen && payment.refundOffer && payment.paidAmount !== null && terms.fee !== null
       ? refundBreakdown(
           payment.items,
           payment.refundOffer.items,
@@ -367,7 +370,7 @@ function PaymentView({
               />
               <DetailList>
                 <DetailRow label={payment.items.length > 0 ? "Total" : "Amount"}>
-                  <span className="tabular-nums">{formatPrice(terms.amount)}</span>
+                  <span className="tabular-nums">{formatSats(terms.amount)}</span>
                 </DetailRow>
                 {payment.paidAmount !== null && payment.paidAmount !== terms.amount && (
                   <DetailRow label="Customer paid">
@@ -376,7 +379,7 @@ function PaymentView({
                 )}
                 {!refundedInFull && (
                   <DetailRow label="Service fee">
-                    <span className="tabular-nums">{formatPrice(terms.fee)}</span>
+                    <span className="tabular-nums">{formatSats(terms.fee)}</span>
                   </DetailRow>
                 )}
                 {payment.refundedAmount !== null && (
@@ -386,9 +389,7 @@ function PaymentView({
                 )}
                 {showNet && (
                   <DetailRow label={payment.status === "released" ? "You received" : "You receive"}>
-                    <span className="font-sans-semibold tabular-nums">
-                      {formatPrice(terms.amount - terms.fee)}
-                    </span>
+                    <span className="font-sans-semibold tabular-nums">{formatSats(net)}</span>
                   </DetailRow>
                 )}
               </DetailList>

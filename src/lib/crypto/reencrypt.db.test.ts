@@ -2,7 +2,7 @@ import { createCipheriv, randomBytes } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { testKey } from "@/test/sign-request";
 import { decryptString, encryptString, storedFormat, webhookSecretContext } from "./symmetric";
-import { assertPaymentTerms, referenceIndexes } from "./payment-seal";
+import { assertPaymentTerms, paymentQuoteMac, referenceIndexes } from "./payment-seal";
 import { reencryptWebhookSecrets, resealColumns } from "./reencrypt";
 
 let db: typeof import("@/db").db;
@@ -217,6 +217,71 @@ describe("resealColumns", () => {
         altered: ["pay_a"],
         unreadable: ["pay_b"],
       });
+    }
+  });
+
+  const pricedData = (merchantPubkey: string, id: string) => ({
+    ...paymentData(merchantPubkey, id),
+    amount: null,
+    fee: null,
+    currency: "EUR",
+    priceValue: 5000,
+  });
+  /** As registration writes it. */
+  async function register(id: string) {
+    const quote = { id, amount: 110800, fee: 2770, rate: '{"fixedAt":1}' };
+    const { count } = await db.payment.updateMany({
+      where: { id, status: "created", currency: { not: null } },
+      data: {
+        amount: quote.amount,
+        fee: quote.fee,
+        rate: quote.rate,
+        quoteMac: paymentQuoteMac(quote),
+        status: "awaiting_payment",
+      },
+    });
+    expect(count).toBe(1);
+  }
+
+  it("reseals priced payments, registered or not", async () => {
+    const pubkey = await merchant(() => null);
+    await db.payment.create({ data: pricedData(pubkey, "pay_link") });
+    await db.payment.create({ data: pricedData(pubkey, "pay_reg") });
+    await register("pay_reg");
+    const before = await rawDb.payment.findUniqueOrThrow({ where: { id: "pay_reg" } });
+    vi.stubEnv("AT_REST_KEY", NEW.toString("base64"));
+    vi.stubEnv("AT_REST_KEY_PREVIOUS", OLD.toString("base64"));
+
+    const done = await tables({ apply: true, adoptPlaintext: false });
+    expect(done.payment).toMatchObject({ rows: 2, resealed: 2, altered: [], unreadable: [] });
+
+    vi.stubEnv("AT_REST_KEY_PREVIOUS", "");
+    const rows = await db.payment.findMany({ orderBy: { id: "asc" } });
+    for (const row of rows) expect(() => assertPaymentTerms(row)).not.toThrow();
+    expect(rows[0]).toMatchObject({ id: "pay_link", amount: null, quoteMac: null });
+    expect(rows[1]).toMatchObject({ id: "pay_reg", amount: 110800, rate: before.rate });
+    expect(rows[1].quoteMac).not.toBe(before.quoteMac);
+    const again = await tables({ apply: true, adoptPlaintext: false });
+    expect(again.payment).toMatchObject({ current: 2, resealed: 0 });
+  });
+
+  it("never repairs a changed quote, nor seals a priced payment that has no seal", async () => {
+    const pubkey = await merchant(() => null);
+    await db.payment.create({ data: pricedData(pubkey, "pay_amount") });
+    await register("pay_amount");
+    await rawDb.payment.update({ where: { id: "pay_amount" }, data: { amount: 5 } });
+    await db.payment.create({ data: pricedData(pubkey, "pay_unsealed") });
+    await register("pay_unsealed");
+    await rawDb.payment.update({ where: { id: "pay_unsealed" }, data: { termsMac: null } });
+    await rawDb.payment.create({ data: pricedData(pubkey, "pay_hand") });
+    for (const adoptPlaintext of [false, true]) {
+      const { payment } = await tables({ apply: true, adoptPlaintext });
+      expect(payment).toMatchObject({ resealed: 0, current: 0 });
+      // Written by hand in plaintext: left as plaintext, and refused when asked to adopt it.
+      expect(payment.altered).toEqual(
+        adoptPlaintext ? ["pay_amount", "pay_hand", "pay_unsealed"] : ["pay_amount", "pay_unsealed"]
+      );
+      expect(payment.plaintext).toEqual(adoptPlaintext ? [] : ["pay_hand"]);
     }
   });
 

@@ -202,7 +202,8 @@ export const isCurrentSeal = (stored: string) =>
 // --- Keyed digests ----------------------------------------------------------------------------------
 
 /** What a digest is for: each purpose has its own key, derived from the at-rest key. */
-type DigestPurpose = "payment-terms" | "payment-reference" | "payment-buyer" | "payment-access";
+type DigestPurpose =
+  "payment-terms" | "payment-quote" | "payment-reference" | "payment-buyer" | "payment-access";
 
 function digest({ id, key }: AtRestKey, purpose: DigestPurpose, text: string): string {
   const own = createHmac("sha256", key).update(`antigone-pay:${purpose}:v1`).digest();

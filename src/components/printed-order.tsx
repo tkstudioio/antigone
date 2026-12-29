@@ -1,6 +1,6 @@
 import { PaymentItemsList } from "@/components/payment-items-list";
 import type { ItemRefund, PaymentItem } from "@/lib/payment-items";
-import { formatPrice } from "@/lib/utils";
+import { formatSats } from "@/lib/utils";
 
 /**
  * The printed part of the paper receipt, the same before and after payment: merchant, what, the
@@ -24,7 +24,7 @@ export function PrintedOrder({
   items?: readonly PaymentItem[];
   /** Which items were refunded (a breakdown that adds up to what came back), or null. */
   refunds?: readonly ItemRefund[] | null;
-  amount: number;
+  amount: number | null;
   children?: React.ReactNode;
 }) {
   return (
@@ -42,7 +42,7 @@ export function PrintedOrder({
       <dl className="flex flex-col gap-2.5 border-t border-dashed border-input pt-6">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 text-xl font-semibold">
           <dt>TOTAL</dt>
-          <dd className="tabular-nums">{formatPrice(amount)}</dd>
+          <dd className="tabular-nums">{formatSats(amount)}</dd>
         </div>
         {children}
       </dl>

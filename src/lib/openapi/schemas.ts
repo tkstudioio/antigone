@@ -93,8 +93,8 @@ export const paymentSchema = z
       description:
         "Hosted checkout page to send the buyer to: `${APP_URL}/pay/<id>#c=<pin>.<token>`. Use it exactly as returned: without the part after `#` the page cannot open the order and does not take the payment. Whoever has the whole link can read the order.",
     }),
-    amount: sats.meta({ description: "Amount the buyer pays, integer sats." }),
-    fee: sats.meta({
+    amount: sats.nullable().meta({ description: "Amount the buyer pays, integer sats." }),
+    fee: sats.nullable().meta({
       description: "Gateway fee, sats, taken out of `amount` when the payment settles.",
     }),
     expiresAt: isoDate.meta({
@@ -183,8 +183,8 @@ export const paymentEventSchema = z
       status: z
         .string()
         .meta({ description: "Status after the change: `type` without `payment.`." }),
-      amount: sats,
-      fee: sats,
+      amount: sats.nullable(),
+      fee: sats.nullable(),
       paidAmount: sats.nullable(),
       flags: z.array(z.string()).meta({
         description:
@@ -237,7 +237,7 @@ export const limitedCheckoutViewSchema = z
     limited: z.literal(true),
     id: z.string(),
     status: z.string(),
-    amount: sats,
+    amount: sats.nullable(),
     expiresAt: z.string(),
     merchant: z.object({ displayName: z.string() }),
   })
@@ -253,8 +253,8 @@ export const checkoutViewSchema = z
     accessToken: z.string().meta({ description: "The token of the payment's link." }),
     id: z.string(),
     status: z.string(),
-    amount: sats,
-    fee: sats,
+    amount: sats.nullable(),
+    fee: sats.nullable(),
     feeBps: z.number().int(),
     description: z.string(),
     items: z.array(paymentItemOpenApiSchema).meta({

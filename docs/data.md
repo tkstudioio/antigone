@@ -9,7 +9,8 @@ contract parameters), the watcher's view of the Arkade indexer, or business data
 ## Rules
 
 - **Amounts are integer satoshi.** `Int` columns (32-bit: the 2,000,000,000-sat cap of
-  `POST /api/v1/payments`), `paidAmount` is `BigInt` (a number in the API).
+  `POST /api/v1/payments`), `paidAmount` is `BigInt` (a number in the API). A price in a currency is integer
+  cents (`payment.price_value`), never a sats column.
 - **Anything hashed or verified is JSON TEXT, never `jsonb`**, so its bytes never change:
   `signed_action.body`, `payment.contract_params`, `payment.metadata`, `payment.txids`,
   `payment.extra_coins`, `payment.disputed_extras`, `payment.items`, `payment.refunded_items`, `payment.contract_leaves`, `payment.buyer_release_psbt`, `payment.merchant_refund_offer`,
@@ -44,13 +45,14 @@ contract parameters), the watcher's view of the Arkade indexer, or business data
 ## `Payment`
 
 Everything frozen at creation is covered by `terms_mac` ([sealed payments](#sealed-payments)): an update of
-those columns throws. Created by `POST /api/v1/payments` (status `created`), completed by the buyer's registration, then
+those columns throws (`amount` and `fee` of a [priced payment](#priced-payments) are written once more, by its
+registration). Created by `POST /api/v1/payments` (status `created`), completed by the buyer's registration, then
 written only by the watcher. Grouped by who writes it:
 
 | Written by            | Columns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Creation              | `id` (`pay_` + 32 hex), `merchant_pubkey`, `reference`, `nonce` (32 random bytes, a `paymentRef` input), `amount`, `fee`, `fee_bps`, `fee_action_id` (frozen fee settings), `description`, `items` (JSON `[{ name, unitPrice, quantity }]`, the line items whose total is `amount`; null without items; display data like `description`, [merchant.md](merchant.md#line-items)), `metadata`, `success_url`, `cancel_url` (null for dashboard payments without return URLs), `expires_at` (the link deadline; at registration the pay deadline), `artifact`, `disputed_artifact`, `idempotency_key` + `request_hash` (unique per merchant), `reference_index` (the search), `terms_mac` (the seal)                                                                                                                                                                                                                                             |
-| Buyer registration    | `status = awaiting_payment`, `buyer_pubkey`, `buyer_mac` (its seal), `buyer_refund_address`, `buyer_action_id`, `payout_action_id` (the merchant's signed payout settings the contract pays, frozen), `contract_address`, `contract_params`, `dispute_script`, `contract_leaves`, `claim_at`, `arbitrate_by`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Creation              | `id` (`pay_` + 32 hex), `merchant_pubkey`, `reference`, `nonce` (32 random bytes, a `paymentRef` input), `amount`, `fee` (null on a priced payment), `currency` + `price_value`, `fee_bps`, `fee_action_id` (frozen fee settings), `description`, `items` (JSON `[{ name, unitPrice, quantity }]`, the line items whose total is `amount`; null without items; display data like `description`, [merchant.md](merchant.md#line-items)), `metadata`, `success_url`, `cancel_url` (null for dashboard payments without return URLs), `expires_at` (the link deadline; at registration the pay deadline), `artifact`, `disputed_artifact`, `idempotency_key` + `request_hash` (unique per merchant), `reference_index` (the search), `terms_mac` (the seal)                                                                                                                                                                                      |
+| Buyer registration    | of a priced payment `amount`, `fee`, `rate`, `quote_mac` (together); `status = awaiting_payment`, `buyer_pubkey`, `buyer_mac` (its seal), `buyer_refund_address`, `buyer_action_id`, `payout_action_id` (the merchant's signed payout settings the contract pays, frozen), `contract_address`, `contract_params`, `dispute_script`, `contract_leaves`, `claim_at`, `arbitrate_by`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Buyer release         | `buyer_release_psbt` (JSON `{ psbt, checkpoints }`, legacy: the buyer's one-round release signatures, only for payments on a contract version whose `release` needs the merchant; [checkout.md](checkout.md#after-payment))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Watcher (tick/sync)   | `status`, `paid_at`, `paid_amount`, `coin_outpoint`, `extra_coins`, `disputed_extras` (JSON `["txid:vout"]`, other coins the buyer disputed; not in the API; [lifecycle.md](lifecycle.md#disputed-extras)), `vtxo_expires_at`, `last_renewed_at`, `settled_at`, `verdict`, `refunded_amount` (sats the buyer received on `refunded`: the coin, or the buyer's leg of a partial refund), `refunded_items` (JSON `[{ index, amount }]`, which lines that refund gave back, written with `refunded_amount` only when it adds up to it), `txids`, `flag` (`flags`); the jobs' bookkeeping, in raw SQL so that `updated_at` does not move: `last_synced_at` (last sync that read the coins), `watched_at` (the tick's queue), `sync_claimed_at` (the public sync's interval), `read_failures` (ticks in a row that could not read it whole), `coin_due_at` (when a coin next needs a job; [lifecycle.md](lifecycle.md#which-payments-a-run-takes)) |
 | Merchant refund offer | `merchant_refund_offer` (JSON `{ merchantShare, psbt, checkpoints, items? }`, the merchant's one-round half of a partial refund, with its optional per-item breakdown; dropped when the coin moves; [merchant.md](merchant.md#partial-refund))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -60,6 +62,21 @@ written only by the watcher. Grouped by who writes it:
 Statuses and transitions: [lifecycle.md](lifecycle.md#statuses-and-transitions). Indexes:
 `(merchant_pubkey, created_at)` (dashboard list), `(merchant_pubkey, reference_index)` (its search), `(merchant_pubkey, status)` (the cap of open links), `status` (the tick's watch list), `(status, expires_at)`
 (the tick's expiry pass, oldest deadline first), and partial ones for the jobs' selections, one per branch of the watch list (settled payments are most of the table): `coin_due_at` where set, `arbitrate_by` of the expired, expired with a coin, with extra coins, with other disputed coins, `vtxo_expires_at` of those with a coin.
+
+### Priced payments
+
+A payment is asked in sats, or priced in a currency. The check constraint `payment_price_shape` (written in its
+migration: Prisma does not model it) allows exactly two shapes:
+
+| Shape  | `currency`     | `price_value` | `amount`, `fee`, `rate`, `quote_mac`                            |
+| ------ | -------------- | ------------- | --------------------------------------------------------------- |
+| Sats   | null           | null          | `amount` and `fee` set                                          |
+| Priced | `USD` or `EUR` | set (cents)   | all null until the buyer registers, then all set, in one update |
+
+`rate` is JSON text (the signed quotes, `src/lib/rate/`), a plain column like the amounts. `late_rate` (JSON
+text) is for display and decides nothing; no status transition reads either of them.
+`merchant.default_currency` is the currency of new payments, null = sats. Code that needs sats of a payment with a
+contract takes them from the contract's parameters or from `sealedAmounts`, which refuses a row without them.
 
 ## Retention
 
@@ -133,7 +150,7 @@ Rules for code:
   fails on plaintext in a listed column, and `sealed-columns.db.test.ts` looks for its marker texts in every
   text column of the database.
 
-**Plain on purpose:** amounts, statuses and dates (the database filters and sorts on them); keys, addresses,
+**Plain on purpose:** amounts (the price and its rate included), statuses and dates (the database filters and sorts on them); keys, addresses,
 contract parameters, scripts, PSBTs, txids, `refunded_items` and `webhook_event.facts` (the tick reads them, and they are on the
 network or hold no text); `idempotency_key` (unique constraint and lookup); `signed_action`'s envelope;
 `webhook_delivery.error` (fixed codes); `api_key.name`. So a dump still shows how much each public key sold and
@@ -160,6 +177,14 @@ registers or a payment is returned to its merchant (each of which could hand out
 only write to the database cannot repoint an open payment to another merchant: the answer is 409. A missing
 seal, or a term that does not open, counts as a wrong one. The payments list and the wallet lookup check it too and
 mark the row (`altered`) instead of failing. Webhook events are built and sent only from sealed terms.
+
+Of a priced payment `terms_mac` covers the currency and the price, and writes `amount` and `fee` as null whatever
+the row holds, so registration leaves it as it is. What registration wrote is under `payment.quote_mac`, an HMAC of
+id, `amount`, `fee` and `rate`: wherever the terms seal is checked, a registered priced payment must pass both, and
+a row with only some of them is refused. The one update the client allows on those four columns writes them all, on
+`where: { status: "created", currency: { not: null } }`. A sats payment's seal text is what it was before prices
+existed. A priced row without a `terms_mac` is never accepted, also while `AT_REST_ALLOW_PLAINTEXT` is on, and
+`secrets:reencrypt` never adopts it.
 
 Two more digests come from the same key: `payment.buyer_mac` seals the key that registered as the buyer, and the
 [payment link](checkout.md#the-payment-link)'s token is derived from the payment id. Together they decide who reads an
@@ -242,6 +267,10 @@ unless the run passes `--allow-remote-db` or sets `ALLOW_REMOTE_DB=true`. A tunn
 database on a local port looks local.
 
 ## Migrations
+
+**`20261229200000_payment_price`** makes `amount` and `fee` nullable and adds the check constraint, which reads the
+whole `payment` table once under a lock that blocks it: seconds on a small table. Every existing row is a sats one
+and passes. A version from before it cannot read a priced payment (its `amount` is null).
 
 **Indexes on `payment`** sit in migrations of their own (`20261227600100` to `600500`, `20261228200100`, `20261228300100`). `CREATE INDEX` blocks writes while it
 runs: seconds on a small table, too long on a large one. There, before deploying, run each statement by hand as

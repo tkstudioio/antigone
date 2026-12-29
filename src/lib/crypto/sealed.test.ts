@@ -4,10 +4,13 @@ import {
   PAYMENT_TERMS_FIELDS,
   PaymentAlteredError,
   assertPaymentTerms,
+  paymentQuoteMac,
   paymentTermsMac,
   referenceIndex,
   referenceIndexes,
+  sealedAmounts,
   type PaymentTerms,
+  type SealedTerms,
 } from "./payment-seal";
 import { AtRestError, isCurrentSeal, openValue, sealValue, type SecretContext } from "./symmetric";
 
@@ -84,6 +87,65 @@ const terms: PaymentTerms = {
   successUrl: null,
   cancelUrl: null,
   feeActionId: 3,
+  currency: null,
+  priceValue: null,
+};
+
+const sealed = (row: PaymentTerms): SealedTerms => ({
+  ...row,
+  rate: null,
+  quoteMac: null,
+  termsMac: paymentTermsMac(row),
+});
+
+/** A priced payment before and after its buyer registered. */
+const unregistered: PaymentTerms = {
+  ...terms,
+  amount: null,
+  fee: null,
+  currency: "EUR",
+  priceValue: 5000,
+};
+const quote = { id: unregistered.id, amount: 110800, fee: 2770, rate: '{"fixedAt":1}' };
+
+// Recorded at commit 6440dd8, before a payment could be priced in a currency, with KEY_A: the seals of
+// the payments that exist. If one of these changes, every existing payment is refused.
+const RECORDED = {
+  full: "2f79af1ac287d738:fbb68b344873652ad6886a3a638180ae8a88348919496f901f226750bb484ab4",
+  bare: "2f79af1ac287d738:a40f0c5a3a9094b687a44fcc923a0ba336ee847413700d68d740c3dcb3c97f19",
+};
+const full: PaymentTerms = {
+  id: "pay_fixed_full",
+  merchantPubkey: "02" + "11".repeat(32),
+  amount: 100000,
+  fee: 2500,
+  feeBps: 250,
+  nonce: "ab".repeat(32),
+  description: "2× Coffee, Croissant",
+  items:
+    '[{"name":"Coffee","unitPrice":30000,"quantity":2},{"name":"Croissant","unitPrice":40000,"quantity":1}]',
+  reference: "Order-42",
+  successUrl: "https://shop.example/ok",
+  cancelUrl: "https://shop.example/no",
+  feeActionId: 3,
+  currency: null,
+  priceValue: null,
+};
+const bare: PaymentTerms = {
+  id: "pay_fixed_bare",
+  merchantPubkey: "03" + "22".repeat(32),
+  amount: 1000,
+  fee: 330,
+  feeBps: 100,
+  nonce: "00".repeat(32),
+  description: "Two coffees",
+  items: null,
+  reference: null,
+  successUrl: null,
+  cancelUrl: null,
+  feeActionId: null,
+  currency: null,
+  priceValue: null,
 };
 
 describe("the seal of a payment's terms", () => {
@@ -91,30 +153,127 @@ describe("the seal of a payment's terms", () => {
 
   it("notices a change of any of them, and its removal", () => {
     const termsMac = paymentTermsMac(terms);
-    expect(() => assertPaymentTerms({ ...terms, termsMac })).not.toThrow();
+    expect(() => assertPaymentTerms({ ...sealed(terms), termsMac })).not.toThrow();
     for (const field of ["id", ...PAYMENT_TERMS_FIELDS] as const) {
       const value = typeof terms[field] === "number" ? 7 : "changed";
-      expect(() => assertPaymentTerms({ ...terms, [field]: value, termsMac }), field).toThrow(
+      expect(() => assertPaymentTerms({ ...sealed(terms), [field]: value }), field).toThrow(
         PaymentAlteredError
       );
     }
-    expect(() => assertPaymentTerms({ ...terms, termsMac: null })).toThrow(PaymentAlteredError);
-    expect(() => assertPaymentTerms({ ...terms, termsMac: "" })).toThrow(PaymentAlteredError);
+    expect(() => assertPaymentTerms({ ...sealed(terms), termsMac: null })).toThrow(
+      PaymentAlteredError
+    );
+    expect(() => assertPaymentTerms({ ...sealed(terms), termsMac: "" })).toThrow(
+      PaymentAlteredError
+    );
   });
 
   it("while migrating accepts a missing seal, never a wrong one", () => {
     vi.stubEnv("AT_REST_ALLOW_PLAINTEXT", "true");
-    expect(() => assertPaymentTerms({ ...terms, termsMac: null })).not.toThrow();
+    expect(() => assertPaymentTerms({ ...sealed(terms), termsMac: null })).not.toThrow();
     const termsMac = paymentTermsMac({ ...terms, amount: 1 });
-    expect(() => assertPaymentTerms({ ...terms, termsMac })).toThrow(PaymentAlteredError);
+    expect(() => assertPaymentTerms({ ...sealed(terms), termsMac })).toThrow(PaymentAlteredError);
   });
 
   it("needs the key: another one makes another seal", () => {
     const termsMac = paymentTermsMac(terms);
     vi.stubEnv("AT_REST_KEY", KEY_B);
-    expect(() => assertPaymentTerms({ ...terms, termsMac })).toThrow(PaymentAlteredError);
+    expect(() => assertPaymentTerms({ ...sealed(terms), termsMac })).toThrow(PaymentAlteredError);
     vi.stubEnv("AT_REST_KEY_PREVIOUS", KEY_A);
-    expect(() => assertPaymentTerms({ ...terms, termsMac })).not.toThrow();
+    expect(() => assertPaymentTerms({ ...sealed(terms), termsMac })).not.toThrow();
+  });
+});
+
+describe("the seal of a sats payment", () => {
+  it("is the one of before payments could be priced", () => {
+    expect(paymentTermsMac(full)).toBe(RECORDED.full);
+    expect(paymentTermsMac(bare)).toBe(RECORDED.bare);
+    for (const [row, mac] of [
+      [full, RECORDED.full],
+      [bare, RECORDED.bare],
+    ] as const) {
+      expect(() =>
+        assertPaymentTerms({ ...row, rate: null, quoteMac: null, termsMac: mac })
+      ).not.toThrow();
+    }
+  });
+});
+
+describe("the seals of a priced payment", () => {
+  beforeEach(() => void vi.spyOn(console, "error").mockImplementation(() => {}));
+  const registered = () => ({
+    ...sealed(unregistered),
+    ...quote,
+    quoteMac: paymentQuoteMac(quote),
+  });
+  const refused = (row: SealedTerms, what = "") =>
+    expect(() => assertPaymentTerms(row), what).toThrow(PaymentAlteredError);
+
+  it("hold before and after registration, which keeps the terms seal", () => {
+    expect(() => assertPaymentTerms(sealed(unregistered))).not.toThrow();
+    expect(() => assertPaymentTerms(registered())).not.toThrow();
+    expect(paymentTermsMac({ ...unregistered, ...quote })).toBe(paymentTermsMac(unregistered));
+  });
+
+  it("notice a change of the price, the currency or anything registration wrote", () => {
+    const row = registered();
+    const changes: Partial<SealedTerms>[] = [
+      { currency: "USD" },
+      { currency: null },
+      { priceValue: 100 },
+      { priceValue: null },
+      { amount: 1 },
+      { fee: 1 },
+      { rate: '{"fixedAt":2}' },
+      { id: "pay_b" },
+      { description: "Two teas" },
+      { quoteMac: null },
+      { quoteMac: "" },
+      { termsMac: null },
+    ];
+    for (const change of changes) refused({ ...row, ...change }, JSON.stringify(change));
+    // Turned into a sats payment.
+    refused({ ...row, currency: null, priceValue: null, rate: null, quoteMac: null });
+  });
+
+  it("refuse a row registration only half wrote, whatever its quote seal says", () => {
+    for (const some of [{ amount: 1 }, { fee: 1 }, { rate: "r" }]) {
+      refused({ ...sealed(unregistered), ...some }, JSON.stringify(some));
+    }
+    for (const field of ["amount", "fee", "rate"] as const) {
+      refused({ ...registered(), [field]: null }, field);
+    }
+  });
+
+  it("is never accepted without a terms seal, even while migrating", () => {
+    vi.stubEnv("AT_REST_ALLOW_PLAINTEXT", "true");
+    refused({ ...sealed(unregistered), termsMac: null });
+    refused({ ...registered(), termsMac: null });
+    refused({ ...sealed(unregistered), currency: null, termsMac: null });
+  });
+
+  it("follows a key rotation", () => {
+    const row = registered();
+    vi.stubEnv("AT_REST_KEY", KEY_B);
+    refused(row);
+    vi.stubEnv("AT_REST_KEY_PREVIOUS", KEY_A);
+    expect(() => assertPaymentTerms(row)).not.toThrow();
+  });
+});
+
+describe("sealedAmounts", () => {
+  it("gives the sats of a payment that has them, and refuses one that does not", () => {
+    expect(sealedAmounts({ id: "pay_a", amount: 1000, fee: 330 })).toEqual({
+      amount: 1000,
+      fee: 330,
+    });
+    for (const [amount, fee] of [
+      [null, null],
+      [null, 330],
+      [1000, null],
+    ]) {
+      expect(() => sealedAmounts({ id: "pay_a", amount, fee })).toThrow(PaymentAlteredError);
+    }
   });
 });
 
@@ -164,6 +323,30 @@ describe("sealArgs", () => {
         /frozen/
       );
     }
+  });
+
+  it("writes what registration fixes only all together, on an unregistered priced payment", () => {
+    const where = { id: "pay_a", status: "created", currency: { not: null } };
+    const data = { amount: 1000, fee: 330, rate: "{}", quoteMac: "mac" };
+    for (const operation of ["update", "updateMany"]) {
+      expect(sealArgs("Payment", operation, { where, data })).toEqual({ where, data });
+    }
+    const refused = (args: object, what: string) =>
+      expect(() => sealArgs("Payment", "updateMany", args), what).toThrow(/frozen/);
+    for (const field of ["amount", "fee", "rate", "quoteMac"] as const) {
+      refused({ where, data: { [field]: data[field] } }, `${field} alone`);
+      refused({ where, data: { ...data, [field]: undefined } }, `without ${field}`);
+      refused({ where, data: { ...data, [field]: null } }, `${field} cleared`);
+    }
+    refused({ where: { id: "pay_a" }, data }, "no condition");
+    refused({ where: { id: "pay_a", status: "created" }, data }, "any payment");
+    refused({ where: { ...where, currency: null }, data }, "a sats payment");
+    refused({ where: { ...where, currency: undefined }, data }, "no currency");
+    refused({ where: { ...where, status: "paid" }, data }, "registered already");
+    refused({ where: { ...where, status: { in: ["created", "paid"] } }, data }, "several");
+    // Nothing else that is frozen comes along.
+    refused({ where, data: { ...data, priceValue: 1 } }, "the price");
+    refused({ where, data: { ...data, currency: "USD" } }, "the currency");
   });
 
   it("clearing a column needs no row", () => {

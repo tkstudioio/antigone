@@ -3,13 +3,16 @@ import { createHash } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { SEALED_MODELS, boundTo, sealedContext, type SealedModel } from "@/db/sealed-columns";
 import {
+  PAYMENT_QUOTE_FIELDS,
   PAYMENT_TERMS_FIELDS,
   buyerMac,
   hasSealedBuyer,
-  matchesTermsMac,
+  hasSealedTerms,
+  paymentQuoteMac,
   paymentTermsMac,
   referenceIndex,
-  type PaymentTerms,
+  sealedAmounts,
+  type SealedTerms,
 } from "./payment-seal";
 import {
   decryptString,
@@ -155,11 +158,13 @@ function resealed(name: string, model: SealedModel, row: Row, adoptPlaintext: bo
     if (!isCurrentSeal(stored)) patch[field] = sealValue(text, context);
   }
   if (name === "Payment") {
-    const terms = open as unknown as PaymentTerms;
+    const terms = open as unknown as SealedTerms;
     const mac = row.termsMac as string | null;
+    // A priced payment can only be newer than the seals: one without is never adopted.
+    if (mac === null && terms.currency !== null) throw new Skip("altered");
     // Sealing a row that has no seal vouches for whatever is in it: only when asked to.
     if (mac === null && !adoptPlaintext) throw new Skip("plaintext");
-    if (mac !== null && !matchesTermsMac(terms, mac)) throw new Skip("altered");
+    if (mac !== null && !hasSealedTerms(terms)) throw new Skip("altered");
     const buyer = row as { id: string; buyerPubkey: string | null; buyerMac: string | null };
     if (buyer.buyerPubkey !== null && !(adoptPlaintext && buyer.buyerMac === null)) {
       if (!hasSealedBuyer(buyer)) throw new Skip("altered");
@@ -167,6 +172,11 @@ function resealed(name: string, model: SealedModel, row: Row, adoptPlaintext: bo
     const expected = {
       buyerMac: buyer.buyerPubkey === null ? null : buyerMac(buyer.id, buyer.buyerPubkey),
       termsMac: paymentTermsMac(terms),
+      // Only of a priced payment whose buyer registered, and only as `hasSealedTerms` found it.
+      quoteMac:
+        terms.currency === null || terms.quoteMac === null
+          ? terms.quoteMac
+          : paymentQuoteMac({ id: terms.id, ...sealedAmounts(terms), rate: String(terms.rate) }),
       referenceIndex:
         terms.reference === null ? null : referenceIndex(terms.merchantPubkey, terms.reference),
     };
@@ -192,7 +202,13 @@ export async function resealColumns(
     const table = db[(name[0].toLowerCase() + name.slice(1)) as "payment"] as unknown as Table;
     const extra =
       name === "Payment"
-        ? [...PAYMENT_TERMS_FIELDS, "termsMac", "referenceIndex", "buyerPubkey", "buyerMac"]
+        ? [
+            ...new Set([...PAYMENT_TERMS_FIELDS, ...PAYMENT_QUOTE_FIELDS]),
+            "termsMac",
+            "referenceIndex",
+            "buyerPubkey",
+            "buyerMac",
+          ]
         : [];
     // `updatedAt` means something to the disputes page: a rewrite keeps it.
     const kept = name === "Payment" || name === "Merchant" ? ["updatedAt"] : [];

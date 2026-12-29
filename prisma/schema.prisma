@@ -103,6 +103,9 @@ model Merchant {
   // Default return URLs of a new payment (null = none), set by the same signed PUT.
   defaultSuccessUrl      String?   @map("default_success_url")
   defaultCancelUrl       String?   @map("default_cancel_url")
+  // The currency new payments are priced in ("USD" | "EUR"), null = sats. Display default: each
+  // payment freezes its own.
+  defaultCurrency        String?   @map("default_currency")
   suspendedAt            DateTime? @map("suspended_at") @db.Timestamp(6)
   createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
   updatedAt              DateTime  @updatedAt @map("updated_at") @db.Timestamp(6)
@@ -180,8 +183,19 @@ model Payment {
   // somebody who only has the database no longer matches it.
   termsMac            String?       @map("terms_mac")
   nonce               String        @map("nonce")
-  amount              Int           @map("amount")
-  fee                 Int           @map("fee")
+  // Sats. Null only on a priced payment until its buyer registers.
+  amount              Int?          @map("amount")
+  fee                 Int?          @map("fee")
+  // The price in a currency ("USD" | "EUR", integer cents), null for a payment asked in sats. The
+  // check constraint payment_price_shape (a migration: Prisma does not model it) holds the two shapes.
+  currency            String?       @map("currency")
+  priceValue          Int?          @map("price_value")
+  // The signed quotes registration turned the price into sats with (JSON text, src/lib/rate/), and the
+  // seal of `amount`, `fee` and `rate` written with them.
+  rate                String?       @map("rate")
+  quoteMac            String?       @map("quote_mac")
+  // The rate read when a late coin was detected (JSON text): for display, it decides nothing.
+  lateRate            String?       @map("late_rate")
   feeBps              Int           @map("fee_bps")
   // The arbiter-signed fee settings in force at creation (fee rate and fee address): frozen with
   // the fee, served to the checkout, which verifies it against the pinned arbiter key.

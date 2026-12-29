@@ -42,7 +42,7 @@ import type { DisputeEnd } from "@/lib/contract/history";
 import { MISMATCH_LABELS } from "@/lib/contract/verify";
 import { disputeAccess, verifyDisputeReason, verifyVerdictRecord } from "@/lib/dispute-evidence";
 import type { PaymentStatus } from "@/lib/payment-status";
-import { formatPrice } from "@/lib/utils";
+import { formatPrice, formatSats } from "@/lib/utils";
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -395,7 +395,7 @@ function DisputeView({ dispute: d, refreshFailed }: { dispute: Dispute; refreshF
   return (
     <>
       <DisputeHeader
-        title={`Dispute · ${d.merchantName} · ${formatPrice(d.amount)}`}
+        title={`Dispute · ${d.merchantName} · ${formatSats(d.amount)}`}
         actions={
           access.verdictForm ? (
             <Button asChild variant="outline" action="muted">
@@ -525,10 +525,10 @@ function DisputeView({ dispute: d, refreshFailed }: { dispute: Dispute; refreshF
                 </Fact>
                 <div className="grid grid-cols-3 gap-3">
                   <Fact label="Amount">
-                    <span className="tabular-nums">{formatPrice(facts.amount)}</span>
+                    <span className="tabular-nums">{formatSats(facts.amount)}</span>
                   </Fact>
                   <Fact label="Fee">
-                    <span className="tabular-nums">{formatPrice(facts.fee)}</span>
+                    <span className="tabular-nums">{formatSats(facts.fee)}</span>
                   </Fact>
                   <Fact label="Coin">
                     <span className="tabular-nums">

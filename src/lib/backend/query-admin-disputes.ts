@@ -17,8 +17,9 @@ export const ADMIN_DISPUTES_PAGE_SIZE = 20;
 export type AdminDisputeRow = {
   id: string;
   merchantName: string;
-  amount: number;
-  fee: number;
+  /** Sats. A disputed payment has them; null only on a row somebody emptied. */
+  amount: number | null;
+  fee: number | null;
   /** ponytail: no dedicated column yet; the watcher's last write to the row (the transition). */
   disputedAt: string;
   arbitrateBy: string | null;

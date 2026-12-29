@@ -41,7 +41,7 @@ const HOLD = "Don't hand over the goods";
 export function checkSale(input: {
   sale: Sale;
   /** What the create call answered. */
-  created: { id: string; amount: number };
+  created: { id: string; amount: number | null };
   /** The link it answered is the one of the typed order, for this browser's key (`isRequestedLink`). */
   linkMatches: boolean;
   /** The gateway no longer has the payment as this merchant's, or refuses its record (`isGone`). */

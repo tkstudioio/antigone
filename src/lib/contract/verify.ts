@@ -97,7 +97,8 @@ export type VerifyPaymentInput = {
   gateway: GatewayTiming;
   expected: {
     /** The amount the checkout shows the buyer. */
-    amount: number;
+    /** Null where the gateway reports none: the contract's never equals it. */
+    amount: number | null;
     /** The merchant this checkout shows (its name and key). */
     merchantPk: string;
     /** The key this browser generated. */
@@ -402,7 +403,7 @@ export type VerifyArbiterInput = {
   /** The operator's info as this browser fetched it from the operator itself. */
   operator: Pick<OperatorInfo, "signerPubkey" | "emulatorPubkey" | "exitDelay" | "network">;
   /** The amount and fee the dispute page shows. */
-  expected: { amount: number; fee: number };
+  expected: { amount: number | null; fee: number | null };
 };
 
 export type VerifiedDispute = {

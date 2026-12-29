@@ -66,8 +66,12 @@ export type PaymentEvent = {
     nonce: string;
     /** The payment's status after the change: the event type without `payment.`. */
     status: string;
-    amount: number;
-    fee: number;
+    /**
+     * Null only in the `payment.expired` of a payment priced in a currency whose buyer never
+     * registered (no contract): it has no sats.
+     */
+    amount: number | null;
+    fee: number | null;
     /** Sats of the payment's coin, or null before one was seen. */
     paidAmount: number | null;
     /**

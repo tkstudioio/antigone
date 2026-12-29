@@ -27,7 +27,7 @@ import { EmptyState } from "@/components/common/empty-state";
 import { TableSkeleton } from "@/components/common/table-skeleton";
 import { formatDateTime } from "@/components/common/format";
 import { useAdminDisputes } from "@/hooks/admin";
-import { formatPrice } from "@/lib/utils";
+import { formatSats } from "@/lib/utils";
 
 /** The API's page range (`adminDisputesQuerySchema`): a hand-edited `?page` is clamped to it. */
 const MAX_PAGE = 10_000;
@@ -166,10 +166,10 @@ function DisputesContent() {
                         </Link>
                       </TableCell>
                       <TableCell align="right" className="whitespace-nowrap tabular-nums">
-                        {formatPrice(row.amount)}
+                        {formatSats(row.amount)}
                       </TableCell>
                       <TableCell align="right" className="whitespace-nowrap tabular-nums">
-                        {formatPrice(row.fee)}
+                        {formatSats(row.fee)}
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-muted-foreground">
                         {formatDateTime(row.disputedAt)}

@@ -380,7 +380,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           onClick={startPayment.start}
           disabled={!operator.data}
         >
-          Pay {formatPrice(v?.amount ?? 0)}
+          {v?.amount == null ? "Pay" : `Pay ${formatPrice(v.amount)}`}
         </Button>
         <p className="text-center text-sm text-muted-foreground">
           You will have {linkTtlLabel(Math.round((timing?.payWindowSec ?? 0) / 60))} to pay.
@@ -505,7 +505,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     .with({ kind: "underpaid" }, () => (
       <CheckoutUnderpaid
         paid={v?.paidAmount ?? seen?.value ?? 0}
-        amount={verified?.params.amount ?? v?.amount ?? 0}
+        amount={verified?.params.amount ?? v?.amount ?? null}
         merchant={merchantName}
       />
     ))
