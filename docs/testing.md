@@ -210,12 +210,12 @@ the same way and save the browser state (none yet). The in-memory key is gone af
 | `admin`               | the fee, suspending and restoring a merchant                                                       |                  |
 | `mobile`              | nothing is wider than a 360 px screen (webhook deliveries only as an empty list)                   |                  |
 | `wallet`              | the Deposit and Withdraw dialogs                                                                   | mutinynet, token |
-| `other-device`        | an unpaid payment continues on another device with its receipt code                                | mutinynet, token |
+| `other-device`        | an unpaid payment continues on another device with its receipt code, never with a receipt link     | mutinynet, token |
 | `pay-payment`         | a payment, its receipt and PDF, "Paid" at the merchant's                                           | sats             |
 | `refund`              | a refund of everything, of an amount, of an item                                                   | sats             |
 | `dispute`             | a problem reported, the chat of three, the verdict                                                 | sats             |
 | `dispute-settled`     | a dispute the merchant and the customer end themselves                                             | sats             |
-| `paid-receipt`        | the receipt on another device, locked again, and a refund sent on from it                          | sats             |
+| `paid-receipt`        | the receipt on another device (code, receipt link), locked again, and a refund sent on from it     | sats             |
 | `wrong-payments`      | paid short, twice, late                                                                            | sats             |
 | `wallet-money`        | a deposit, a withdrawal on Arkade and one to a Bitcoin address                                     | sats             |
 | `captures`            | no test: retakes the [screens of the public site](#captures), only with `CAPTURE=1`                | sats             |

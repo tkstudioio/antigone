@@ -6,11 +6,10 @@ import { Download } from "lucide-react";
 import { Button, toast, type ButtonProps } from "@tkstudio/design-system";
 
 import { buildReceiptPdf, type ReceiptPdfData } from "@/lib/receipt-pdf";
+import { saveFile } from "@/lib/save-file";
 
 type Props = {
   data: ReceiptPdfData;
-  /** The button's label (default "Download receipt"). */
-  label?: string;
 } & Pick<ButtonProps, "variant" | "action" | "size" | "className">;
 
 function dataUrlToBytes(dataUrl: string): Uint8Array {
@@ -19,33 +18,22 @@ function dataUrlToBytes(dataUrl: string): Uint8Array {
 }
 
 /**
- * Builds the receipt PDF in this browser and saves it. The code, its QR and the PDF never leave
- * the page: nothing is uploaded, only a blob URL is used for the download.
+ * Builds the receipt PDF in this browser and hands it to the buyer (`saveFile`: the share sheet on a
+ * phone, a download elsewhere). Nothing is uploaded; its QR is the receipt link, which holds the code.
  */
-export function DownloadReceiptButton({
-  data,
-  label = "Download receipt",
-  variant = "outline",
-  action,
-  size,
-  className,
-}: Props) {
+export function SaveReceiptButton({ data, variant = "outline", action, size, className }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [building, setBuilding] = useState(false);
 
-  async function download() {
+  async function save() {
     const canvas = canvasRef.current;
     if (!canvas) return;
     setBuilding(true);
     try {
       const qrPng = dataUrlToBytes(canvas.toDataURL("image/png"));
       const bytes = await buildReceiptPdf(data, qrPng);
-      const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/pdf" }));
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `antigone-receipt-${data.paymentId}.pdf`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const name = `antigone-receipt-${data.paymentId}.pdf`;
+      await saveFile(new File([bytes as BlobPart], name, { type: "application/pdf" }));
     } catch (error) {
       console.error(
         "Receipt PDF failed:",
@@ -60,12 +48,7 @@ export function DownloadReceiptButton({
   return (
     <>
       <div className="hidden" aria-hidden>
-        <QRCodeCanvas
-          ref={canvasRef}
-          value={data.code.replace(/-/g, "")}
-          size={256}
-          marginSize={2}
-        />
+        <QRCodeCanvas ref={canvasRef} value={data.receiptUrl} size={640} marginSize={2} />
       </div>
       <Button
         type="button"
@@ -73,10 +56,10 @@ export function DownloadReceiptButton({
         action={action}
         size={size}
         className={className}
-        onClick={download}
+        onClick={save}
         loading={building}
       >
-        {label}
+        Save receipt
         {!building && <Download />}
       </Button>
     </>

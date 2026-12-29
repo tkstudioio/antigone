@@ -27,6 +27,7 @@ const base: Parameters<typeof payPageStage>[0] = {
   registerStarted: false,
   registerFailed: false,
   key: { source: "local", ours: true },
+  keyFromLink: false,
   hasLocalRecord: true,
   verification: { kind: "ok" },
   registeredAtSec: nowSec - 60,
@@ -71,6 +72,14 @@ describe("payPageStage", () => {
     }
     expect(stage({ limited: { codeTried: true }, status: "paid" })).toEqual({ kind: "wrong-key" });
     expect(stage({ limited, loaded: false }).kind).toBe("locked");
+  });
+  it("a receipt link opens a receipt but never asks for money: its sender may hold the code", () => {
+    const link = { key: { source: "code", ours: true }, keyFromLink: true } as const;
+    expect(stage({ ...link, hasLocalRecord: false })).toEqual({ kind: "locked", unpaid: true });
+    expect(stage({ ...link, hasLocalRecord: false, keyFromLink: false }).kind).toBe("pay");
+    for (const status of ["paid", "refunded", "disputed"] as const) {
+      expect(stage({ ...link, hasLocalRecord: false, status })).toEqual({ kind: "manage" });
+    }
   });
   it("deps down", () => {
     expect(stage({ depsError: true })).toEqual({ kind: "error", reason: "cannot-verify" });

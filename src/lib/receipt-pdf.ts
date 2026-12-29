@@ -1,4 +1,4 @@
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import { PDFDocument, PDFString, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 
 import type { CheckoutView } from "@/hooks/checkout";
 import type { VerifiedPayment } from "@/lib/contract/verify";
@@ -7,6 +7,7 @@ import { recordPrivateKey, type CheckoutKeyRecord } from "@/lib/checkout-key";
 import { encodeContractBackup, type ContractBackup } from "@/lib/contract-backup";
 import { verifyPayoutAction } from "@/lib/merchant/settings";
 import { codeFromHex, formatReceiptCode } from "@/lib/receipt-code";
+import { receiptLink } from "@/lib/receipt-link";
 import { lineTotal, type PaymentItem } from "@/lib/payment-items";
 import { formatPrice } from "@/lib/utils";
 
@@ -29,7 +30,7 @@ export type ReceiptPdfData = {
   network: string;
   /** The formatted receipt code (groups joined with dashes). */
   code: string;
-  /** The payment's whole link (`link-pin.ts`): who has it reads the order, it moves no money. */
+  /** The receipt link (`receipt-link.ts`): it opens the receipt, and who has it controls the refunds. */
   receiptUrl: string;
   /** The verified contract as one line (`encodeContractBackup`); null when it could not be built. */
   recovery: string | null;
@@ -37,8 +38,10 @@ export type ReceiptPdfData = {
 
 export type ReceiptPdfSection = { title: string; rows: [label: string, value: string][] };
 
+/** The row the QR sits beside; it and the QR are links to the receipt. */
+const OPEN_ROW = "Open your receipt";
 export const RECEIPT_CODE_WARNING =
-  "Private receipt code: keep it secret, it controls this payment";
+  "Keep this receipt private: anyone who has it can collect your refund";
 export const RECOVERY_NOTE =
   "Only if Antigone Pay disappears: with your receipt code, this rebuilds your payment";
 export const RECEIPT_FOOTER = "This is a payment receipt, not a tax invoice";
@@ -134,9 +137,11 @@ export function receiptPdfSections(data: ReceiptPdfData): ReceiptPdfSection[] {
     {
       title: "Receipt code",
       rows: [
-        ["Code", s(data.code)],
-        ["Payment page", s(data.receiptUrl)],
+        [OPEN_ROW, "Tap here, or scan the QR code"],
         ["Warning", RECEIPT_CODE_WARNING],
+        // By hand: the page without its fragment, which then asks for the code.
+        ["Payment page", s(data.receiptUrl.split("#")[0])],
+        ["Code", s(data.code)],
       ],
     },
     // With the code above, enough to rebuild the contract and act on it without the gateway.
@@ -181,9 +186,9 @@ function wrap(text: string, font: PDFFont, size: number, width: number): string[
 const MARGIN = 48;
 const PAGE: [number, number] = [595.28, 841.89]; // A4
 const LABEL_W = 140;
-const QR_SIZE = 90;
+const QR_SIZE = 110;
 
-/** Build the A4 receipt PDF entirely in memory. `qrPng` encodes the code without dashes. */
+/** Build the A4 receipt PDF entirely in memory. `qrPng` encodes `receiptUrl`. */
 export async function buildReceiptPdf(
   data: ReceiptPdfData,
   qrPng: Uint8Array
@@ -226,6 +231,20 @@ export async function buildReceiptPdf(
   });
   y -= 18;
 
+  /** Makes a rectangle of the page open the receipt link. */
+  const linkArea = (x: number, bottom: number, width: number, height: number) =>
+    page.node.addAnnot(
+      pdf.context.register(
+        pdf.context.obj({
+          Type: "Annot",
+          Subtype: "Link",
+          Rect: [x, bottom, x + width, bottom + height],
+          Border: [0, 0, 0],
+          A: { Type: "Action", S: "URI", URI: PDFString.of(data.receiptUrl) },
+        })
+      )
+    );
+
   for (const section of receiptPdfSections(data)) {
     const isCode = section.title === "Receipt code";
     ensure(isCode ? QR_SIZE + 60 : 40);
@@ -240,8 +259,8 @@ export async function buildReceiptPdf(
     const valueX = MARGIN + LABEL_W;
     const fullW = contentW - LABEL_W;
     for (const [label, value] of section.rows) {
-      const isWarning = isCode && label === "Warning";
-      const strong = label === "Total to pay" || isWarning;
+      const isOpen = isCode && label === OPEN_ROW;
+      const strong = label === "Total to pay" || isOpen;
       const recovery = label === "Recovery data";
       const valueFont = strong ? bold : label === "Code" || recovery ? mono : font;
       const size = recovery
@@ -249,7 +268,7 @@ export async function buildReceiptPdf(
         : label === "Code" || label === "Payment page" || /key|address/i.test(label)
           ? 9
           : 10;
-      const valueW = isWarning ? fullW - QR_SIZE - 12 : fullW;
+      const valueW = isOpen ? fullW - QR_SIZE - 12 : fullW;
       const lines = wrap(value, valueFont, size, valueW);
       const labelLines = wrap(label, font, 10, LABEL_W - 10);
       const rowLines = Math.max(lines.length, labelLines.length);
@@ -260,8 +279,9 @@ export async function buildReceiptPdf(
       lines.forEach((l, i) =>
         page.drawText(l, { x: valueX, y: y - 10 - i * 12, size, font: valueFont, color: ink })
       );
-      if (isWarning) {
-        // The QR sits beside the warning, under the full-width code and URL rows.
+      if (isOpen) {
+        linkArea(valueX, y - rowLines * 12 - 2, valueW, rowLines * 12 + 2);
+        linkArea(PAGE[0] - MARGIN - QR_SIZE, y - QR_SIZE, QR_SIZE, QR_SIZE);
         page.drawImage(qr, {
           x: PAGE[0] - MARGIN - QR_SIZE,
           y: y - QR_SIZE,
@@ -319,10 +339,13 @@ export function receiptPdfData(
     arbitrateBy: new Date(params.arbitrateBy * 1000),
     network: view.network,
     code,
-    receiptUrl: paymentLink(
-      origin,
-      { ...view, merchantPubkey: params.merchantPk, amount: params.amount },
-      view.accessToken
+    receiptUrl: receiptLink(
+      paymentLink(
+        origin,
+        { ...view, merchantPubkey: params.merchantPk, amount: params.amount },
+        view.accessToken
+      ),
+      code
     ),
     recovery,
   };

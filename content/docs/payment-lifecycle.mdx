@@ -94,8 +94,9 @@ three moments, each with one obvious thing to do:
   gateway enables Lightning, an **Arkade** / **Lightning** switch lets the buyer pay from a Lightning
   wallet instead (they pay the Lightning provider's fee on top); for you it is the same payment.
 - **Paid.** When the payment arrives the page prints a receipt with your name,
-  the items, the total and the date, and offers **Download receipt** (a PDF) and, if you set a `successUrl`, **Return to
-  \{your shop\}**. Without the PDF, or this browser, the receipt cannot be recovered. The PDF also carries
+  the items, the total and the date, and offers **Save receipt** (a PDF; on a phone, through the share menu) and, if you set a `successUrl`, **Return to
+  \{your shop\}**. Without the PDF, or this browser, the receipt cannot be recovered. The QR code in the PDF opens the receipt on any device: anyone who has the PDF can
+  collect a refund, so buyers should keep it private. The PDF also carries
   the contract's recovery data, so the buyer can act on the payment even if the gateway disappears.
 - **Receipt.** The same page afterwards. It reads, by status: `paid` until when a problem can be
   reported, `released` "Completed, you have been paid", `disputed` "Under review, an independent

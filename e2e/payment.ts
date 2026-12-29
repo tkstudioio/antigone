@@ -2,6 +2,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { parseCheckoutKeys } from "@/lib/checkout-key";
 import { codeFromHex, formatReceiptCode } from "@/lib/receipt-code";
+import { receiptLink } from "@/lib/receipt-link";
 import type { TestWallet } from "../scripts/lib/test-wallet";
 import { createMerchant, fillSecret } from "./account";
 import { expect } from "./test";
@@ -131,10 +132,20 @@ export async function openReceipt(page: Page, code: string) {
   await page.getByRole("button", { name: "Open receipt" }).click();
 }
 
+/** Opens the receipt link, what the QR of the PDF holds. Through the page: a failed `goto` would print it. */
+export async function openReceiptLink(page: Page, link: string, code: string) {
+  await page.goto("about:blank");
+  await page.evaluate((url) => location.assign(url), receiptLink(link, code));
+  await page.waitForURL((url) => url.pathname === new URL(link).pathname);
+  // The code does not stay in the address: what is left is the payment link.
+  await expect.poll(() => page.evaluate(() => /[#&]r=/i.test(location.hash))).toBe(false);
+  expect(page.url()).toBe(link);
+}
+
 /** The pay page of a payment just paid becomes the receipt by itself. */
 export async function expectReceipt(customerPage: Page) {
-  await expect(customerPage.getByRole("button", { name: "Download receipt" })).toBeVisible(settles);
-  // Money that does not count, or not yet, also offers the download, in a card of its own.
+  await expect(customerPage.getByRole("button", { name: "Save receipt" })).toBeVisible(settles);
+  // Money that does not count, or not yet, also offers to save it, in a card of its own.
   await expect(customerPage.getByText("Keep your receipt", { exact: true })).toBeHidden(settles);
   await expect(paymentQr(customerPage)).toBeHidden();
 }

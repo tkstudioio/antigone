@@ -10,13 +10,13 @@ with one obvious thing to do**:
    address to enter), **verifies the contract the server built** and shows the payment QR (the
    request _with_ the amount), **Open in wallet** and a slim countdown.
 2. **Paid.** When the status flips to `paid` the same paper becomes the receipt (the merchant, the lines, the
-   total and the date), with **Download receipt** (PDF) in it and **Return to {merchant}** right under it.
+   total and the date), with **Save receipt** (PDF) in it and **Return to {merchant}** right under it.
 3. **Receipt.** The same page afterwards, and what a returning buyer sees: the status on top,
    the receipt facts, and one plain choice while the payment is protected: **Report a problem**. A refund offer, the chat and the refund
    wallet appear only when they matter.
 
 The receipt code carries the key: this browser keeps it in `pay:<id>`, and any other device opens
-the page by typing it.
+the page with the [receipt link](#the-receipt-link) of the PDF, or by typing it.
 
 The rule: the browser never trusts the server for anything about funds (the code it runs is served by
 the gateway, though: [trust limits](crypto.md#trust-limits)). A malicious server can
@@ -53,8 +53,23 @@ fragment works.
 | no whole link, nobody registered                  | stage `incomplete`: ask the merchant for the full link. Cut, damaged, typed by hand or built from the id is the same         |
 | no whole link, somebody registered                | the receipt code (`locked`): it opens the receipt and everything on it, but an unpaid payment stays `incomplete`, never a QR |
 
-The link printed in the receipt PDF is the whole one. Who has it can read the order; it moves no money. The
-server has its own check, for every link: a row rewritten in the database is answered 409
+<a id="the-receipt-link"></a>
+
+**The receipt link** is the payment link plus the receipt code: `…#c=<pin>.<token>&r=<code>` (the code without dashes,
+check group included; `src/lib/receipt-link.ts`). It is the QR of the PDF and the target of its "Tap here": opening it
+opens the receipt, with nothing to type.
+
+- **Who has it controls the buyer's side of the payment**, refunds included, like who has the PDF. The page and the
+  PDF say so. It is never the link the page or the merchant shares.
+- The page takes the code out of the address as soon as it opens (`history.replaceState`), so an address copied later is
+  the plain payment link. The code stays in memory like a typed one: a reload asks for it again, and opening the
+  link again works. The browser may still list the opened link in its history.
+- **It never leads to paying.** Somebody could start a payment and send you the link with _their_ code: you would
+  pay and they would collect the refund. So on an unpaid payment its key counts as none (`keyFromLink`, stage `locked`):
+  no QR; the code must be typed.
+- The code form takes a pasted or scanned receipt link too (`parseReceiptInput`), and the bare code of older PDFs.
+
+The payment link alone reads the order; it moves no money. The server has its own check, for every link: a row rewritten in the database is answered 409
 ([data.md](data.md#sealed-payments)), which is the `altered` stage too.
 
 Saving the receipt code is the buyer's choice and responsibility: the page offers it and never makes
@@ -116,7 +131,7 @@ Lightning switch and the Lightning steps), `lightning-send.tsx` (Send to Lightni
 | `underpaid`       | verified, `awaiting_payment` or `expired` with a `paidAmount` (a coin short of the amount, flag `underpaid`)                                                                                                                           | "We received X of Y", do not send the difference, contact the merchant; **no QR**; the refund and coin sections and "Keep your receipt" below it                                                                                                                                                                                                                 |
 | `unconfirmed`     | verified, `awaiting_payment` or `expired` with a `paidAmount` of at least the amount: the whole amount arrived but does not count as paid, or not yet ([lifecycle.md](lifecycle.md#sound-coins))                                       | "{amount} arrived, but we can't confirm it yet", do not pay again, contact the merchant if nothing changes; **no QR**; the same sections as `underpaid` below it                                                                                                                                                                                                 |
 | `stranded`        | verified, reported unpaid, and the only funded coin this browser finds was put on-chain                                                                                                                                                | what happened, who can move the money, "Do not pay again"; the refund wallet and "Keep your receipt"; no QR                                                                                                                                                                                                                                                      |
-| `manage`          | verified, a coin exists or the payment moved on (`paid`, `released`, `refunded`, `disputed`, `resolved`)                                                                                                                               | the paper receipt, with **Download receipt** in it, then **Return to <merchant>** (`successUrl?payment_id=`), then the sections of [After payment](#after-payment)                                                                                                                                                                                               |
+| `manage`          | verified, a coin exists or the payment moved on (`paid`, `released`, `refunded`, `disputed`, `resolved`)                                                                                                                               | the paper receipt, with **Save receipt** in it, then **Return to <merchant>** (`successUrl?payment_id=`), then the sections of [After payment](#after-payment)                                                                                                                                                                                                   |
 
 "Back to <merchant>" (`cancelUrl`, when the payment has one) shows below the `start`, `registering`, `pay`,
 `expired` and unpaid `locked` stages; "Return to <merchant>" sits under the paper receipt and needs a
@@ -186,11 +201,12 @@ the merchant for a new link).
    You can download your receipt right after you pay."), so it never competes with the countdown. The
    code `XXXX-…-XXXX-CCCC` (`formatReceiptCode`: 8 groups of the 128-bit code, then a 16-bit check
    group, in 4-character groups that only wrap after a dash) is never shown on the page: at the
-   paid moment the paper receipt offers **Download receipt** and says that without the PDF the receipt cannot be
-   recovered. The `underpaid` and Lightning stages have a "Keep your receipt" card (`ReceiptCodeCard`) with the
+   paid moment the paper receipt offers **Save receipt** (`SaveReceiptButton`, `saveFile`: the share sheet with the PDF on a
+   phone or tablet that can share files, a download elsewhere or when sharing fails) and says that it is needed to
+   collect a refund and that anyone who has it can collect it too. The `underpaid` and Lightning stages have a "Keep your receipt" card (`ReceiptCodeCard`) with the
    PDF and **Copy receipt code**. The PDF is built in the browser (`receiptCodeCardData`, `buildReceiptPdf`,
-   `src/lib/receipt-pdf.ts`: payment, merchant, amount, the code, a QR of it and the payment page
-   `/pay/<id>` as "Payment page"; nothing is uploaded; text is WinAnsi-safe, `winAnsiSafe`, so
+   `src/lib/receipt-pdf.ts`: payment, merchant, amount, the code, the [receipt link](#the-receipt-link) as a QR and a tappable line, and the plain page address
+   `/pay/<id>` to type by hand; nothing is uploaded; text is WinAnsi-safe, `winAnsiSafe`, so
    Latin-1 names such as "Caffè" print as they are and anything else becomes "?"; the card data is
    memoised as it re-verifies the payout signature). The code comes from this browser's `pay:<id>`
    record **or from the code the buyer typed on this device** (`useReceiptUnlock().typedCode`, held in
@@ -229,7 +245,7 @@ receipt PDF prints one ("Without the gateway").
 Once a coin exists (stage `manage`, or the sections under `underpaid`) the same page is the buyer's
 **receipt**. The key comes from `useReceiptUnlock` (`src/hooks/checkout.ts`), held in React state only
 (never storage, a URL or a log): (1) a `pay:<id>` record of this browser that still holds a code or
-private key, no prompt; (2) a receipt code typed, pasted or scanned (QR, only where
+private key, no prompt; (2) the code of the [receipt link](#the-receipt-link) that opened the page, or a receipt code typed, pasted or scanned (QR, only where
 `BarcodeDetector` exists) in `ReceiptCodeForm` ("Open receipt"). Without a key the stage is
 `locked`: the summary and the code field. The form checks the format and the check group
 (`parseReceiptCode`): a mistyped code is reported as "Check the code for a typo" and never stored; the
@@ -257,10 +273,10 @@ before receipt codes (a stored private key) still unlock; legacy `#k=<key>` link
      through `refundBreakdown` against `refundedAmount`); **TOTAL** and, small under it, what was refunded
      and the reference. The service fee and the payment id are not printed: the fee stays in the pay step's
      folded details, the id in the page address and in the PDF.
-   - _Footer_ (`ReceiptOrderSection`): **Download receipt** (the main button, only when this device holds the
+   - _Footer_ (`ReceiptOrderSection`): **Save receipt** (the main button, only when this device holds the
      code), then, while this browser finds the coin and the payment is protected (`canActOnOrder`),
      **Report a problem** (negative link). One small note
-     under them: until when a problem can be reported and what happens after, and to save the PDF.
+     under them: until when a problem can be reported and what happens after, and to save the receipt and keep it private.
 3. **Return to {merchant}** (`successUrl?payment_id=`, when set).
 4. **The chat** (`DisputeChatThread`), once a problem is reported.
 5. **Trouble with the coin and Advanced** (`ReceiptReleaseCard`), only when there is something to say.
@@ -268,7 +284,7 @@ before receipt codes (a stored private key) still unlock; legacy `#k=<key>` link
    `refunded`, `resolved` or `disputed` (and a failed load only then), or this browser stored a
    Lightning send of it ([checkout/lightning.md](checkout/lightning.md#send-to-lightning-refund-wallet)):
    the card is not drawn at a zero balance on a happy payment.
-7. **Lock this receipt**, only for a receipt opened with a typed code: a labelled secondary action
+7. **Lock this receipt**, only for a receipt opened with a code, typed or in a link: a labelled secondary action
    with its explanation (it forgets the typed code on this device; the local record stays).
 8. **Checked on this device** (`ReceiptCheckedNote`), the last line of the page, outside the paper and
    folded: when this browser has the checkout record for the key (`pay:<id>`), the terms were checked

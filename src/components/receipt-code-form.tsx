@@ -14,11 +14,11 @@ import {
   FieldLabel,
   Input,
 } from "@tkstudio/design-system";
-import { parseReceiptCode } from "@/lib/receipt-code";
+import { parseReceiptInput } from "@/lib/receipt-link";
 
 const codeFormSchema = z.object({
   code: z.string().superRefine((value, ctx) => {
-    const parsed = parseReceiptCode(value);
+    const parsed = parseReceiptInput(value);
     if (parsed.ok) return;
     ctx.addIssue({
       code: "custom",
@@ -41,7 +41,8 @@ const noopSubscribe = () => () => {};
 const scannerSupported = () => "BarcodeDetector" in window;
 
 /**
- * Asks for the receipt code (typed, pasted from the PDF, or scanned from its QR). The code is
+ * Asks for the receipt code (typed, pasted from the PDF, or scanned from its QR, which is the
+ * whole receipt link). The code is
  * checked here (format, then the check group) and handed to `onSubmit`; it is never stored.
  */
 export function ReceiptCodeForm({ onSubmit }: { onSubmit: (input: string) => void }) {

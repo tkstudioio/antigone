@@ -6,8 +6,9 @@ import { ChevronDown, CircleCheck, Coins, RefreshCw, Unlink } from "lucide-react
 import { ClaimNowButton } from "@/components/claim-now-button";
 import { CopyButton } from "@/components/common/copy-button";
 import { TicketSection } from "@/components/common/ticket";
-import { DownloadReceiptButton } from "@/components/download-receipt-button";
+import { KEEP_RECEIPT_NOTE } from "@/components/receipt-code-card";
 import { ReceiptDisputeDialog } from "@/components/receipt-dispute-dialog";
+import { SaveReceiptButton } from "@/components/save-receipt-button";
 import { RenewNowButton } from "@/components/renew-now-button";
 import { FallbackNowButton } from "@/components/fallback-now-button";
 import { advancedActions, canActOnOrder, formatWhen } from "@/components/receipt-presentation";
@@ -28,7 +29,7 @@ import type { ReceiptPdfData } from "@/lib/receipt-pdf";
 import { formatPrice } from "@/lib/utils";
 
 /**
- * The footer of the paper receipt: **Download receipt** when this device holds the receipt code (the
+ * The footer of the paper receipt: **Save receipt** when this device holds the receipt code (the
  * PDF carries it) and, only while the payment is protected, **Report a problem**. One note closes it. For a VERIFIED contract only.
  */
 export function ReceiptOrderSection({
@@ -59,7 +60,7 @@ export function ReceiptOrderSection({
   return (
     <TicketSection className="py-2">
       {pdfData && (
-        <DownloadReceiptButton
+        <SaveReceiptButton
           data={pdfData}
           variant="solid"
           action="primary"
@@ -95,7 +96,7 @@ export function ReceiptOrderSection({
             automatically.{" "}
           </>
         )}
-        {pdfData && "Save the PDF: without it this receipt cannot be recovered, not even by us."}
+        {pdfData && KEEP_RECEIPT_NOTE}
       </p>
     </TicketSection>
   );

@@ -111,8 +111,8 @@ const NOTICE_TEXT: Record<BuyerActionNotice, string> = {
 
 /**
  * The buyer's single page, from checkout to receipt (`/pay/<id>`): pay, paid, receipt. The buyer
- * is registered automatically; the key comes from this browser's `pay:<id>` record or a typed
- * receipt code (`useReceiptUnlock`), never from a server. Every gate fails closed: the QR is
+ * is registered automatically; the key comes from this browser's `pay:<id>` record or a
+ * receipt code, typed or in a receipt link (`useReceiptUnlock`), never from a server. Every gate fails closed: the QR is
  * rendered only from a `verifyPaymentContract` result that is `ok` for a contract registered with
  * the buyer's own key, and nothing is signed for an unverified contract.
  */
@@ -263,6 +263,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     registerStarted: startPayment.started,
     registerFailed: startPayment.failed,
     key: key && unlock.source ? { source: unlock.source, ours } : null,
+    keyFromLink: unlock.fromLink,
     hasLocalRecord: stored !== null,
     verification: verificationState,
     registeredAtSec: stored
@@ -470,8 +471,8 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
             />
             {codeCard && !lnFunds && (
               <p className="text-center text-xs text-muted-foreground">
-                Your receipt code is saved in this browser. You can download your receipt right
-                after you pay.
+                Your receipt code is saved in this browser. You can save your receipt right after
+                you pay.
               </p>
             )}
           </div>

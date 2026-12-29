@@ -45,13 +45,8 @@ import {
   type ReceiptKeySource,
   type CheckoutKeyRecord,
 } from "@/lib/checkout-key";
-import {
-  codeHex,
-  newReceiptCode,
-  parseReceiptCode,
-  receiptKeyFromCode,
-  type ReceiptCode,
-} from "@/lib/receipt-code";
+import { codeHex, newReceiptCode, receiptKeyFromCode, type ReceiptCode } from "@/lib/receipt-code";
+import { codeOfHash, hashWithoutCode, parseReceiptInput } from "@/lib/receipt-link";
 import { pickPaymentCoin, readPaymentCoins, receiptCoins } from "@/lib/contract/coins";
 import {
   disputeTxidOf,
@@ -514,7 +509,8 @@ export type { ReceiptKeySource };
  * The buyer key behind the pay page, by precedence:
  * 1. a `pay:<id>` record of this browser that still holds a code or a private key: no prompt;
  *    with several, the one naming `buyerPubkey`, else the newest;
- * 2. a code typed by the buyer (`unlockWithCode`).
+ * 2. a code typed by the buyer (`unlockWithCode`), or the one of the receipt link that opened the
+ *    page, which is taken out of the address at once (`fromLink`: it never leads to paying).
  * The key lives in React state only: never in storage, a URL or a log. `lock()` forgets the typed
  * key. `loaded` is false during server rendering.
  */
@@ -529,19 +525,23 @@ export function useReceiptUnlock(
   typedCode: ReceiptCode | null;
   /** The buyer typed a well-formed code, whether or not it is this payment's. */
   codeTried: boolean;
+  /** The key in use came with a receipt link. */
+  fromLink: boolean;
   unlockWithCode(input: string): "ok" | "format" | "typo";
   lock(): void;
 } {
   const queryClient = useQueryClient();
   const local = useCheckoutKeys(id);
-  const [typed, setTyped] = useState<(ReceiptKey & { code: ReceiptCode }) | null>(null);
+  const [typed, setTyped] = useState<
+    (ReceiptKey & { code: ReceiptCode; fromLink: boolean }) | null
+  >(null);
 
-  const unlockWithCode = useCallback(
-    (input: string): "ok" | "format" | "typo" => {
-      const parsed = parseReceiptCode(input);
+  const unlockWith = useCallback(
+    (input: string, fromLink: boolean): "ok" | "format" | "typo" => {
+      const parsed = parseReceiptInput(input);
       if (!parsed.ok) return parsed.error;
       const key = receiptKeyFromCode(parsed.code, id);
-      setTyped({ ...key, code: parsed.code });
+      setTyped({ ...key, code: parsed.code, fromLink });
       // Without the link, it is this key that opens the order.
       typedKeys.set(id, key);
       void queryClient.invalidateQueries({ queryKey: viewKey(id), exact: true });
@@ -549,6 +549,23 @@ export function useReceiptUnlock(
     },
     [id, queryClient]
   );
+  const unlockWithCode = useCallback((input: string) => unlockWith(input, false), [unlockWith]);
+  // After the first effects: a development double mount must not use up the code.
+  useEffect(() => {
+    const takeCode = () => {
+      const { hash, pathname, search } = window.location;
+      const code = codeOfHash(hash);
+      if (code === null) return;
+      window.history.replaceState(null, "", pathname + search + hashWithoutCode(hash));
+      unlockWith(code, true);
+    };
+    const timer = setTimeout(takeCode);
+    const unsubscribe = subscribeHash(takeCode);
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [unlockWith]);
   const lock = useCallback(() => {
     setTyped(null);
     typedKeys.delete(id);
@@ -565,7 +582,17 @@ export function useReceiptUnlock(
   const source = picked?.source ?? null;
   const typedCode = source === "code" ? (typed?.code ?? null) : null;
   const codeTried = typed !== null;
-  return { loaded: local.loaded, key, source, typedCode, codeTried, unlockWithCode, lock };
+  const fromLink = source === "code" && typed?.fromLink === true;
+  return {
+    loaded: local.loaded,
+    key,
+    source,
+    typedCode,
+    codeTried,
+    fromLink,
+    unlockWithCode,
+    lock,
+  };
 }
 
 /**

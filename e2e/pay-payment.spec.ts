@@ -45,7 +45,7 @@ test("a customer without an account pays a merchant's payment", async ({
     "href",
     `${THANKS}?payment_id=${paymentIdOf(link)}`
   );
-  const receipt = customerPage.getByRole("button", { name: "Download receipt" });
+  const receipt = customerPage.getByRole("button", { name: "Save receipt" });
   const download = customerPage.waitForEvent("download");
   await receipt.click();
   expect((await download).suggestedFilename()).toMatch(/^antigone-receipt-pay_[0-9a-f]{32}\.pdf$/);

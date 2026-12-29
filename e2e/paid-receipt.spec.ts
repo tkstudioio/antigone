@@ -4,6 +4,7 @@ import {
   expectRefunded,
   hasFaucetToken,
   openReceipt,
+  openReceiptLink,
   paymentIdOf,
   PAYING_TIMEOUT_MS,
   receiptCodeOf,
@@ -52,6 +53,12 @@ test("the receipt code opens the receipt and its refund anywhere", async ({
   await expect(locked).toBeVisible();
   await expect(report).toHaveCount(0);
   await expect(other.getByText(PAYMENT.reason)).toHaveCount(0);
+
+  // The receipt link opens it with nothing to type.
+  const third = await openBrowser();
+  await openReceiptLink(third, link, code);
+  await expect(third.getByRole("button", { name: "Report a problem" })).toBeVisible();
+  await expect(third.getByRole("button", { name: "Save receipt" })).toBeVisible();
 
   await refundEverything(page, PAYMENT.sats);
   await other.reload();

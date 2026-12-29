@@ -4,12 +4,12 @@ import { Card, CardContent, CardHeader, CardTitle } from "@tkstudio/design-syste
 import { KeyRound } from "lucide-react";
 
 import { CopyButton } from "@/components/common/copy-button";
-import { DownloadReceiptButton } from "@/components/download-receipt-button";
+import { SaveReceiptButton } from "@/components/save-receipt-button";
 import type { ReceiptPdfData } from "@/lib/receipt-pdf";
 
-/** Why to keep it: the code derives the buyer key, and the PDF carries the code. */
-const KEEP_RECEIPT_NOTE =
-  "Save the PDF or the receipt code. Without one of them this receipt cannot be recovered, not even by us.";
+/** Why to keep it, and to keep it private: the code derives the buyer key, and the PDF carries the code. */
+export const KEEP_RECEIPT_NOTE =
+  "Save this receipt: you need it to collect a refund. Anyone who has it can collect it too.";
 
 /** How to keep the receipt: the PDF first, the code as a plain copy. The code is never shown. */
 export function KeepReceipt({ code, pdfData }: { code: string; pdfData: ReceiptPdfData }) {
@@ -17,7 +17,7 @@ export function KeepReceipt({ code, pdfData }: { code: string; pdfData: ReceiptP
     <div className="flex flex-col items-center gap-3 text-center">
       <p className="text-sm text-pretty text-muted-foreground">{KEEP_RECEIPT_NOTE}</p>
       <div className="flex flex-col items-center gap-1">
-        <DownloadReceiptButton data={pdfData} variant="link" action="primary" />
+        <SaveReceiptButton data={pdfData} variant="link" action="primary" />
         <CopyButton
           value={code}
           label="Copy receipt code"
@@ -32,7 +32,7 @@ export function KeepReceipt({ code, pdfData }: { code: string; pdfData: ReceiptP
 
 /**
  * "Keep your receipt" as a card of its own, for the stages without the paper receipt
- * (`ReceiptTicket` has the same part): download the PDF, copy the code, and why it matters.
+ * (`ReceiptTicket` has the same part): save the PDF, copy the code, and why it matters.
  * The code derives the buyer key, so it is the only way to manage this payment from another device.
  * There is no input and no gate.
  */

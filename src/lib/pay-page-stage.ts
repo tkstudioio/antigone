@@ -80,6 +80,8 @@ export function payPageStage(input: {
   /** The registration failed: "final" when the gateway refused it (409), else retryable. */
   registerFailed: false | "retry" | "final";
   key: { source: ReceiptKeySource; ours: boolean } | null;
+  /** The key comes from a receipt link (`codeOfHash`), not from this browser or the buyer's typing. */
+  keyFromLink: boolean;
   /** A `pay:<id>` record exists for the key in use. */
   hasLocalRecord: boolean;
   verification: VerificationState;
@@ -164,6 +166,8 @@ export function payPageStage(input: {
       return input.hasLocalRecord ? expired : { kind: "pay-blocked" };
     // Nothing here says which order this must be: the receipt code opens it, but does not pay it.
     if (input.linkPin === "none") return { kind: "incomplete" };
+    // Whoever sent the link may hold the code too, and with it the refunds: a link never asks for money.
+    if (input.keyFromLink) return { kind: "locked", unpaid: true };
     // Never ask for money without having just looked whether it is already there.
     if (input.coinRead === "pending") return { kind: "verifying" };
     if (input.coinRead === "failed") return { kind: "unverifiable" };

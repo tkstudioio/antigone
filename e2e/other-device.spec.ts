@@ -7,6 +7,7 @@ import {
   hasFaucetToken,
   openInWallet,
   openReceipt,
+  openReceiptLink,
   paymentIdOf,
   paymentQr,
   receiptCodeOf,
@@ -45,6 +46,14 @@ test("a payment started on one device continues on another", async ({
   expect(parseStoredLink(stored) !== null, "a link is stored").toBe(true);
   // The count only: the records hold receipt codes.
   expect(JSON.parse(stored!).keys.length, "keys stored").toBe(0);
+  await expect(paymentQr(other)).toHaveCount(0);
+  await expect(openInWallet(other)).toHaveCount(0);
+
+  // Its sender may hold the code too, and with it the refunds: a receipt link never asks for money.
+  await openReceiptLink(other, link, code);
+  await expect(
+    other.getByRole("heading", { name: "This payment was started on another device" })
+  ).toBeVisible();
   await expect(paymentQr(other)).toHaveCount(0);
   await expect(openInWallet(other)).toHaveCount(0);
 

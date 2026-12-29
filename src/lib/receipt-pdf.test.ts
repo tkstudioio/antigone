@@ -50,7 +50,7 @@ const data: ReceiptPdfData = {
   arbitrateBy: new Date("2026-12-27T10:00:00Z"),
   network: "mutinynet",
   code: "0123-4567-89AB-CDEF-0123-4567-89AB-CDEF-AAAA",
-  receiptUrl: "https://example.com/pay/pay_x",
+  receiptUrl: "https://example.com/pay/pay_x#c=1.2&r=0123456789ABCDEF0123456789ABCDEFAAAA",
   recovery: "agpay1." + "Ab0_-".repeat(320),
 };
 
@@ -78,7 +78,7 @@ describe("receiptPdfSections", () => {
   it("holds the code and the warning", () => {
     const flat = rows("Receipt code").flat();
     expect(flat).toContain(data.code);
-    expect(flat).toContain("Private receipt code: keep it secret, it controls this payment");
+    expect(flat).toContain("Keep this receipt private: anyone who has it can collect your refund");
   });
 
   it("prints the recovery data only when there is some", () => {
@@ -211,7 +211,8 @@ describe("receiptPdfData", () => {
       network: "mutinynet",
       code: "0123-AAAA",
     });
-    // The printed page carries the check of the order this browser verified.
+    // The link carries the check of the order this browser verified, and the code.
+    expect(data.receiptUrl).toMatch(/&r=0123AAAA$/);
     const order = { ...view, merchantPubkey: merchant.pubkey, amount: 100_000 };
     expect(isLinkOf(data.receiptUrl, "https://pay.example", order)).toBe(true);
     expect(
