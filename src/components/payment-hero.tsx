@@ -27,7 +27,9 @@ import { formatDateTime } from "@/components/common/format";
 import { StatusHero } from "@/components/common/status-hero";
 import { CosignReleaseCard } from "@/components/cosign-release-card";
 import { wasCancelled, type MerchantPaymentDetail } from "@/hooks/payments";
+import { priceFirst, valueText, type RatedAmount } from "@/lib/amount-unit";
 import type { VerifiedPayment } from "@/lib/contract/verify";
+import type { Price } from "@/lib/rate/money";
 import { formatPrice, formatSats } from "@/lib/utils";
 
 const day = (iso: string | null) =>
@@ -42,6 +44,8 @@ export function PaymentHero({
   payment,
   verified,
   terms,
+  price,
+  rated,
   coin,
   stranded,
   checkoutUrl,
@@ -49,15 +53,22 @@ export function PaymentHero({
   payment: MerchantPaymentDetail;
   verified: VerifiedPayment | null;
   terms: { amount: number | null; fee: number | null; claimAt: string | null };
+  /** The price to show; null for a sats payment, and where its rate failed the check. */
+  price: Price | null;
+  /** Set once the rate is verified: sats figures then show their value beside them. */
+  rated: RatedAmount | null;
   coin: string | null;
   /** The payment's coin was put on-chain: nothing here can move it any more. Null: not known. */
   stranded: boolean | null;
   checkoutUrl: string;
 }) {
-  const net = formatSats(
-    terms.amount === null || terms.fee === null ? null : terms.amount - terms.fee
-  );
+  const netSats = terms.amount === null || terms.fee === null ? null : terms.amount - terms.fee;
+  const net = formatSats(netSats);
+  // In a sentence the sats, which are what moves; in the amount slot the price first.
   const gross = formatSats(terms.amount);
+  const total = priceFirst(price, terms.amount);
+  const whole = { amount: total.main, amountNote: total.under };
+  const received = { amount: net, amountNote: valueText(netSats, rated) };
   const arrives = day(terms.claimAt);
 
   if (stranded) {
@@ -67,7 +78,7 @@ export function PaymentHero({
         icon={<Unlink />}
         title="Funds forced off the network"
         description={`Someone moved this payment onto the Bitcoin blockchain, so it can't be paid out, refunded or reviewed from here. Only you and the customer can move it, together: contact support, and don't ship if you haven't yet.${coin ? " Another transfer to this payment is still here." : ""}`}
-        amount={gross}
+        {...whole}
       />
     );
   }
@@ -85,7 +96,7 @@ export function PaymentHero({
         icon={<Unlink />}
         title="Check these funds first"
         description="Funds of this payment were moved onto the Bitcoin blockchain, where they can't be paid out from here. Unlock your account so this page can check whether they are the payment itself. Don't ship until then."
-        amount={gross}
+        {...whole}
       />
     );
   }
@@ -110,7 +121,7 @@ export function PaymentHero({
                 ? `${arrived} arrived, but had already expired on the network. Don't ship: contact support to recover it.`
                 : `${arrived} arrived about to expire on the network. Once renewed, usually by itself, it counts as paid. Don't ship until this says Paid.`
           }
-          amount={gross}
+          {...whole}
         />
       );
     }
@@ -120,7 +131,7 @@ export function PaymentHero({
         icon={<Hourglass />}
         title="Paid less than asked"
         description={`${formatPrice(payment.paidAmount)} of ${gross} arrived. Refund it, or keep it as it is once the review period ends.`}
-        amount={gross}
+        {...whole}
       />
     );
   }
@@ -133,7 +144,7 @@ export function PaymentHero({
           icon={<Link2 />}
           title="Waiting for the customer"
           description={`Show them the QR or send the link. It can be opened until ${formatDateTime(payment.expiresAt)}.`}
-          amount={gross}
+          {...whole}
           actions={<CancelPaymentLinkButton id={payment.id} />}
         >
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
@@ -172,7 +183,7 @@ export function PaymentHero({
           icon={<Spinner />}
           title="Customer is paying"
           description="They have a few minutes to finish. This page updates by itself."
-          amount={gross}
+          {...whole}
         />
       );
 
@@ -189,7 +200,7 @@ export function PaymentHero({
                 : `Get ${net} now instead of waiting for the review period to end.`
             }
             amountLabel="You receive"
-            amount={net}
+            {...received}
             actions={
               <CosignReleaseCard
                 paymentId={payment.id}
@@ -212,7 +223,7 @@ export function PaymentHero({
               : `${net} reach your wallet automatically when the review period ends.`
           }
           amountLabel="You receive"
-          amount={net}
+          {...received}
         />
       );
 
@@ -225,7 +236,7 @@ export function PaymentHero({
           title="Paid out"
           description={`${net} ${payment.settledAt ? `reached your wallet on ${day(payment.settledAt)}` : "reached your wallet"}.`}
           amountLabel="You received"
-          amount={net}
+          {...received}
           actions={
             <Button variant="outline" action="muted" asChild>
               <Link href={payout ? `/wallet?tx=${payout}` : "/wallet"}>
@@ -251,6 +262,7 @@ export function PaymentHero({
           description={`${payment.refundedAmount === null ? "The payment" : formatPrice(payment.refundedAmount)} went back to the customer${payment.settledAt ? ` on ${day(payment.settledAt)}` : ""}.${partial ? " You received the rest, minus the service fee." : ""}`}
           amountLabel="Refunded"
           amount={payment.refundedAmount === null ? undefined : formatPrice(payment.refundedAmount)}
+          amountNote={valueText(payment.refundedAmount, rated)}
         />
       );
     }
@@ -262,7 +274,7 @@ export function PaymentHero({
           icon={<Scale />}
           title="Under review"
           description="The customer asked for a review. Reply below; if you cannot agree, an independent reviewer decides."
-          amount={gross}
+          {...whole}
         />
       );
 
@@ -273,7 +285,7 @@ export function PaymentHero({
           icon={<Scale />}
           title="Review closed"
           description={`An independent reviewer closed the review${payment.settledAt ? ` on ${day(payment.settledAt)}` : ""}.`}
-          amount={gross}
+          {...whole}
         />
       );
 
@@ -289,7 +301,7 @@ export function PaymentHero({
               ? "Nobody can pay this link anymore."
               : "The customer did not pay in time. Create a new payment to try again."
           }
-          amount={gross}
+          {...whole}
         />
       );
     }

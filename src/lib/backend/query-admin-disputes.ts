@@ -8,8 +8,11 @@ import {
   actionOf,
   toSignedActionRecord,
 } from "@/lib/backend/signed-action-record";
+import { storedPrice, storedRate } from "@/lib/backend/query-payments";
 import { contractVersionOf } from "@/lib/contract/versions";
 import { parseFlags, type PaymentFlag } from "@/lib/payment-flags";
+import type { Price } from "@/lib/rate/money";
+import type { Rate } from "@/lib/rate/rate";
 import { EVENT_TYPE_FOR } from "@/lib/webhooks/events";
 
 export const ADMIN_DISPUTES_PAGE_SIZE = 20;
@@ -87,6 +90,12 @@ export type AdminDisputeDetail = AdminDisputeRow & {
   buyerPubkey: string | null;
   description: string;
   contractAddress: string | null;
+  /**
+   * What the payment was asked in a currency and the quotes that gave its sats; null for a sats one.
+   * The gateway's words until the arbiter's browser verifies the rate against the contract.
+   */
+  price: Price | null;
+  rate: Rate | null;
   /** The contract version the payment pinned (`contractVersionOf`, 64 hex): a label for the registry. */
   contractVersion: string;
   contractParams: unknown;
@@ -115,6 +124,7 @@ export async function getAdminDispute(id: string): Promise<AdminDisputeDetail | 
   });
   if (!p) return null;
   const flags = parseFlags(p.flags);
+  const price = storedPrice(p);
   return {
     id: p.id,
     merchantName: p.merchant.displayName,
@@ -129,6 +139,8 @@ export async function getAdminDispute(id: string): Promise<AdminDisputeDetail | 
     buyerPubkey: p.buyerPubkey,
     description: p.description,
     contractAddress: p.contractAddress,
+    price,
+    rate: price ? storedRate(p.rate) : null,
     contractVersion: contractVersionOf(p.artifact, p.disputedArtifact),
     contractParams: p.contractParams ? (JSON.parse(p.contractParams) as unknown) : null,
     reference: p.reference,

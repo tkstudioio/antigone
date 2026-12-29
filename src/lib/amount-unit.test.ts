@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { amountText, createAmountUnitStore, lineText } from "./amount-unit";
+import {
+  amountText,
+  createAmountUnitStore,
+  lineText,
+  priceFirst,
+  valueText,
+  withValue,
+} from "./amount-unit";
 import type { Price } from "./rate/money";
 
 const price: Price = { currency: "EUR", value: 5_000 };
@@ -42,6 +49,40 @@ describe("lineText", () => {
   it("never throws", () => {
     const zero: Price = { currency: "EUR", value: 0 };
     expect(lineText({ price: zero, amount, unit: "sats", value: 1 })).toBe("—");
+  });
+});
+
+describe("priceFirst", () => {
+  it("shows a sats payment in sats alone", () => {
+    expect(priceFirst(null, amount)).toEqual({ main: "110,805 sats", under: null });
+  });
+  it("shows only the price of a payment nobody opened yet", () => {
+    expect(priceFirst(price, null)).toEqual({ main: "€50.00", under: null });
+  });
+  it("shows the price first and the sats under it", () => {
+    expect(priceFirst(price, amount)).toEqual({ main: "€50.00", under: "110,805 sats" });
+  });
+  it("keeps two currencies apart", () => {
+    expect(priceFirst({ currency: "USD", value: 1_250 }, null).main).toBe("$12.50");
+    expect(priceFirst({ currency: "EUR", value: 1_250 }, null).main).toBe("€12.50");
+  });
+});
+
+describe("the value of sats at the payment's rate", () => {
+  const whole = { price, amount };
+  it("converts a part of the payment into its currency", () => {
+    expect(valueText(amount, whole)).toBe("€50.00");
+    expect(valueText(1_108, whole)).toBe("€0.50");
+    expect(withValue(1_108, whole)).toBe("1,108 sats (€0.50)");
+  });
+  it("is left out without a verified rate, and without sats", () => {
+    expect(valueText(1_108, null)).toBeNull();
+    expect(valueText(null, whole)).toBeNull();
+    expect(withValue(1_108, null)).toBe("1,108 sats");
+  });
+  it("never throws", () => {
+    expect(valueText(1, { price, amount: 0 })).toBeNull();
+    expect(withValue(1, { price, amount: 0 })).toBe("1 sats");
   });
 });
 

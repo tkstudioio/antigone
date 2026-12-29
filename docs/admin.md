@@ -45,6 +45,9 @@ what the arbiter's browser could check ([below](#what-the-dispute-page-checks)).
 merchant ([crypto/chat.md](crypto/chat.md)) is mounted below it (`DisputeChatThread`, the admin's unlocked key; the merchant and buyer keys come from the checked contract only, the arbiter is the pinned key). `pnpm db:seed:dispute` seeds a disputed and a swept payment into the
 `DATABASE_URL` database (explicit run only).
 
+The detail also returns `price` and `rate` (null for a sats payment), the gateway's words until checked; the list
+shows sats only.
+
 <a id="what-the-dispute-page-checks"></a>
 
 ## What the dispute page checks
@@ -65,6 +68,7 @@ merchant ([crypto/chat.md](crypto/chat.md)) is mounted below it (`DisputeChatThr
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Buyer's reason                         | the body signed by the contract's `buyerPk` for `POST /api/pay/<id>/dispute` (`verifyDisputeReason`); otherwise the gateway's text, labelled as not proven |
 | Merchant and buyer keys, amounts, date | the checked parameters; before the check the card is labelled "As the gateway says"                                                                        |
+| Value in the payment's currency        | `checkRate` of `price` and `rate` against the checked contract; otherwise sats only                                                                        |
 | Coin and its value                     | the network                                                                                                                                                |
 | Verdict signed                         | the record signed by this browser's own key for this payment (`verifyVerdictRecord`); any other is ignored, with a warning                                 |
 | How a closed dispute ended             | the spend of the disputed coin, read from the network (`disputeEndOf`)                                                                                     |
@@ -89,6 +93,11 @@ follows by itself: it reads the coin, and an open dispute from the gateway, ever
 refresh" when that fails over what it already shows.
 
 ## Dispute detail layout
+
+**Priced payments.** The arbiter decides in sats: the choices, the typed amount, the split, the signed spend and the
+posted `buyerAmount` are all sats. When the rate verifies ([contract.md](contract.md#rate-check)), each sats figure
+of the page (title, amount, fee, coin, split, confirmation, signed verdict) carries its value at the payment's rate
+beside it (`valueText` / `withValue`, `src/lib/amount-unit.ts`). It never enables or disables anything.
 
 The title is `Dispute · {merchant} · {amount}` (never the raw id); the header has a "Go to verdict" anchor while a verdict is pending. The left column reads in decision order: flags, the buyer's reason (with who signed it), the signed verdict if any, the E2E chat, and **then** the verdict form (`#verdict`). The right column holds the payment facts (the merchant name links to `/admin/merchants?search={pubkey}`) and a collapsed "Technical details" card (contract address and the raw stored parameters, marked as not checked until the check passed).
 

@@ -612,6 +612,42 @@ describe("a payment priced in a currency", () => {
     }
   });
 
+  it("lists unopened, paid and sats payments, two currencies side by side", async () => {
+    const pubkey = await merchant();
+    const euros = await create(pubkey);
+    const dollars = (
+      await mutations.createPayment(pubkey, {
+        price: { currency: "USD", value: 1_250 },
+        description: "Coffee",
+      })
+    ).payment;
+    const sats = (await mutations.createPayment(pubkey, { amount: 100_000, description: "Tea" }))
+      .payment;
+    const { paymentQuoteMac } = await import("@/lib/crypto/payment-seal");
+    const quote = { id: dollars.id, amount: 20_000, fee: 330, rate: "{}" };
+    await db.payment.update({
+      where: { id: dollars.id, status: "created", currency: { not: null } },
+      data: {
+        status: "paid",
+        amount: quote.amount,
+        fee: quote.fee,
+        rate: quote.rate,
+        quoteMac: paymentQuoteMac(quote),
+        paidAmount: BigInt(quote.amount),
+      },
+    });
+
+    const rows = new Map((await list(pubkey)).data.map((row) => [row.id, row]));
+    expect(rows.get(euros.id)).toMatchObject({ price, amount: null, altered: false });
+    expect(rows.get(dollars.id)).toMatchObject({
+      price: { currency: "USD", value: 1_250 },
+      amount: 20_000,
+      paidAmount: 20_000,
+      altered: false,
+    });
+    expect(rows.get(sats.id)).toMatchObject({ price: null, amount: 100_000, altered: false });
+  });
+
   it("answers the stored rate, and null for one that does not parse", async () => {
     const pubkey = await merchant();
     const { paymentQuoteMac } = await import("@/lib/crypto/payment-seal");

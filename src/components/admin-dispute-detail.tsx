@@ -42,7 +42,9 @@ import type { DisputeEnd } from "@/lib/contract/history";
 import { MISMATCH_LABELS } from "@/lib/contract/verify";
 import { disputeAccess, verifyDisputeReason, verifyVerdictRecord } from "@/lib/dispute-evidence";
 import type { PaymentStatus } from "@/lib/payment-status";
-import { formatPrice, formatSats } from "@/lib/utils";
+import { valueText, withValue, type RatedAmount } from "@/lib/amount-unit";
+import { checkRate } from "@/lib/rate/check";
+import { formatSats } from "@/lib/utils";
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -50,6 +52,24 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className="min-w-0 text-sm text-foreground">{children}</dd>
     </div>
+  );
+}
+
+function SatsFact({
+  label,
+  sats,
+  rated,
+}: {
+  label: string;
+  sats: number | null;
+  rated: RatedAmount | null;
+}) {
+  const value = valueText(sats, rated);
+  return (
+    <Fact label={label}>
+      <span className="tabular-nums">{formatSats(sats)}</span>
+      {value && <span className="block text-xs text-muted-foreground tabular-nums">{value}</span>}
+    </Fact>
   );
 }
 
@@ -99,12 +119,18 @@ export function AdminDisputeDetail({ params }: { params: Promise<{ id: string }>
   );
 }
 
-function VerdictSigned({ body }: { body: { buyerAmount: number; txid: string } }) {
+function VerdictSigned({
+  body,
+  rated,
+}: {
+  body: { buyerAmount: number; txid: string };
+  rated: RatedAmount | null;
+}) {
   return (
     <Alert action="positive">
       <AlertTitle>Verdict signed</AlertTitle>
       <AlertDescription>
-        Buyer {formatPrice(body.buyerAmount)}, transaction{" "}
+        Buyer {withValue(body.buyerAmount, rated)}, transaction{" "}
         <span className="font-mono text-xs break-all">{body.txid}</span>
       </AlertDescription>
     </Alert>
@@ -118,8 +144,10 @@ function VerdictSigned({ body }: { body: { buyerAmount: number; txid: string } }
 function VerdictNotRecorded({
   dispute,
   submit,
+  rated,
 }: {
   dispute: Dispute;
+  rated: RatedAmount | null;
   submit: ReturnType<typeof useSubmitVerdict>;
 }) {
   const { error } = submit;
@@ -138,7 +166,7 @@ function VerdictNotRecorded({
           <p className="font-mono text-xs break-all">{txid}</p>
           <p>
             {lost
-              ? `The buyer's share is ${formatPrice(buyerAmount)}. The gateway takes no record for this dispute any more: keep the transaction id above.`
+              ? `The buyer's share is ${withValue(buyerAmount, rated)}. The gateway takes no record for this dispute any more: keep the transaction id above.`
               : message}
           </p>
           {!lost && (
@@ -166,7 +194,15 @@ const ENDED_TEXT: Record<DisputeEnd, string> = {
 };
 
 /** What this browser established about the dispute, and what is still only the gateway's word. */
-function CheckBanner({ check, closed }: { check: DisputeCheck; closed: boolean }) {
+function CheckBanner({
+  check,
+  closed,
+  rated,
+}: {
+  check: DisputeCheck;
+  closed: boolean;
+  rated: RatedAmount | null;
+}) {
   return match(check)
     .with(
       { status: "verified" },
@@ -190,8 +226,8 @@ function CheckBanner({ check, closed }: { check: DisputeCheck; closed: boolean }
           <Alert action="positive" icon={<ShieldCheck />}>
             <AlertTitle>Checked in this browser</AlertTitle>
             <AlertDescription>
-              The contract names your key and this payment, and {formatPrice(coin.value)} are held
-              in it on the network. Names and the description are the gateway&apos;s words.
+              The contract names your key and this payment, and {withValue(coin.value, rated)} are
+              held in it on the network. Names and the description are the gateway&apos;s words.
             </AlertDescription>
           </Alert>
         ) : held ? (
@@ -215,9 +251,9 @@ function CheckBanner({ check, closed }: { check: DisputeCheck; closed: boolean }
           <Alert action="warning" icon={<ShieldAlert />}>
             <AlertTitle>The disputed funds were put on-chain: no verdict can move them</AlertTitle>
             <AlertDescription>
-              {formatPrice(stranded.value)} left Arkade for the Bitcoin blockchain, which anybody
-              can force. Only the merchant and the buyer can move them now, by signing together: use
-              the conversation below to help them agree.
+              {withValue(stranded.value, rated)} left Arkade for the Bitcoin blockchain, which
+              anybody can force. Only the merchant and the buyer can move them now, by signing
+              together: use the conversation below to help them agree.
             </AlertDescription>
           </Alert>
         ) : proven ? (
@@ -362,6 +398,13 @@ function DisputeView({ dispute: d, refreshFailed }: { dispute: Dispute; refreshF
   const verified = check.status === "verified" ? check.verified : null;
   const coin = check.status === "verified" ? check.coin : null;
   const params = verified?.params ?? null;
+  // Values in the payment's currency only for a rate this browser verified against the checked
+  // contract: the price and the quotes are the gateway's words until then. Sats are what is decided.
+  const rated = useMemo(() => {
+    if (!params) return null;
+    const result = checkRate({ price: d.price, rate: d.rate, params });
+    return result.status === "ok" ? result : null;
+  }, [d.price, d.rate, params]);
   const verdict = useMemo(
     () => (key ? verifyVerdictRecord(d.verdictAction, key.pubkey, d.id) : null),
     [d.verdictAction, d.id, key]
@@ -395,7 +438,7 @@ function DisputeView({ dispute: d, refreshFailed }: { dispute: Dispute; refreshF
   return (
     <>
       <DisputeHeader
-        title={`Dispute · ${d.merchantName} · ${formatSats(d.amount)}`}
+        title={`Dispute · ${d.merchantName} · ${rated ? withValue(rated.amount, rated) : formatSats(d.amount)}`}
         actions={
           access.verdictForm ? (
             <Button asChild variant="outline" action="muted">
@@ -430,7 +473,7 @@ function DisputeView({ dispute: d, refreshFailed }: { dispute: Dispute; refreshF
             }}
           />
 
-          <CheckBanner check={check} closed={access.closed} />
+          <CheckBanner check={check} closed={access.closed} rated={rated} />
 
           <ReasonCard
             dispute={d}
@@ -439,9 +482,9 @@ function DisputeView({ dispute: d, refreshFailed }: { dispute: Dispute; refreshF
           />
 
           {verdict?.ok ? (
-            <VerdictSigned body={verdict.body} />
+            <VerdictSigned body={verdict.body} rated={rated} />
           ) : (
-            <VerdictNotRecorded dispute={d} submit={submit} />
+            <VerdictNotRecorded dispute={d} submit={submit} rated={rated} />
           )}
           {d.verdictAction && verdict && !verdict.ok ? (
             <Alert action="negative" icon={<ShieldAlert />}>
@@ -455,7 +498,7 @@ function DisputeView({ dispute: d, refreshFailed }: { dispute: Dispute; refreshF
               <AlertTitle>Disputed funds are still there</AlertTitle>
               <AlertDescription>
                 A verdict of yours is recorded, but the network still shows{" "}
-                {formatPrice(coin.value)} in the disputed contract. Decide on them before the
+                {withValue(coin.value, rated)} in the disputed contract. Decide on them before the
                 deadline, or they go back to the buyer.
               </AlertDescription>
             </Alert>
@@ -486,6 +529,7 @@ function DisputeView({ dispute: d, refreshFailed }: { dispute: Dispute; refreshF
               dispute={d}
               params={params}
               coinValue={coin?.value ?? null}
+              rated={rated}
               submit={submit}
             />
           )}
@@ -524,17 +568,9 @@ function DisputeView({ dispute: d, refreshFailed }: { dispute: Dispute; refreshF
                   )}
                 </Fact>
                 <div className="grid grid-cols-3 gap-3">
-                  <Fact label="Amount">
-                    <span className="tabular-nums">{formatSats(facts.amount)}</span>
-                  </Fact>
-                  <Fact label="Fee">
-                    <span className="tabular-nums">{formatSats(facts.fee)}</span>
-                  </Fact>
-                  <Fact label="Coin">
-                    <span className="tabular-nums">
-                      {facts.coinValue === null ? "—" : formatPrice(facts.coinValue)}
-                    </span>
-                  </Fact>
+                  <SatsFact label="Amount" sats={facts.amount} rated={rated} />
+                  <SatsFact label="Fee" sats={facts.fee} rated={rated} />
+                  <SatsFact label="Coin" sats={facts.coinValue} rated={rated} />
                 </div>
                 <Fact label="Coin outpoint">
                   {facts.coin ? (

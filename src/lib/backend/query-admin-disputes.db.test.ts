@@ -44,7 +44,8 @@ async function payment(
   merchantPubkey: string,
   status: PaymentStatus,
   arbitrateByMin: number,
-  flags: string | null = null
+  flags: string | null = null,
+  priced: { currency?: "USD"; priceValue?: number; rate?: string; quoteMac?: string } = {}
 ) {
   const id = `pay_${String(++seq).padStart(32, "0")}`;
   await db.payment.create({
@@ -54,6 +55,7 @@ async function payment(
       nonce: "00".repeat(32),
       amount: 1000,
       fee: 330,
+      ...priced,
       feeBps: 100,
       description: "test",
       successUrl: "https://example.com/ok",
@@ -155,6 +157,39 @@ describe("admin disputes", () => {
       expect(await transition(id, "paid", end)).toBe(true);
       expect((await getDetail(id)).status).toBe(404);
     }
+  });
+
+  it("detail answers the price and the rate of a priced payment, and nulls for a sats one", async () => {
+    asAdmin();
+    const m = await merchant("Shop");
+    const sats = await payment(m, "disputed", 5);
+    const rate = {
+      fixedAt: 1,
+      quotes: [
+        {
+          symbol: "BTC/USD",
+          price: "100000000000000000000000",
+          timestamp: 1,
+          nonce: "1",
+          expiry: 2,
+          signature: "ab".repeat(64),
+        },
+      ],
+    };
+    const priced = await payment(m, "disputed", 5, null, {
+      currency: "USD",
+      priceValue: 100,
+      rate: JSON.stringify(rate),
+      // The arbiter's page checks no seal: its browser verifies the rate.
+      quoteMac: "00",
+    });
+
+    expect(await (await getDetail(priced)).json()).toMatchObject({
+      amount: 1000,
+      price: { currency: "USD", value: 100 },
+      rate,
+    });
+    expect(await (await getDetail(sats)).json()).toMatchObject({ price: null, rate: null });
   });
 
   it("rejects a non-admin session (403) and no session (401)", async () => {

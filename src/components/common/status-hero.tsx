@@ -33,6 +33,7 @@ export function StatusHero({
   description,
   amount,
   amountLabel,
+  amountNote,
   actions,
   children,
   className,
@@ -46,6 +47,8 @@ export function StatusHero({
   amount?: string;
   /** A short caption above the amount, e.g. "You receive". */
   amountLabel?: string;
+  /** A line under the amount: its sats, or its value in the payment's currency. */
+  amountNote?: string | null;
   actions?: React.ReactNode;
   children?: React.ReactNode;
   className?: string;
@@ -80,6 +83,9 @@ export function StatusHero({
           <div className="flex shrink-0 flex-col sm:items-end">
             {amountLabel && <span className="text-xs text-muted-foreground">{amountLabel}</span>}
             <Amount>{amount}</Amount>
+            {amountNote && (
+              <span className="text-sm text-muted-foreground tabular-nums">{amountNote}</span>
+            )}
           </div>
         )}
       </div>

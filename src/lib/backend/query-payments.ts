@@ -157,6 +157,7 @@ export type MerchantPaymentRow = Pick<
   | "reference"
   | "status"
   | "amount"
+  | "price"
   | "paidAmount"
   | "refundedAmount"
   | "flags"
@@ -230,6 +231,7 @@ export async function listMerchantPayments(
         reference: altered ? null : row.reference,
         status: row.status,
         amount: row.amount,
+        price: storedPrice(row),
         paidAmount: row.paidAmount === null ? null : Number(row.paidAmount),
         refundedAmount: row.refundedAmount === null ? null : Number(row.refundedAmount),
         flags: parseFlags(row.flags),

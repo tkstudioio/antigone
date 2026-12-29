@@ -38,6 +38,7 @@ import type { AdminDisputeDetail } from "@/lib/backend/query-admin-disputes";
 import type { PaymentParams } from "@/lib/contract/params";
 import { CONTRACT_DUST } from "@/lib/contract/fee";
 import { computeVerdictSplit } from "@/lib/verdict";
+import { valueText, withValue, type RatedAmount } from "@/lib/amount-unit";
 import { cn, formatPrice } from "@/lib/utils";
 
 const LABEL = { merchant: "Merchant", buyer: "Buyer", fee: "Gateway fee" } as const;
@@ -51,11 +52,24 @@ const PRESETS: { value: Preset; title: string }[] = [
   { value: "custom", title: "Choose an amount" },
 ];
 
-function Stat({ label, value }: { label: string; value: string }) {
+/** One leg of the split in sats, with its value under it where the payment's rate is verified. */
+function Stat({
+  label,
+  sats,
+  rated,
+}: {
+  label: string;
+  sats: number | null;
+  rated: RatedAmount | null;
+}) {
+  const value = valueText(sats, rated);
   return (
     <div className="flex flex-col gap-1 rounded-md border border-border bg-muted/40 p-3">
       <span className="text-xs text-muted-foreground">{label}</span>
-      <span className="font-sans-semibold text-heading tabular-nums">{value}</span>
+      <span className="font-sans-semibold text-heading tabular-nums">
+        {sats === null ? "—" : formatPrice(sats)}
+      </span>
+      {value && <span className="text-xs text-muted-foreground tabular-nums">{value}</span>}
     </div>
   );
 }
@@ -71,11 +85,14 @@ export function AdminVerdictForm({
   dispute,
   params,
   coinValue,
+  rated,
   submit,
 }: {
   dispute: AdminDisputeDetail;
   params: Pick<PaymentParams, "amount" | "fee">;
   coinValue: number | null;
+  /** Set once the payment's rate is verified: shown beside the sats, never signed. */
+  rated: RatedAmount | null;
   /** The page's: its outcome must outlive this form, which goes away with the coin. */
   submit: ReturnType<typeof useSubmitVerdict>;
 }) {
@@ -158,7 +175,9 @@ export function AdminVerdictForm({
               />
               <InputGroupAddon>sats</InputGroupAddon>
             </InputGroup>
-            <FieldDescription>Up to {formatPrice(max)} (the coin minus the fee).</FieldDescription>
+            <FieldDescription>
+              Up to {withValue(max, rated)} (the coin minus the fee).
+            </FieldDescription>
           </Field>
         )}
         {error && preset !== "custom" && (
@@ -170,9 +189,9 @@ export function AdminVerdictForm({
 
         {buyerAmount !== null && (
           <dl className="grid grid-cols-3 gap-3" aria-label="Resulting split">
-            <Stat label="Merchant" value={split ? formatPrice(split.merchant) : "—"} />
-            <Stat label="Buyer" value={split ? formatPrice(split.buyer) : "—"} />
-            <Stat label="Gateway fee" value={formatPrice(fee)} />
+            <Stat label="Merchant" sats={split?.merchant ?? null} rated={rated} />
+            <Stat label="Buyer" sats={split?.buyer ?? null} rated={rated} />
+            <Stat label="Gateway fee" sats={fee} rated={rated} />
           </dl>
         )}
 
@@ -236,7 +255,7 @@ export function AdminVerdictForm({
                           <li key={i} className="flex justify-between gap-3 px-3 py-2">
                             <span>{LABEL[p.to]}</span>
                             <span className="font-sans-medium text-foreground tabular-nums">
-                              {formatPrice(p.amount)}
+                              {withValue(p.amount, rated)}
                             </span>
                           </li>
                         ))}

@@ -38,7 +38,9 @@ import { PaymentStatusBadge, paymentStatusLabel } from "@/components/payment-sta
 import { useMerchantPayments } from "@/hooks/payments";
 import { actionableFlags, flagText, rowNeedsAttention } from "@/lib/payment-flag-text";
 import { PAYMENT_STATUSES } from "@/lib/payment-status";
-import { formatPrice, formatSats } from "@/lib/utils";
+import { priceFirst } from "@/lib/amount-unit";
+import type { Price } from "@/lib/rate/money";
+import { formatPrice } from "@/lib/utils";
 
 /**
  * `attention` is not a status: the API filters by status only, so it is applied here, to the rows
@@ -67,6 +69,17 @@ function Rows() {
 }
 
 /** The merchant's payments, newest first: `?page`, `?status` and `?search` live in the URL. */
+/** The row's total: a priced one reads as its price, with the sats under it once it has them. */
+function Total({ price, amount }: { price: Price | null; amount: number | null }) {
+  const { main, under } = priceFirst(price, amount);
+  return (
+    <>
+      {main}
+      {under && <span className="block text-xs text-muted-foreground">{under}</span>}
+    </>
+  );
+}
+
 export function PaymentsTable() {
   return (
     <Card size="sm" className="gap-0 py-0">
@@ -303,7 +316,7 @@ function PaymentsContent() {
                         </div>
                       </TableCell>
                       <TableCell align="right" className="whitespace-nowrap tabular-nums">
-                        {formatSats(row.amount)}
+                        <Total price={row.price} amount={row.amount} />
                         {row.paidAmount !== null && row.paidAmount !== row.amount && (
                           <span className="block text-xs text-muted-foreground">
                             received {formatPrice(row.paidAmount)}

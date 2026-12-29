@@ -259,7 +259,9 @@ server-side. The whole row is clickable (and its description is a real link for 
 description and reference, status badge (merchant labels, below), "Customer confirmed" when the buyer stored a release
 that parses (`parseBuyerRelease`; legacy contract versions only), the flags the merchant can act on (each row carries
 `extraCoins`, null when what is stored cannot be read), amount (with
-"received X" under it only when `paidAmount` differs) and created. The list refreshes every 10 s while any row
+"received X" under it only when `paidAmount` differs) and created. A priced payment's amount is its `price` with
+the sats under it once it has them (`priceFirst`, `src/lib/amount-unit.ts`); the list has no verified contract, so
+it shows the price as the gateway reports it and converts nothing. The list refreshes every 10 s while any row
 is `created` or `awaiting_payment`. A hand-edited `?page` is clamped to 1..10,000 before the request; a page past the
 last one shows "No payments on page N" with **Go to page 1**. `GET /api/merchant/payments`
 (`merchantPaymentsQuerySchema`) answers `{ data, total, pageSize }`; 422 for a bad query.
@@ -295,6 +297,14 @@ when something is wrong or the merchant must act: locked account, identity misma
 payment did not pass the check (one plain headline; the list of mismatches is collapsed under "What did not match").
 Once verified the page shows the contract's terms from the verified parameters, not from the row. **Refund, the
 customer-confirmed payout and the technical Renew are disabled unless verified**; the alert says why.
+
+**A priced payment in the detail.** The total reads as the price with the sats under it (the price alone before
+registration); the other figures (service fee, you receive, customer paid, refunded) are exact sats. Only with
+`rateCheck` `ok` do they carry their value at the payment's rate (`valueText`), and Technical details gain
+"Exchange rate" and "Rate fixed". A `bad` rate shows sats only, with `ExchangeRateWarning`, and pauses no action.
+While the contract is not verified the price is shown as reported, with no value and no rate. The line items are in
+the currency whatever the rate (they are the order), with no refund marks; "Part of it" in the refund dialog takes a
+plain amount in sats, never item by item.
 
 **Detail layout** (`PaymentDetail`, organised by task). A status hero (`PaymentHero` on `common/status-hero.tsx`: tone,
 icon, title, one line on what happens next, the amount) answers "did I get paid, how much do I receive (amount minus the

@@ -48,4 +48,11 @@ test("a merchant who prices in euros takes a payment in euros", async ({ page })
   await expect(dialog.getByText("€12.50", { exact: true })).toBeVisible();
   await expect(dialog.getByRole("img", { name: "QR code of the payment link" })).toBeVisible();
   await expect(dialog.getByLabel("Payment link")).toHaveValue(/\/pay\/pay_[0-9a-f]{32}#c=/);
+
+  // Nobody opened the link: the list and the payment show the price, with no sats to show yet.
+  await page.keyboard.press("Escape");
+  const row = page.getByRole("table", { name: "Payments" }).getByRole("row", { name: /Haircut/ });
+  await expect(row.getByRole("cell", { name: "€12.50", exact: true })).toBeVisible();
+  await row.getByRole("link", { name: /Haircut/ }).click();
+  await expect(page.getByRole("status").getByText("€12.50", { exact: true })).toBeVisible();
 });

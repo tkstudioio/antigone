@@ -44,7 +44,20 @@ import {
 } from "@/hooks/payments";
 import { extraPayments, type ExtraPayment, type ExtraState } from "@/lib/merchant/extra-payments";
 import { anchorVerification } from "@/lib/merchant/verification";
+import { priceFirst, valueText } from "@/lib/amount-unit";
+import { ExchangeRateWarning } from "@/components/checkout-stage-notices";
+import type { RateCheck } from "@/lib/rate/check";
 import { cn, formatPrice, formatSats } from "@/lib/utils";
+
+/** A figure of the summary: the exact sats, with what qualifies them under them. */
+function Figure({ main, under }: { main: React.ReactNode; under: string | null }) {
+  return (
+    <span className="flex flex-col items-end tabular-nums">
+      <span>{main}</span>
+      {under && <span className="text-xs text-muted-foreground">{under}</span>}
+    </span>
+  );
+}
 
 /** Statuses in which the payment's own funds are still in a contract (refundable, renewable). */
 const COIN_LIVE = ["awaiting_payment", "expired", "paid", "disputed"];
@@ -131,7 +144,13 @@ export function PaymentDetail({ params }: { params: Promise<{ id: string }> }) {
       );
     })
     .with({ isSuccess: true }, ({ data }) => (
-      <PaymentView payment={data} verification={verification} network={network} />
+      <PaymentView
+        payment={data}
+        verification={verification}
+        // Of the same verified contract: none once its age fails it.
+        rateCheck={verification.status === "verified" ? checked.rateCheck : null}
+        network={network}
+      />
     ))
     .otherwise(() => null);
 }
@@ -139,10 +158,13 @@ export function PaymentDetail({ params }: { params: Promise<{ id: string }> }) {
 function PaymentView({
   payment,
   verification,
+  rateCheck,
   network,
 }: {
   payment: MerchantPaymentDetail;
   verification: MerchantVerification;
+  /** Null until the contract is verified. */
+  rateCheck: RateCheck | null;
   network: ReturnType<typeof usePaymentCoin>;
 }) {
   const verified = verification.status === "verified" ? verification.verified : null;
@@ -192,6 +214,15 @@ function PaymentView({
         address: payment.contractAddress,
       };
   const { checkoutUrl } = payment;
+  // A rate that fails the check leaves sats only; it pauses no action.
+  const badRate = rateCheck?.status === "bad";
+  const price = badRate ? null : payment.price;
+  const rated = rateCheck?.status === "ok" ? rateCheck : null;
+  const total = priceFirst(price, terms.amount);
+  // The lines of a priced payment are cents, whatever the rate: they are the order.
+  const priced = payment.price
+    ? { price: payment.price, amount: terms.amount, unit: "currency" as const }
+    : null;
   const urgent = actionableFlags(flagged);
   const quietFlags = payment.flags.filter((flag) => !urgent.includes(flag));
   const partialRefund =
@@ -212,14 +243,19 @@ function PaymentView({
     !short && ["created", "awaiting_payment", "paid", "released"].includes(payment.status);
   // A breakdown is shown only when it adds up to the sats it claims to explain: what the buyer
   // received (settled), or the buyer's leg of the pending offer.
+  // Not on a priced payment: its lines are cents, the refunds sats.
   const refundedItems =
-    payment.status === "refunded"
+    !payment.price && payment.status === "refunded"
       ? refundBreakdown(payment.items, payment.refundedItems, payment.refundedAmount)
       : null;
   const offerOpen =
     payment.refundOffer !== null && (payment.status === "paid" || payment.status === "disputed");
   const offeredItems =
-    offerOpen && payment.refundOffer && payment.paidAmount !== null && terms.fee !== null
+    !payment.price &&
+    offerOpen &&
+    payment.refundOffer &&
+    payment.paidAmount !== null &&
+    terms.fee !== null
       ? refundBreakdown(
           payment.items,
           payment.refundOffer.items,
@@ -258,7 +294,8 @@ function PaymentView({
               refundAddress={payment.buyerRefundAddress}
               allowPartial={partialRefund}
               disputed={disputedNow}
-              items={payment.items}
+              // Item by item would take cents for sats: a priced payment is refunded by amount.
+              items={payment.price ? [] : payment.items}
               onOpenChange={setRefunding}
             />
           )
@@ -271,12 +308,15 @@ function PaymentView({
             payment={payment}
             verified={verified}
             terms={terms}
+            price={price}
+            rated={rated}
             coin={coin}
             stranded={stranded}
             checkoutUrl={checkoutUrl}
           />
 
           <PaymentVerificationBadge verification={verification} />
+          {badRate && <ExchangeRateWarning />}
           {fundsMissing && (
             <Alert action="warning" icon={<SearchX />}>
               <AlertTitle>We can&apos;t find this payment&apos;s funds on the network</AlertTitle>
@@ -366,30 +406,39 @@ function PaymentView({
                 items={payment.items}
                 refunds={refundedItems ?? offeredItems}
                 refundLabel={refundedItems ? "refunded" : "offered back"}
+                priced={priced}
                 className="mb-2.5 border-b border-border pb-2"
               />
               <DetailList>
                 <DetailRow label={payment.items.length > 0 ? "Total" : "Amount"}>
-                  <span className="tabular-nums">{formatSats(terms.amount)}</span>
+                  <Figure main={total.main} under={total.under} />
                 </DetailRow>
                 {payment.paidAmount !== null && payment.paidAmount !== terms.amount && (
                   <DetailRow label="Customer paid">
-                    <span className="tabular-nums">{formatPrice(payment.paidAmount)}</span>
+                    <Figure
+                      main={formatPrice(payment.paidAmount)}
+                      under={valueText(payment.paidAmount, rated)}
+                    />
                   </DetailRow>
                 )}
                 {!refundedInFull && (
                   <DetailRow label="Service fee">
-                    <span className="tabular-nums">{formatSats(terms.fee)}</span>
+                    <Figure main={formatSats(terms.fee)} under={valueText(terms.fee, rated)} />
                   </DetailRow>
                 )}
                 {payment.refundedAmount !== null && (
                   <DetailRow label="Refunded">
-                    <span className="tabular-nums">{formatPrice(payment.refundedAmount)}</span>
+                    <Figure
+                      main={formatPrice(payment.refundedAmount)}
+                      under={valueText(payment.refundedAmount, rated)}
+                    />
                   </DetailRow>
                 )}
                 {showNet && (
                   <DetailRow label={payment.status === "released" ? "You received" : "You receive"}>
-                    <span className="font-sans-semibold tabular-nums">{formatSats(net)}</span>
+                    <span className="font-sans-semibold">
+                      <Figure main={formatSats(net)} under={valueText(net, rated)} />
+                    </span>
                   </DetailRow>
                 )}
               </DetailList>
@@ -442,6 +491,7 @@ function PaymentView({
             verified={verified}
             terms={terms}
             coin={coin}
+            rated={rated}
             hiddenFlags={quietFlags}
             defaultOpen={payment.flags.includes("renew_overdue")}
           />

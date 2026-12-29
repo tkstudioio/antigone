@@ -81,7 +81,10 @@ async function signedPut(key: ReturnType<typeof testKey>, path: string, body: ob
 }
 
 /** A payment that a buyer registered for and paid (status set directly: the watcher's job). */
-async function paidPayment(claimAt = new Date(Date.now() + 3_600_000)) {
+async function paidPayment(
+  claimAt = new Date(Date.now() + 3_600_000),
+  ask: { amount: number } | { price: { currency: "EUR"; value: number } } = { amount: 100_000 }
+) {
   const feeBody = { feeBps: 100, feeAddress: arkAddress() };
   await settings.saveAdminSettings(feeBody, await signedPut(arbiter, FEE_SETTINGS_PATH, feeBody));
   const m = testKey();
@@ -96,15 +99,31 @@ async function paidPayment(claimAt = new Date(Date.now() + 3_600_000)) {
     },
   });
   const { payment } = await payments.createPayment(m.pubkey, {
-    amount: 100_000,
+    ...ask,
     description: "Two coffees",
     successUrl: "https://shop.example/ok",
     cancelUrl: "https://shop.example/cancel",
   });
   const buyer = testKey();
+  // A priced payment gets its sats here, sealed with their rate, as registration does.
+  const priced = "price" in ask;
+  const quote = { id: payment.id, amount: 100_000, fee: 1_000, rate: "{}" };
+  const { paymentQuoteMac } = await import("@/lib/crypto/payment-seal");
   await db.payment.update({
-    where: { id: payment.id },
-    data: { status: "paid", buyerPubkey: buyer.pubkey, claimAt },
+    where: priced
+      ? { id: payment.id, status: "created", currency: { not: null } }
+      : { id: payment.id },
+    data: {
+      status: "paid",
+      buyerPubkey: buyer.pubkey,
+      claimAt,
+      ...(priced && {
+        amount: quote.amount,
+        fee: quote.fee,
+        rate: quote.rate,
+        quoteMac: paymentQuoteMac(quote),
+      }),
+    },
   });
   return { id: payment.id, buyer, merchant: m };
 }
@@ -235,6 +254,22 @@ describe("POST /api/admin/disputes/[id]/verdict (storeVerdict)", () => {
     expect(JSON.parse(row.verdictAction!.body!)).toEqual({ buyerAmount: 40_000, txid: TXID });
     const detail = await adminDispute.getAdminDispute(id);
     expect(detail?.verdictAction?.pubkey).toBe(arbiter.pubkey);
+  });
+
+  it("takes a verdict on a priced payment in sats, like any other", async () => {
+    const { id } = await paidPayment(undefined, { price: { currency: "EUR", value: 5_000 } });
+    await db.payment.update({
+      where: { id },
+      data: { status: "disputed", arbitrateBy: new Date(Date.now() + 3_600_000) },
+    });
+    session = { user: { pubkey: arbiter.pubkey, isAdmin: true } };
+    expect((await verdict(id)).status).toBe(200);
+    const row = await db.payment.findUniqueOrThrow({
+      where: { id },
+      include: { verdictAction: true },
+    });
+    expect(row.currency).toBe("EUR");
+    expect(JSON.parse(row.verdictAction!.body!)).toEqual({ buyerAmount: 40_000, txid: TXID });
   });
 
   it("refuses a second verdict (409) and keeps the first", async () => {

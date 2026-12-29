@@ -21,6 +21,8 @@ import { RenewNowButton } from "@/components/renew-now-button";
 import type { MerchantPaymentDetail } from "@/hooks/payments";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import type { PaymentFlag } from "@/lib/payment-flags";
+import { rateText } from "@/lib/rate/current";
+import type { RateCheck } from "@/lib/rate/check";
 import { formatPrice } from "@/lib/utils";
 
 // The same explorer the wallet links its rows to.
@@ -72,6 +74,7 @@ export function PaymentTechnicalDetails({
   verified,
   terms,
   coin,
+  rated,
   hiddenFlags,
   defaultOpen = false,
 }: {
@@ -80,6 +83,8 @@ export function PaymentTechnicalDetails({
   terms: { claimAt: string | null; arbitrateBy: string | null; address: string | null };
   /** The payment's own coin (`txid:vout`) while it is still in a contract. */
   coin: string | null;
+  /** The rate of a priced payment, once verified in this browser. */
+  rated: Extract<RateCheck, { status: "ok" }> | null;
   /** Flags the merchant cannot act on (the actionable ones are shown on the page). */
   hiddenFlags: PaymentFlag[];
   /** Open on arrival (something here needs doing). */
@@ -147,6 +152,16 @@ export function PaymentTechnicalDetails({
             )}
 
             <DetailList>
+              {rated && (
+                <>
+                  <DetailRow label="Exchange rate">
+                    {rateText(rated.price.currency, rated.rate) ?? "—"}
+                  </DetailRow>
+                  <DetailRow label="Rate fixed">
+                    {formatDateTime(new Date(rated.rate.fixedAt * 1000).toISOString())}
+                  </DetailRow>
+                </>
+              )}
               <DetailRow label="Review period ends">{formatDateTime(terms.claimAt)}</DetailRow>
               <DetailRow label="Independent reviewer deadline">
                 {formatDateTime(terms.arbitrateBy)}

@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from "react";
 
 import { formatMoney, type Price } from "@/lib/rate/money";
-import { satsForPart } from "@/lib/rate/rate";
+import { satsForPart, valueOfSats } from "@/lib/rate/rate";
 import { formatPrice, formatSats } from "@/lib/utils";
 
 export type AmountUnit = "currency" | "sats";
@@ -43,6 +43,39 @@ export function lineText({ price, amount, unit, value }: Amounts & { value: numb
       ? `about ${formatPrice(satsForPart(value, { price, amount }))}`
       : formatMoney({ currency: price.currency, value })
   );
+}
+
+/**
+ * A payment's total where both units show at once (dashboard list and detail): the price first and the
+ * sats under it. No price, or one the reader may not see (a bad rate): sats alone.
+ */
+export function priceFirst(
+  price: Price | null,
+  amount: number | null
+): { main: string; under: string | null } {
+  return {
+    main: amountText({ price, amount, unit: "currency" }),
+    under: price && amount !== null ? formatPrice(amount) : null,
+  };
+}
+
+/** A priced payment whose rate this browser verified: what a sats figure of it is converted with. */
+export type RatedAmount = { price: Price; amount: number };
+
+/** What `sats` of the payment were worth at its rate, or null without a verified one. */
+export function valueText(sats: number | null, whole: RatedAmount | null): string | null {
+  if (sats === null || !whole) return null;
+  try {
+    return formatMoney({ currency: whole.price.currency, value: valueOfSats(sats, whole) });
+  } catch {
+    return null;
+  }
+}
+
+/** The exact sats, with their value beside them where there is one: "1,108 sats (€0.50)". */
+export function withValue(sats: number, whole: RatedAmount | null): string {
+  const value = valueText(sats, whole);
+  return value === null ? formatPrice(sats) : `${formatPrice(sats)} (${value})`;
 }
 
 // --- The reader's choice, for this browser only --------------------------------------------------
