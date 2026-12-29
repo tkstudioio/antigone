@@ -86,6 +86,10 @@ export const itemRefundOpenApiSchema = satsItemRefundSchema.meta({
   description:
     "Sats refunded of one line: `index` is the line's position in the payment's `items` (0-based), `amount` at most that line's total.",
 }) as unknown as z.ZodType<ItemRefund>;
+// The cast turns the check off there, so what is published is compared with the sats entry of the type here.
+assertSame<
+  Same<z.infer<typeof satsItemRefundSchema>, Omit<Extract<ItemRefund, { amount: number }>, "value">>
+>();
 
 export const paymentSchema = z
   .object({

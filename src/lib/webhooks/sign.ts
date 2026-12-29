@@ -302,8 +302,8 @@ function assertShape(event: unknown): asserts event is PaymentEvent {
  *
  * Only `payment.expired` may come without a contract (a checkout that expired before the buyer
  * registered). Async: deriving the address goes through the Arkade SDK. What remains for the
- * merchant: compare `reference`/`amount` (of a priced order, `price`) with its order and call `verifyPaymentCoin`
- * (`verify-coin.ts`) before shipping: a valid event is not proof that a coin exists.
+ * merchant: compare `reference`/`amount` (of a priced order, `price`) with its order and call
+ * `verifyPaymentCoin` (`verify-coin.ts`) before shipping: a valid event is not proof that a coin exists.
  */
 export async function verifyPaymentEvent(
   body: string,

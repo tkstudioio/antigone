@@ -226,7 +226,7 @@ export async function registerBuyer(
 
   // Read last: a registration refused above never reaches the oracle, and `fixedAt` stays close to the write.
   const quote = price ? await quotePrice(price, payment.feeBps, operator.dust) : null;
-  const amount = asked?.amount ?? quote!.amount;
+  const { amount } = quote ?? sealedAmounts(payment);
   const timing = gatewayTiming();
   // One clock for the rate and the dispute window, so the two cannot disagree.
   const fixedAt = quote?.rate.fixedAt ?? Math.floor(Date.now() / 1000);
