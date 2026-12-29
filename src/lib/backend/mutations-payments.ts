@@ -94,8 +94,24 @@ function replay(row: NonNullable<Awaited<ReturnType<typeof findByKey>>>, hash: s
 }
 
 /**
+ * The fee of a payment asked in sats, at the operator's dust. Throws {@link PaymentAmountTooSmallError}
+ * for an amount the contract could not be built for: its own rule (net of the fee and four renewal
+ * budgets >= dust), enforced up front so the buyer is never handed a payment that cannot be registered.
+ */
+async function satsFee(amount: number, feeBps: number): Promise<number> {
+  const { dust } = await getOperatorInfo();
+  if (!isPayableAmount(amount, feeBps, dust)) {
+    throw new PaymentAmountTooSmallError(amount, minimumPayableAmount(feeBps, dust));
+  }
+  return computeFee(amount, feeBps, dust);
+}
+
+/**
  * Create a `created` payment: freeze the fee rate, compute the fee with the operator's dust and
  * set the link's deadline. The contract is derived later, when the buyer opens the checkout.
+ *
+ * A payment with a `price` has no sats yet, so neither the fee nor the minimum is computed here, and
+ * nothing outside the database is asked: the buyer's registration does both.
  *
  * With an `idempotencyKey` the same key and body return the existing payment (`created: false`);
  * the same key with another body throws {@link IdempotencyConflictError}. The unique constraint
@@ -130,13 +146,10 @@ export async function createPayment(
 
   // The signed fee settings in force are frozen with the payment: rate and fee address.
   const { feeBps, feeAddressActionId } = await getFeeConfig();
-  const { dust } = await getOperatorInfo();
-  // The contract's own rule (net of the fee and four renewal budgets >= dust), enforced up front
-  // so the buyer is never handed a payment whose parameters cannot be registered.
-  if (!isPayableAmount(input.amount, feeBps, dust)) {
-    throw new PaymentAmountTooSmallError(input.amount, minimumPayableAmount(feeBps, dust));
-  }
-  const fee = computeFee(input.amount, feeBps, dust);
+  const price = input.price ?? null;
+  // The schema asks for one of the two, and so does the database (payment_price_shape).
+  const amount = price ? null : (input.amount ?? null);
+  const fee = amount === null ? null : await satsFee(amount, feeBps);
   const linkTtlMinutes = resolveLinkTtlMinutes(
     input.linkTtlMinutes,
     merchant.defaultLinkTtlMinutes,
@@ -151,8 +164,10 @@ export async function createPayment(
         merchantPubkey,
         reference: input.reference ?? null,
         nonce: randomBytes(32).toString("hex"),
-        amount: input.amount,
+        amount,
         fee,
+        currency: price?.currency ?? null,
+        priceValue: price?.value ?? null,
         feeBps,
         feeActionId: feeAddressActionId,
         // The schema requires a description unless items are given.

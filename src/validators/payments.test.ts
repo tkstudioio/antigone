@@ -86,3 +86,59 @@ describe("refundOfferSchema", () => {
     ).toBe(false);
   });
 });
+
+describe("a price in a currency", () => {
+  const price = { currency: "EUR", value: 5_000 };
+  const body = { price, description: "x", ...URLS };
+  const issues = (
+    schema: typeof createPaymentSchema | typeof merchantCreatePaymentSchema,
+    b: object
+  ) => (schema.safeParse(b).error?.issues ?? []).map((i) => [i.path.join("."), i.message]);
+  const ONE_OF = "Send either amount (sats) or price, not both";
+
+  for (const [name, schema] of [
+    ["API", createPaymentSchema],
+    ["dashboard", merchantCreatePaymentSchema],
+  ] as const) {
+    it(`${name}: takes amount or price, exactly one`, () => {
+      expect(schema.safeParse(body).success).toBe(true);
+      expect(schema.safeParse({ ...body, price: { currency: "USD", value: 100 } }).success).toBe(
+        true
+      );
+      expect(issues(schema, { ...body, amount: 5_000 })).toEqual([["price", ONE_OF]]);
+      // Neither: the answer a sats body without its amount has always had.
+      expect(issues(schema, { description: "x", ...URLS })).toEqual([
+        ["amount", "Invalid input: expected number, received undefined"],
+      ]);
+      // Said also when another field is wrong.
+      expect(issues(schema, { description: "x", ...URLS, reference: 1 }).map((i) => i[0])).toEqual([
+        "reference",
+        "amount",
+      ]);
+    });
+
+    it(`${name}: bounds the price and knows two currencies`, () => {
+      for (const value of [99, 10_000_001, 150.5, "500", null]) {
+        const parsed = schema.safeParse({ ...body, price: { currency: "EUR", value } });
+        expect(parsed.success, String(value)).toBe(false);
+      }
+      expect(
+        schema.safeParse({ ...body, price: { currency: "EUR", value: 10_000_000 } }).success
+      ).toBe(true);
+      for (const bad of [null, 5_000, { currency: "GBP", value: 500 }, { value: 500 }]) {
+        expect(schema.safeParse({ ...body, price: bad }).success, JSON.stringify(bad)).toBe(false);
+      }
+    });
+
+    it(`${name}: items add up to the price, to the cent`, () => {
+      const items = [{ name: "Coffee", unitPrice: 120, quantity: 2 }];
+      const priced = (value: number) => ({ price: { currency: "USD", value }, items, ...URLS });
+      expect(schema.safeParse(priced(240)).success).toBe(true);
+      for (const value of [239, 241]) {
+        expect(issues(schema, priced(value))).toEqual([
+          ["price", "Must equal the total of the items"],
+        ]);
+      }
+    });
+  }
+});

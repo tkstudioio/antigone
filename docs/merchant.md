@@ -430,7 +430,8 @@ Server-to-server, authenticated with `Authorization: Bearer sk_…` (`requireApi
 (`mutations-payments.ts`), `getPaymentForMerchant` / `toPaymentDto` (`query-payments.ts`); schema
 `createPaymentSchema` (`src/validators/payments.ts`).
 
-**`POST /api/v1/payments`**, body: `amount` (integer satoshi, 1..2,000,000,000), `reference?`
+**`POST /api/v1/payments`**, body: `amount` (integer satoshi, 1..2,000,000,000) **or** `price`
+([below](#priced-payments)), exactly one, `reference?`
 (≤ 128), `description` (1..500; optional when `items` are sent), `items?` (1..50 line items whose total
 must equal `amount`, [above](#line-items)), `metadata?` (string to string, ≤ 20 keys), `successUrl`,
 `cancelUrl` (absolute http(s) URLs), `linkTtlMinutes?` (10..43,200: how long the link can be
@@ -446,6 +447,8 @@ same shape `GET` returns):
   "checkoutUrl": "${APP_URL}/pay/pay_…#c=<pin>.<token>",
   "amount": 100000,
   "fee": 2500,
+  "price": null,
+  "rate": null,
   "expiresAt": "ISO-8601",
   "contractAddress": null,
   "paidAt": null,
@@ -513,6 +516,20 @@ calls a minute to `POST /api/v1/payments`, replays included, checked right after
 `MAX_OPEN_PAYMENTS` (1,000) payments in status `created` at once (`TooManyOpenPaymentsError`; an idempotent
 replay is still answered). The cap bounds what one account can pile up for the tick to expire. The defaults
 are constants in `src/lib/config.ts`. The per-minute limits are in memory, per server instance.
+
+<a id="priced-payments"></a>
+
+**Priced payments.** `price: { currency: "USD" | "EUR", value }` asks for a sum of money instead of sats:
+`value` is integer cents, 100..10,000,000. Each item's `unitPrice` is then in cents too, and the items add up
+to `price.value` (422 at `price` otherwise). Both create routes take it, only while
+`NEXT_PUBLIC_FIAT_PRICING_ENABLED` is `true`: off (the default), a `price` is answered 422 "Prices in a
+currency are not available yet", a replay included. Payments that already have a price keep working.
+
+Creation stores the price and no sats: `amount` and `fee` are null until the buyer registers, and
+`rate` is the signed quotes that fixed them (null before, and always for a sats payment). Neither the oracle
+nor the operator is asked, so the minimum below is not checked at creation. The link's pin commits to the
+currency and the cents ([checkout.md](checkout.md#the-payment-link)). The published API reference does not
+describe `price` yet: `price` and `rate` are documented as null.
 
 **Minimum amount.** The amount is refused (422, with `minimum` in the JSON) unless
 `amount − fee − 4 × maxRenewFee ≥ dust`, with `maxRenewFee = ceil(amount × 0.2 %)`: the contract's

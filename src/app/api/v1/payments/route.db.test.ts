@@ -7,6 +7,12 @@ vi.mock("@/lib/ark/operator", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/ark/operator")>()),
   getOperatorInfo: vi.fn(async () => ({ dust: DUST })),
 }));
+const fiat = vi.hoisted(() => ({ on: true }));
+vi.mock("@/lib/fiat-pricing", () => ({
+  get FIAT_PRICING_ENABLED() {
+    return fiat.on;
+  },
+}));
 // The id of a real signed action row (the FK target), set in beforeAll.
 const feeAction = vi.hoisted(() => ({ id: 0 }));
 vi.mock("@/lib/backend/query-settings", async (importOriginal) => ({
@@ -177,6 +183,8 @@ describe("POST /api/v1/payments", () => {
         "items",
         "paidAmount",
         "paidAt",
+        "price",
+        "rate",
         "reference",
         "refundedAmount",
         "refundedItems",
@@ -303,5 +311,92 @@ describe("GET /api/v1/payments/[id]", () => {
     const a = await merchant();
     const created = await (await post(a.secret, BODY)).json();
     expect((await get(null, created.id)).status).toBe(401);
+  });
+});
+
+describe("POST /api/v1/payments: a price in a currency", () => {
+  const price = { currency: "EUR", value: 5_000 };
+  const PRICED = {
+    price,
+    description: "Lunch",
+    successUrl: BODY.successUrl,
+    cancelUrl: BODY.cancelUrl,
+  };
+  const OFF = "Prices in a currency are not available yet";
+
+  beforeEach(() => {
+    fiat.on = true;
+  });
+
+  it("is created without the oracle or the operator, with no sats yet", async () => {
+    const { secret } = await merchant();
+    const { getOperatorInfo } = await import("@/lib/ark/operator");
+    vi.mocked(getOperatorInfo).mockClear().mockRejectedValue(new Error("operator down"));
+    const outside = vi.fn(async () => {
+      throw new Error("oracle down");
+    });
+    vi.stubGlobal("fetch", outside);
+    try {
+      const res = await post(secret, PRICED);
+      expect(res.status).toBe(201);
+      const payment = await res.json();
+      expect(payment).toMatchObject({
+        amount: null,
+        fee: null,
+        price,
+        rate: null,
+        status: "created",
+      });
+      expect(outside).not.toHaveBeenCalled();
+      expect(getOperatorInfo).not.toHaveBeenCalled();
+      const { isLinkOf, requestedTerms } = await import("@/lib/link-pin");
+      const { appUrl } = await import("@/lib/config");
+      const terms = requestedTerms(payment.id, payment.merchantPubkey, PRICED as never);
+      expect(isLinkOf(payment.checkoutUrl, appUrl(), terms)).toBe(true);
+      expect(await (await get(secret, payment.id)).json()).toEqual(payment);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.mocked(getOperatorInfo).mockImplementation(async () => ({ dust: DUST }) as never);
+    }
+  });
+
+  it("is replayed by its Idempotency-Key, and another price is refused", async () => {
+    const { secret } = await merchant();
+    const headers = { "idempotency-key": "priced-1" };
+    const first = await (await post(secret, PRICED, headers)).json();
+    const again = await post(secret, PRICED, headers);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual(first);
+    for (const other of [
+      { ...price, value: 5_001 },
+      { ...price, currency: "USD" },
+    ]) {
+      expect((await post(secret, { ...PRICED, price: other }, headers)).status).toBe(422);
+    }
+    fiat.on = false;
+    const off = await post(secret, PRICED, headers);
+    expect(off.status).toBe(422);
+    expect(await off.json()).toEqual({ error: OFF });
+    expect(await db.payment.count()).toBe(1);
+  });
+
+  it("is refused with the feature off, while sats answer as before with null price and rate", async () => {
+    const { secret } = await merchant();
+    fiat.on = false;
+    const res = await post(secret, PRICED);
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({ error: OFF });
+    expect((await post(secret, { ...PRICED, price: { currency: "EUR", value: 1 } })).status).toBe(
+      422
+    );
+    expect(await db.payment.count()).toBe(0);
+    const sats = await post(secret, BODY);
+    expect(sats.status).toBe(201);
+    expect(await sats.json()).toMatchObject({
+      amount: 100_000,
+      fee: 2_500,
+      price: null,
+      rate: null,
+    });
   });
 });

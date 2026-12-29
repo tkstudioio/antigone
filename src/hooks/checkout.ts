@@ -17,6 +17,7 @@ import {
   linkOfHash,
   type LinkPinState,
   type PaymentLink,
+  viewLinkTerms,
 } from "@/lib/link-pin";
 import { registerFailure } from "@/lib/pay-page-stage";
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
@@ -234,13 +235,7 @@ export function useLinkPin(id: string, view: CheckoutView | undefined): LinkPinS
   );
   const own = useMemo(() => linkOfHash(hash), [hash]);
   const state = useMemo(
-    () =>
-      view
-        ? checkLinkPin([own, parseStoredLink(raw)], {
-            ...view,
-            merchantPubkey: view.merchant.pubkey,
-          })
-        : "none",
+    () => (view ? checkLinkPin([own, parseStoredLink(raw)], viewLinkTerms(view)) : "none"),
     [own, raw, view]
   );
   const link = own ?? parseStoredLink(raw);

@@ -109,6 +109,9 @@ function createPaymentBody(): Json {
       'Absolute http(s) URL. The checkout shows a "Cancel and return to the merchant" link to it while unpaid.',
   };
   const properties = schema.properties as Record<string, Json>;
+  // `price` is not published yet: the documented body is the sats one, which requires `amount`.
+  delete properties.price;
+  schema.required = ["amount", ...(schema.required as string[])];
   for (const [field, description] of Object.entries(descriptions)) {
     properties[field] = { ...properties[field], description };
   }

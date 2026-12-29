@@ -18,6 +18,8 @@ import { UNREADABLE } from "@/lib/crypto/symmetric";
 import { paymentLink } from "@/lib/link-pin";
 import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
 import { parseFlags, type PaymentFlag } from "@/lib/payment-flags";
+import { CURRENCIES, type Price } from "@/lib/rate/money";
+import { rateSchema, type Rate } from "@/lib/rate/rate";
 import {
   parseItemRefunds,
   parseItems,
@@ -39,6 +41,10 @@ export type PaymentDto = {
   /** Sats; null on a payment priced in a currency until its buyer registers, like `fee`. */
   amount: number | null;
   fee: number | null;
+  /** What a payment asked in a currency costs (`value` in cents); null for one asked in sats. */
+  price: Price | null;
+  /** The signed quotes that turned `price` into `amount`; null before that, and for a sats payment. */
+  rate: Rate | null;
   expiresAt: string;
   contractAddress: string | null;
   paidAt: string | null;
@@ -58,15 +64,32 @@ export type PaymentDto = {
   txids: string[];
 };
 
-const linkTermsOf = ({
-  id,
-  merchantPubkey,
-  amount,
-  description,
-  reference,
-  successUrl,
-  cancelUrl,
-}: Payment) => ({ id, merchantPubkey, amount, description, reference, successUrl, cancelUrl });
+/** The price of a row asked in a currency; null for one asked in sats. */
+function storedPrice({ currency, priceValue }: Payment): Price | null {
+  const known = CURRENCIES.find((c) => c === currency);
+  return known && priceValue !== null ? { currency: known, value: priceValue } : null;
+}
+
+/** The rate registration stored, or null for none and for text that is no rate. */
+function storedRate(text: string | null): Rate | null {
+  if (!text) return null;
+  try {
+    return rateSchema.safeParse(JSON.parse(text)).data ?? null;
+  } catch {
+    return null;
+  }
+}
+
+const linkTermsOf = (row: Payment) => ({
+  id: row.id,
+  merchantPubkey: row.merchantPubkey,
+  amount: row.amount,
+  price: storedPrice(row),
+  description: row.description,
+  reference: row.reference,
+  successUrl: row.successUrl,
+  cancelUrl: row.cancelUrl,
+});
 
 /** Null when what is stored cannot be read: an extra coin may be there. */
 function parseExtraCoins(text: string | null): ExtraCoin[] | null {
@@ -85,6 +108,7 @@ const iso = (date: Date | null) => (date ? date.toISOString() : null);
 export function toPaymentDto(row: Payment): PaymentDto {
   assertPaymentTerms(row);
   const items = parseItems(row.items);
+  const price = storedPrice(row);
   return {
     id: row.id,
     merchantPubkey: row.merchantPubkey,
@@ -93,6 +117,9 @@ export function toPaymentDto(row: Payment): PaymentDto {
     checkoutUrl: paymentLink(appUrl(), { ...linkTermsOf(row), items }, paymentAccessToken(row.id)),
     amount: row.amount,
     fee: row.fee,
+    price,
+    // Only a priced row's seal covers the column.
+    rate: price ? storedRate(row.rate) : null,
     expiresAt: row.expiresAt.toISOString(),
     contractAddress: row.contractAddress,
     paidAt: iso(row.paidAt),

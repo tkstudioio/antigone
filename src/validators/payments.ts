@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { PAYMENT_STATUSES } from "@/lib/payment-status";
 import { linkTtlMinutesSchema, returnUrlSchema } from "@/lib/payment-link";
+import { CURRENCIES, MAX_PRICE_VALUE, MIN_PRICE_VALUE, type Price } from "@/lib/rate/money";
 import {
   NOT_WELL_FORMED,
   isWellFormed,
@@ -18,12 +19,24 @@ export const MAX_METADATA_KEYS = 20;
 
 const text = (schema: z.ZodString) => schema.refine(isWellFormed, NOT_WELL_FORMED);
 
+/** The 422 for a `price` while the gateway does not offer prices in a currency. */
+export const PRICING_UNAVAILABLE = "Prices in a currency are not available yet";
+
+/** `value` is in cents of `currency`. */
+const priceSchema = z.object({
+  currency: z.enum(CURRENCIES),
+  value: z.number().int().min(MIN_PRICE_VALUE).max(MAX_PRICE_VALUE),
+});
+
 const createPaymentFields = {
-  amount: z.number().int().positive().max(MAX_PAYMENT_AMOUNT),
+  /** Sats; a body has this or `price`, never both. */
+  amount: z.number().int().positive().max(MAX_PAYMENT_AMOUNT).optional(),
+  /** What the payment costs in a currency: the sats are fixed when the buyer registers. */
+  price: priceSchema.optional(),
   reference: text(z.string().max(128)).optional(),
   /** Required unless `items` are given (then it defaults to their summary). */
   description: text(z.string().min(1).max(500)).optional(),
-  /** What is sold, line by line; their total must equal `amount`. */
+  /** What is sold, line by line; their total must equal `amount`, or `price.value` in cents. */
   items: paymentItemsSchema.optional(),
   metadata: z
     .record(text(z.string().max(40)), text(z.string().max(500)))
@@ -35,28 +48,54 @@ const createPaymentFields = {
   linkTtlMinutes: linkTtlMinutesSchema.optional(),
 };
 
+type CheckedBody = {
+  amount?: number;
+  price?: Price;
+  description?: string;
+  items?: PaymentItem[];
+};
+
+/** A body asks in sats or in a currency. */
+function checkAmountOrPrice(body: CheckedBody, ctx: z.RefinementCtx) {
+  if (body.amount === undefined && body.price === undefined) {
+    // Zod's own "expected number" answer: what a sats body without its amount has always got.
+    ctx.addIssue({ code: "invalid_type", expected: "number", path: ["amount"], input: undefined });
+  } else if (body.amount !== undefined && body.price !== undefined) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["price"],
+      message: "Send either amount (sats) or price, not both",
+    });
+  }
+}
+
+/** Also when another field is wrong, so one answer lists everything. It reads only two keys. */
+const WHEN_OBJECT = {
+  when: ({ value }: { value: unknown }) => typeof value === "object" && value !== null,
+};
+
 /** The rules that tie `items` to the rest of the body (shared by the API and the dashboard). */
-function checkItems(
-  body: { amount: number; description?: string; items?: PaymentItem[] },
-  ctx: z.RefinementCtx
-) {
+function checkItems(body: CheckedBody, ctx: z.RefinementCtx) {
   if (!body.items) {
     if (!body.description) {
       ctx.addIssue({ code: "custom", path: ["description"], message: "Required without items" });
     }
     return;
   }
-  if (itemsTotal(body.items) !== body.amount) {
+  if (itemsTotal(body.items) !== (body.price ? body.price.value : body.amount)) {
     ctx.addIssue({
       code: "custom",
-      path: ["amount"],
+      path: [body.price ? "price" : "amount"],
       message: "Must equal the total of the items",
     });
   }
 }
 
-/** Body of `POST /api/v1/payments`. `amount` is integer satoshi. */
-export const createPaymentSchema = z.object(createPaymentFields).superRefine(checkItems);
+/** Body of `POST /api/v1/payments`. `amount` is integer satoshi, `price.value` integer cents. */
+export const createPaymentSchema = z
+  .object(createPaymentFields)
+  .superRefine(checkAmountOrPrice, WHEN_OBJECT)
+  .superRefine(checkItems);
 
 export type CreatePaymentInput = z.infer<typeof createPaymentSchema>;
 
@@ -71,6 +110,7 @@ export const merchantCreatePaymentSchema = z
     successUrl: returnUrlSchema.nullable().optional(),
     cancelUrl: returnUrlSchema.nullable().optional(),
   })
+  .superRefine(checkAmountOrPrice, WHEN_OBJECT)
   .superRefine(checkItems);
 
 export type MerchantCreatePaymentInput = z.infer<typeof merchantCreatePaymentSchema>;

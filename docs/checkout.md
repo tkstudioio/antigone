@@ -30,7 +30,9 @@ fragment never reaches a server by itself.
 
 - The **pin** is the first 128 bits of the SHA-256 of the order (id, merchant key, amount, description, items,
   reference, return URLs). The page recomputes it from the view (`useLinkPin`), because everything else it checks
-  is relative to the merchant and the amount the gateway shows.
+  is relative to the merchant and the amount the gateway shows. A payment priced in a currency is pinned by its
+  currency and cents instead of its sats (`link-pin:v2`; sats payments keep `v1`), so the pin is the same before
+  and after registration. The pay page does not read a price from the view yet: such a link is `altered` there.
 - The **token** is what lets its holder read the order: an HMAC of the id under a key the database does not have
   (`paymentAccessToken`, [data.md](data.md#sealed-payments)). The page sends it in `x-payment-access`, never in a
   URL.

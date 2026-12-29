@@ -1,3 +1,5 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import { describe, expect, it } from "vitest";
 import {
   checkLinkPin,
@@ -21,6 +23,7 @@ const terms: LinkTerms = {
   reference: "order-42",
   successUrl: "https://shop.example/ok",
   cancelUrl: null,
+  price: null,
 };
 const TOKEN = "0123456789abcdef".repeat(2);
 const ORIGIN = "https://pay.example";
@@ -37,6 +40,55 @@ describe("the payment link", () => {
 
   it("is a fixed format: the mobile app computes the same", () => {
     expect(linkPin(terms)).toMatchInlineSnapshot(`"85068c4b85cfcdf643080baa639aa6cd"`);
+  });
+
+  it("a sats order keeps the v1 text byte for byte", () => {
+    // Recorded with the code from before prices in a currency existed.
+    const sats: LinkTerms = {
+      id: "pay_" + "01".repeat(16),
+      merchantPubkey: "02" + "AB".repeat(32),
+      amount: 21_000,
+      price: null,
+      description: "Sats order",
+      items: [{ name: "Tea", unitPrice: 10_500, quantity: 2 }],
+      reference: null,
+      successUrl: null,
+      cancelUrl: "https://shop.example/cart",
+    };
+    expect(linkPin(sats)).toBe("bcbc941b3bb0c0e2c29c654b694ca910");
+  });
+
+  it("a priced order is pinned by its currency and value, never by sats", () => {
+    const priced: LinkTerms = { ...terms, amount: null, price: { currency: "EUR", value: 5_000 } };
+    const pin = linkPin(priced);
+    // A fixed format: the mobile app computes the same.
+    const text = JSON.stringify([
+      "antigone-pay:link-pin:v2",
+      priced.id,
+      priced.merchantPubkey,
+      "EUR",
+      5_000,
+      priced.description,
+      priced.items.map((i) => [i.name, i.unitPrice, i.quantity]),
+      priced.reference,
+      priced.successUrl,
+      priced.cancelUrl,
+    ]);
+    expect(pin).toBe(bytesToHex(sha256(new TextEncoder().encode(text))).slice(0, 32));
+    expect(linkPin({ ...priced, amount: 123_456 })).toBe(pin);
+    expect(linkPin({ ...priced, price: { currency: "USD", value: 5_000 } })).not.toBe(pin);
+    expect(linkPin({ ...priced, price: { currency: "EUR", value: 5_001 } })).not.toBe(pin);
+    expect(linkPin({ ...priced, price: null })).not.toBe(pin);
+  });
+
+  it("requestedTerms of a priced order have the price and no sats", () => {
+    const price = { currency: "USD", value: 1_250 } as const;
+    const body = { price, description: "Lunch", successUrl: null, cancelUrl: null };
+    expect(requestedTerms(terms.id, terms.merchantPubkey, body)).toMatchObject({
+      amount: null,
+      price,
+      items: [],
+    });
   });
 
   it("the pin changes with everything the buyer is shown", () => {

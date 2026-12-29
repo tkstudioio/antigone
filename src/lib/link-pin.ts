@@ -1,6 +1,7 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { summarizeItems, type PaymentItem } from "@/lib/payment-items";
+import type { Price } from "@/lib/rate/money";
 import type { MerchantCreatePaymentInput } from "@/validators/payments";
 
 // The payment link is `<origin>/pay/<id>#c=<pin>.<token>` (docs/checkout.md#the-payment-link):
@@ -14,8 +15,10 @@ import type { MerchantCreatePaymentInput } from "@/validators/payments";
 export type LinkTerms = {
   id: string;
   merchantPubkey: string;
-  /** Null on a payment priced in a currency without sats yet: no sats link's pin matches it. */
+  /** Sats. Not pinned on a priced payment, which has none until its buyer registers. */
   amount: number | null;
+  /** The price of a payment asked in a currency; null for one asked in sats. */
+  price: Price | null;
   description: string;
   items: readonly PaymentItem[];
   reference: string | null;
@@ -23,16 +26,28 @@ export type LinkTerms = {
   cancelUrl: string | null;
 };
 
+/**
+ * The order of a checkout view. The view carries no price, so a priced payment's link does not match it:
+ * fails closed.
+ */
+export const viewLinkTerms = <V extends Omit<LinkTerms, "merchantPubkey" | "price">>(
+  view: V & { merchant: { pubkey: string } }
+): V & LinkTerms => ({ ...view, merchantPubkey: view.merchant.pubkey, price: null });
+
 /** 128 bits: a rewritten order would need a second preimage. Hex: some scanners change the case. */
 const PIN_HEX_LENGTH = 32;
 
-/** The first 128 bits of the SHA-256 of the order, hex. */
+/**
+ * The first 128 bits of the SHA-256 of the order, hex. A priced order is pinned by its currency and cents
+ * (v2), so its link says the same before and after the sats are fixed.
+ */
 export function linkPin(terms: LinkTerms): string {
+  const { price } = terms;
   const text = JSON.stringify([
-    "antigone-pay:link-pin:v1",
+    price ? "antigone-pay:link-pin:v2" : "antigone-pay:link-pin:v1",
     terms.id,
     terms.merchantPubkey.toLowerCase(),
-    terms.amount,
+    ...(price ? [price.currency, price.value] : [terms.amount]),
     terms.description,
     terms.items.map((item) => [item.name, item.unitPrice, item.quantity]),
     terms.reference,
@@ -100,7 +115,8 @@ export const requestedTerms = (
 ): LinkTerms => ({
   id,
   merchantPubkey,
-  amount: body.amount,
+  amount: body.price ? null : (body.amount ?? null),
+  price: body.price ?? null,
   description: body.description ?? summarizeItems(body.items ?? []),
   items: body.items ?? [],
   reference: body.reference ?? null,

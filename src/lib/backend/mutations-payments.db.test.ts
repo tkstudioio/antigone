@@ -574,3 +574,76 @@ describe("getMerchantPaymentDetail", () => {
     expect((await queries.getMerchantPaymentDetail(owner, payment.id))!.buyerRelease).toBeNull();
   });
 });
+
+describe("a payment priced in a currency", () => {
+  const price = { currency: "EUR", value: 5_000 } as const;
+  const create = async (pubkey: string) =>
+    (await mutations.createPayment(pubkey, { price, description: "Lunch", reference: "table-9" }))
+      .payment;
+  const list = (pubkey: string, search = "") =>
+    queries.listMerchantPayments(pubkey, {
+      page: 1,
+      status: "all",
+      search,
+    } as MerchantPaymentsQuery);
+
+  it("is listed, searched and cancelled without sats, and counts towards the open links", async () => {
+    const pubkey = await merchant();
+    const { config } = await import("@/lib/config");
+    const limit = config.maxOpenPayments;
+    config.maxOpenPayments = 1;
+    try {
+      const payment = await create(pubkey);
+      await expect(create(pubkey)).rejects.toThrow(mutations.TooManyOpenPaymentsError);
+      for (const search of ["", "TABLE-9", payment.id.slice(4, 14)]) {
+        const found = await list(pubkey, search);
+        expect(found.data, search).toMatchObject([
+          { id: payment.id, amount: null, altered: false },
+        ]);
+      }
+      expect(await mutations.cancelPayment(pubkey, payment.id)).toBe("cancelled");
+      expect(await queries.getPaymentForMerchant(pubkey, payment.id)).toMatchObject({
+        status: "expired",
+        amount: null,
+        price,
+      });
+    } finally {
+      config.maxOpenPayments = limit;
+    }
+  });
+
+  it("answers the stored rate, and null for one that does not parse", async () => {
+    const pubkey = await merchant();
+    const { paymentQuoteMac } = await import("@/lib/crypto/payment-seal");
+    const quote = {
+      symbol: "BTC/USD",
+      price: "100000000000000000000000",
+      timestamp: 1,
+      nonce: "1",
+      expiry: 2,
+      signature: "ab".repeat(64),
+    };
+    for (const [rate, expected] of [
+      [JSON.stringify({ fixedAt: 1, quotes: [quote] }), { fixedAt: 1, quotes: [quote] }],
+      ["{", null],
+      ['{"fixedAt":1}', null],
+    ] as const) {
+      const { id } = await create(pubkey);
+      await db.payment.update({
+        where: { id, status: "created", currency: { not: null } },
+        data: {
+          status: "awaiting_payment",
+          amount: 50_000,
+          fee: 1_250,
+          rate,
+          quoteMac: paymentQuoteMac({ id, amount: 50_000, fee: 1_250, rate }),
+        },
+      });
+      expect(await queries.getPaymentForMerchant(pubkey, id), rate).toMatchObject({
+        amount: 50_000,
+        price,
+        rate: expected,
+      });
+    }
+  });
+});

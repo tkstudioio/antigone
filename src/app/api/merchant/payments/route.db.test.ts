@@ -11,6 +11,12 @@ vi.mock("@/lib/ark/operator", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/ark/operator")>()),
   getOperatorInfo: vi.fn(async () => ({ dust: 330 })),
 }));
+const fiat = vi.hoisted(() => ({ on: true }));
+vi.mock("@/lib/fiat-pricing", () => ({
+  get FIAT_PRICING_ENABLED() {
+    return fiat.on;
+  },
+}));
 const feeAction = vi.hoisted(() => ({ id: 0 }));
 vi.mock("@/lib/backend/query-settings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/backend/query-settings")>()),
@@ -110,5 +116,34 @@ describe("POST /api/merchant/payments: limits", () => {
     const refused = await create();
     expect(refused.status).toBe(429);
     expect((await refused.json()).error).toMatch(/1 open payment link/);
+  });
+});
+
+describe("POST /api/merchant/payments: a price in a currency", () => {
+  const price = { currency: "USD", value: 1_250 };
+  const priced = (asApp: boolean) => {
+    const req = signedRequest({
+      privateKey: key.privateKey,
+      path: PATH,
+      body: { price, description: "Lunch", successUrl: null, cancelUrl: null },
+    });
+    if (asApp) req.headers.set(SIGNER_HEADER, key.pubkey);
+    return route.POST(req, ctx);
+  };
+
+  it("creates it for the dashboard and the app, and refuses both with the feature off", async () => {
+    for (const asApp of [false, true]) {
+      if (asApp) session = null;
+      fiat.on = true;
+      const res = await priced(asApp);
+      expect(res.status).toBe(201);
+      expect(await res.json()).toMatchObject({ amount: null, fee: null, price, rate: null });
+      fiat.on = false;
+      const off = await priced(asApp);
+      expect(off.status).toBe(422);
+      expect(await off.json()).toEqual({ error: "Prices in a currency are not available yet" });
+    }
+    expect(await db.payment.count()).toBe(2);
+    fiat.on = true;
   });
 });

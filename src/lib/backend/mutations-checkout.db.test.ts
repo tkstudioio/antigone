@@ -11,7 +11,13 @@ import { deriveContract } from "@/lib/contract/derive";
 import { OPERATOR } from "@/lib/contract/fixtures";
 import type { PaymentParams } from "@/lib/contract/params";
 import { FEE_SETTINGS_PATH } from "@/lib/fee-address";
-import { PAYMENT_ACCESS_HEADER, checkLinkPin, linkOfHash, paymentLink } from "@/lib/link-pin";
+import {
+  PAYMENT_ACCESS_HEADER,
+  checkLinkPin,
+  linkOfHash,
+  paymentLink,
+  viewLinkTerms,
+} from "@/lib/link-pin";
 import { paymentAccessToken } from "@/lib/crypto/payment-seal";
 import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
 import { signedRequest, testKey } from "@/test/sign-request";
@@ -130,7 +136,7 @@ function register(id: string, buyer = testKey(), refundAddress = arkAddress()) {
 /** What the pay page computes the pin from. */
 const termsOf = (v: Record<string, unknown>) => {
   const shown = v as unknown as CheckoutView;
-  return { ...shown, merchantPubkey: shown.merchant.pubkey };
+  return viewLinkTerms(shown);
 };
 
 async function view(id: string) {

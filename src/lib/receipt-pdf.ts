@@ -2,7 +2,7 @@ import { PDFDocument, PDFString, StandardFonts, rgb, type PDFFont, type PDFPage 
 
 import type { CheckoutView } from "@/hooks/checkout";
 import type { VerifiedPayment } from "@/lib/contract/verify";
-import { paymentLink } from "@/lib/link-pin";
+import { paymentLink, viewLinkTerms } from "@/lib/link-pin";
 import { recordPrivateKey, type CheckoutKeyRecord } from "@/lib/checkout-key";
 import { encodeContractBackup, type ContractBackup } from "@/lib/contract-backup";
 import { verifyPayoutAction } from "@/lib/merchant/settings";
@@ -342,7 +342,7 @@ export function receiptPdfData(
     receiptUrl: receiptLink(
       paymentLink(
         origin,
-        { ...view, merchantPubkey: params.merchantPk, amount: params.amount },
+        { ...viewLinkTerms(view), merchantPubkey: params.merchantPk, amount: params.amount },
         view.accessToken
       ),
       code

@@ -9,7 +9,7 @@ import { bodySha256Hex, canonicalSignedMessage } from "@/lib/auth/signed-envelop
 import type { SignedActionRecord } from "@/lib/auth/verify-signed-action";
 import type { CheckoutView } from "@/hooks/checkout";
 import type { VerifiedPayment } from "@/lib/contract/verify";
-import { isLinkOf } from "@/lib/link-pin";
+import { isLinkOf, viewLinkTerms } from "@/lib/link-pin";
 import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
 import { formatPrice } from "@/lib/utils";
 import { testKey } from "@/test/sign-request";
@@ -213,7 +213,7 @@ describe("receiptPdfData", () => {
     });
     // The link carries the check of the order this browser verified, and the code.
     expect(data.receiptUrl).toMatch(/&r=0123AAAA$/);
-    const order = { ...view, merchantPubkey: merchant.pubkey, amount: 100_000 };
+    const order = { ...viewLinkTerms(view), merchantPubkey: merchant.pubkey, amount: 100_000 };
     expect(isLinkOf(data.receiptUrl, "https://pay.example", order)).toBe(true);
     expect(
       isLinkOf(data.receiptUrl, "https://pay.example", { ...order, amount: view.amount })

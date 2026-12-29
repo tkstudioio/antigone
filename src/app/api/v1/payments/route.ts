@@ -10,7 +10,12 @@ import {
 import { GatewayNotConfiguredError } from "@/lib/backend/query-settings";
 import { config } from "@/lib/config";
 import { PaymentAlteredError } from "@/lib/crypto/payment-seal";
-import { createPaymentSchema, idempotencyKeySchema } from "@/validators/payments";
+import { FIAT_PRICING_ENABLED } from "@/lib/fiat-pricing";
+import {
+  PRICING_UNAVAILABLE,
+  createPaymentSchema,
+  idempotencyKeySchema,
+} from "@/validators/payments";
 
 // POST /api/v1/payments — create a payment (API-key auth, optional `Idempotency-Key`).
 // 201 for a new payment, 200 when the idempotency key replays an existing one. 429 past the
@@ -44,6 +49,9 @@ export async function POST(request: Request) {
       })),
     });
   }
+
+  // Before the replay lookup: with the feature off no `price` is answered.
+  if (parsed.data.price && !FIAT_PRICING_ENABLED) return apiError(422, PRICING_UNAVAILABLE);
 
   try {
     const { payment, created } = await createPayment(auth.merchantPubkey, parsed.data, key?.data);

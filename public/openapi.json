@@ -1015,7 +1015,7 @@
                 "type": "null"
               }
             ],
-            "description": "Amount the buyer pays, integer sats."
+            "description": "Amount the buyer pays, integer sats. Never null on a payment created with `amount`."
           },
           "fee": {
             "anyOf": [
@@ -1027,7 +1027,15 @@
                 "type": "null"
               }
             ],
-            "description": "Gateway fee, sats, taken out of `amount` when the payment settles."
+            "description": "Gateway fee, sats, taken out of `amount` when the payment settles. Never null on a payment created with `amount`."
+          },
+          "price": {
+            "type": "null",
+            "description": "Reserved: always null."
+          },
+          "rate": {
+            "type": "null",
+            "description": "Reserved: always null."
           },
           "expiresAt": {
             "type": "string",
@@ -1133,6 +1141,8 @@
           "checkoutUrl",
           "amount",
           "fee",
+          "price",
+          "rate",
           "expiresAt",
           "contractAddress",
           "paidAt",
@@ -1338,7 +1348,8 @@
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "description": "Never null on a payment created with `amount`."
               },
               "fee": {
                 "anyOf": [
@@ -1349,7 +1360,8 @@
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "description": "Never null on a payment created with `amount`."
               },
               "paidAmount": {
                 "anyOf": [
@@ -1621,7 +1633,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Never null on a payment created with `amount`."
           },
           "fee": {
             "anyOf": [
@@ -1632,7 +1645,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Never null on a payment created with `amount`."
           },
           "feeBps": {
             "type": "integer"
@@ -1901,7 +1915,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Never null on a payment created with `amount`."
           },
           "expiresAt": {
             "type": "string"

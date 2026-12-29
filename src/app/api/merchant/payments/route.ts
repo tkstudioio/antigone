@@ -13,7 +13,12 @@ import {
 import { listMerchantPayments } from "@/lib/backend/query-payments";
 import { GatewayNotConfiguredError } from "@/lib/backend/query-settings";
 import { config } from "@/lib/config";
-import { merchantCreatePaymentSchema, merchantPaymentsQuerySchema } from "@/validators/payments";
+import { FIAT_PRICING_ENABLED } from "@/lib/fiat-pricing";
+import {
+  PRICING_UNAVAILABLE,
+  merchantCreatePaymentSchema,
+  merchantPaymentsQuerySchema,
+} from "@/validators/payments";
 
 /** Per merchant, not per IP: a script cannot flood the table with open links. */
 const withinBudget = (pubkey: string) =>
@@ -55,6 +60,7 @@ const createSigned = signedRoute({
   signer: "merchant",
   handler: async ({ session, pubkey, payload }) => {
     if (!session && !(await withinBudget(pubkey))) return tooMany();
+    if (payload.price && !FIAT_PRICING_ENABLED) return apiError(422, PRICING_UNAVAILABLE);
     try {
       const { payment } = await createMerchantPayment(pubkey, payload);
       return Response.json(payment, { status: 201 });

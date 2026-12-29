@@ -50,3 +50,27 @@ describe("route scanning", () => {
     );
   });
 });
+
+describe("prices in a currency, not published yet", () => {
+  type Schema = { properties: Record<string, unknown>; required: string[] };
+  const document = buildOpenApiDocument() as unknown as {
+    paths: Record<
+      string,
+      { post: { requestBody: { content: Record<string, { schema: Schema }> } } }
+    >;
+    components: { schemas: Record<string, Schema> };
+  };
+
+  it("the create body has no price and still requires amount", () => {
+    const body = document.paths["/api/v1/payments"].post.requestBody.content["application/json"];
+    expect(body.schema.properties).not.toHaveProperty("price");
+    expect(body.schema.required).toEqual(["amount", "successUrl", "cancelUrl"]);
+  });
+
+  it("the payment's price and rate are only null", () => {
+    const { properties } = document.components.schemas.Payment;
+    for (const field of ["price", "rate"]) {
+      expect(properties[field]).toEqual({ type: "null", description: "Reserved: always null." });
+    }
+  });
+});

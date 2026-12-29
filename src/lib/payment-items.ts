@@ -19,10 +19,10 @@ const MAX_ITEM_PRICE = 2_000_000_000;
 export const isWellFormed = (text: string): boolean => !/\p{Surrogate}/u.test(text);
 export const NOT_WELL_FORMED = "Must be valid Unicode text";
 
-/** One line: `quantity` × `unitPrice` sats of `name`. */
+/** One line: `quantity` × `unitPrice` of `name`, in sats, or in cents on a payment with a `price`. */
 export const paymentItemSchema = z.object({
   name: z.string().trim().min(1).max(MAX_ITEM_NAME_LENGTH).refine(isWellFormed, NOT_WELL_FORMED),
-  /** Integer satoshi for one unit. */
+  /** For one unit: integer satoshi, or cents on a payment priced in a currency. */
   unitPrice: z.number().int().positive().max(MAX_ITEM_PRICE),
   quantity: z.number().int().positive().max(MAX_ITEM_QUANTITY).default(1),
 });
@@ -49,10 +49,10 @@ export const itemRefundsSchema = z
   .max(MAX_PAYMENT_ITEMS)
   .refine((list) => new Set(list.map((r) => r.index)).size === list.length, "Duplicate item");
 
-/** Sats of one line. */
+/** Total of one line, in the unit of its `unitPrice`. */
 export const lineTotal = (item: PaymentItem): number => item.unitPrice * item.quantity;
 
-/** Sats of all lines: what the payment's `amount` must equal. */
+/** Total of all lines: what the payment's `amount`, or its `price.value`, must equal. */
 export const itemsTotal = (items: readonly PaymentItem[]): number =>
   items.reduce((sum, item) => sum + lineTotal(item), 0);
 

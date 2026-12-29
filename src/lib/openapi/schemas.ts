@@ -22,6 +22,13 @@ function assertSame<T extends true>(): T | undefined {
 }
 
 const sats = z.number().int().min(0);
+const NEVER_NULL_WITH_AMOUNT = "Never null on a payment created with `amount`.";
+/**
+ * A field the types have and the API does not publish yet: documented as null. The cast keeps the
+ * equality check with the type on the field's name.
+ */
+const reserved = <T>() =>
+  z.null().meta({ description: "Reserved: always null." }) as unknown as z.ZodType<T | null>;
 const hex64 = z.string().regex(/^[0-9a-f]{64}$/);
 const pubkey = z
   .string()
@@ -93,10 +100,14 @@ export const paymentSchema = z
       description:
         "Hosted checkout page to send the buyer to: `${APP_URL}/pay/<id>#c=<pin>.<token>`. Use it exactly as returned: without the part after `#` the page cannot open the order and does not take the payment. Whoever has the whole link can read the order.",
     }),
-    amount: sats.nullable().meta({ description: "Amount the buyer pays, integer sats." }),
-    fee: sats.nullable().meta({
-      description: "Gateway fee, sats, taken out of `amount` when the payment settles.",
+    amount: sats.nullable().meta({
+      description: `Amount the buyer pays, integer sats. ${NEVER_NULL_WITH_AMOUNT}`,
     }),
+    fee: sats.nullable().meta({
+      description: `Gateway fee, sats, taken out of \`amount\` when the payment settles. ${NEVER_NULL_WITH_AMOUNT}`,
+    }),
+    price: reserved<NonNullable<PaymentDto["price"]>>(),
+    rate: reserved<NonNullable<PaymentDto["rate"]>>(),
     expiresAt: isoDate.meta({
       description:
         "While `created`: the link's deadline (creation + `linkTtlMinutes`, else the merchant's default, else `CHECKOUT_TTL_MINUTES`). Once the buyer clicks Pay (registers): the pay deadline, registration + `PAY_WINDOW_MINUTES`. Not a contract deadline: a late payment still counts.",
@@ -183,8 +194,8 @@ export const paymentEventSchema = z
       status: z
         .string()
         .meta({ description: "Status after the change: `type` without `payment.`." }),
-      amount: sats.nullable(),
-      fee: sats.nullable(),
+      amount: sats.nullable().meta({ description: NEVER_NULL_WITH_AMOUNT }),
+      fee: sats.nullable().meta({ description: NEVER_NULL_WITH_AMOUNT }),
       paidAmount: sats.nullable(),
       flags: z.array(z.string()).meta({
         description:
@@ -237,7 +248,7 @@ export const limitedCheckoutViewSchema = z
     limited: z.literal(true),
     id: z.string(),
     status: z.string(),
-    amount: sats.nullable(),
+    amount: sats.nullable().meta({ description: NEVER_NULL_WITH_AMOUNT }),
     expiresAt: z.string(),
     merchant: z.object({ displayName: z.string() }),
   })
@@ -253,8 +264,8 @@ export const checkoutViewSchema = z
     accessToken: z.string().meta({ description: "The token of the payment's link." }),
     id: z.string(),
     status: z.string(),
-    amount: sats.nullable(),
-    fee: sats.nullable(),
+    amount: sats.nullable().meta({ description: NEVER_NULL_WITH_AMOUNT }),
+    fee: sats.nullable().meta({ description: NEVER_NULL_WITH_AMOUNT }),
     feeBps: z.number().int(),
     description: z.string(),
     items: z.array(paymentItemOpenApiSchema).meta({
