@@ -17,28 +17,34 @@ import { LockKeyhole, Plus, QrCode, RefreshCw, ScanLine, Wallet, WifiOff } from 
 import { Controller } from "react-hook-form";
 
 import { StepFooter, StepFrame, Stepper } from "@/components/common/step-wizard";
+import { CurrencyField } from "@/components/currency-field";
 import { PayoutAddressField, type PayoutMode } from "@/components/payout-address-field";
 import { useMerchantKey } from "@/hooks/accounts";
 import { useGatewayConfig } from "@/hooks/checkout";
 import {
   useMerchantProfileForm,
+  useMerchantSettingsQuery,
   useOwnArkadeAddress,
-  useSaveMerchantSettings,
+  useSaveSettingsPage,
   type ProfileFormValues,
 } from "@/hooks/merchant";
+import { FIAT_PRICING_ENABLED } from "@/lib/fiat-pricing";
+import {
+  currencyBody,
+  setupSteps,
+  type CurrencyChoice,
+  type SetupStep,
+} from "@/lib/merchant/setup";
 import useProfileStore from "@/stores/profile";
 
-type Step = "business" | "payout" | "ready";
-
-const STEPS: Step[] = ["business", "payout", "ready"];
-const STEP_LABELS = ["Your business", "Your money", "Ready"] as const;
+const STEPS = setupSteps(FIAT_PRICING_ENABLED);
 
 /**
  * Account setup, shown instead of the payments until it is done: the two things a payment needs
- * (business name, where the money goes), one question per step, then how a payment works. Both
- * answers are saved together at the end of the second step, with the same signed request as the
- * Settings page. `onSaving` lets the parent keep the wizard up for the last step, when the
- * settings already exist.
+ * (business name, where the money goes) and, with prices in a currency, the one its prices are in; one question per
+ * step, then how a payment works. The answers are saved together after the last question, with the same signed
+ * requests as the Settings page: the business first, then the currency. `onSaving` lets the parent keep the wizard up
+ * once the settings exist: until the currency is saved too, and for the last step.
  */
 export function MerchantSetup({
   onSaving,
@@ -49,13 +55,16 @@ export function MerchantSetup({
   onCreatePayment: () => void;
   onClose: () => void;
 }) {
-  const [step, setStep] = useState<Step>("business");
+  const [step, setStep] = useState<SetupStep>("business");
+  const [currency, setCurrency] = useState<CurrencyChoice | null>(null);
   const [mode, setMode] = useState<PayoutMode>("wallet");
   const form = useMerchantProfileForm(null);
   const username = useProfileStore((s) => s.account?.username);
   const locked = useMerchantKey() === null;
   const ownAddress = useOwnArkadeAddress();
-  const save = useSaveMerchantSettings();
+  const save = useSaveSettingsPage();
+  // Null until the business is saved.
+  const stored = useMerchantSettingsQuery().data?.merchant ?? null;
   const addressNoticeId = useId();
   const addressMissing = !locked && mode === "wallet" && !ownAddress.data;
 
@@ -72,14 +81,30 @@ export function MerchantSetup({
 
   function finish(values: ProfileFormValues) {
     onSaving();
-    save.mutate(values, { onSuccess: () => setStep("ready") });
+    // Saved by a try whose currency failed: only what is left is signed.
+    const saved =
+      stored?.displayName === values.displayName && stored.payoutAddress === values.payoutAddress;
+    save.mutate(
+      {
+        settings: saved ? null : values,
+        checkout: currency
+          ? {
+              defaultLinkTtlMinutes: stored?.defaultLinkTtlMinutes ?? null,
+              defaultSuccessUrl: stored?.defaultSuccessUrl ?? null,
+              defaultCancelUrl: stored?.defaultCancelUrl ?? null,
+              ...currencyBody(FIAT_PRICING_ENABLED, currency),
+            }
+          : null,
+      },
+      { onSuccess: () => setStep("ready") }
+    );
   }
 
   return (
     <div className="mx-auto flex w-full max-w-xl flex-col gap-8 py-4 sm:py-10">
       <Stepper
-        labels={STEP_LABELS}
-        current={STEPS.indexOf(step) + 1}
+        labels={STEPS.labels}
+        current={STEPS.ids.indexOf(step) + 1}
         ariaLabel="Account setup progress"
       />
 
@@ -130,7 +155,7 @@ export function MerchantSetup({
               if (mode === "wallet" && ownAddress.data) {
                 form.setValue("payoutAddress", ownAddress.data);
               }
-              void form.handleSubmit(finish)(e);
+              void form.handleSubmit(FIAT_PRICING_ENABLED ? () => setStep("currency") : finish)(e);
             }}
           >
             <PayoutAddressField
@@ -141,11 +166,7 @@ export function MerchantSetup({
               hideLabel
               hideAddressError
             />
-            {locked && (
-              <Alert action="warning" icon={<LockKeyhole />}>
-                <AlertDescription>Unlock your account to continue.</AlertDescription>
-              </Alert>
-            )}
+            {locked && <LockedNotice />}
             {addressMissing && <WalletAddressNotice id={addressNoticeId} ownAddress={ownAddress} />}
             <StepFooter>
               <Button
@@ -165,6 +186,50 @@ export function MerchantSetup({
                 disabled={locked || addressMissing}
                 aria-describedby={addressMissing ? addressNoticeId : undefined}
               >
+                {FIAT_PRICING_ENABLED ? "Continue" : "Finish setup"}
+              </Button>
+            </StepFooter>
+          </form>
+        </StepFrame>
+      )}
+
+      {step === "currency" && (
+        <StepFrame
+          key="currency"
+          title="Which currency do you price in?"
+          description="Customers pay in Bitcoin. You can change it later in Settings."
+        >
+          <form
+            noValidate
+            className="flex flex-col gap-8"
+            onSubmit={(e) => void form.handleSubmit(finish)(e)}
+          >
+            <CurrencyField value={currency} onChange={setCurrency} disabled={save.isPending} />
+            {locked && <LockedNotice />}
+            {save.isError && stored && (
+              <Alert action="warning" icon={<WifiOff />}>
+                <AlertDescription>
+                  Your business is saved, but your currency is not. Try Finish setup again.
+                </AlertDescription>
+              </Alert>
+            )}
+            <StepFooter>
+              <Button
+                type="button"
+                variant="ghost"
+                action="muted"
+                size="lg"
+                disabled={save.isPending}
+                onClick={() => setStep("payout")}
+              >
+                Back
+              </Button>
+              <Button
+                type="submit"
+                size="lg"
+                loading={save.isPending}
+                disabled={locked || currency === null}
+              >
                 Finish setup
               </Button>
             </StepFooter>
@@ -176,6 +241,14 @@ export function MerchantSetup({
         <ReadyStep mode={mode} onCreatePayment={onCreatePayment} onClose={onClose} />
       )}
     </div>
+  );
+}
+
+function LockedNotice() {
+  return (
+    <Alert action="warning" icon={<LockKeyhole />}>
+      <AlertDescription>Unlock your account to continue.</AlertDescription>
+    </Alert>
   );
 }
 

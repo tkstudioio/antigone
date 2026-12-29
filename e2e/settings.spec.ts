@@ -44,6 +44,28 @@ test("an address that is not Arkade is refused", async ({ page }) => {
   expect(writes).toEqual([]);
 });
 
+test("the currency of new payments is saved, signed, and stays", async ({ page }) => {
+  const business = await createMerchant(page);
+  await openFromMenu(page, "Settings");
+  await expect(page.getByRole("radio", { name: "Bitcoin (sats)" })).toBeChecked();
+  await page.getByRole("radio", { name: "Euro (€)" }).check();
+  await save(page);
+  await expectSaved(page);
+  const stored = async () =>
+    (await (await page.request.get("/api/merchant/settings")).json()).merchant.defaultCurrency;
+  expect(await stored()).toBe("EUR");
+
+  await page.reload();
+  await unlock(page, business);
+  await expect(page.getByRole("radio", { name: "Euro (€)" })).toBeChecked();
+  await expect(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
+
+  await page.getByRole("radio", { name: "Bitcoin (sats)" }).check();
+  await save(page);
+  await expectSaved(page);
+  expect(await stored()).toBeNull();
+});
+
 test("the defaults reach the next payment", async ({ page, customerPage }) => {
   await createMerchant(page);
   await openFromMenu(page, "Settings");

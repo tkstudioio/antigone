@@ -1,61 +1,15 @@
 "use client";
 
-import {
-  Badge,
-  Button,
-  Field,
-  FieldError,
-  FieldLabel,
-  Input,
-  RadioGroup,
-  RadioGroupItem,
-} from "@tkstudio/design-system";
+import { Button, Field, FieldError, FieldLabel, Input, RadioGroup } from "@tkstudio/design-system";
 import { Controller } from "react-hook-form";
 
+import { RadioChoice } from "@/components/common/radio-choice";
 import type { useMerchantProfileForm, useOwnArkadeAddress } from "@/hooks/merchant";
 import { cn } from "@/lib/utils";
 
 export type PayoutMode = "wallet" | "other";
 
 const shortAddress = (a: string) => (a.length > 24 ? `${a.slice(0, 12)}…${a.slice(-8)}` : a);
-
-/** One choice of the group: a bordered row that lights up when selected. */
-function Choice({
-  value,
-  title,
-  badge,
-  hint,
-  children,
-}: {
-  value: PayoutMode;
-  title: string;
-  badge?: string;
-  hint?: React.ReactNode;
-  children?: React.ReactNode;
-}) {
-  return (
-    <label
-      className={cn(
-        "flex cursor-pointer items-start gap-3 rounded-lg border border-border p-4 transition-colors",
-        "hover:bg-muted/50 has-data-[state=checked]:border-primary has-data-[state=checked]:bg-primary/5"
-      )}
-    >
-      <RadioGroupItem value={value} className="mt-0.5" />
-      <span className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <span className="flex items-center gap-2">
-          <span className="font-sans-medium text-foreground">{title}</span>
-          {badge && (
-            <Badge variant="soft" action="positive">
-              {badge}
-            </Badge>
-          )}
-        </span>
-        {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
-        {children}
-      </span>
-    </label>
-  );
-}
 
 /**
  * Where payments go: this account's own wallet (the address derived in this browser) or another
@@ -87,7 +41,7 @@ export function PayoutAddressField({
         <Field invalid={fieldState.invalid}>
           <FieldLabel className={cn(hideLabel && "sr-only")}>Where payments go</FieldLabel>
           <RadioGroup value={mode} onValueChange={(next) => onModeChange(next as PayoutMode)}>
-            <Choice
+            <RadioChoice
               value="wallet"
               title="Into your Antigone wallet"
               badge="Recommended"
@@ -115,7 +69,7 @@ export function PayoutAddressField({
                 )
               }
             />
-            <Choice
+            <RadioChoice
               value="other"
               title="Another Arkade address"
               hint="For a wallet you already use elsewhere."
@@ -131,7 +85,7 @@ export function PayoutAddressField({
                   className="mt-1"
                 />
               )}
-            </Choice>
+            </RadioChoice>
           </RadioGroup>
           {fieldState.invalid && <FieldError errors={[fieldState.error]} />}
         </Field>

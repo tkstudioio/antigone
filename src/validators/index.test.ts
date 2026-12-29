@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  merchantCheckoutSettingsSchema,
   challengeSchema,
   loginSchema,
   merchantSettingsSchema,
@@ -78,5 +79,26 @@ describe("merchantSettingsSchema display name", () => {
 
   it("rejects a name made only of invisible characters", () => {
     expect(displayName.safeParse("\u200B\uFEFF").success).toBe(false);
+  });
+});
+
+describe("merchantCheckoutSettingsSchema: defaultCurrency", () => {
+  const BODY = { defaultLinkTtlMinutes: null, defaultSuccessUrl: null, defaultCancelUrl: null };
+
+  it("is optional: left out it stays left out", () => {
+    expect(merchantCheckoutSettingsSchema.parse(BODY)).toStrictEqual(BODY);
+  });
+
+  it.each(["USD", "EUR", null])("takes %s", (defaultCurrency) => {
+    expect(merchantCheckoutSettingsSchema.parse({ ...BODY, defaultCurrency })).toEqual({
+      ...BODY,
+      defaultCurrency,
+    });
+  });
+
+  it.each(["GBP", "sats", "eur", ""])("refuses %j", (defaultCurrency) => {
+    expect(merchantCheckoutSettingsSchema.safeParse({ ...BODY, defaultCurrency }).success).toBe(
+      false
+    );
   });
 });

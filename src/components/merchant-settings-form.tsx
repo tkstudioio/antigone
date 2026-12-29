@@ -19,6 +19,7 @@ import { ArrowRight, CircleCheck, RefreshCw } from "lucide-react";
 import { Controller } from "react-hook-form";
 
 import { SettingRow } from "@/components/common/setting-row";
+import { CurrencyField } from "@/components/currency-field";
 import {
   LinkLifetimeSelect,
   linkTtlFromValue,
@@ -35,18 +36,21 @@ import {
   type CheckoutFormValues,
   type ProfileFormValues,
 } from "@/hooks/merchant";
+import { FIAT_PRICING_ENABLED } from "@/lib/fiat-pricing";
 import { SETTINGS_FIELD_LABELS } from "@/lib/merchant/settings";
+import { currencyBody } from "@/lib/merchant/setup";
 import useProfileStore from "@/stores/profile";
 
 /**
  * The whole settings page behind one Save: the business (name, where payments go) and the defaults
- * of new payments (link lifetime, where the pay page links back to). Each card is one signed body;
+ * of new payments (currency, link lifetime, where the pay page links back to). Each card is one signed body;
  * only what changed is signed, one after the other, with one result.
  */
 export function MerchantSettingsForm() {
   const { query, merchant, settings: view } = useMerchantSettings();
   const form = useMerchantProfileForm(view?.prefill ?? null);
   const storedDefaults: CheckoutFormValues = {
+    currency: merchant?.defaultCurrency ?? "sats",
     linkTtl: linkTtlValue(merchant?.defaultLinkTtlMinutes ?? null),
     successUrl: merchant?.defaultSuccessUrl ?? "",
     cancelUrl: merchant?.defaultCancelUrl ?? "",
@@ -104,6 +108,7 @@ export function MerchantSettingsForm() {
 
   const defaults = defaultsForm.watch();
   const defaultsChanged =
+    defaults.currency !== storedDefaults.currency ||
     defaults.linkTtl !== storedDefaults.linkTtl ||
     defaults.successUrl.trim() !== storedDefaults.successUrl ||
     defaults.cancelUrl.trim() !== storedDefaults.cancelUrl;
@@ -125,6 +130,7 @@ export function MerchantSettingsForm() {
               defaultLinkTtlMinutes: linkTtlFromValue(next.linkTtl),
               defaultSuccessUrl: next.successUrl || null,
               defaultCancelUrl: next.cancelUrl || null,
+              ...currencyBody(FIAT_PRICING_ENABLED, next.currency),
             }
           : null,
       },
@@ -196,6 +202,26 @@ export function MerchantSettingsForm() {
               Every payment you create here uses these. The API can set its own.
             </CardDescription>
           </CardHeader>
+          {FIAT_PRICING_ENABLED && (
+            <Controller
+              control={defaultsForm.control}
+              name="currency"
+              render={({ field }) => (
+                <SettingRow
+                  group
+                  title="Currency"
+                  description="Prices of new payments. Payments you already made keep theirs."
+                  control={
+                    <CurrencyField
+                      value={field.value}
+                      onChange={field.onChange}
+                      disabled={blocked}
+                    />
+                  }
+                />
+              )}
+            />
+          )}
           <Controller
             control={defaultsForm.control}
             name="linkTtl"

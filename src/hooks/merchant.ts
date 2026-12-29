@@ -13,6 +13,7 @@ import { postSigned, requestSigned } from "@/lib/auth/signed-request";
 import { arkadeAddressForPubkey, fetchOperatorInfo } from "@/lib/ark/address";
 import { backend } from "@/lib/backend";
 import { returnUrlFieldSchema } from "@/lib/payment-link";
+import { CURRENCIES, type Currency } from "@/lib/rate/money";
 import {
   settingsFormPrefill,
   webhookFormPrefill,
@@ -33,6 +34,7 @@ type StoredMerchant = MerchantSettings &
     defaultLinkTtlMinutes: number | null;
     defaultSuccessUrl: string | null;
     defaultCancelUrl: string | null;
+    defaultCurrency: Currency | null;
   };
 
 type MerchantSettingsResponse =
@@ -127,7 +129,7 @@ export function useSaveMerchantWebhook() {
   });
 }
 
-/** Save the defaults of new payments (link lifetime, return URLs), signed. */
+/** Save the defaults of new payments (link lifetime, return URLs, currency), signed. */
 export function useSaveCheckoutSettings() {
   const key = useMerchantKey();
   const queryClient = useQueryClient();
@@ -219,6 +221,7 @@ export function useMerchantProfileForm(current: MerchantSettings | null) {
 
 // The defaults of new payments on the settings page; empty URLs mean none.
 const checkoutFormSchema = z.object({
+  currency: z.enum(["sats", ...CURRENCIES]),
   linkTtl: z.string(),
   successUrl: z.string().trim().pipe(returnUrlFieldSchema),
   cancelUrl: z.string().trim().pipe(returnUrlFieldSchema),

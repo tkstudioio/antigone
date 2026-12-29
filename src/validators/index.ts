@@ -3,6 +3,7 @@ import { isArkadeAddress } from "@/lib/ark/address";
 import { passphraseProblem } from "@/lib/auth/passphrase";
 import { NOT_WELL_FORMED, isWellFormed } from "@/lib/payment-items";
 import { linkTtlMinutesSchema, returnUrlSchema } from "@/lib/payment-link";
+import { CURRENCIES } from "@/lib/rate/money";
 
 /** A NEW passphrase (account creation). Signing in and restoring accept any existing one. */
 export const newPassphraseSchema = z.string().superRefine((value, ctx) => {
@@ -124,13 +125,15 @@ export type MerchantWebhook = z.infer<typeof merchantWebhookSchema>;
 /**
  * Body of the signed `PUT /api/merchant/checkout-settings`: the defaults of new payments. The link
  * lifetime in minutes (null: the gateway default) and where the pay page links back to after a
- * payment or without one (null: no link). Every save sends all three. Its own action: the payout body the checkout
+ * payment or without one (null: no link). Every save sends all three. The currency of new payments (null: sats) may
+ * be left out, which keeps the stored one (older apps send only the three). Its own action: the payout body the checkout
  * verifies must stay exactly `{ displayName, payoutAddress }`.
  */
 export const merchantCheckoutSettingsSchema = z.object({
   defaultLinkTtlMinutes: linkTtlMinutesSchema.nullable(),
   defaultSuccessUrl: returnUrlSchema.nullable(),
   defaultCancelUrl: returnUrlSchema.nullable(),
+  defaultCurrency: z.enum(CURRENCIES).nullable().optional(),
 });
 
 export type MerchantCheckoutSettings = z.infer<typeof merchantCheckoutSettingsSchema>;

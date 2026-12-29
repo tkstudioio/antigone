@@ -51,7 +51,7 @@ The public block explorer the wallet also reads is answered in the browser by th
 | Operator | 3301 | `E2E_OPERATOR_PORT`    |
 
 **Environment.** The app gets only what `appEnv` (`scripts/lib/app-stack.ts`) and the setup put together: a few
-system variables of the shell, secrets drawn for the run, and an empty value for every other variable
+system variables of the shell, secrets drawn for the run, `NEXT_PUBLIC_FIAT_PRICING_ENABLED=true` (every profile; `DIA_RPC_URL` is a closed local port, so no test reads the price oracle), and an empty value for every other variable
 `.env.example` names. The empty values matter: Next and the Prisma CLI also read the checkout's `.env` files,
 which may point at a real database, but never over a variable that is set. **A new variable must be in
 `.env.example`**, or a developer's value reaches the tests. The operator URL points at the stand-in.
@@ -119,7 +119,7 @@ the browser renders (the buttons and the form of `/login`) or wait for it.
 `e2e/account.ts` holds the steps (`createAccount`: a new account on its dashboard, setup still to do;
 `submitRestore`: the restore form, filled in and sent).
 `e2e/onboarding.spec.ts` goes on from there through the setup wizard, also with the operator's info blocked
-(`page.route`) until the merchant tries again. `createMerchant`
+(`page.route`) until the merchant tries again. `completeSetup` is the wizard (sats unless told a currency), `createMerchant`
 does both, and `e2e/create-payment.spec.ts` starts there; `createPaymentLink` (`e2e/payment.ts`) goes from the payments
 page to the link of a new payment (`createItemsPayment` the same for a list of items, whose lines `expectItems`
 checks). After a reload the key is gone: `unlock` answers the dialog, for a merchant and

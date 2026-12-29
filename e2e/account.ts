@@ -123,11 +123,19 @@ export async function signOut(page: Page) {
   await expect(page).toHaveURL("/login");
 }
 
-/** A new merchant with the setup done, on the payments page; returns the business name. */
+/** From the first step of the setup to its end: the suggested name, this wallet, prices in `currency`. */
+export async function completeSetup(page: Page, currency = "Bitcoin (sats)") {
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(step(page, "Where should your money arrive?")).toBeVisible();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("radio", { name: currency }).check();
+  await page.getByRole("button", { name: "Finish setup" }).click();
+}
+
+/** A new merchant with the setup done, on the payments page, pricing in sats; returns the business name. */
 export async function createMerchant(page: Page) {
   const username = await createAccount(page);
-  await page.getByRole("button", { name: "Continue" }).click();
-  await page.getByRole("button", { name: "Finish setup" }).click();
+  await completeSetup(page);
   await page.getByRole("button", { name: "Go to payments" }).click();
   await expect(step(page, "Payments")).toBeVisible();
   return username;

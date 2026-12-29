@@ -80,6 +80,9 @@ export default async function globalSetup() {
       NEXT_PUBLIC_ARK_OPERATOR_URL: OPERATOR_URL,
       NEXT_DIST_DIR: DIST_DIR,
       NEXT_TELEMETRY_DISABLED: "1",
+      NEXT_PUBLIC_FIAT_PRICING_ENABLED: "true",
+      // The price oracle is a third party: nothing listens here, so no test reads it.
+      DIA_RPC_URL: "http://127.0.0.1:9",
       ...PROFILE_ENV[PROFILE],
     });
     migrate(env);

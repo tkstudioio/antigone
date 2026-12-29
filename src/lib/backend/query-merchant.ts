@@ -29,6 +29,7 @@ export async function getMerchantSettings(pubkey: string) {
       defaultLinkTtlMinutes: true,
       defaultSuccessUrl: true,
       defaultCancelUrl: true,
+      defaultCurrency: true,
       settingsAction: { select: SIGNED_ACTION_SELECT },
       webhookAction: { select: SIGNED_ACTION_SELECT },
     },

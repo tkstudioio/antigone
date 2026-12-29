@@ -82,12 +82,17 @@ export async function rotateWebhookSecret(pubkey: string): Promise<boolean> {
 }
 
 /**
- * Store the defaults of new payments (link lifetime, return URLs) of a verified signed PUT
- * (`actionId` is its evidence row). Returns false when the merchant has no settings yet.
+ * Store the defaults of new payments (link lifetime, return URLs, currency) of a verified signed PUT
+ * (`actionId` is its evidence row). A currency left out is not touched. Returns false when the merchant has no settings yet.
  */
 export async function saveCheckoutSettings(
   pubkey: string,
-  { defaultLinkTtlMinutes, defaultSuccessUrl, defaultCancelUrl }: MerchantCheckoutSettings,
+  {
+    defaultLinkTtlMinutes,
+    defaultSuccessUrl,
+    defaultCancelUrl,
+    defaultCurrency,
+  }: MerchantCheckoutSettings,
   actionId: number
 ): Promise<boolean> {
   const { count } = await db.merchant.updateMany({
@@ -96,6 +101,7 @@ export async function saveCheckoutSettings(
       defaultLinkTtlMinutes,
       defaultSuccessUrl,
       defaultCancelUrl,
+      defaultCurrency,
       defaultLinkTtlActionId: actionId,
     },
   });

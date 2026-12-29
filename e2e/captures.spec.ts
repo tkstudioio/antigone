@@ -1,7 +1,7 @@
 // Not a test of the app: retakes the dashboard's screens in public/landing, for the public site
 // (docs/testing.md#captures). `CAPTURE=1 pnpm test:e2e captures`, then look at the three files.
 import type { Locator, Page } from "@playwright/test";
-import { chooseUsername, openFromMenu, setPassphrase, step } from "./account";
+import { chooseUsername, completeSetup, openFromMenu, setPassphrase, step } from "./account";
 import {
   createPaymentLink,
   hasFaucetToken,
@@ -54,8 +54,7 @@ test("the dashboard's screens for the public site", async ({ page, customerPage,
   await page.getByRole("button", { name: "Skip for now" }).click();
   await setPassphrase(page, "aurora");
   await page.getByRole("textbox").first().fill(BUSINESS);
-  await page.getByRole("button", { name: "Continue" }).click();
-  await page.getByRole("button", { name: "Finish setup" }).click();
+  await completeSetup(page);
   await page.getByRole("button", { name: "Go to payments" }).click();
   await expect(step(page, "Payments")).toBeVisible();
 
