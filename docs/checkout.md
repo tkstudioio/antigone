@@ -32,7 +32,7 @@ fragment never reaches a server by itself.
   reference, return URLs). The page recomputes it from the view (`useLinkPin`), because everything else it checks
   is relative to the merchant and the amount the gateway shows. A payment priced in a currency is pinned by its
   currency and cents instead of its sats (`link-pin:v2`; sats payments keep `v1`), so the pin is the same before
-  and after registration. The pay page does not read a price from the view yet: such a link is `altered` there.
+  and after registration.
 - The **token** is what lets its holder read the order: an HMAC of the id under a key the database does not have
   (`paymentAccessToken`, [data.md](data.md#sealed-payments)). The page sends it in `x-payment-access`, never in a
   URL.
@@ -44,7 +44,7 @@ fragment works.
 | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | `GET /api/pay/[id]` with the token                                                     | the full view (`limited: false`)                                                       |
 | `POST /api/pay/[id]/read`, signed by the payment's buyer key (kept here or typed code) | the full view: a returning buyer, a second device                                      |
-| `GET /api/pay/[id]` with the id alone                                                  | `limited: true`: id, status, amount, expiry, the merchant's name                       |
+| `GET /api/pay/[id]` with the id alone                                                  | `limited: true`: id, status, amount, price, expiry, the merchant's name                |
 | `POST /api/pay/[id]/contract` (register) without the token                             | 403: whoever registers may read the order from then on                                 |
 | the refund offer                                                                       | the token (`GET …/refund-offer`) or the buyer's signature (`POST …/refund-offer/read`) |
 
@@ -506,7 +506,7 @@ limit bucket `checkout` (10/min per client IP, see [auth/flows.md](auth/flows.md
 `registerBuyer(paymentId, buyerPk, buyerRefundAddress, action)` (`mutations-checkout.ts`):
 
 1. the payment must be `created` and not past `expiresAt`, its merchant not suspended (409, checked again in
-   the compare-and-set of step 6; contracts already registered are unaffected), neither the merchant nor the buyer the arbiter (409, x-only comparison), and its stored `artifact` /
+   the compare-and-set of step 7; contracts already registered are unaffected), neither the merchant nor the buyer the arbiter (409, x-only comparison), and its stored `artifact` /
    `disputedArtifact` must equal the CURRENT artifacts bundled in this app (409 otherwise: a new
    registration is only on the current contract version; a payment created on an older version
    cannot be registered, but one already registered keeps working with its own version's artifacts,
@@ -519,12 +519,20 @@ limit bucket `checkout` (10/min per client IP, see [auth/flows.md](auth/flows.md
 3. the merchant's settings action must verify as a **payout-only** body (`verifyPayoutAction`);
 4. payout, fee and refund addresses must be on the operator's key (`isOnOperator`, operator info from
    `getOperatorInfo()`);
-5. `buildPaymentParams` with `ADMIN_PUBKEY` as `arbiterPk`, `claimAt = now + dispute window`,
+5. of a payment [priced in a currency](merchant.md#priced-payments), its sats are fixed now: `fixRate` reads DIA's
+   signed quotes (about 3.5 s at most), only after every refusal above, so a doomed registration never reads the
+   oracle; `amount = satsForPrice(price, rate)`, refused (409) above the 2,000,000,000-sat cap or below what the
+   contract can pay out (`isPayableAmount`). Without a rate it is 503 and nothing is written: the link stays
+   `created` and the same key can try again. A payment in sats never reads the oracle. The
+   `NEXT_PUBLIC_FIAT_PRICING_ENABLED` flag gates creation only, not this;
+6. `buildPaymentParams` with `ADMIN_PUBKEY` as `arbiterPk`, `claimAt = now + dispute window`
+   (priced: `rate.fixedAt + dispute window`, so the two cannot disagree),
    `arbitrateBy = claimAt + arbitration`, `renewalWindow` from `RENEW_WINDOW_HOURS` (all
    `gatewayTiming()`, seconds), `paymentRef` from `(merchantPk, id, reference, nonce)`, dust from
-   the operator and `BATCH_LIFETIME_SEC`; the computed fee must equal the stored `fee` (409
-   otherwise: only a changed operator dust can cause it);
-6. `deriveContract`, then a compare-and-set `updateMany where { id, status: created, expiresAt > now, merchant not suspended }`
+   the operator and `BATCH_LIFETIME_SEC`; on a payment in sats the computed fee must equal the stored
+   `fee` (409 otherwise: only a changed operator dust can cause it). A priced one has no stored fee: it is
+   computed from the converted amount;
+7. `deriveContract`, then a compare-and-set `updateMany where { id, status: created, expiresAt > now, merchant not suspended }`
    sets `awaiting_payment`, `buyerPubkey`, `buyerRefundAddress`, `buyerActionId` (the signed
    request), `payoutActionId` (the merchant's settings action of step 3, frozen like the fee
    action), `contractAddress`, `contractParams` (JSON text), `disputeScript` and `contractLeaves`
@@ -532,20 +540,22 @@ limit bucket `checkout` (10/min per client IP, see [auth/flows.md](auth/flows.md
    `arbitrateBy`, and moves `expiresAt` to now + the pay window (`PAY_WINDOW_MINUTES`, default 10:
    until then it was the link's deadline; a coin after it is still accepted). If another
    registration won, the loser gets 409 (or 410 if it expired meanwhile).
+   A priced payment writes `amount`, `fee`, `rate` (JSON text) and `quote_mac` in this same update, with
+   `currency: { not: null }` in the `where` ([data.md](data.md#sealed-payments)): the winner's rate is the stored one.
 
 Response `{ params, address, nonce }`.
 
-| Status      | When                                                                                                                                                                                                                                                                                                  |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 200         | Registered: the contract is frozen                                                                                                                                                                                                                                                                    |
-| 401/400/413 | Signature, nonce, body (see [auth/flows.md](auth/flows.md))                                                                                                                                                                                                                                           |
-| 403         | Without the link's token (`x-payment-access`)                                                                                                                                                                                                                                                         |
-| 404         | Unknown payment id                                                                                                                                                                                                                                                                                    |
-| 409         | Not `created` (a buyer already registered, or paid/settled); another contract version; frozen fee action unverifiable; operator dust changed; merchant suspended ("This merchant cannot take new payments right now"); merchant payout settings unverifiable or on another operator; replayed request |
-| 410         | Past `expiresAt`, or status `expired`                                                                                                                                                                                                                                                                 |
-| 422         | Body schema; refund address not on this operator                                                                                                                                                                                                                                                      |
-| 429         | Rate limit (before anything is stored)                                                                                                                                                                                                                                                                |
-| 503         | Gateway not configured (no `APP_URL` in production, no `ADMIN_PUBKEY`, no valid signed fee address, fee address on another operator)                                                                                                                                                                  |
+| Status      | When                                                                                                                                                                                                                                                                                                                                                         |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 200         | Registered: the contract is frozen                                                                                                                                                                                                                                                                                                                           |
+| 401/400/413 | Signature, nonce, body (see [auth/flows.md](auth/flows.md))                                                                                                                                                                                                                                                                                                  |
+| 403         | Without the link's token (`x-payment-access`)                                                                                                                                                                                                                                                                                                                |
+| 404         | Unknown payment id                                                                                                                                                                                                                                                                                                                                           |
+| 409         | Not `created` (a buyer already registered, or paid/settled); another contract version; frozen fee action unverifiable; operator dust changed; a price that is too many or too few sats at this rate; merchant suspended ("This merchant cannot take new payments right now"); merchant payout settings unverifiable or on another operator; replayed request |
+| 410         | Past `expiresAt`, or status `expired`                                                                                                                                                                                                                                                                                                                        |
+| 422         | Body schema; refund address not on this operator                                                                                                                                                                                                                                                                                                             |
+| 429         | Rate limit (before anything is stored)                                                                                                                                                                                                                                                                                                                       |
+| 503         | Gateway not configured (no `APP_URL` in production, no `ADMIN_PUBKEY`, no valid signed fee address, fee address on another operator); priced payment with no usable exchange rate ("The exchange rate is not available right now. Try again in a moment.")                                                                                                   |
 
 Anyone holding the payment link can register first (the link is the capability, and the page now
 registers on **Pay {amount}**). The legitimate buyer then sees the `locked` stage ("Started on another
@@ -556,7 +566,10 @@ started paying and the pay window lapsed, the payment is `expired` and the merch
 
 `GET /api/pay/[id]` (`src/app/api/pay/[id]/route.ts`) → `getCheckoutView` (`query-checkout.ts`),
 the full view only with the link's token ([above](#the-payment-link)), 404 for an unknown or malformed id, 409 for a payment whose stored terms are not the ones created, 429 past 240 reads a minute per client IP; `Cache-Control:
-no-store` (the page reads it right after the buyer's own actions, [ddos.md](ddos.md#3-caching)). Returns `CheckoutView`: `id`, `status`, `amount`, `fee`,
+no-store` (the page reads it right after the buyer's own actions, [ddos.md](ddos.md#3-caching)). Returns `CheckoutView`: `id`, `status`, `amount`, `fee` (both null on a priced
+payment until registration), `price` (`{ currency, value }` in cents, else null; the limited view has it too),
+`rate` (the stored signed quotes and `fixedAt`, as written: what a browser is to verify; null before registration,
+in sats, and when the column does not parse; not in the limited view),
 `feeBps`, `description`, `items` (the line items, empty without; display data), `reference`, `nonce`, `expiresAt`, `successUrl`, `cancelUrl`, `network`,
 `merchant { pubkey, displayName, payoutAction }` (`payoutAction`: the settings action frozen at
 registration, `Payment.payoutActionId`, so a later payout change does not make an open payment's

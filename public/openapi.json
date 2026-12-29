@@ -1648,6 +1648,14 @@
             ],
             "description": "Never null on a payment created with `amount`."
           },
+          "price": {
+            "type": "null",
+            "description": "Reserved: always null."
+          },
+          "rate": {
+            "type": "null",
+            "description": "Reserved: always null."
+          },
           "feeBps": {
             "type": "integer"
           },
@@ -1869,6 +1877,8 @@
           "status",
           "amount",
           "fee",
+          "price",
+          "rate",
           "feeBps",
           "description",
           "items",
@@ -1918,6 +1928,10 @@
             ],
             "description": "Never null on a payment created with `amount`."
           },
+          "price": {
+            "type": "null",
+            "description": "Reserved: always null."
+          },
           "expiresAt": {
             "type": "string"
           },
@@ -1939,6 +1953,7 @@
           "id",
           "status",
           "amount",
+          "price",
           "expiresAt",
           "merchant"
         ],

@@ -249,6 +249,7 @@ export const limitedCheckoutViewSchema = z
     id: z.string(),
     status: z.string(),
     amount: sats.nullable().meta({ description: NEVER_NULL_WITH_AMOUNT }),
+    price: reserved<NonNullable<LimitedCheckoutView["price"]>>(),
     expiresAt: z.string(),
     merchant: z.object({ displayName: z.string() }),
   })
@@ -266,6 +267,8 @@ export const checkoutViewSchema = z
     status: z.string(),
     amount: sats.nullable().meta({ description: NEVER_NULL_WITH_AMOUNT }),
     fee: sats.nullable().meta({ description: NEVER_NULL_WITH_AMOUNT }),
+    price: reserved<NonNullable<CheckoutView["price"]>>(),
+    rate: reserved<NonNullable<CheckoutView["rate"]>>(),
     feeBps: z.number().int(),
     description: z.string(),
     items: z.array(paymentItemOpenApiSchema).meta({

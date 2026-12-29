@@ -16,11 +16,13 @@ const PRICES: Record<RateSymbol, bigint> = {
 export function testQuote(
   symbol: RateSymbol,
   timestamp = Math.floor(Date.now() / 1000),
-  expiry = timestamp + 3600
+  expiry = timestamp + 3600,
+  /** Dollars with 18 decimals. */
+  price = PRICES[symbol]
 ): SignedQuote {
   const quote = {
     symbol,
-    price: String(PRICES[symbol]),
+    price: String(price),
     timestamp,
     nonce: "1",
     expiry,

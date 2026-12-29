@@ -26,13 +26,10 @@ export type LinkTerms = {
   cancelUrl: string | null;
 };
 
-/**
- * The order of a checkout view. The view carries no price, so a priced payment's link does not match it:
- * fails closed.
- */
-export const viewLinkTerms = <V extends Omit<LinkTerms, "merchantPubkey" | "price">>(
+/** The order of a checkout view. */
+export const viewLinkTerms = <V extends Omit<LinkTerms, "merchantPubkey">>(
   view: V & { merchant: { pubkey: string } }
-): V & LinkTerms => ({ ...view, merchantPubkey: view.merchant.pubkey, price: null });
+): V & LinkTerms => ({ ...view, merchantPubkey: view.merchant.pubkey });
 
 /** 128 bits: a rewritten order would need a second preimage. Hex: some scanners change the case. */
 const PIN_HEX_LENGTH = 32;

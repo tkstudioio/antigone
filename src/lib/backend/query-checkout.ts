@@ -8,6 +8,8 @@ import {
   offerSummary,
   parseBuyerRelease,
   parseRefundOffer,
+  storedPrice,
+  storedRate,
   type RefundOfferSummary,
 } from "@/lib/backend/query-payments";
 import {
@@ -26,6 +28,8 @@ import {
 } from "@/lib/crypto/payment-seal";
 import { UNREADABLE } from "@/lib/crypto/symmetric";
 import { verifyPayoutAction } from "@/lib/merchant/settings";
+import type { Price } from "@/lib/rate/money";
+import type { Rate } from "@/lib/rate/rate";
 
 /**
  * What `GET /api/pay/[id]` returns to whoever has only the payment id: enough to say what the link is about,
@@ -36,6 +40,8 @@ export type LimitedCheckoutView = {
   id: string;
   status: string;
   amount: number | null;
+  /** What a payment asked in a currency costs (`value` in cents); null for one asked in sats. */
+  price: Price | null;
   expiresAt: string;
   merchant: { displayName: string };
 };
@@ -56,6 +62,10 @@ export type CheckoutView = {
   /** Sats; null on a payment priced in a currency until its buyer registers, like `fee`. */
   amount: number | null;
   fee: number | null;
+  /** What a payment asked in a currency costs (`value` in cents); null for one asked in sats. */
+  price: Price | null;
+  /** The signed quotes that turned `price` into `amount` at registration; null before it, and in sats. */
+  rate: Rate | null;
   /** The fee rate frozen at creation, basis points. */
   feeBps: number;
   description: string;
@@ -151,6 +161,7 @@ export async function getLimitedCheckoutView(id: string): Promise<LimitedCheckou
     id: row.id,
     status: row.status,
     amount: row.amount,
+    price: storedPrice(row),
     expiresAt: row.expiresAt.toISOString(),
     merchant: { displayName: displayName === UNREADABLE ? "" : displayName },
   };
@@ -208,6 +219,7 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
     row.contractParams && row.contractAddress && row.buyerPubkey && row.buyerRefundAddress;
 
   const { displayName } = row.merchant;
+  const price = storedPrice(row);
   return {
     limited: false,
     accessToken: paymentAccessToken(row.id),
@@ -215,6 +227,9 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
     status: row.status,
     amount: row.amount,
     fee: row.fee,
+    price,
+    // Only a priced row's seal covers the column.
+    rate: price ? storedRate(row.rate) : null,
     feeBps: row.feeBps,
     description: row.description,
     items: parseItems(row.items),

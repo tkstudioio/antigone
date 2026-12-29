@@ -226,6 +226,7 @@ describe("B2: who reads the order", () => {
     const full = await get(path, { "x-payment-access": token });
     expect(full.body).toMatchObject({ limited: false, accessToken: token, reference: "order-42" });
     const limited = {
+      price: null,
       limited: true,
       id: payment.id,
       status: "created",

@@ -21,6 +21,10 @@ import {
 import { paymentAccessToken } from "@/lib/crypto/payment-seal";
 import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
 import { signedRequest, testKey } from "@/test/sign-request";
+import { TEST_RATE_PUBKEY, diaFetch, testQuote } from "@/test/dia-oracle";
+import { RateUnavailableError, fixRate } from "@/lib/backend/rates";
+import { satsForPrice, verifyRate, type Rate } from "@/lib/rate/rate";
+import type { Price } from "@/lib/rate/money";
 
 // The operator is the only network boundary. Both the server and the "browser" below read the
 // same operator info, as they would from the real operator.
@@ -29,6 +33,12 @@ vi.mock("@/lib/ark/operator", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/ark/operator")>()),
   getOperatorInfo: vi.fn(async () => OPERATOR_INFO),
 }));
+
+// The real one, watched: a test may also hand a registration a rate of its own.
+vi.mock("@/lib/backend/rates", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/backend/rates")>();
+  return { ...actual, fixRate: vi.fn(actual.fixRate) };
+});
 
 type Db = typeof import("@/db").db;
 let db: Db;
@@ -570,5 +580,179 @@ describe("GET /api/pay/[id] (public checkout view)", () => {
 
   it("answers 404 for an unknown payment", async () => {
     expect((await view("pay_" + "00".repeat(16))).status).toBe(404);
+  });
+});
+
+describe("a payment priced in a currency", () => {
+  const EUR: Price = { currency: "EUR", value: 5000 };
+  const E18 = BigInt("1000000000000000000");
+  const fetchMock = vi.fn<typeof fetch>();
+
+  beforeEach(async () => {
+    await db.oracleQuote.deleteMany();
+    vi.mocked(fixRate).mockClear();
+    vi.stubEnv("NEXT_PUBLIC_TEST_RATE_SIGNER", TEST_RATE_PUBKEY);
+    fetchMock.mockReset().mockImplementation(diaFetch());
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  async function newPriced(merchantPubkey: string, price: Price = EUR) {
+    const { payment } = await payments.createPayment(merchantPubkey, {
+      price,
+      description: "Two coffees",
+      successUrl: "https://shop.example/ok",
+      cancelUrl: "https://shop.example/cancel",
+    });
+    return payment.id;
+  }
+  const row = (id: string) => db.payment.findUniqueOrThrow({ where: { id } });
+  const untouched = {
+    status: "created",
+    amount: null,
+    fee: null,
+    rate: null,
+    quoteMac: null,
+    buyerPubkey: null,
+    contractAddress: null,
+  };
+  /** A rate fixed at `fixedAt`, one bitcoin at `btc` dollars. */
+  const rateAt = (fixedAt: number, btc = BigInt(50_000)): Rate => ({
+    fixedAt,
+    quotes: [testQuote("BTC/USD", fixedAt, fixedAt + 3600, btc * E18)],
+  });
+
+  it("fixes the sats at registration, and the buyer's browser verifies the contract", async () => {
+    const { gatewayTiming } = await import("@/lib/config");
+    const m = await merchant();
+    const id = await newPriced(m.pubkey);
+    const { body: before } = await view(id);
+    expect(before).toMatchObject({ amount: null, fee: null, price: EUR, rate: null });
+    const link = paymentLink("https://pay.example", termsOf(before), "ab".repeat(16));
+
+    const start = Math.floor(Date.now() / 1000);
+    const { response, buyer, refundAddress } = register(id);
+    const res = await response;
+    expect(res.status).toBe(200);
+    const { params } = (await res.json()) as { params: PaymentParams };
+
+    const stored = await row(id);
+    const rate = JSON.parse(stored.rate!) as Rate;
+    const sats = satsForPrice(EUR, verifyRate(rate, "EUR")!);
+    expect(params.amount).toBe(sats);
+    expect(stored).toMatchObject({ status: "awaiting_payment", amount: sats, fee: params.fee });
+    expect(params.fee).toBe(Math.ceil(sats / 100));
+    expect(params.claimAt).toBe(rate.fixedAt + gatewayTiming().disputeWindowSec);
+
+    // The seals accept the row, and the link made before the sats were known still matches it.
+    const { status, body } = await view(id);
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ amount: sats, fee: params.fee, price: EUR });
+    expect(body.rate).toEqual(rate);
+    expect(checkLinkPin([linkOfHash(new URL(link).hash)], termsOf(body))).toBe("ok");
+    expect(await browserVerify(id, buyer.pubkey, refundAddress, start)).toMatchObject({ ok: true });
+  });
+
+  it("publishes the price, and no rate, to whoever has the id alone", async () => {
+    const m = await merchant();
+    const id = await newPriced(m.pubkey);
+    const res = await GET(new Request(`http://localhost/api/pay/${id}`), ctx(id));
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({ limited: true, amount: null, price: EUR });
+    expect(body).not.toHaveProperty("rate");
+  });
+
+  it("answers 503 without a rate, stores nothing, and takes the same key again", async () => {
+    const m = await merchant();
+    const id = await newPriced(m.pubkey);
+    const buyer = testKey();
+    vi.mocked(fixRate).mockRejectedValueOnce(new RateUnavailableError());
+    const refused = await register(id, buyer).response;
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toEqual({
+      error: "The exchange rate is not available right now. Try again in a moment.",
+    });
+    expect(await row(id)).toMatchObject(untouched);
+
+    expect((await register(id, buyer).response).status).toBe(200);
+    expect((await row(id)).buyerPubkey).toBe(buyer.pubkey);
+  });
+
+  it("leaves the row untouched when reading the rate fails some other way", async () => {
+    const m = await merchant();
+    const id = await newPriced(m.pubkey);
+    vi.mocked(fixRate).mockRejectedValueOnce(new Error("the database is gone"));
+    await register(id).response.catch(() => null);
+    expect(await row(id)).toMatchObject(untouched);
+  });
+
+  it("stores the winner's rate when two buyers register at once", async () => {
+    const { gatewayTiming } = await import("@/lib/config");
+    const m = await merchant();
+    const id = await newPriced(m.pubkey, { currency: "USD", value: 5000 });
+    const now = Math.floor(Date.now() / 1000);
+    vi.mocked(fixRate)
+      .mockResolvedValueOnce(rateAt(now, BigInt(50_000)))
+      .mockResolvedValueOnce(rateAt(now - 5, BigInt(40_000)));
+    const both = [register(id), register(id)];
+    const responses = await Promise.all(both.map((r) => r.response));
+    expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
+
+    const won = responses.findIndex((r) => r.status === 200);
+    const { params } = (await responses[won].json()) as { params: PaymentParams };
+    const stored = await row(id);
+    const rate = JSON.parse(stored.rate!) as Rate;
+    expect(stored.buyerPubkey).toBe(both[won].buyer.pubkey);
+    expect(stored.amount).toBe(params.amount);
+    expect(satsForPrice({ currency: "USD", value: 5000 }, verifyRate(rate, "USD")!)).toBe(
+      params.amount
+    );
+    expect(params.claimAt).toBe(rate.fixedAt + gatewayTiming().disputeWindowSec);
+    expect((await view(id)).status).toBe(200);
+  });
+
+  it("refuses with 409 a price that converts to more, or less, than a payment can be", async () => {
+    const m = await merchant();
+    const cases: [number, bigint][] = [
+      // 100 bitcoin: above the cap.
+      [10_000_000, BigInt(1000)],
+      // One sat: below what the contract can pay out.
+      [100, BigInt("1000000000000")],
+      // Beyond what a number holds exactly.
+      [10_000_000, BigInt(0)],
+    ];
+    for (const [value, btc] of cases) {
+      const id = await newPriced(m.pubkey, { currency: "USD", value });
+      const rate = rateAt(Math.floor(Date.now() / 1000), btc);
+      // A price of zero stands for one unit of the 18th decimal.
+      if (btc === BigInt(0)) {
+        rate.quotes = [testQuote("BTC/USD", rate.fixedAt, rate.fixedAt + 3600, BigInt(1))];
+      }
+      vi.mocked(fixRate).mockResolvedValueOnce(rate);
+      expect((await register(id).response).status, String(btc)).toBe(409);
+      expect(await row(id)).toMatchObject(untouched);
+    }
+  });
+
+  it("does not read the oracle for a registration it refuses anyway", async () => {
+    const m = await merchant();
+    const id = await newPriced(m.pubkey);
+    const elsewhere = arkAddress(schnorr.getPublicKey(schnorr.utils.randomSecretKey()));
+    expect((await register(id, testKey(), elsewhere).response).status).toBe(422);
+    expect((await register(id, arbiter).response).status).toBe(409);
+    expect(fixRate).not.toHaveBeenCalled();
+  });
+
+  it("never calls the oracle for a payment in sats", async () => {
+    const m = await merchant();
+    const id = await newPayment(m.pubkey);
+    expect((await register(id).response).status).toBe(200);
+    expect((await view(id)).body).toMatchObject({ amount: 100_000, price: null, rate: null });
+    expect(fixRate).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await row(id)).toMatchObject({ rate: null, quoteMac: null });
   });
 });

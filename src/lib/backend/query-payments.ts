@@ -65,13 +65,16 @@ export type PaymentDto = {
 };
 
 /** The price of a row asked in a currency; null for one asked in sats. */
-function storedPrice({ currency, priceValue }: Payment): Price | null {
+export function storedPrice({
+  currency,
+  priceValue,
+}: Pick<Payment, "currency" | "priceValue">): Price | null {
   const known = CURRENCIES.find((c) => c === currency);
   return known && priceValue !== null ? { currency: known, value: priceValue } : null;
 }
 
 /** The rate registration stored, or null for none and for text that is no rate. */
-function storedRate(text: string | null): Rate | null {
+export function storedRate(text: string | null): Rate | null {
   if (!text) return null;
   try {
     return rateSchema.safeParse(JSON.parse(text)).data ?? null;

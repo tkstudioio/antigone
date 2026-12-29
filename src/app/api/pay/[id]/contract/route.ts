@@ -7,6 +7,7 @@ import {
   InvalidRefundAddressError,
   registerBuyer,
 } from "@/lib/backend/mutations-checkout";
+import { RateUnavailableError } from "@/lib/backend/rates";
 import { GatewayNotConfiguredError } from "@/lib/backend/query-settings";
 import { INCOMPLETE_LINK } from "@/lib/link-pin";
 import { registerBuyerSchema } from "@/validators/payments";
@@ -35,6 +36,12 @@ export const POST = signedRoute({
       if (error instanceof CheckoutExpiredError) return apiError(410, error.message);
       if (error instanceof CheckoutConflictError) return apiError(409, error.message);
       if (error instanceof InvalidRefundAddressError) return apiError(422, error.message);
+      if (error instanceof RateUnavailableError) {
+        return apiError(
+          503,
+          "The exchange rate is not available right now. Try again in a moment."
+        );
+      }
       if (error instanceof GatewayNotConfiguredError) {
         console.error("[pay/contract]", error.message);
         return apiError(503, "The gateway cannot take payments right now");

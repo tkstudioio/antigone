@@ -5,22 +5,30 @@ import { db, lenientDb } from "@/db";
 import { addressToScript, isOnOperator } from "@/lib/ark/address";
 import { getOperatorInfo } from "@/lib/ark/operator";
 import { getAdminPubkey, isArbiterKey } from "@/lib/backend/admin-key";
+import { storedPrice } from "@/lib/backend/query-payments";
 import { GatewayNotConfiguredError, getSettingsRow } from "@/lib/backend/query-settings";
+import { RateUnavailableError, fixRate } from "@/lib/backend/rates";
 import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
 import { config, gatewayTiming } from "@/lib/config";
 import {
   PAYMENT_TERMS_SELECT,
   PaymentAlteredError,
   assertPaymentTerms,
+  paymentQuoteMac,
+  sealedAmounts,
   type SealedTerms,
 } from "@/lib/crypto/payment-seal";
 import { readContractArtifacts } from "@/lib/contract/artifacts";
 import { deriveContract } from "@/lib/contract/derive";
 import { findContractVersionOfTexts } from "@/lib/contract/versions";
+import { isPayableAmount } from "@/lib/contract/fee";
 import { BATCH_LIFETIME_SEC, buildPaymentParams, type PaymentParams } from "@/lib/contract/params";
 import { computePaymentRef, isPaymentId } from "@/lib/contract/payment-ref";
 import { verifyFeeSettings } from "@/lib/fee-address";
 import { verifyPayoutAction } from "@/lib/merchant/settings";
+import type { Price } from "@/lib/rate/money";
+import { satsForPrice, verifyRate, type Rate, type VerifiedRate } from "@/lib/rate/rate";
+import { MAX_PAYMENT_AMOUNT } from "@/validators/payments";
 import { createPaymentEvent } from "@/lib/webhooks/events";
 
 /** No such payment (404). */
@@ -75,6 +83,37 @@ function assertUnaltered(row: SealedTerms): void {
   }
 }
 
+/**
+ * The sats a price is worth at the rate of this very moment, and that rate. 409 when they are not sats a
+ * payment can hold: above the cap of one, or too few for the contract.
+ */
+async function quotePrice(
+  price: Price,
+  feeBps: number,
+  dust: number
+): Promise<{ rate: Rate; amount: number }> {
+  const rate = await fixRate(price.currency);
+  const verified = verifyRate(rate, price.currency);
+  if (!verified) throw new RateUnavailableError();
+  const amount = satsOrTooMany(price, verified);
+  if (amount > MAX_PAYMENT_AMOUNT || !isPayableAmount(amount, feeBps, dust)) {
+    throw new CheckoutConflictError(
+      "At the current exchange rate this amount cannot be paid in bitcoin. Ask the merchant for a new payment link."
+    );
+  }
+  return { rate, amount };
+}
+
+/** `satsForPrice`, with Infinity for more sats than a number holds exactly. */
+function satsOrTooMany(price: Price, rate: VerifiedRate): number {
+  try {
+    return satsForPrice(price, rate);
+  } catch (error) {
+    if (error instanceof RangeError) return Infinity;
+    throw error;
+  }
+}
+
 type PaymentRow = { status: string; expiresAt: Date };
 
 /** 410 when the checkout expired (by status or by time), 409 when it is not `created`. */
@@ -94,6 +133,10 @@ function assertRegistrable(row: PaymentRow, now: Date): void {
  * `ADMIN_PUBKEY` as arbiter and the gateway timing
  * (`claimAt = now + dispute window`, `arbitrateBy = claimAt + arbitration`), derive the address
  * and move the payment to `awaiting_payment`. `action` is the buyer's signed request (evidence).
+ *
+ * A payment priced in a currency gets its sats here: `amount`, `fee`, the rate and their seal are
+ * written by that same update, and `claimAt` counts from the rate's `fixedAt`. Without a rate it throws
+ * `RateUnavailableError` and writes nothing.
  *
  * The checks here only fail early: the buyer's browser re-verifies everything independently.
  * A compare-and-set on `status = created` decides concurrent registrations: one wins, the other
@@ -129,11 +172,9 @@ export async function registerBuyer(
   assertUnaltered(payment);
   assertRegistrable(payment, new Date());
   assertMerchantActive(payment.merchant);
-  // ponytail: registering a payment priced in a currency needs its rate, which nothing fixes yet.
-  const { amount } = payment;
-  if (amount === null) {
-    throw new CheckoutConflictError("Payments priced in a currency cannot be paid yet");
-  }
+  // A payment priced in a currency has no sats until the rate below fixes them.
+  const price = storedPrice(payment);
+  const asked = price ? null : sealedAmounts(payment);
 
   // The payment pinned its contract version at creation; the buyer's browser derives with the
   // artifacts bundled in this app, so both must be the same text.
@@ -184,8 +225,13 @@ export async function registerBuyer(
     throw new InvalidRefundAddressError();
   }
 
+  // Read last: a registration refused above never reaches the oracle, and `fixedAt` stays close to the write.
+  const quote = price ? await quotePrice(price, payment.feeBps, operator.dust) : null;
+  const amount = asked?.amount ?? quote!.amount;
   const timing = gatewayTiming();
-  const claimAt = Math.floor(Date.now() / 1000) + timing.disputeWindowSec;
+  // One clock for the rate and the dispute window, so the two cannot disagree.
+  const fixedAt = quote?.rate.fixedAt ?? Math.floor(Date.now() / 1000);
+  const claimAt = fixedAt + timing.disputeWindowSec;
   const params = buildPaymentParams(
     {
       amount,
@@ -208,25 +254,34 @@ export async function registerBuyer(
     },
     { dust: operator.dust, batchLifetimeSec: BATCH_LIFETIME_SEC }
   );
-  // The fee was quoted to the merchant at creation; only a changed operator dust can move it.
-  if (params.fee !== payment.fee) {
+  // The fee of a payment in sats was quoted to the merchant at creation; only a changed operator dust can
+  // move it.
+  if (asked && params.fee !== asked.fee) {
     throw new CheckoutConflictError(
       "The operator's dust limit changed after this payment was created. Ask the merchant for a new payment link."
     );
   }
   const derived = await deriveContract(params, operator);
+  const quoted = quote && {
+    amount: params.amount,
+    fee: params.fee,
+    rate: JSON.stringify(quote.rate),
+  };
 
   const now = new Date();
   const { count } = await db.payment.updateMany({
     where: {
       id: paymentId,
       status: "created",
+      // With the status, what lets the quote be written at all (sealed-columns.ts).
+      ...(quoted && { currency: { not: null } }),
       expiresAt: { gt: now },
       // Suspended while this registration ran: refused all the same.
       merchant: { suspendedAt: null },
     },
     data: {
       status: "awaiting_payment",
+      ...(quoted && { ...quoted, quoteMac: paymentQuoteMac({ id: paymentId, ...quoted }) }),
       // Until now `expiresAt` was the link's deadline (the `where` above); from here it is the
       // deadline to pay. A later coin is still accepted (`expired → paid`).
       expiresAt: new Date(now.getTime() + config.payWindowMs),
