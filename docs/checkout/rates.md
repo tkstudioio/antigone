@@ -59,6 +59,10 @@ DIA signs with two keys that alternate on every symbol. They are pinned in the c
 | `checkRate`                   | `claimAt − fixedAt` in the app's dispute-window bounds (1 to 14 days)            |
 | Buyer (`checkBuyerRate`)      | and `fixedAt` within 600 s of the registration                                   |
 | New payment dialog            | and `fixedAt` no earlier than the sale (5 minutes of tolerance)                  |
+| Merchant's browser, late rate | and `fixedAt` from 5 minutes before the money arrived to 24 hours after it       |
+
+The last row is the late rate (`late_rate`, what a late payment was worth), checked by `latePaymentWorth`
+([../merchant.md](../merchant.md#late-worth)).
 
 Test timing (`NEXT_PUBLIC_ALLOW_TEST_TIMING`, never in a production build) lifts the window bounds; `claimAt`
 must still be after `fixedAt`.
@@ -103,6 +107,7 @@ are checked everywhere below.
 | Receipt and PDF                       | the link's pin                                  | the same                                                                                           | sats, with a warning                                        |
 | New payment dialog                    | the price the merchant typed                    | `fixedAt` not before the sale                                                                      | never "Paid", it says why                                   |
 | Merchant's payment detail             | the gateway's `price`                           | `claimAt − fixedAt` only                                                                           | sats only; no action is paused                              |
+| Merchant's late payment line          | the payment's `price`, already checked          | from 5 minutes before the money arrived to 24 hours after; unknown arrival: not shown              | not shown ([../merchant.md](../merchant.md#late-worth))     |
 | Arbiter's dispute page                | the gateway's `price`                           | `claimAt − fixedAt` only                                                                           | sats only                                                   |
 | `verifyPaymentEvent` (the integrator) | the event's `price`: compare it with your order | `claimAt − fixedAt` only                                                                           | throws ([webhooks.md](../merchant/webhooks.md))             |
 
@@ -123,6 +128,7 @@ are checked everywhere below.
   10-minute pay window, more if the gateway publishes a longer one (1 hour at most).
 - **The merchant's dialog** accepts any signed rate from 5 minutes before the link was made. A gateway
   colluding with a buyer can pick the best one for the buyer since then.
+- **The late rate** is the gateway's choice among rates DIA signed for up to 24 hours after the money arrived.
 - **No clock of the sale** in the merchant's detail, the arbiter's page and `verifyPaymentEvent`: they prove the
   rate was DIA's shortly before `fixedAt`, not when the sale was made.
 - **DIA is trusted for the price.** Whoever holds its keys can sign any price and it passes. There is no second
