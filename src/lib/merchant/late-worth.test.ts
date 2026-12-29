@@ -15,7 +15,7 @@ describe("latePaymentWorth", () => {
   beforeEach(() => vi.stubEnv("NEXT_PUBLIC_TEST_RATE_SIGNER", TEST_RATE_PUBKEY));
   afterEach(() => vi.unstubAllEnvs());
 
-  const input = { lateRate: rate(), price: PRICE, sats: 100_000, arrivedMs: null };
+  const input = { lateRate: rate(), price: PRICE, sats: 100_000, arrivedMs: AT * 1000 };
 
   it("values the sats at the late rate, dated by the rate", () => {
     expect(latePaymentWorth(input)).toEqual({
@@ -41,6 +41,17 @@ describe("latePaymentWorth", () => {
     const arrivedAt = (sec: number) => latePaymentWorth({ ...input, arrivedMs: sec * 1000 });
     expect(arrivedAt(AT + 299)).not.toBeNull();
     expect(arrivedAt(AT + 301)).toBeNull();
+  });
+
+  it("shows nothing while the arrival is not known", () => {
+    expect(latePaymentWorth({ ...input, arrivedMs: null })).toBeNull();
+  });
+
+  it("shows nothing for a rate dated more than a day after the money arrived", () => {
+    const arrivedAgo = (sec: number) =>
+      latePaymentWorth({ ...input, arrivedMs: (AT - sec) * 1000 });
+    expect(arrivedAgo(24 * 60 * 60)).not.toBeNull();
+    expect(arrivedAgo(24 * 60 * 60 + 1)).toBeNull();
   });
 
   it("shows nothing for a value beyond the safe integers", () => {

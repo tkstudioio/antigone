@@ -368,7 +368,7 @@ registered before these columns existed) is flagged `no_watch_data` and not watc
      not before `expires_at`): until then a coin may be there, unseen.
      After 24 h (`EXPIRE_UNREAD_AFTER_MS`) it is expired all the same: a coin found later still makes it paid.
 3. Deliver the events the expiries wrote, if there is time left (else the next run does).
-   Beside step 2, without holding it or step 3 back, `recordLateRates` stores what the late priced payments were
+   Beside step 2, without holding it or step 3 back, `recordDueLateRates` stores what the late priced payments were
    worth ([late payments](#statuses-and-transitions), above); the run waits for it, 5 s at most, before it reports.
 4. Report `{ watched, covered, deferred, transitions, pending, spends, webhooks }`: `watched` is the size
    of the watch list, `covered` the payments whose coins this run read, `deferred` those due for a look
@@ -686,14 +686,14 @@ windows 300 s / 150 s; about 4,000 sats) covers the dispute outcomes. Details:
 
 ## Resource → endpoint → backend
 
-| Resource         | Endpoint                                  | Backend                                                                                                                                                             |
-| ---------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tick             | `GET /api/internal/tick` (`CRON_SECRET`)  | `runTick` (`src/lib/tick.ts`) → `watchPage`, `syncWithin`, `withStoredSpends`, `transition`, `deliverDue`, `submitPendingSpends`, `lateRatesDue`, `recordLateRates` |
-| Renewal job      | `GET /api/internal/renew` (`CRON_SECRET`) | `runRenewals` (`src/lib/renew.ts`) → `renewalPage`, `syncWithin`, `withStoredSpends`, `renewPending`                                                                |
-| Prune            | `GET /api/internal/prune` (`CRON_SECRET`) | `runPrune` (`src/lib/prune.ts`) → `mutations-prune.ts`                                                                                                              |
-| Sync one payment | `GET`/`POST /api/pay/[id]/sync` (public)  | `syncPublicPayment` (`mutations-sync.ts`); lists spends, submits none                                                                                               |
-| Keyless spends   | operator `submitTx`/`finalizeTx`, intents | `submitPendingSpends`, `renewPending` (`mutations-spends.ts`) → `buildSpend`, `submitUnsigned` (`spend.ts`)                                                         |
-| Indexer          | operator `getVtxos`, `getVirtualTxs`      | `getIndexer()` (`src/lib/ark/indexer.ts`, 20 s timeout per read); a spend's coin by outpoint through the spend client                                               |
+| Resource         | Endpoint                                  | Backend                                                                                                                                                |
+| ---------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Tick             | `GET /api/internal/tick` (`CRON_SECRET`)  | `runTick` (`src/lib/tick.ts`) → `watchPage`, `syncWithin`, `withStoredSpends`, `transition`, `deliverDue`, `submitPendingSpends`, `recordDueLateRates` |
+| Renewal job      | `GET /api/internal/renew` (`CRON_SECRET`) | `runRenewals` (`src/lib/renew.ts`) → `renewalPage`, `syncWithin`, `withStoredSpends`, `renewPending`                                                   |
+| Prune            | `GET /api/internal/prune` (`CRON_SECRET`) | `runPrune` (`src/lib/prune.ts`) → `mutations-prune.ts`                                                                                                 |
+| Sync one payment | `GET`/`POST /api/pay/[id]/sync` (public)  | `syncPublicPayment` (`mutations-sync.ts`); lists spends, submits none                                                                                  |
+| Keyless spends   | operator `submitTx`/`finalizeTx`, intents | `submitPendingSpends`, `renewPending` (`mutations-spends.ts`) → `buildSpend`, `submitUnsigned` (`spend.ts`)                                            |
+| Indexer          | operator `getVtxos`, `getVirtualTxs`      | `getIndexer()` (`src/lib/ark/indexer.ts`, 20 s timeout per read); a spend's coin by outpoint through the spend client                                  |
 
 ## Entities
 

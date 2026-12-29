@@ -312,8 +312,9 @@ never item by item, and no line is marked.
 **What a late payment was worth.** On a priced payment flagged `late`, the flag reads "Paid late: worth €48.70 when
 it was detected", with the date of the rate. The detail carries `lateRate`, the signed quotes the tick stored
 ([lifecycle.md](lifecycle.md#statuses-and-transitions)), and `latePaymentWorth` (`src/lib/merchant/late-worth.ts`)
-shows it only with the contract and the payment's rate verified, quotes that verify for the currency, and a date not
-before the money arrived (when the network was read; 5 minutes of clock). It values the coin's sats as the network
+shows it only with the contract and the payment's rate verified, quotes that verify for the currency, and a date from
+the money's arrival (5 minutes of clock) to 24 hours after it; while the network has not told the arrival, nothing is
+shown. It values the coin's sats as the network
 shows them, else `paidAmount`. The gateway chooses when the rate was read, so the date is part of the line. The list,
 the public API and webhooks carry only the flag.
 

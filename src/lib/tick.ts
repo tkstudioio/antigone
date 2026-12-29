@@ -1,7 +1,7 @@
 import "server-only";
 
 import { db } from "@/db";
-import { lateRatesDue, recordLateRates } from "@/lib/backend/late-rate";
+import { recordDueLateRates } from "@/lib/backend/late-rate";
 import {
   submitPendingSpends,
   type SpendPorts,
@@ -16,7 +16,6 @@ import {
 import { syncWithin } from "@/lib/backend/sync-within";
 import { reviewWatchList, watchPage } from "@/lib/backend/watch-list";
 import type { PaymentStatus } from "@/lib/payment-status";
-import { within } from "@/lib/within";
 import {
   DELIVERY_TIMEOUT_MS,
   deliverDue,
@@ -154,13 +153,6 @@ const isolated = <T>(name: string, step: Promise<T>, fallback: T): Promise<T> =>
     return fallback;
   });
 
-/** The rates of the late payments detected lately, within {@link LATE_RATE_BUDGET_MS}. */
-async function lateRatesStep(now: Date): Promise<void> {
-  const deadline = Date.now() + LATE_RATE_BUDGET_MS;
-  const ids = await within(lateRatesDue(now), LATE_RATE_BUDGET_MS, () => []);
-  await recordLateRates(ids, deadline);
-}
-
 /** `deliverDue` until nothing is due, no attempt started past `deadline` (epoch ms). */
 async function deliverUntil(
   now: Date,
@@ -194,7 +186,7 @@ async function deliverUntil(
  * 3. Deliver the events the expiries wrote, if time is left; otherwise the next run does.
  *
  * Beside step 2, and waited for only at the end: store what the late priced payments were worth
- * (`recordLateRates`, at most {@link LATE_RATE_BUDGET_MS}), whichever sync found them.
+ * (`recordDueLateRates`, at most {@link LATE_RATE_BUDGET_MS}), whichever sync found them.
  */
 export async function runTick(
   now: Date,
@@ -246,7 +238,7 @@ export async function runTick(
     isolated("delivery", deliverUntil(now, deliveryDeadline, webhooks, delivery), undefined),
   ]);
   // Not among the steps above: nothing may wait for the oracle.
-  const lateRates = isolated("late rates", lateRatesStep(now), undefined);
+  const lateRates = isolated("late rates", recordDueLateRates(now, LATE_RATE_BUDGET_MS), undefined);
   const [spends, expired] = await money;
   if (expired.length > 0) {
     await isolated("delivery", deliverUntil(now, deliveryDeadline, webhooks, delivery), undefined);

@@ -3312,6 +3312,32 @@ describe("what a late payment was worth", () => {
     await expect(record([id])).resolves.toBeUndefined();
   });
 
+  it("keeps the other currency's rate when one cannot be read, and logs the failure", async () => {
+    const usd = await registered("paid", { flags: "late" });
+    await price(usd.id, "USD");
+    const eur = await registered("paid", { flags: "late" });
+    await price(eur.id, "EUR");
+    fixRate.mockImplementation(async (currency) => {
+      if (currency === "USD") throw new Error("no dollar quote");
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return RATE;
+    });
+    await record([usd.id, eur.id]);
+    expect((await row(usd.id)).lateRate).toBeNull();
+    expect((await row(eur.id)).lateRate).toBe(JSON.stringify(RATE));
+    expect(console.warn).toHaveBeenCalledWith("[late rate] not recorded:", "no dollar quote");
+  });
+
+  it("says so when the selection runs out of time", async () => {
+    vi.spyOn(db.payment, "findMany").mockReturnValueOnce(new Promise(() => {}) as never);
+    await expect(late.recordDueLateRates(new Date(), 100)).resolves.toBeUndefined();
+    expect(console.warn).toHaveBeenCalledWith(
+      "[late rate] not recorded:",
+      "the selection ran out of time"
+    );
+    expect(fixRate).not.toHaveBeenCalled();
+  });
+
   it("shows the merchant's detail the rate, and the public API nothing of it", async () => {
     const id = await paidLate();
     await record([id]);

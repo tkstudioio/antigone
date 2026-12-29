@@ -61,7 +61,7 @@ written only by the watcher. Grouped by who writes it:
 
 Statuses and transitions: [lifecycle.md](lifecycle.md#statuses-and-transitions). Indexes:
 `(merchant_pubkey, created_at)` (dashboard list), `(merchant_pubkey, reference_index)` (its search), `(merchant_pubkey, status)` (the cap of open links), `status` (the tick's watch list), `(status, expires_at)`
-(the tick's expiry pass, oldest deadline first), and partial ones for the jobs' selections, one per branch of the watch list (settled payments are most of the table): `coin_due_at` where set, `arbitrate_by` of the expired, expired with a coin, with extra coins, with other disputed coins, `vtxo_expires_at` of those with a coin.
+(the tick's expiry pass, oldest deadline first), and partial ones for the jobs' selections, one per branch of the watch list (settled payments are most of the table): `coin_due_at` where set, `arbitrate_by` of the expired, expired with a coin, with extra coins, with other disputed coins, `vtxo_expires_at` of those with a coin. One more serves the tick's late rates: priced, flagged and without `late_rate` ([lifecycle.md](lifecycle.md#statuses-and-transitions)).
 
 ### Priced payments
 
@@ -273,10 +273,10 @@ database on a local port looks local.
 whole `payment` table once under a lock that blocks it: seconds on a small table. Every existing row is a sats one
 and passes. A version from before it cannot read a priced payment (its `amount` is null).
 
-**Indexes on `payment`** sit in migrations of their own (`20261227600100` to `600500`, `20261228200100`, `20261228300100`). `CREATE INDEX` blocks writes while it
+**Indexes on `payment`** sit in migrations of their own (`20261227600100` to `600500`, `20261228200100`, `20261228300100`, `20261229300000`). `CREATE INDEX` blocks writes while it
 runs: seconds on a small table, too long on a large one. There, before deploying, run each statement by hand as
 `CREATE INDEX CONCURRENTLY` (outside a transaction), then `prisma migrate resolve --applied <migration>`; the columns'
-migrations (`20261227600000`, `20261228300000`) must be applied first. The partial indexes use Prisma's `partialIndexes` preview feature, so
+migrations (`20261227600000`, `20261228300000`, `20261229200000`) must be applied first. The partial indexes use Prisma's `partialIndexes` preview feature, so
 `schema.prisma` knows them.
 
 **`20261228300200`** marks the settled payments that may have a second disputed coin (flag `extra_coin`, or a stored

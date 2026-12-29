@@ -311,6 +311,8 @@ model Payment {
   @@index([id], name: "idx_payment_extra_coins", where: raw("(extra_coins IS NOT NULL)"))
   @@index([id], name: "idx_payment_disputed_extras", where: raw("(disputed_extras IS NOT NULL)"))
   @@index([vtxoExpiresAt], name: "idx_payment_coin_expiry", where: raw("(coin_outpoint IS NOT NULL)"))
+  // The priced payments that may still get a late rate (src/lib/backend/late-rate.ts).
+  @@index([id], name: "idx_payment_late_unrated", where: raw("((currency IS NOT NULL) AND (late_rate IS NULL) AND (flag IS NOT NULL))"))
   @@map("payment")
 }
 
