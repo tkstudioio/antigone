@@ -300,11 +300,11 @@ contract**: a result of its own (`none` for a sats payment, `ok`, or `bad` with 
 more contract mismatch, because the rate says nothing about who the contract pays. It takes the
 VERIFIED contract's parameters and never throws.
 
-| Reason       | Check                                                                                                                                                                                                          |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `signature`  | `verifyRate`: exactly the quotes the currency needs, signed by a key **bundled in the app**, at most 120 s older and 30 s newer than `fixedAt`, not expired. A price without a readable rate is this too       |
-| `time`       | `claimAt − fixedAt` inside the app's dispute-window bounds (test timing lifts them; it must still be above 0); for the buyer, also `fixedAt` within 600 s of this browser's own registration time (`pay:<id>`) |
-| `conversion` | the price converted at those quotes, rounded up to the sat, is exactly the contract's `amount`                                                                                                                 |
+| Reason       | Check                                                                                                                                                                                                                                                                                                             |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `signature`  | `verifyRate`: exactly the quotes the currency needs, signed by a key **bundled in the app**, at most 120 s older and 30 s newer than `fixedAt`, not expired. A price without a readable rate is this too                                                                                                          |
+| `time`       | `claimAt − fixedAt` inside the app's dispute-window bounds (test timing lifts them; it must still be above 0); for the buyer, also `fixedAt` within 600 s of the registration (`checkBuyerRate`): this browser's own record (`pay:<id>`), else the time the verified `claimAt` implies under the published window |
+| `conversion` | the price converted at those quotes, rounded up to the sat, is exactly the contract's `amount`                                                                                                                                                                                                                    |
 
 The price itself is held by the link's pin ([checkout.md](checkout.md#the-payment-link)).
 

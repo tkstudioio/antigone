@@ -17,7 +17,7 @@ export function checkRate(input: {
   rate: unknown;
   /** The VERIFIED contract's. */
   params: { amount: number; claimAt: number };
-  /** The buyer's own registration time; without one, `claimAt - fixedAt` alone dates the rate. */
+  /** When the buyer registered (`checkBuyerRate`); the merchant has none, `claimAt - fixedAt` dates the rate. */
   registeredAtSec?: number;
 }): RateCheck {
   const { price, params, registeredAtSec } = input;
@@ -44,4 +44,28 @@ export function checkRate(input: {
   }
   if (sats !== params.amount) return { status: "bad", reason: "conversion" };
   return { status: "ok", price, amount: params.amount, rate };
+}
+
+/**
+ * The buyer page's check. It always dates the rate: with this browser's own registration time, else with
+ * the one the VERIFIED `claimAt` implies under the published dispute window (a typed receipt code on
+ * another device), which the page only takes money for while it is fresh (`isFreshRegistration`).
+ * Null, never "ok", while a priced payment has neither.
+ */
+export function checkBuyerRate(input: {
+  price: Price | null;
+  rate: unknown;
+  /** The VERIFIED contract's. */
+  params: { amount: number; claimAt: number };
+  /** `registeredAt` of this browser's `pay:<id>` record for the key in use. */
+  ownRegisteredAtSec?: number;
+  /** As published; undefined until known. */
+  disputeWindowSec: number | undefined;
+}): RateCheck | null {
+  const { price, rate, params, ownRegisteredAtSec, disputeWindowSec } = input;
+  const registeredAtSec =
+    ownRegisteredAtSec ??
+    (disputeWindowSec === undefined ? undefined : params.claimAt - disputeWindowSec);
+  if (price && registeredAtSec === undefined) return null;
+  return checkRate({ price, rate, params, registeredAtSec });
 }

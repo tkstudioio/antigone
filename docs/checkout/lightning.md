@@ -96,8 +96,8 @@ It sends `amount`, or the whole balance when the change would be below dust.
 When a priced payment's rate is bad ([../contract.md](../contract.md#rate-check)) the hook is **held**
 (`useLightningPayment({ held })`): no quote, no invoice, no forward, automatic or by hand. The swap
 client stays, so sats already paid are still claimed into the receipt key's wallet. The page shows
-`blocked` with the payment wallet card below it (no **Complete payment**: the buyer sends the money to
-their own wallet) and the receipt code. While a payment may be under way the alert says not to pay
+`blocked` (`expired` once the window ended with nothing under way) with the payment wallet card below it
+(no **Complete payment**: the buyer sends the money to their own wallet) and the receipt code. While a payment may be under way the alert says not to pay
 again and to keep the page open, not that nothing was paid.
 
 ## Storage and reload

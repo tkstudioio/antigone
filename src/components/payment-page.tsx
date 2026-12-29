@@ -69,7 +69,7 @@ import {
 import { contractBackup } from "@/lib/contract-backup";
 import type { VerifiedPayment } from "@/lib/contract/verify";
 import { LIGHTNING_ENABLED } from "@/lib/lightning/config";
-import { checkRate } from "@/lib/rate/check";
+import { checkBuyerRate } from "@/lib/rate/check";
 import { lightningOffered } from "@/lib/lightning/guards";
 import { payPageStage, type PayPageStage, type VerificationState } from "@/lib/pay-page-stage";
 import { linkTtlLabel } from "@/lib/payment-link";
@@ -217,15 +217,15 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   const rateCheck = useMemo(
     () =>
       v && verified
-        ? checkRate({
+        ? checkBuyerRate({
             price: v.price,
             rate: v.rate,
             params: verified.params,
-            // This browser's own record only, never what `claimAt` implies.
-            registeredAtSec: stored?.registeredAt,
+            ownRegisteredAtSec: stored?.registeredAt,
+            disputeWindowSec: timing?.disputeWindowSec,
           })
         : null,
-    [v, verified, stored]
+    [v, verified, stored, timing]
   );
   const badRate = rateCheck?.status === "bad";
 
@@ -285,7 +285,8 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     keyFromLink: unlock.fromLink,
     hasLocalRecord: stored !== null,
     verification: verificationState,
-    rateOk: !badRate,
+    // No result is not a good one.
+    rateOk: rateCheck !== null && !badRate,
     registeredAtSec: stored
       ? stored.registeredAt
       : verified && timing
@@ -610,18 +611,26 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     )
     .exhaustive();
 
+  // A bad rate: a Lightning payment made before may still land in the buyer's own wallet.
+  const heldFunds = (
+    <>
+      {lnFunds ||
+        (lnKey && (
+          <RefundWalletBody
+            paymentId={id}
+            wallet={lnWallet}
+            expected={lightning.activity !== "none"}
+            held
+          />
+        ))}
+      {codeCard && <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />}
+    </>
+  );
+
   // What sits under the paper receipt of a stage before the payment: money and the receipt code.
   const below = match(stage)
-    // Blocked for its rate: a Lightning payment made before may still land in the buyer's own wallet.
-    .with({ kind: "blocked" }, () =>
-      badRate ? (
-        <>
-          {lnFunds ||
-            (lnKey && <RefundWalletBody paymentId={id} wallet={lnWallet} expected={false} held />)}
-          {codeCard && <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />}
-        </>
-      ) : null
-    )
+    // Blocked for its rate, or over since: the money and the code stay in reach.
+    .with({ kind: "blocked" }, { kind: "expired" }, () => (badRate ? heldFunds : null))
     .with({ kind: "lightning-late" }, () => (
       <>
         {lnFunds}

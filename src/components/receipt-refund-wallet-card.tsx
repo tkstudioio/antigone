@@ -202,7 +202,9 @@ export function RefundWalletBody({
               ? "Sent. Nothing is left to collect."
               : hasSends
                 ? "Nothing is left to collect right now."
-                : "Nothing to collect yet. Your refund will show up here."}
+                : held
+                  ? "Nothing here yet. Money from your Lightning payment shows up here."
+                  : "Nothing to collect yet. Your refund will show up here."}
           </p>
         ) : (
           <>

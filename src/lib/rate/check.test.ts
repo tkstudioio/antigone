@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TEST_RATE_PUBKEY, testQuote } from "@/test/dia-oracle";
-import { checkRate } from "./check";
+import { checkBuyerRate, checkRate } from "./check";
 import type { Price } from "./money";
 
 const DAY = 86_400;
@@ -89,5 +89,30 @@ describe("checkRate", () => {
     expect(after(60).status).toBe("ok");
     expect(after(0)).toEqual(bad("time"));
     expect(after(-60)).toEqual(bad("time"));
+  });
+});
+
+describe("checkBuyerRate", () => {
+  const window = 7 * DAY;
+  const buyer = (o: Partial<Parameters<typeof checkBuyerRate>[0]> = {}) =>
+    checkBuyerRate({ price, rate, params, disputeWindowSec: window, ...o });
+
+  it("dates the rate with this browser's own record when it has one", () => {
+    expect(buyer({ ownRegisteredAtSec: fixedAt })?.status).toBe("ok");
+    expect(buyer({ ownRegisteredAtSec: fixedAt + 601 })).toEqual(bad("time"));
+    // The record wins over the implied time, and needs no published timing.
+    expect(buyer({ ownRegisteredAtSec: fixedAt, disputeWindowSec: DAY })?.status).toBe("ok");
+    expect(buyer({ ownRegisteredAtSec: fixedAt, disputeWindowSec: undefined })?.status).toBe("ok");
+  });
+
+  it("without a record uses the time the verified claimAt implies", () => {
+    expect(buyer()?.status).toBe("ok");
+    // A rate a week older than a claimAt made to look fresh.
+    expect(buyer({ params: { ...params, claimAt: fixedAt + 14 * DAY } })).toEqual(bad("time"));
+  });
+
+  it("answers nothing for a priced payment until the timing is known", () => {
+    expect(buyer({ disputeWindowSec: undefined })).toBeNull();
+    expect(buyer({ price: null, disputeWindowSec: undefined })).toEqual({ status: "none" });
   });
 });
