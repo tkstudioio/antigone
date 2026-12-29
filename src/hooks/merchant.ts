@@ -97,22 +97,6 @@ export function useMerchantSettings() {
   }, [query, data, sessionPubkey, browserPubkey]);
 }
 
-export function useSaveMerchantSettings() {
-  const key = useMerchantKey();
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationKey: ["merchant", "save-settings"],
-    mutationFn: async (values: MerchantSettings) =>
-      requestSigned<MerchantSettingsResponse>("PUT", "/merchant/settings", values, signingKey(key)),
-    onSuccess: (data) => {
-      queryClient.setQueryData(SETTINGS_KEY, data);
-      toast.success("Settings saved");
-    },
-    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not save"),
-  });
-}
-
 export function useSaveMerchantWebhook() {
   const key = useMerchantKey();
   const queryClient = useQueryClient();
@@ -129,30 +113,8 @@ export function useSaveMerchantWebhook() {
   });
 }
 
-/** Save the defaults of new payments (link lifetime, return URLs, currency), signed. */
-export function useSaveCheckoutSettings() {
-  const key = useMerchantKey();
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationKey: ["merchant", "save-checkout-settings"],
-    mutationFn: async (values: MerchantCheckoutSettings) =>
-      requestSigned<MerchantSettingsResponse>(
-        "PUT",
-        "/merchant/checkout-settings",
-        values,
-        signingKey(key)
-      ),
-    onSuccess: (data) => {
-      queryClient.setQueryData(SETTINGS_KEY, data);
-      toast.success("Payment defaults saved");
-    },
-    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not save"),
-  });
-}
-
 /**
- * The whole settings page behind one button: the business settings and/or the defaults of
+ * The settings page and the account setup, behind one button: the business settings and/or the defaults of
  * new payments are two signed endpoints, saved one after the other (settings first: the defaults
  * need the merchant row), with one toast. Each step updates the cache as soon as it succeeds, so a
  * failure on the second step does not hide the first. Pass `settings: null` to skip a step.
