@@ -95,6 +95,8 @@ const sealed = (row: PaymentTerms): SealedTerms => ({
   ...row,
   rate: null,
   quoteMac: null,
+  buyerPubkey: null,
+  contractAddress: null,
   termsMac: paymentTermsMac(row),
 });
 
@@ -192,9 +194,7 @@ describe("the seal of a sats payment", () => {
       [full, RECORDED.full],
       [bare, RECORDED.bare],
     ] as const) {
-      expect(() =>
-        assertPaymentTerms({ ...row, rate: null, quoteMac: null, termsMac: mac })
-      ).not.toThrow();
+      expect(() => assertPaymentTerms({ ...sealed(row), termsMac: mac })).not.toThrow();
     }
   });
 });
@@ -234,6 +234,26 @@ describe("the seals of a priced payment", () => {
     for (const change of changes) refused({ ...row, ...change }, JSON.stringify(change));
     // Turned into a sats payment.
     refused({ ...row, currency: null, priceValue: null, rate: null, quoteMac: null });
+  });
+
+  it("refuse a registered row whose sats, rate and quote seal were all cleared", () => {
+    const cleared = { amount: null, fee: null, rate: null, quoteMac: null };
+    for (const shown of [{ buyerPubkey: "02bb" }, { contractAddress: "tark1x" }]) {
+      const row = { ...registered(), ...shown };
+      expect(() => assertPaymentTerms(row)).not.toThrow();
+      refused({ ...row, ...cleared }, JSON.stringify(shown));
+    }
+  });
+
+  it("refuse the sats, rate and quote seal of another payment", () => {
+    const other = { ...quote, id: "pay_b" };
+    const { amount, fee, rate } = other;
+    const theirs = { amount, fee, rate, quoteMac: paymentQuoteMac(other) };
+    // Valid where it belongs, and the row it lands on has a valid terms seal.
+    expect(() =>
+      assertPaymentTerms({ ...sealed({ ...unregistered, id: "pay_b" }), ...theirs })
+    ).not.toThrow();
+    refused({ ...sealed(unregistered), ...theirs });
   });
 
   it("refuse a row registration only half wrote, whatever its quote seal says", () => {
@@ -327,7 +347,8 @@ describe("sealArgs", () => {
 
   it("writes what registration fixes only all together, on an unregistered priced payment", () => {
     const where = { id: "pay_a", status: "created", currency: { not: null } };
-    const data = { amount: 1000, fee: 330, rate: "{}", quoteMac: "mac" };
+    const quoted = { amount: 1000, fee: 330, rate: "{}", quoteMac: "mac" };
+    const data = { ...quoted, status: "awaiting_payment" };
     for (const operation of ["update", "updateMany"]) {
       expect(sealArgs("Payment", operation, { where, data })).toEqual({ where, data });
     }
@@ -344,6 +365,8 @@ describe("sealArgs", () => {
     refused({ where: { ...where, currency: undefined }, data }, "no currency");
     refused({ where: { ...where, status: "paid" }, data }, "registered already");
     refused({ where: { ...where, status: { in: ["created", "paid"] } }, data }, "several");
+    refused({ where, data: quoted }, "the status left as it is");
+    refused({ where, data: { ...quoted, status: "created" } }, "still created");
     // Nothing else that is frozen comes along.
     refused({ where, data: { ...data, priceValue: 1 } }, "the price");
     refused({ where, data: { ...data, currency: "USD" } }, "the currency");

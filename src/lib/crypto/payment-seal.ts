@@ -80,6 +80,8 @@ export const PAYMENT_TERMS_SELECT = {
   termsMac: true,
   rate: true,
   quoteMac: true,
+  buyerPubkey: true,
+  contractAddress: true,
 } as const;
 
 const isPriced = (terms: Pick<PaymentTerms, "currency" | "priceValue">) =>
@@ -122,11 +124,17 @@ export type SealedTerms = PaymentTerms & {
   termsMac: string | null;
   rate: string | null;
   quoteMac: string | null;
+  /** Not sealed here: either says the row was registered. */
+  buyerPubkey: string | null;
+  contractAddress: string | null;
 };
 
-/** Whether what registration wrote on a priced row is what it sealed, or it wrote nothing yet. */
-function hasSealedQuote({ id, amount, fee, rate, quoteMac }: SealedTerms): boolean {
-  if (amount === null && fee === null && rate === null) return true;
+/** Whether what registration wrote on a priced row is what it sealed, or it was not registered. */
+function hasSealedQuote(row: SealedTerms): boolean {
+  const { id, amount, fee, rate, quoteMac } = row;
+  // A registered row emptied of all of it is no unregistered one.
+  const registered = row.buyerPubkey !== null || row.contractAddress !== null;
+  if (!registered && amount === null && fee === null && rate === null) return true;
   if (amount === null || fee === null || rate === null || quoteMac === null) return false;
   return matchesDigest(quoteMac, "payment-quote", quoteText({ id, amount, fee, rate }));
 }

@@ -208,6 +208,7 @@ export async function resealColumns(
             "referenceIndex",
             "buyerPubkey",
             "buyerMac",
+            "contractAddress",
           ]
         : [];
     // `updatedAt` means something to the disputes page: a rewrite keeps it.

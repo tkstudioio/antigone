@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Prisma } from "@prisma/client";
-import { assertPaymentTerms, paymentQuoteMac } from "@/lib/crypto/payment-seal";
+import {
+  PaymentAlteredError,
+  assertPaymentTerms,
+  paymentQuoteMac,
+} from "@/lib/crypto/payment-seal";
 import { testKey } from "@/test/sign-request";
 
 // The two shapes a payment row may have (sats, or priced in a currency), held by the database, and what
@@ -112,18 +116,41 @@ describe("registering a priced payment", () => {
     expect(() => assertPaymentTerms(stored)).not.toThrow();
   });
 
+  it("cannot be emptied afterwards: the row shows it registered", async () => {
+    const data = row(PRICED);
+    await db.payment.create({ data });
+    await db.payment.updateMany({
+      where: { id: data.id, ...unregistered },
+      data: {
+        ...registration(data.id),
+        status: "awaiting_payment",
+        buyerPubkey: testKey().pubkey,
+        contractAddress: "tark1x",
+      },
+    });
+    // The database takes it: none of the four is a shape of its own.
+    await rawDb.payment.update({
+      where: { id: data.id },
+      data: { amount: null, fee: null, rate: null, quoteMac: null },
+    });
+    const stored = await db.payment.findUniqueOrThrow({ where: { id: data.id } });
+    expect(() => assertPaymentTerms(stored)).toThrow(PaymentAlteredError);
+  });
+
   it("matches no sats payment, and is refused without its conditions", async () => {
     const data = row(SATS);
     await db.payment.create({ data });
     const where = { id: data.id, ...unregistered };
-    expect(await db.payment.updateMany({ where, data: registration(data.id) })).toEqual({
-      count: 0,
-    });
+    const update = { ...registration(data.id), status: "awaiting_payment" as const };
+    expect(await db.payment.updateMany({ where, data: update })).toEqual({ count: 0 });
     await expect(
       db.payment.updateMany({ where: { id: data.id }, data: { amount: 1 } })
     ).rejects.toThrow(/frozen/);
     await expect(
-      db.payment.updateMany({ where: { id: data.id }, data: registration(data.id) })
+      db.payment.updateMany({
+        where: { id: data.id },
+        data: { ...registration(data.id), status: "awaiting_payment" },
+      })
     ).rejects.toThrow(/frozen/);
     const stored = await db.payment.findUniqueOrThrow({ where: { id: data.id } });
     expect(stored).toMatchObject({ ...SATS, rate: null });

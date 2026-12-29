@@ -164,13 +164,15 @@ function createData(name: string, given: Data): Data {
 
 /**
  * The one update that writes a term: the registration of a priced payment, which gives it its sats, the
- * rate they come from and their seal at once, and only while it has no buyer.
+ * rate they come from and their seal at once, and only while it has no buyer: it leaves `created` with them.
  */
 function isRegistrationQuote(data: Data, where: Data | undefined): boolean {
   const currency = where?.currency as { not?: unknown } | null | undefined;
   return (
     where?.status === "created" &&
     currency?.not === null &&
+    typeof data.status === "string" &&
+    data.status !== "created" &&
     PAYMENT_QUOTE_FIELDS.every((f) => typeof data[f] === "number" || typeof data[f] === "string")
   );
 }

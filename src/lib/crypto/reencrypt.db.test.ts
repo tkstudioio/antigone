@@ -285,6 +285,20 @@ describe("resealColumns", () => {
     }
   });
 
+  it("reports a registered priced payment emptied of its quote, and leaves it", async () => {
+    const pubkey = await merchant(() => null);
+    await db.payment.create({ data: pricedData(pubkey, "pay_emptied") });
+    await register("pay_emptied");
+    await rawDb.payment.update({
+      where: { id: "pay_emptied" },
+      data: { amount: null, fee: null, rate: null, quoteMac: null, contractAddress: "tark1x" },
+    });
+    for (const adoptPlaintext of [false, true]) {
+      const { payment } = await tables({ apply: true, adoptPlaintext });
+      expect(payment).toMatchObject({ resealed: 0, current: 0, altered: ["pay_emptied"] });
+    }
+  });
+
   it("does not undo a change made meanwhile", async () => {
     const pubkey = await merchant(() => null);
     vi.stubEnv("AT_REST_KEY", NEW.toString("base64"));

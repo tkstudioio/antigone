@@ -180,9 +180,10 @@ mark the row (`altered`) instead of failing. Webhook events are built and sent o
 
 Of a priced payment `terms_mac` covers the currency and the price, and writes `amount` and `fee` as null whatever
 the row holds, so registration leaves it as it is. What registration wrote is under `payment.quote_mac`, an HMAC of
-id, `amount`, `fee` and `rate`: wherever the terms seal is checked, a registered priced payment must pass both, and
-a row with only some of them is refused. The one update the client allows on those four columns writes them all, on
-`where: { status: "created", currency: { not: null } }`. A sats payment's seal text is what it was before prices
+id, `amount`, `fee` and `rate`: wherever the terms seal is checked, a registered priced payment (one with a
+`buyer_pubkey` or a `contract_address`) must pass both, also when the four columns were cleared together, and a row
+with only some of them is refused. The one update the client allows on those four columns writes them all, on
+`where: { status: "created", currency: { not: null } }`, and moves the status away from `created`. A sats payment's seal text is what it was before prices
 existed. A priced row without a `terms_mac` is never accepted, also while `AT_REST_ALLOW_PLAINTEXT` is on, and
 `secrets:reencrypt` never adopts it.
 
