@@ -71,11 +71,14 @@ function checkAmountOrPrice(body: CheckedBody, ctx: z.RefinementCtx) {
 
 /** Also when another field is wrong, so one answer lists everything. It reads only two keys. */
 const WHEN_OBJECT = {
-  when: ({ value }: { value: unknown }) => typeof value === "object" && value !== null,
+  when: ({ value }: { value: unknown }) =>
+    typeof value === "object" && value !== null && !Array.isArray(value),
 };
 
 /** The rules that tie `items` to the rest of the body (shared by the API and the dashboard). */
 function checkItems(body: CheckedBody, ctx: z.RefinementCtx) {
+  // Nothing to tie the items to: `checkAmountOrPrice` says that, and it is the whole answer.
+  if (body.amount === undefined && body.price === undefined) return;
   if (!body.items) {
     if (!body.description) {
       ctx.addIssue({ code: "custom", path: ["description"], message: "Required without items" });

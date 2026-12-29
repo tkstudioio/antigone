@@ -61,7 +61,8 @@ describe("the payment link", () => {
   it("a priced order is pinned by its currency and value, never by sats", () => {
     const priced: LinkTerms = { ...terms, amount: null, price: { currency: "EUR", value: 5_000 } };
     const pin = linkPin(priced);
-    // A fixed format: the mobile app computes the same.
+    // A fixed format: the mobile app computes the same. The literal is the hash of the text below.
+    expect(pin).toBe("2792fff8ef8bc69f9402e902567b9c46");
     const text = JSON.stringify([
       "antigone-pay:link-pin:v2",
       priced.id,

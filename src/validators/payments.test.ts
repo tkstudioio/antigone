@@ -142,3 +142,28 @@ describe("a price in a currency", () => {
     });
   }
 });
+
+describe("a body with neither amount nor price", () => {
+  const missing = [["amount", "Invalid input: expected number, received undefined"]];
+  const items = [{ name: "Coffee", unitPrice: 120, quantity: 2 }];
+
+  for (const [name, schema] of [
+    ["API", createPaymentSchema],
+    ["dashboard", merchantCreatePaymentSchema],
+  ] as const) {
+    it(`${name}: gets the one issue a sats body without its amount always got`, () => {
+      for (const body of [URLS, { ...URLS, items }, { ...URLS, description: "x" }]) {
+        const issues = schema.safeParse(body).error?.issues ?? [];
+        expect(
+          issues.map((i) => [i.path.join("."), i.message]),
+          JSON.stringify(body)
+        ).toEqual(missing);
+      }
+    });
+
+    it(`${name}: an array is only not an object`, () => {
+      const issues = schema.safeParse([]).error?.issues ?? [];
+      expect(issues.map((i) => i.path.join("."))).toEqual([""]);
+    });
+  }
+});
