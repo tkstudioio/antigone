@@ -438,11 +438,12 @@ model RateLimit {
 
 // The last price DIA signed, one row per symbol, shared by every instance (src/lib/backend/rates.ts).
 // `quote` is null until a read succeeded; `claimedAt` is the last time an instance took the right to
-// read DIA. Public data: it is verified again on every load.
+// read DIA, `failed` whether that read brought nothing. Public data: it is verified again on every load.
 model OracleQuote {
   symbol    String   @id @map("symbol")
   quote     String?  @map("quote")
   claimedAt DateTime @map("claimed_at") @db.Timestamp(6)
+  failed    Boolean  @default(false) @map("failed")
 
   @@map("oracle_quote")
 }

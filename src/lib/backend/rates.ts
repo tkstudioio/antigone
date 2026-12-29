@@ -23,11 +23,17 @@ const MAX_AGE_SEC = 60;
 const MAX_LEAD_SEC = 30;
 /** One read of a symbol at most per this, across all instances. */
 const CLAIM_INTERVAL_MS = 10_000;
-/** The whole call, a wait for another instance's read included. */
+/** DIA's read and the wait for another instance's read, together. */
 const READ_TIMEOUT_MS = 3_000;
+/** With less than this left there is no read to try: the claim is left to someone with time. */
+const MIN_READ_MS = 500;
+/** A caller's whole time, a slow database included: what it has by then is the answer. */
+const CALLER_TIMEOUT_MS = READ_TIMEOUT_MS + 500;
 /** How long after a claim its reader may still store a quote: its timeout and the write. */
 const READER_DONE_MS = READ_TIMEOUT_MS + 500;
-const POLL_MS = 100;
+const POLL_MS = 250;
+/** How long this instance answers "none" without asking again. */
+const MISS_MS = 1_500;
 
 /** No quote at most 60 s old could be had for a symbol the currency needs. */
 export class RateUnavailableError extends Error {
@@ -81,6 +87,9 @@ function decodeQuote(symbol: RateSymbol, result: string): SignedQuote {
   });
 }
 
+/** An answer of the RPC that holds no result. Its message is ours: theirs may repeat the URL. */
+class RpcError extends Error {}
+
 async function requestQuote(symbol: RateSymbol, signal: AbortSignal): Promise<SignedQuote> {
   const response = await fetch(config.diaRpcUrl, {
     method: "POST",
@@ -94,17 +103,15 @@ async function requestQuote(symbol: RateSymbol, signal: AbortSignal): Promise<Si
     cache: "no-store",
     signal,
   });
-  const body = (await response.json()) as { result?: unknown; error?: { message?: unknown } };
-  if (typeof body.result !== "string") {
-    throw new Error(`RPC ${response.status}: ${String(body.error?.message ?? "no result")}`);
-  }
+  const body = (await response.json()) as { result?: unknown };
+  if (typeof body.result !== "string") throw new RpcError(`no result (HTTP ${response.status})`);
   return decodeQuote(symbol, body.result);
 }
 
 /** DIA's latest quote for `symbol`, or null when none usable could be read within `ms`. */
 async function readDia(symbol: RateSymbol, ms: number): Promise<SignedQuote | null> {
-  const failed = (reason: unknown) => {
-    // Never the RPC's URL: it may carry an API key.
+  // Only our own words or an error's name: its message may hold the URL, and that an API key.
+  const failed = (reason: string) => {
     console.warn(`[rates] no ${symbol} quote from DIA:`, reason);
     return null;
   };
@@ -115,14 +122,17 @@ async function readDia(symbol: RateSymbol, ms: number): Promise<SignedQuote | nu
     if (!quote) return null;
     return isUsable(quote, nowSec()) ? quote : failed("unverified or stale");
   } catch (error) {
-    return failed(error instanceof Error ? error.message : error);
+    if (error instanceof RpcError) return failed(error.message);
+    return failed(error instanceof Error ? error.name : "unknown error");
   }
 }
 
 /** The stored quote, if it is this symbol's and signed, and the age of the last claim. */
 async function load(symbol: RateSymbol) {
-  const [row] = await db.$queryRaw<{ quote: string | null; claim_age_ms: number }[]>`
-    SELECT "quote",
+  const [row] = await db.$queryRaw<
+    { quote: string | null; failed: boolean; claim_age_ms: number }[]
+  >`
+    SELECT "quote", "failed",
       (EXTRACT(EPOCH FROM ((now() AT TIME ZONE 'utc') - "claimed_at")) * 1000)::double precision
         AS "claim_age_ms"
     FROM "oracle_quote" WHERE "symbol" = ${symbol}`;
@@ -136,7 +146,8 @@ async function load(symbol: RateSymbol) {
   } catch {
     // Text that is no JSON.
   }
-  return { quote, claimAgeMs: row?.claim_age_ms ?? 0 };
+  // No row: nobody has ever claimed the symbol.
+  return { quote, failed: row?.failed ?? false, claimAgeMs: row?.claim_age_ms ?? Infinity };
 }
 
 /**
@@ -147,48 +158,115 @@ async function claim(symbol: RateSymbol): Promise<boolean> {
   const rows = await db.$queryRaw<{ symbol: string }[]>`
     INSERT INTO "oracle_quote" AS q ("symbol", "claimed_at")
     VALUES (${symbol}, now() AT TIME ZONE 'utc')
-    ON CONFLICT ("symbol") DO UPDATE SET "claimed_at" = EXCLUDED."claimed_at"
+    ON CONFLICT ("symbol") DO UPDATE SET "claimed_at" = EXCLUDED."claimed_at", "failed" = false
     WHERE q."claimed_at" <= (now() AT TIME ZONE 'utc')
       - ${CLAIM_INTERVAL_MS}::double precision * interval '1 millisecond'
     RETURNING "symbol"`;
   return rows.length > 0;
 }
 
-async function currentQuote(symbol: RateSymbol, at: () => number): Promise<SignedQuote | null> {
-  const deadline = Date.now() + READ_TIMEOUT_MS;
-  const usable = (quote: SignedQuote | null) => (quote && isUsable(quote, at()) ? quote : null);
+/** Records what a read brought. A database that fails here must not lose the answer. */
+async function record(symbol: RateSymbol, data: { quote: string } | { failed: true }) {
+  try {
+    await db.oracleQuote.update({ where: { symbol }, data });
+  } catch (error) {
+    console.warn(
+      `[rates] the ${symbol} read could not be stored:`,
+      error instanceof Error ? error.name : "unknown error"
+    );
+  }
+}
 
-  let { quote: stored } = await load(symbol);
+// What this instance knows of each symbol, so that a burst of requests costs the database one.
+/** The read under way, which later callers join. */
+const flights = new Map<RateSymbol, Promise<SignedQuote | null>>();
+/** The last signed quote loaded or read. */
+const seen = new Map<RateSymbol, SignedQuote>();
+/** Until when (ms) a symbol that had nothing usable is not asked about again. */
+const missedUntil = new Map<RateSymbol, number>();
+
+const usableAt = (quote: SignedQuote | null | undefined, atSec: number) =>
+  quote && isUsable(quote, atSec) ? quote : null;
+
+/** The stored quote, or DIA's if this instance gets to read it, or what another one brings. */
+async function obtainQuote(symbol: RateSymbol, at: () => number): Promise<SignedQuote | null> {
+  const deadline = Date.now() + READ_TIMEOUT_MS;
+  const usable = (quote: SignedQuote | null) => usableAt(quote, at());
+  const loadSeen = async () => {
+    const row = await load(symbol);
+    if (row.quote) seen.set(symbol, row.quote);
+    return row;
+  };
+
+  const row = await loadSeen();
+  let stored = row.quote;
   if (usable(stored) && at() - stored!.timestamp <= FRESH_SEC) return stored;
 
-  if (await claim(symbol)) {
+  const free = row.claimAgeMs >= CLAIM_INTERVAL_MS && deadline - Date.now() >= MIN_READ_MS;
+  if (free && (await claim(symbol))) {
     const read = await readDia(symbol, deadline - Date.now());
-    if (!read) return usable(stored);
-    await db.oracleQuote.update({ where: { symbol }, data: { quote: JSON.stringify(read) } });
+    if (!read) {
+      // Tells the instances waiting for it to stop.
+      await record(symbol, { failed: true });
+      return usable(stored);
+    }
+    seen.set(symbol, read);
+    await record(symbol, { quote: JSON.stringify(read) });
     return usable(read);
   }
+
+  // The row already says that no read is coming: nothing to wait for.
+  if (!free && (row.failed || row.claimAgeMs >= READER_DONE_MS)) return usable(stored);
 
   // Another instance has the read. With nothing usable stored, wait for what it brings.
   for (;;) {
     if (usable(stored)) return stored;
-    const row = await load(symbol);
-    stored = row.quote;
+    const next = await loadSeen();
+    stored = next.quote;
     if (usable(stored)) return stored;
-    if (row.claimAgeMs >= READER_DONE_MS || Date.now() >= deadline) return null;
+    if (next.failed || next.claimAgeMs >= READER_DONE_MS || Date.now() >= deadline) return null;
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
 }
 
+/** A quote at most 60 s old at `atSec` (default: now), or null, in about 3.5 s at the latest. */
+async function currentQuote(symbol: RateSymbol, atSec?: number): Promise<SignedQuote | null> {
+  const at = () => atSec ?? nowSec();
+  const known = () => usableAt(seen.get(symbol), at());
+  // A given second is a question of its own: nothing is shared or remembered for it.
+  if (atSec !== undefined) return within(obtainQuote(symbol, at), CALLER_TIMEOUT_MS, known);
+
+  let flight = flights.get(symbol);
+  if (flight) {
+    // A caller that joins never waits for a quote it already has.
+    const ready = known();
+    if (ready) return ready;
+  } else {
+    if (Date.now() < (missedUntil.get(symbol) ?? 0)) return null;
+    flight = obtainQuote(symbol, at)
+      .then((quote) => {
+        if (!quote) missedUntil.set(symbol, Date.now() + MISS_MS);
+        return quote;
+      })
+      .finally(() => flights.delete(symbol));
+    flights.set(symbol, flight);
+  }
+  return within(
+    flight.then((quote) => usableAt(quote, at())),
+    CALLER_TIMEOUT_MS,
+    known
+  );
+}
+
 /**
  * One quote per symbol, each at most 60 s old at `atSec` (default: when it is answered), reading DIA
- * if needed; null unless every symbol has one. Takes about 3 s at most.
+ * if needed; null unless every symbol has one. Takes about 3.5 s at most.
  */
 export async function currentQuotes(
   symbols: RateSymbol[],
   atSec?: number
 ): Promise<SignedQuote[] | null> {
-  const at = () => atSec ?? nowSec();
-  const quotes = await Promise.all(symbols.map((symbol) => currentQuote(symbol, at)));
+  const quotes = await Promise.all(symbols.map((symbol) => currentQuote(symbol, atSec)));
   return quotes.every((quote) => quote !== null) ? quotes : null;
 }
 

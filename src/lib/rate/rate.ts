@@ -1,7 +1,7 @@
 // The rate a price was fixed at: DIA's signed quotes and the second they were used. The server, the
 // browsers and webhook verification all convert with this module, so they agree to the sat.
 import { z } from "zod";
-import type { Currency, Price } from "./money";
+import { CURRENCIES, type Currency, type Price } from "./money";
 import {
   quoteSchema,
   signersInUse,
@@ -45,8 +45,9 @@ export function verifyRate(
   signers: readonly RateSigner[] = signersInUse()
 ): VerifiedRate | null {
   const parsed = rateSchema.safeParse(rate);
+  // Not `SYMBOLS[currency]` alone: that follows the prototype chain ("constructor").
+  if (!parsed.success || !CURRENCIES.includes(currency)) return null;
   const wanted = SYMBOLS[currency];
-  if (!parsed.success || !wanted) return null;
   const { fixedAt, quotes } = parsed.data;
   if (quotes.length !== wanted.length) return null;
 

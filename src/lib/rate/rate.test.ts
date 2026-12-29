@@ -116,8 +116,14 @@ describe("verifyRate", () => {
     expect(rateSchema.safeParse(bad).success).toBe(false);
   });
 
-  it("answers null for a currency it does not know", () => {
-    expect(verifyRate({ fixedAt, quotes: [btc] }, "GBP" as "USD")).toBeNull();
+  it.each(["GBP", "constructor", "toString", "__proto__"])(
+    "answers null for the currency %s",
+    (currency) => {
+      expect(verifyRate({ fixedAt, quotes: [btc] }, currency as "USD")).toBeNull();
+    }
+  );
+  it("answers null without any quote for an unknown currency", () => {
+    expect(verifyRate({ fixedAt, quotes: [btc] }, undefined as unknown as "USD")).toBeNull();
   });
 });
 

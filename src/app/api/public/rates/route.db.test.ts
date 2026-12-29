@@ -10,10 +10,12 @@ const request = (ip: string) =>
 
 beforeAll(async () => {
   ({ db } = await import("@/db"));
-  ({ GET } = await import("@/app/api/public/rates/route"));
 });
 
 beforeEach(async () => {
+  // A new instance each time: the module remembers a failed read for a moment.
+  vi.resetModules();
+  ({ GET } = await import("@/app/api/public/rates/route"));
   await db.oracleQuote.deleteMany();
   vi.stubEnv("NEXT_PUBLIC_TEST_RATE_SIGNER", TEST_RATE_PUBKEY);
   // Priced payments that already exist need the rate with the feature switched off.

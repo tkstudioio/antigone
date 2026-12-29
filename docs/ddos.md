@@ -76,8 +76,10 @@ address counts as its /64. Behind another host, the proxy must overwrite `x-real
 - Request bodies of signed routes are capped (32 KiB by default); lists are paged (20 a page,
   `page` ≤ 10,000, `search` ≤ 128 characters); the API key list stops at 100.
 - DIA's RPC (`DIA_RPC_URL`): at most one read per symbol every 10 s across all instances, whoever
-  asks (`oracle_quote.claimed_at`), so no traffic reaches its request limit; a call ends within 3 s, a
-  wait for another instance's read included (`src/lib/backend/rates.ts`).
+  asks (`oracle_quote.claimed_at`), so no traffic reaches its request limit. The read and the wait for
+  another instance's read end within 3 s; a caller's total, a slow database included, within 3.5 s (a query
+  it left behind runs to the database's own timeout). Callers of one instance share one read per symbol, and
+  an instance that found nothing answers so for 1.5 s without a query (`src/lib/backend/rates.ts`).
 - Operator `GET /v1/info`: 8 s timeout, reused for 60 s by the server. Indexer reads: 20 s.
 - Database: pool of 10 per instance, 10 s to connect, 15 s per query
   ([data.md](data.md#connections)).
