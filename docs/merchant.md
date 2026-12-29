@@ -307,6 +307,16 @@ the currency whatever the rate (they are the order). Their refund marks, and "Pa
 `rateCheck` `ok` ([partial refund](#partial-refund-priced)); without it the dialog takes a plain amount in sats,
 never item by item, and no line is marked.
 
+<a id="late-worth"></a>
+
+**What a late payment was worth.** On a priced payment flagged `late`, the flag reads "Paid late: worth €48.70 when
+it was detected", with the date of the rate. The detail carries `lateRate`, the signed quotes the tick stored
+([lifecycle.md](lifecycle.md#statuses-and-transitions)), and `latePaymentWorth` (`src/lib/merchant/late-worth.ts`)
+shows it only with the contract and the payment's rate verified, quotes that verify for the currency, and a date not
+before the money arrived (when the network was read; 5 minutes of clock). It values the coin's sats as the network
+shows them, else `paidAmount`. The gateway chooses when the rate was read, so the date is part of the line. The list,
+the public API and webhooks carry only the flag.
+
 **Detail layout** (`PaymentDetail`, organised by task). A status hero (`PaymentHero` on `common/status-hero.tsx`: tone,
 icon, title, one line on what happens next, the amount) answers "did I get paid, how much do I receive (amount minus the
 service fee), when does it arrive, what do I do now": `created` shows the QR and copy link to re-show to the customer

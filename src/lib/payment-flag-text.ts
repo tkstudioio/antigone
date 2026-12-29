@@ -32,6 +32,11 @@ export type FlagContext = {
   ownCoinLive?: boolean;
   /** Who reads it (default: the merchant). */
   audience?: "merchant" | "admin";
+  /**
+   * What a late priced payment was worth when it was detected, both formatted, only from a rate this
+   * browser verified (`latePaymentWorth`).
+   */
+  lateWorth?: { value: string; at: string } | null;
 };
 
 /** Each flag on a payment whose own coin raised it. */
@@ -240,11 +245,19 @@ export function flagText(flag: PaymentFlag, payment: FlagContext): FlagText {
     };
   }
   if (flag === "extra_coin" && extraCoins) return extraCoinText(payment, extraCoins);
+  const { lateWorth } = payment;
+  const told =
+    flag === "late" && lateWorth
+      ? {
+          ...base,
+          text: `worth ${lateWorth.value} when it was detected (rate of ${lateWorth.at}). ${base.text}`,
+        }
+      : base;
   if (SETTLED.includes(status)) {
     const open = FROM_EXTRA.includes(flag) && (!extraCoins || extraCoins.length > 0);
-    return { ...base, actionable: base.actionable && open };
+    return { ...told, actionable: told.actionable && open };
   }
-  return base;
+  return told;
 }
 
 type Flagged = FlagContext & { flags: PaymentFlag[] };

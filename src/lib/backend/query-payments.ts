@@ -341,6 +341,11 @@ export type MerchantPaymentDetail = PaymentDto & {
   partialRefundSupported: boolean;
   /** True once the buyer's dispute reason was recorded (the dispute chat is open). */
   disputeOpened: boolean;
+  /**
+   * The signed quotes read when a priced payment was found paid late (docs/lifecycle.md#late-payments),
+   * for the browser to verify; null otherwise. Not in the public API or webhooks.
+   */
+  lateRate: Rate | null;
 };
 
 const PAYOUT_ACTIONS_LIMIT = 50;
@@ -360,8 +365,10 @@ export async function getMerchantPaymentDetail(
     take: PAYOUT_ACTIONS_LIMIT,
     select: SIGNED_ACTION_SELECT,
   });
+  const payment = toPaymentDto(row);
   return {
-    ...toPaymentDto(row),
+    ...payment,
+    lateRate: payment.price ? storedRate(row.lateRate) : null,
     description: row.description,
     nonce: row.nonce,
     feeBps: row.feeBps,

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { db } from "@/db";
+import { lateRatesDue, recordLateRates } from "@/lib/backend/late-rate";
 import {
   submitPendingSpends,
   type SpendPorts,
@@ -15,6 +16,7 @@ import {
 import { syncWithin } from "@/lib/backend/sync-within";
 import { reviewWatchList, watchPage } from "@/lib/backend/watch-list";
 import type { PaymentStatus } from "@/lib/payment-status";
+import { within } from "@/lib/within";
 import {
   DELIVERY_TIMEOUT_MS,
   deliverDue,
@@ -33,6 +35,9 @@ export const SPEND_BUDGET_MS = 45_000;
 export const EXPIRE_BUDGET_MS = 45_000;
 /** How long the tick may keep starting webhook attempts, each lasting at most the timeout. */
 export const DELIVERY_BUDGET_MS = 50_000 - DELIVERY_TIMEOUT_MS;
+
+/** The most the rates of late payments may take, their selection included. */
+export const LATE_RATE_BUDGET_MS = 5_000;
 
 /**
  * How long past its deadline a checkout whose coins nobody could read is expired all the same: a coin
@@ -149,6 +154,13 @@ const isolated = <T>(name: string, step: Promise<T>, fallback: T): Promise<T> =>
     return fallback;
   });
 
+/** The rates of the late payments detected lately, within {@link LATE_RATE_BUDGET_MS}. */
+async function lateRatesStep(now: Date): Promise<void> {
+  const deadline = Date.now() + LATE_RATE_BUDGET_MS;
+  const ids = await within(lateRatesDue(now), LATE_RATE_BUDGET_MS, () => []);
+  await recordLateRates(ids, deadline);
+}
+
 /** `deliverDue` until nothing is due, no attempt started past `deadline` (epoch ms). */
 async function deliverUntil(
   now: Date,
@@ -180,6 +192,9 @@ async function deliverUntil(
  *      {@link MAX_EXPIRED_PER_RUN}), after the sync so a payment that just arrived is not expired
  *      first. A payment whose coins no sync has read since its deadline is not expired.
  * 3. Deliver the events the expiries wrote, if time is left; otherwise the next run does.
+ *
+ * Beside step 2, and waited for only at the end: store what the late priced payments were worth
+ * (`recordLateRates`, at most {@link LATE_RATE_BUDGET_MS}), whichever sync found them.
  */
 export async function runTick(
   now: Date,
@@ -209,7 +224,7 @@ export async function runTick(
   const webhooks = { attempted: 0, delivered: 0, retrying: 0, failed: 0, noEndpoint: 0, held: 0 };
   const delivery = newDeliveryRun();
   const deliveryDeadline = started + DELIVERY_BUDGET_MS;
-  const [spends, expired] = await Promise.all([
+  const money = Promise.all([
     txs.length > 0
       ? isolated(
           "spends",
@@ -230,9 +245,13 @@ export async function runTick(
     ),
     isolated("delivery", deliverUntil(now, deliveryDeadline, webhooks, delivery), undefined),
   ]);
+  // Not among the steps above: nothing may wait for the oracle.
+  const lateRates = isolated("late rates", lateRatesStep(now), undefined);
+  const [spends, expired] = await money;
   if (expired.length > 0) {
     await isolated("delivery", deliverUntil(now, deliveryDeadline, webhooks, delivery), undefined);
   }
+  await lateRates;
   const unreadable = await isolated(
     "held events",
     db.webhookEvent.count({ where: { status: "pending", payload: null } }),

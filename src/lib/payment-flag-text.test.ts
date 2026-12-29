@@ -144,3 +144,19 @@ describe("rowNeedsAttention", () => {
     expect(actionableFlags({ ...flags, extraCoins: [] })).toEqual([]);
   });
 });
+
+describe("a late payment priced in a currency", () => {
+  const late = { ...paid, flags: ["late"] as PaymentFlag[] };
+
+  it("says what it was worth when detected, with the date of the rate", () => {
+    const lateWorth = { value: "€48.70", at: "Dec 29, 2026, 3:04 PM" };
+    const { label, text, actionable } = flagText("late", { ...late, lateWorth });
+    expect(`${label}: ${text}`).toContain("Paid late: worth €48.70 when it was detected");
+    expect(text).toContain("Dec 29, 2026, 3:04 PM");
+    expect(actionable).toBe(true);
+  });
+
+  it("keeps the flag alone without it", () => {
+    expect(flagText("late", { ...late, lateWorth: null }).text).not.toContain("worth");
+  });
+});

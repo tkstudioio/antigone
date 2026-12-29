@@ -90,6 +90,13 @@ export function bitcoinPrice(currency: Currency, rate: VerifiedRate): Price {
   return { currency, value: toSafeNumber(divideHalfUp(rate.btcUsd * BigInt(100), unit)) };
 }
 
+/** What `sats` are worth at `rate`, to the nearest cent: {@link satsForPrice} the other way round. */
+export function valueAtRate(sats: number, currency: Currency, rate: VerifiedRate): Price {
+  if (sats < 0) throw new RangeError("Amount out of range");
+  const value = divideHalfUp(BigInt(sats) * rate.btcUsd, BigInt(1_000_000) * rate.eurUsd);
+  return { currency, value: toSafeNumber(value) };
+}
+
 /** The sats of `value` cents out of a payment of `whole`, at that payment's rate. */
 export function satsForPart(value: number, whole: { price: Price; amount: number }): number {
   return toSafeNumber(

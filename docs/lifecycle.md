@@ -103,6 +103,20 @@ payment `paid`, with the flag `late` (in the API and in the `payment.paid` event
 another currency must check them before it ships. Lateness is judged on the coin the buyer sent, never on
 its renewal or on when the watcher saw it.
 
+For a priced payment the tick also stores what a late one was worth: a signed rate (`fixRate`) in `late_rate`
+(`src/lib/backend/late-rate.ts`). It decides nothing and is never part of the transition:
+
+- **Which rows.** Priced, flagged `late`, `late_rate` null, and their `payment.paid` event (written with the
+  transition, so it dates the detection) less than an hour old (`LATE_RATE_WINDOW_MS`). So one mechanism covers
+  whichever sync found the money: the tick, the renewal job or the public sync, which therefore never waits for
+  the oracle. The rate is thus read up to a tick after a detection outside the tick, and carries its own date.
+  After an hour (the oracle down all along) none is taken: a later price is not what it was worth then.
+- **Cost.** One read per currency per run, at most 5 s of the tick (`LATE_RATE_BUDGET_MS`), beside the three
+  steps and waited for only at the end. A failure leaves the flag alone and the next run tries again.
+- **Written once** (`late_rate IS NULL`), by raw SQL, so `updated_at` does not move.
+- **Shown** only in the merchant's payment detail ([merchant.md](merchant.md#late-worth)), not in the public API
+  or webhooks.
+
 <a id="sound-coins"></a>
 
 **A coin the merchant can count on.** Merchants ship on `payment.paid`, so the value is not enough
@@ -354,6 +368,8 @@ registered before these columns existed) is flagged `no_watch_data` and not watc
      not before `expires_at`): until then a coin may be there, unseen.
      After 24 h (`EXPIRE_UNREAD_AFTER_MS`) it is expired all the same: a coin found later still makes it paid.
 3. Deliver the events the expiries wrote, if there is time left (else the next run does).
+   Beside step 2, without holding it or step 3 back, `recordLateRates` stores what the late priced payments were
+   worth ([late payments](#statuses-and-transitions), above); the run waits for it, 5 s at most, before it reports.
 4. Report `{ watched, covered, deferred, transitions, pending, spends, webhooks }`: `watched` is the size
    of the watch list, `covered` the payments whose coins this run read, `deferred` those due for a look
    that it did not read (beyond the page, out of time, or unreadable). **A `deferred` that grows from run
@@ -670,14 +686,14 @@ windows 300 s / 150 s; about 4,000 sats) covers the dispute outcomes. Details:
 
 ## Resource → endpoint → backend
 
-| Resource         | Endpoint                                  | Backend                                                                                                                          |
-| ---------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Tick             | `GET /api/internal/tick` (`CRON_SECRET`)  | `runTick` (`src/lib/tick.ts`) → `watchPage`, `syncWithin`, `withStoredSpends`, `transition`, `deliverDue`, `submitPendingSpends` |
-| Renewal job      | `GET /api/internal/renew` (`CRON_SECRET`) | `runRenewals` (`src/lib/renew.ts`) → `renewalPage`, `syncWithin`, `withStoredSpends`, `renewPending`                             |
-| Prune            | `GET /api/internal/prune` (`CRON_SECRET`) | `runPrune` (`src/lib/prune.ts`) → `mutations-prune.ts`                                                                           |
-| Sync one payment | `GET`/`POST /api/pay/[id]/sync` (public)  | `syncPublicPayment` (`mutations-sync.ts`); lists spends, submits none                                                            |
-| Keyless spends   | operator `submitTx`/`finalizeTx`, intents | `submitPendingSpends`, `renewPending` (`mutations-spends.ts`) → `buildSpend`, `submitUnsigned` (`spend.ts`)                      |
-| Indexer          | operator `getVtxos`, `getVirtualTxs`      | `getIndexer()` (`src/lib/ark/indexer.ts`, 20 s timeout per read); a spend's coin by outpoint through the spend client            |
+| Resource         | Endpoint                                  | Backend                                                                                                                                                             |
+| ---------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tick             | `GET /api/internal/tick` (`CRON_SECRET`)  | `runTick` (`src/lib/tick.ts`) → `watchPage`, `syncWithin`, `withStoredSpends`, `transition`, `deliverDue`, `submitPendingSpends`, `lateRatesDue`, `recordLateRates` |
+| Renewal job      | `GET /api/internal/renew` (`CRON_SECRET`) | `runRenewals` (`src/lib/renew.ts`) → `renewalPage`, `syncWithin`, `withStoredSpends`, `renewPending`                                                                |
+| Prune            | `GET /api/internal/prune` (`CRON_SECRET`) | `runPrune` (`src/lib/prune.ts`) → `mutations-prune.ts`                                                                                                              |
+| Sync one payment | `GET`/`POST /api/pay/[id]/sync` (public)  | `syncPublicPayment` (`mutations-sync.ts`); lists spends, submits none                                                                                               |
+| Keyless spends   | operator `submitTx`/`finalizeTx`, intents | `submitPendingSpends`, `renewPending` (`mutations-spends.ts`) → `buildSpend`, `submitUnsigned` (`spend.ts`)                                                         |
+| Indexer          | operator `getVtxos`, `getVirtualTxs`      | `getIndexer()` (`src/lib/ark/indexer.ts`, 20 s timeout per read); a spend's coin by outpoint through the spend client                                               |
 
 ## Entities
 

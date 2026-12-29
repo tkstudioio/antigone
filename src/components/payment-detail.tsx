@@ -26,6 +26,7 @@ import { refundBreakdown } from "@/lib/payment-items";
 import { PageHeader } from "@/components/page-header";
 import { PaymentHero } from "@/components/payment-hero";
 import { PaymentFlags } from "@/components/payment-status-badge";
+import { formatDateTime } from "@/components/common/format";
 import { actionableFlags } from "@/lib/payment-flag-text";
 import { PaymentTechnicalDetails } from "@/components/payment-technical-details";
 import { PaymentTimeline } from "@/components/payment-timeline";
@@ -43,10 +44,12 @@ import {
   type MerchantVerification,
 } from "@/hooks/payments";
 import { extraPayments, type ExtraPayment, type ExtraState } from "@/lib/merchant/extra-payments";
+import { latePaymentWorth } from "@/lib/merchant/late-worth";
 import { anchorVerification } from "@/lib/merchant/verification";
 import { priceFirst, valueText } from "@/lib/amount-unit";
 import { ExchangeRateWarning } from "@/components/checkout-stage-notices";
 import type { RateCheck } from "@/lib/rate/check";
+import { formatMoney } from "@/lib/rate/money";
 import { cn, formatPrice, formatSats } from "@/lib/utils";
 
 /** A figure of the summary: the exact sats, with what qualifies them under them. */
@@ -185,12 +188,6 @@ function PaymentView({
     network.data?.extras,
     refundingExtra
   );
-  // Only the very coin the watcher follows proves that a flag speaks of another one.
-  const flagged = {
-    ...payment,
-    extraCoins: extras,
-    ownCoinLive: found !== null && network.data?.outpoint === payment.coinOutpoint,
-  };
   const fundsMissing =
     network.isSuccess &&
     !found &&
@@ -218,6 +215,27 @@ function PaymentView({
   const badRate = rateCheck?.status === "bad";
   const price = badRate ? null : payment.price;
   const rated = rateCheck?.status === "ok" ? rateCheck : null;
+  // Only the very coin the watcher follows proves that a flag speaks of another one.
+  const ownCoinLive = found !== null && network.data?.outpoint === payment.coinOutpoint;
+  // What a late payment was worth, only for a payment whose contract and rate passed here.
+  const late =
+    rated && payment.flags.includes("late")
+      ? latePaymentWorth({
+          lateRate: payment.lateRate,
+          price: rated.price,
+          sats: ownCoinLive ? found.coin.value : payment.paidAmount,
+          arrivedMs: network.data?.firstSeenMs ?? null,
+        })
+      : null;
+  const flagged = {
+    ...payment,
+    extraCoins: extras,
+    ownCoinLive,
+    lateWorth: late && {
+      value: formatMoney(late.price),
+      at: formatDateTime(new Date(late.atMs).toISOString()),
+    },
+  };
   const total = priceFirst(price, terms.amount);
   // The lines of a priced payment are cents, whatever the rate: they are the order.
   const priced = payment.price

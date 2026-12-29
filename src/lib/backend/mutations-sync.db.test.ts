@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ArkAddress } from "@arkade-os/sdk";
 import { base64, hex } from "@scure/base";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WatchedCoin } from "@/lib/contract/classify";
 import { readContractArtifacts } from "@/lib/contract/artifacts";
 import { CONTRACT_VERSIONS } from "@/lib/contract/versions";
@@ -17,6 +17,7 @@ import {
 import { sealValue } from "@/lib/crypto/symmetric";
 import { buildSpend, buildUnsignedTx } from "@/lib/contract/spend";
 import { DELIVERY_BATCH } from "@/lib/webhooks/deliver";
+import { testQuote } from "@/test/dia-oracle";
 import { testKey } from "@/test/sign-request";
 
 // The Arkade indexer is the only network boundary: an in-memory one, filled per test with coins
@@ -99,6 +100,13 @@ vi.mock("@/lib/ark/indexer", () => ({
       return { txs: txids.flatMap((id) => (chain.txs.has(id) ? [chain.txs.get(id)!] : [])) };
     },
   }),
+}));
+
+// The oracle of a late payment's rate (rates.db.test.ts covers the reads themselves).
+const fixRate = vi.hoisted(() => vi.fn<(currency: string) => Promise<unknown>>());
+vi.mock("@/lib/backend/rates", async (original) => ({
+  ...(await original<typeof import("@/lib/backend/rates")>()),
+  fixRate,
 }));
 
 // The tick hands the pending spends to `submitPendingSpends` (tested on its own in
@@ -3168,5 +3176,148 @@ describe("syncPayment: partial refund and refunded amounts", () => {
     onChain(dispute);
     await sync.syncPayment(id);
     expect(await row(id)).toMatchObject({ status: "disputed", merchantRefundOffer: null });
+  });
+});
+
+describe("what a late payment was worth", () => {
+  const RATE = { fixedAt: 1_800_000_000, quotes: [testQuote("BTC/USD", 1_800_000_000)] };
+  const AFTER_DEADLINE = () => ({ expiresAt: new Date(Date.now() - 60 * MINUTE) });
+
+  beforeEach(() => {
+    fixRate.mockReset().mockResolvedValue(RATE);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  /** The row priced in `currency`, sealed as its creation and registration would have. */
+  async function price(id: string, currency = "USD") {
+    const { rawDb } = await import("@/db");
+    const { paymentQuoteMac } = await import("@/lib/crypto/payment-seal");
+    const stored = await db.payment.findUniqueOrThrow({ where: { id } });
+    const terms = Object.fromEntries(
+      ["id", ...PAYMENT_TERMS_FIELDS].map((f) => [f, stored[f as "id"]])
+    ) as unknown as PaymentTerms;
+    const termsMac = paymentTermsMac({ ...terms, currency, priceValue: 5_000 });
+    const quoteMac = paymentQuoteMac({ id, amount: stored.amount!, fee: stored.fee!, rate: "r" });
+    await rawDb.payment.update({
+      where: { id },
+      data: { currency, priceValue: 5_000, rate: "r", quoteMac, termsMac },
+    });
+  }
+
+  /** A priced payment whose coin arrived after the pay deadline, not yet seen. */
+  async function lateCoin(currency = "USD", extra: Record<string, unknown> = AFTER_DEADLINE()) {
+    const p = await registered("awaiting_payment", extra);
+    await price(p.id, currency);
+    // Each payment its own coin: they share a script.
+    return p;
+  }
+
+  const paidLate = async (currency = "USD") => {
+    const p = await lateCoin(currency);
+    coin(p.openScript, 100_000);
+    await sync.syncPayment(p.id);
+    expect(await row(p.id)).toMatchObject({ status: "paid", flags: "late" });
+    return p.id;
+  };
+
+  const record = (ids: string[], ms = 5_000) => late.recordLateRates(ids, Date.now() + ms);
+
+  let late: typeof import("@/lib/backend/late-rate");
+  beforeAll(async () => {
+    late = await import("@/lib/backend/late-rate");
+  });
+
+  it("stores the rate once, never over it, without moving updatedAt", async () => {
+    const id = await paidLate();
+    const { updatedAt } = await row(id);
+    await record([id]);
+    expect(await row(id)).toMatchObject({ lateRate: JSON.stringify(RATE), updatedAt });
+
+    fixRate.mockResolvedValue({ ...RATE, fixedAt: RATE.fixedAt + 1 });
+    await record([id]);
+    expect((await row(id)).lateRate).toBe(JSON.stringify(RATE));
+    expect(fixRate).toHaveBeenCalledTimes(1);
+  });
+
+  it("is what the tick does for the late payments it finds, one read per currency", async () => {
+    const first = await lateCoin("USD");
+    coin(first.openScript, 100_000);
+    await tick.runTick(new Date());
+    expect((await row(first.id)).lateRate).toBe(JSON.stringify(RATE));
+    expect(fixRate).toHaveBeenCalledExactlyOnceWith("USD");
+
+    // Seen by another path (the public sync, the renewal job): the next tick takes them.
+    await db.payment.deleteMany();
+    chain.coins = [];
+    const ids = [await paidLate("EUR")];
+    const second = await db.payment.findUniqueOrThrow({ where: { id: ids[0] } });
+    expect(second.lateRate).toBeNull();
+    fixRate.mockClear();
+    await tick.runTick(new Date());
+    expect((await row(ids[0])).lateRate).toBe(JSON.stringify(RATE));
+    expect(fixRate).toHaveBeenCalledExactlyOnceWith("EUR");
+  });
+
+  it("leaves a payment detected too long ago: its value then is no longer to be had", async () => {
+    const id = await paidLate();
+    await tick.runTick(new Date(Date.now() + late.LATE_RATE_WINDOW_MS + MINUTE));
+    expect((await row(id)).lateRate).toBeNull();
+    expect(fixRate).not.toHaveBeenCalled();
+  });
+
+  it("never reads the oracle for a sats payment or one paid in time", async () => {
+    const sats = await registered("awaiting_payment", AFTER_DEADLINE());
+    coin(sats.openScript, 100_000);
+    await sync.syncPayment(sats.id);
+    expect((await row(sats.id)).flags).toBe("late");
+    await record([sats.id]);
+    await db.payment.deleteMany();
+    chain.coins = [];
+
+    const onTime = await lateCoin("USD", {});
+    coin(onTime.openScript, 100_000);
+    await tick.runTick(new Date());
+    expect((await row(onTime.id)).status).toBe("paid");
+    await record([onTime.id]);
+    expect(fixRate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["down", () => Promise.reject(new Error("The exchange rate is unavailable"))],
+    ["hung", () => new Promise(() => {})],
+  ])(
+    "leaves status, event and flag as they are with the oracle %s",
+    async (_, oracle) => {
+      fixRate.mockImplementation(oracle);
+      const p = await lateCoin();
+      coin(p.openScript, 100_000);
+      const report = await tick.runTick(new Date());
+      expect(report.transitions).toEqual([expect.objectContaining({ to: "paid" })]);
+      expect(await row(p.id)).toMatchObject({ status: "paid", flags: "late", lateRate: null });
+      const [event] = await db.webhookEvent.findMany({ where: { paymentId: p.id } });
+      expect(event.type).toBe("payment.paid");
+      expect(JSON.parse(event.payload!).data.flags).toEqual(["late"]);
+    },
+    15_000
+  );
+
+  it("gives up at its deadline and never throws", async () => {
+    const id = await paidLate();
+    fixRate.mockImplementation(() => new Promise(() => {}));
+    const start = Date.now();
+    await expect(record([id], 100)).resolves.toBeUndefined();
+    expect(Date.now() - start).toBeLessThan(2_000);
+    vi.spyOn(db.payment, "findMany").mockRejectedValueOnce(new Error("the database is gone"));
+    await expect(record([id])).resolves.toBeUndefined();
+  });
+
+  it("shows the merchant's detail the rate, and the public API nothing of it", async () => {
+    const id = await paidLate();
+    await record([id]);
+    expect((await queries.getMerchantPaymentDetail(merchantPubkey, id))?.lateRate).toEqual(RATE);
+    expect(await queries.getPaymentForMerchant(merchantPubkey, id)).not.toHaveProperty("lateRate");
+    await db.payment.update({ where: { id }, data: { lateRate: "not a rate" } });
+    expect((await queries.getMerchantPaymentDetail(merchantPubkey, id))?.lateRate).toBeNull();
   });
 });
