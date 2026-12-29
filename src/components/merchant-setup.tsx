@@ -30,7 +30,8 @@ import {
 } from "@/hooks/merchant";
 import { FIAT_PRICING_ENABLED } from "@/lib/fiat-pricing";
 import {
-  currencyBody,
+  businessSaved,
+  setupSave,
   setupSteps,
   type CurrencyChoice,
   type SetupStep,
@@ -81,23 +82,9 @@ export function MerchantSetup({
 
   function finish(values: ProfileFormValues) {
     onSaving();
-    // Saved by a try whose currency failed: only what is left is signed.
-    const saved =
-      stored?.displayName === values.displayName && stored.payoutAddress === values.payoutAddress;
-    save.mutate(
-      {
-        settings: saved ? null : values,
-        checkout: currency
-          ? {
-              defaultLinkTtlMinutes: stored?.defaultLinkTtlMinutes ?? null,
-              defaultSuccessUrl: stored?.defaultSuccessUrl ?? null,
-              defaultCancelUrl: stored?.defaultCancelUrl ?? null,
-              ...currencyBody(FIAT_PRICING_ENABLED, currency),
-            }
-          : null,
-      },
-      { onSuccess: () => setStep("ready") }
-    );
+    save.mutate(setupSave(FIAT_PRICING_ENABLED, stored, values, currency), {
+      onSuccess: () => setStep("ready"),
+    });
   }
 
   return (
@@ -206,7 +193,7 @@ export function MerchantSetup({
           >
             <CurrencyField value={currency} onChange={setCurrency} disabled={save.isPending} />
             {locked && <LockedNotice />}
-            {save.isError && stored && (
+            {save.isError && businessSaved(stored, form.getValues()) && (
               <Alert action="warning" icon={<WifiOff />}>
                 <AlertDescription>
                   Your business is saved, but your currency is not. Try Finish setup again.

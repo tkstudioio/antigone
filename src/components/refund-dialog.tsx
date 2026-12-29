@@ -132,6 +132,8 @@ export function RefundDialog({
               </SegmentedControlItem>
             </SegmentedControl>
             <PartialRefundFlow
+              // What is typed is in one unit: a rate that changes under the open dialog starts it over.
+              key={rated?.price.currency ?? "sats"}
               paymentId={paymentId}
               verified={verified}
               outpoint={outpoint}

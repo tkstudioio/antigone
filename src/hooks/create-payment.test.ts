@@ -6,6 +6,7 @@ import {
   createPaymentFormSchema,
   EMPTY_PAYMENT_FORM,
   formItemsTotal,
+  formTotal,
   isRequestedLink,
 } from "./payments";
 
@@ -151,6 +152,24 @@ describe("a new payment in the merchant's currency", () => {
     expect(
       merchantCreatePaymentSchema.safeParse(createPaymentBody(form, NO_URLS, "EUR")).success
     ).toBe(true);
+  });
+
+  it("counts a quantity above the cap as nothing, however long, in a currency", () => {
+    for (const quantity of ["1000", "9".repeat(400)]) {
+      const form = fiatItems(coffee("1,10", quantity));
+      expect(formItemsTotal(form.items, "EUR")).toBe(0);
+      expect(formTotal(form, "EUR")).toBe(0);
+    }
+    // In sats the total is what it always was.
+    expect(formItemsTotal([coffee("2", "1000")], null)).toBe(2000);
+  });
+
+  it("has one total for the dialog and for the body", () => {
+    expect(formTotal(total, null)).toBe(1200);
+    expect(formTotal(items, null)).toBe(1000);
+    expect(formTotal(typed("12,50"), "EUR")).toBe(1250);
+    expect(formTotal(typed("nothing"), "EUR")).toBe(0);
+    expect(formTotal(fiatItems(coffee("1,10", "3")), "EUR")).toBe(330);
   });
 
   it("refuses the link of another price", () => {

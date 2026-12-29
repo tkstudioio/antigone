@@ -213,7 +213,7 @@ export function ExchangeRateWarning() {
     <Alert action="warning" icon={<TriangleAlert />}>
       <AlertTitle>We could not verify the exchange rate of this payment</AlertTitle>
       <AlertDescription>
-        Amounts are shown in bitcoin. Everything you can do with your money works as usual.
+        Totals are shown in bitcoin. Everything you can do with your money works as usual.
       </AlertDescription>
     </Alert>
   );

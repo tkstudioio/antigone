@@ -68,7 +68,6 @@ function Rows() {
   );
 }
 
-/** The merchant's payments, newest first: `?page`, `?status` and `?search` live in the URL. */
 /** The row's total: a priced one reads as its price, with the sats under it once it has them. */
 function Total({ price, amount }: { price: Price | null; amount: number | null }) {
   const { main, under } = priceFirst(price, amount);
@@ -80,6 +79,7 @@ function Total({ price, amount }: { price: Price | null; amount: number | null }
   );
 }
 
+/** The merchant's payments, newest first: `?page`, `?status` and `?search` live in the URL. */
 export function PaymentsTable() {
   return (
     <Card size="sm" className="gap-0 py-0">

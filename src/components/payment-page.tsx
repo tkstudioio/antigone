@@ -77,7 +77,12 @@ import { checkBuyerRate } from "@/lib/rate/check";
 import { roundEstimate } from "@/lib/rate/current";
 import { satsForPrice } from "@/lib/rate/rate";
 import { lightningOffered } from "@/lib/lightning/guards";
-import { payPageStage, type PayPageStage, type VerificationState } from "@/lib/pay-page-stage";
+import {
+  payPageStage,
+  showsRateWarning,
+  type PayPageStage,
+  type VerificationState,
+} from "@/lib/pay-page-stage";
 import { linkTtlLabel } from "@/lib/payment-link";
 import { shownStatus, type PaymentStatus, type SeenCoin } from "@/lib/payment-status";
 import { codeHex } from "@/lib/receipt-code";
@@ -746,12 +751,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
 
   return (
     <div className="flex flex-col gap-4">
-      {badRate &&
-        stage.kind !== "manage" &&
-        (SHOWS_ACTIONS.includes(stage.kind) ||
-          stage.kind === "already-paid" ||
-          // Expired for its rate, with what is left of a Lightning payment under the paper.
-          stage.kind === "expired") && <ExchangeRateWarning />}
+      {showsRateWarning(stage, badRate) && <ExchangeRateWarning />}
       {v && onTicket ? (
         <CheckoutTicket
           merchantPubkey={v.merchant.pubkey}

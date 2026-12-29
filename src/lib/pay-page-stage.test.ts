@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { SignedRequestError } from "@/lib/auth/signed-request";
-import { expiryProgress, payPageStage, registerFailure, registerNote } from "@/lib/pay-page-stage";
+import {
+  expiryProgress,
+  payPageStage,
+  registerFailure,
+  registerNote,
+  showsRateWarning,
+  type PayPageStage,
+} from "@/lib/pay-page-stage";
 
 const nowMs = 1_800_000_000_000;
 const nowSec = nowMs / 1000;
@@ -328,6 +335,34 @@ describe("payPageStage with a rate that does not verify", () => {
     expect(stage({ rateOk, coin: open })).toEqual({ kind: "arriving" });
     expect(stage({ rateOk, everFunded: true })).toEqual({ kind: "already-paid" });
     expect(stage({ rateOk, stranded: true })).toEqual({ kind: "stranded" });
+  });
+});
+
+describe("showsRateWarning", () => {
+  const shown = (s: PayPageStage) => showsRateWarning(s, true);
+
+  it("says why the ticket is in sats in every stage that has one", () => {
+    const stages: PayPageStage[] = [
+      { kind: "unverifiable" },
+      { kind: "pay-blocked" },
+      { kind: "locked", unpaid: true },
+      { kind: "expired" },
+      { kind: "already-paid" },
+      { kind: "underpaid" },
+      { kind: "arriving" },
+      { kind: "blocked", mismatches: ["claimAt"] },
+    ];
+    for (const s of stages) expect(shown(s), s.kind).toBe(true);
+    expect(showsRateWarning({ kind: "expired" }, false)).toBe(false);
+  });
+
+  it("is not beside a headline that names the rate, nor where there is no ticket", () => {
+    expect(shown({ kind: "blocked", mismatches: ["rate"] })).toBe(false);
+    // The receipt is its own ticket, with its own warning.
+    expect(shown({ kind: "manage" })).toBe(false);
+    expect(shown({ kind: "loading" })).toBe(false);
+    expect(shown({ kind: "altered" })).toBe(false);
+    expect(shown({ kind: "error", reason: "unreachable" })).toBe(false);
   });
 });
 

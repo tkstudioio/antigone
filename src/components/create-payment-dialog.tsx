@@ -43,6 +43,7 @@ import {
   errorText,
   formItems,
   formItemsTotal,
+  formTotal,
   isGone,
   isRequestedLink,
   useCreatePayment,
@@ -616,11 +617,7 @@ function CounterWizard({
   }
 
   const values = form.getValues();
-  const total = isList
-    ? formItemsTotal(values.items, currency)
-    : currency
-      ? (parseMoney(values.amount) ?? 0)
-      : Number(values.amount);
+  const total = formTotal(values, currency);
   return (
     <form
       key="title"

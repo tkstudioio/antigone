@@ -691,7 +691,8 @@ function unitPriceOf(text: string, currency: Currency | null): number {
 
 /**
  * The total of the form's lines that are filled in so far (the live total under the list): sats, or
- * cents of `currency`.
+ * cents of `currency`. In a currency a quantity above the cap counts as nothing: a pasted run of digits
+ * would take the total out of the numbers money can be written in.
  */
 export function formItemsTotal(
   items: readonly ItemFormValues[],
@@ -699,9 +700,19 @@ export function formItemsTotal(
 ): number {
   return items.reduce((sum, item) => {
     const price = unitPriceOf(item.unitPrice, currency);
-    const quantity = /^\d+$/.test(item.quantity.trim()) ? Number(item.quantity) : 0;
+    const typed = /^\d+$/.test(item.quantity.trim()) ? Number(item.quantity) : 0;
+    const quantity = currency && typed > MAX_ITEM_QUANTITY ? 0 : typed;
     return sum + price * quantity;
   }, 0);
+}
+
+/**
+ * What the form asks for, sats or cents of `currency`: the one total, shown and sent. 0 for what cannot be
+ * one yet.
+ */
+export function formTotal(v: CreatePaymentFormValues, currency: Currency | null): number {
+  if (v.kind === "items") return formItemsTotal(v.items, currency);
+  return currency ? (parseMoney(v.amount) ?? 0) : Number(v.amount);
 }
 
 /**
@@ -790,12 +801,7 @@ export function createPaymentBody(
   currency: Currency | null
 ) {
   // What the schema accepted; 0 would only be refused by the server.
-  const typed =
-    v.kind === "items"
-      ? formItemsTotal(v.items, currency)
-      : currency
-        ? (parseMoney(v.amount) ?? 0)
-        : Number(v.amount);
+  const typed = formTotal(v, currency);
   const ask: { price: Price; amount?: undefined } | { amount: number; price?: undefined } = currency
     ? { price: { currency, value: typed } }
     : { amount: typed };

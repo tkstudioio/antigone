@@ -99,7 +99,8 @@ function Summary() {
 export function PaymentsHome() {
   const settings = useMerchantSettingsQuery();
   const [creating, setCreating] = useState(false);
-  // The settings exist as soon as the wizard saves them: this keeps its last step on screen.
+  // The settings exist as soon as the wizard saves the business: this keeps the wizard up between its two
+  // requests (on the currency step, to try the second again) and on its last step.
   const [inSetup, setInSetup] = useState(false);
   const needsSetup = settings.isSuccess && settings.data.merchant === null;
 

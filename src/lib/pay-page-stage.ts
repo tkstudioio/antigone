@@ -191,6 +191,16 @@ export function payPageStage(input: {
   return { kind: "manage" };
 }
 
+/**
+ * Whether the pay page says why its ticket is in sats, the rate being bad: in every stage with a ticket.
+ * Not beside the headline that names the rate, nor on the receipt, which has its own warning.
+ */
+export function showsRateWarning(stage: PayPageStage, badRate: boolean): boolean {
+  if (!badRate) return false;
+  if (stage.kind === "blocked") return !stage.mismatches.includes("rate");
+  return !["loading", "error", "altered", "manage"].includes(stage.kind);
+}
+
 /** How long a coin only this browser sees is "on its way" rather than a problem. */
 export const ARRIVING_MS = 5 * 60_000;
 
