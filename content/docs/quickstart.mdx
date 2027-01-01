@@ -60,8 +60,8 @@ same payment with `200`, never a second one.
 Open the whole `checkoutUrl` (the part after `#` included) in a browser (a private window is closest to a real buyer):
 
 1. The page shows the payment and **Pay \{amount\}**; nothing is registered until that click (a link
-   scanner that only opens the page cannot use the link up). There is no refund address to enter:
-   refunds go to the Arkade address of the buyer's own key.
+   scanner that only opens the page cannot use the link up). The buyer may enter a refund
+   address of their own; without one, refunds go to the Arkade address of the key their receipt holds.
 2. On the click the browser derives a key from a new receipt code, registers it (the buyer then has
    10 minutes to pay), and **verifies the contract** (payout address signed
    by you, fee signed by the arbiter, amounts, timing, re-derived address).

@@ -25,8 +25,8 @@ pay page never passes one, so a Lightning address is still asked for everything 
 ## When it is there
 
 `NEXT_PUBLIC_LIGHTNING_ENABLED=true` (default off: no wallet, no tab, no text), and for a
-**verified**, unpaid payment whose refund script is the receipt key's own wallet address
-(`refundsToBuyerKey`). The pay page then starts that wallet (`useRefundWallet`) and the hook over
+**verified**, unpaid payment, wherever its refunds go (the swap always pays the receipt key's wallet, also when
+the buyer entered a [refund address](../checkout.md#the-refund-address)). The pay page then starts that wallet (`useRefundWallet`) and the hook over
 it, at page level, so a swap survives the change from `pay` to `lightning-late`. Once the payment has
 a coin both stop, before the receipt sections start their own wallet of the same key.
 
@@ -140,7 +140,8 @@ An invoice pins its amount and the fee comes on top, so "send everything" needs 
   must be the invoice amount, the give exactly invoice + fee, the fee at most `100 + ceil(1 %)`);
   an invoice whose cost is above the balance is refused with the amount that fits. A smaller
   invoice is fine: the confirmation says what stays in the wallet.
-- **A Lightning address** (`name@domain`, LNURL-pay, LUD-16): the browser fetches
+- **A Lightning address** (`name@domain`, LNURL-pay, LUD-16), already filled in when the buyer gave one before
+  paying that has no Arkade address behind it: the browser fetches
   `https://<domain>/.well-known/lnurlp/<name>`, then the callback with `amount` =
   `maxInvoiceSats(balance)` (within the address's own limits), and accepts only an invoice of
   **exactly** that amount (`requestAddressInvoice`). If the real fee is above the estimate it asks

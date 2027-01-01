@@ -6,8 +6,8 @@ address for the whole life of a payment: `/pay/<id>`**, the `checkoutUrl` a merc
 with one obvious thing to do**:
 
 1. **Pay.** The order on top, one big **Pay {amount}** button; its click derives a key from a fresh
-   **receipt code**, registers it (refunds go to that key's own wallet address, so there is no refund
-   address to enter), **verifies the contract the server built** and shows the payment QR (the
+   **receipt code**, registers it (refunds go to that key's own wallet, or to the
+   [address the buyer entered](#the-refund-address)), **verifies the contract the server built** and shows the payment QR (the
    request _with_ the amount), **Open in wallet** and a slim countdown.
 2. **Paid.** When the status flips to `paid` the same paper becomes the receipt (the merchant, the lines, the
    total and the date), with **Save receipt** (PDF) in it and **Return to {merchant}** right under it.
@@ -188,8 +188,9 @@ the merchant for a new link).
    it and the payment id with HKDF, `receiptKeyFromCode`) and the attempt `{ pubkey, code, kind:
 "code", refundAddress, registeredAt }` is **appended to `pay:<id>` before anything is sent**,
    then `postSigned("/pay/<id>/contract", { pubkey, buyerRefundAddress })` is signed with that key
-   (`buyerRefundAddress` is the derived wallet address, `walletAddressForKey`; the server still takes
-   any address on the operator, so older clients and scripts keep working). A retry first reads the
+   (`buyerRefundAddress` is the address the buyer entered, else the derived wallet address,
+   `walletAddressForKey`; the server takes any address on the operator). A pending attempt is reused only
+   with the same refund destination: a changed one draws a new code, so each key signs for one address. A retry first reads the
    view fresh (`retryAction`): the view's contract names one of this browser's keys, so the earlier
    request committed and the mutation resolves (`resolve`); the view has no contract, so the attempt
    was never accepted and only its `registeredAt` is refreshed (`touchAttempt`, so the `claimAt`
@@ -200,7 +201,7 @@ the merchant for a new link).
    [contract.md](contract.md#how-the-buyers-browser-verifies-a-contract)): only for a contract whose
    `buyerPubkey` is the key in use, against **the values that very attempt sent**
    (`findCheckoutKey`), so a retry can never leave the contract blocked on `claimAt` or
-   `buyerRefundScript`. For a code key it also passes `refundToBuyerKey`: the contract's refund
+   `buyerRefundScript`. For a code key whose buyer entered no address it also passes `refundToBuyerKey`: the contract's refund
    script must be the buyer key's own wallet address (`refundsToBuyerKey`), or the contract is
    blocked. The view's `contractVersion` picks the artifacts from the app's own registry (an
    unknown version is a mismatch). Any mismatch is the `blocked` stage.
@@ -247,6 +248,37 @@ the merchant for a new link).
 the key, re-verifies the same contract and shows the same QR and code. Without any record (another
 browser), a registered unpaid payment is the `locked` stage: no address is ever shown for a contract
 this browser did not register unless the buyer types the receipt code, which unlocks it.
+
+<a id="the-refund-address"></a>
+
+### The refund address
+
+Under **Pay {amount}**, folded: "Send refunds to my wallet (optional)" (`CheckoutRefundField`, `useRefundField`,
+`src/lib/refund-destination.ts`). The address is part of the contract, so it is chosen before the click and never
+changes after it.
+
+| Entered                                          | Refunds                                                                                 |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| nothing                                          | to the receipt key's own wallet, as before                                              |
+| an Arkade address on this operator               | straight to it, with the page closed and no receipt                                     |
+| a Lightning address that publishes an Arkade one | the same; the page shows the address found                                              |
+| any other Lightning address                      | to the receipt key's wallet; the address is filled in under **Send to Lightning** there |
+| anything else                                    | an error, and **Pay** waits until it is corrected or cleared                            |
+
+- **What goes there**: everything the contract gives the buyer (refunds, bounces, surplus, verdicts, fallback).
+  The receipt code is still needed to report a problem, accept a partial refund or release.
+- **The lookup** (`lookUpArkadeAddress`, only with `NEXT_PUBLIC_LIGHTNING_ENABLED`) goes from the browser to the
+  address's domain: the pay request must list the `arkade` payment option, then the callback is asked with
+  `paymentOption=arkade` and the smallest amount, so the price is not disclosed. An answer with `verify` is an
+  address made for that request and watched for a limited time: not used, as a refund may come weeks later. Any
+  failure, CORS included, or 5 seconds without an answer counts as "no Arkade address".
+- **Kept** in the attempt of `pay:<id>`: `refundTo: "external"` beside `refundAddress`, or `refundLightning`,
+  which the gateway never sees.
+- **On another device** the receipt code says nothing about the address. The view carries the buyer's signed
+  registration (`contract.registration`); `signedRefundAddress` takes the address from it only if the receipt key
+  signed it for this payment on this gateway. Without it an address other than the key's own blocks the receipt.
+- **Limits**: a wrong but valid address loses the refund. The gateway and the merchant see the address, and a
+  reused one links the buyer's purchases. An exchange's deposit address may refuse the sats or change.
 
 ### Pay from another device
 
@@ -298,8 +330,9 @@ before receipt codes (a stored private key) still unlock; legacy `#k=<key>` link
      folded details, the id in the page address and in the PDF.
    - _Footer_ (`ReceiptOrderSection`): **Save receipt** (the main button, only when this device holds the
      code), then, while this browser finds the coin and the payment is protected (`canActOnOrder`),
-     **Report a problem** (negative link). One small note
-     under them: until when a problem can be reported and what happens after, and to save the receipt and keep it private.
+     **Report a problem** (negative link). Under the first, why to keep the receipt (it collects the refunds, or
+     only reports problems and accepts partial refunds when they go to the buyer's own address); under the
+     second, until when a problem can be reported and what happens after.
 3. **Return to {merchant}** (`successUrl?payment_id=`, when set).
 4. **The chat** (`DisputeChatThread`), once a problem is reported.
 5. **Trouble with the coin and Advanced** (`ReceiptReleaseCard`), only when there is something to say.
@@ -311,8 +344,8 @@ before receipt codes (a stored private key) still unlock; legacy `#k=<key>` link
    with its explanation (it forgets the typed code on this device; the local record stays).
 8. **Checked on this device** (`ReceiptCheckedNote`), the last line of the page, outside the paper and
    folded: when this browser has the checkout record for the key (`pay:<id>`), the terms were checked
-   against the refund address and time it saved; otherwise against the key alone, and the protection
-   date and refund address are said to be as Antigone Pay reports them. Pin mismatch, mismatches or no
+   against the refund address and time it saved; otherwise against the key and the buyer's signed registration,
+   and the protection date (without that registration, the refund address too) is said to be as Antigone Pay reports it. Pin mismatch, mismatches or no
    verdict block the whole receipt. Nothing is signed for an unverified contract.
 
 - **Read-only** without a key: merchant, description, amount, status, an underpaid note. A key whose
@@ -376,7 +409,7 @@ before receipt codes (a stored private key) still unlock; legacy `#k=<key>` link
   what is shown"; `ReleaseStaleCoinError`: "needs to send the offer again"); nothing is signed. After a
   problem report the same offer settles it without the reviewer. Once settled, the receipt shows what
   went back to the buyer (`refundedAmount`).
-- **Refund wallet** (`ReceiptRefundWalletCard`, `useRefundWallet`, [wallet.md](wallet.md#refund-wallet-on-the-pay-page-buyer)): shown only for a verified contract whose refund script is the key's own wallet address, and only when it holds money, a refund is expected or this browser stored a Lightning send; **Send to my wallet** and **Refresh now** for coins close to expiry.
+- **Refund wallet** (`ReceiptRefundWalletCard`, `useRefundWallet`, [wallet.md](wallet.md#refund-wallet-on-the-pay-page-buyer)): shown only for a verified contract, and only when it holds money, a refund is expected there or this browser stored a Lightning send; **Send to my wallet** and **Refresh now** for coins close to expiry.
 - **Report a problem** (`ReceiptDisputeDialog`, `useOpenDispute`): offered while a funded coin is at the
   open script, the contract is verified, the key is the buyer's and this browser's clock is before
   `claimAt` (whatever status the gateway reports). The dialog says in one sentence that it cannot be undone (the whole payment is put on
@@ -598,7 +631,7 @@ page look tampered; before registration, and for payments registered before the
 column existed, the merchant's current one), `feeAddressAction` (the action frozen with the
 payment), `paidAmount` (the payment's coin as the watcher saw it, or null), `coinOutpoint` (the coin
 the watcher follows), `contractVersion` (the hash of the payment's stored artifacts, a label the browser looks up in its own bundled registry: [contract.md](contract.md#contract-versions)), `buyerRelease` (legacy: true once the buyer stored a signed release that parses, `parseBuyerRelease`), `refundOffer` (`{ merchantShare, items }` once the merchant offered a partial refund, else null; `items` is the merchant's per-item breakdown, possibly empty; the PSBTs only through the endpoint above), `refundedAmount` (sats the buyer received on `refunded`), `refundedItems` (which lines that refund gave back, empty when none), `disputeOpened` (true once the buyer's reason is stored; the reason is never public), and `contract { params,
-address, buyerPubkey, buyerRefundAddress, claimAt, arbitrateBy }` once registered (else null).
+address, buyerPubkey, buyerRefundAddress, registration, claimAt, arbitrateBy }` (`registration`: the buyer's signed request, [above](#the-refund-address)) once registered (else null).
 
 Never returned: the webhook URL or secret, `metadata`, the idempotency key, the artifacts.
 `payoutAction` is published **only when its signed body is exactly `{ displayName, payoutAddress }`**

@@ -40,7 +40,7 @@ Every other route of the gateway (dashboard, admin, login, jobs) is internal: se
 `POST /api/v1/payments` · API key · optional `Idempotency-Key`
 
 Creates the payment in status `created` and returns its `checkoutUrl`. **No contract exists yet**:
-the contract needs the buyer's key and refund address (the address of that key), which the buyer's browser registers on the
+the contract needs the buyer's key and refund address (the address of that key, or one the buyer enters), which the buyer's browser registers on the
 checkout. So `contractAddress` is `null` until then.
 
 | Field            | Type                 | Rules                                                                                                                                                                     |

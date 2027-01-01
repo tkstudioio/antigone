@@ -92,7 +92,7 @@ Mutinynet coins are free and worthless.
 ## Pay a test checkout
 
 1. Create a payment ([Quickstart](/docs/quickstart)) and open `checkoutUrl` in a private window.
-2. Click **Pay \{amount\}**: the QR appears. The receipt code is in the PDF you can download after payment (a refund goes to the buyer key's own wallet, shown on the payment page).
+2. Click **Pay \{amount\}**: the QR appears. The receipt code is in the PDF you can download after payment (a refund goes to the buyer key's own wallet, shown on the payment page, unless you enter a refund address before you click).
 3. In the buyer account's wallet, **Withdraw** → **Arkade**: paste the checkout's address or its `bitcoin:?ark=…`
    URI (the amount comes from the URI).
 4. The page moves to its paid state within seconds; `GET /api/v1/payments/{id}` says

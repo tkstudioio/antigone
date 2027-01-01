@@ -87,7 +87,7 @@ merchant settings saved before the payout/webhook split; sign your settings agai
 buyer's key when they click **Pay \{amount\}**, and the key lives in that browser. Only that browser, or the same
 page unlocked with the buyer's receipt code, can continue; create a new payment for a fresh checkout.
 
-**The checkout cannot register the buyer.** The buyer's refund goes to the Arkade address of their own key, so there is no refund address to get wrong; if registration is refused, the operator the browser sees differs from the gateway's, or the payment is no longer open. Reload, or create a new payment.
+**The checkout cannot register the buyer.** The page checks a refund address before it can be used. If registration is refused, the operator the browser sees differs from the gateway's, or the payment is no longer open. Reload, or create a new payment.
 
 **No webhooks arrive.**
 

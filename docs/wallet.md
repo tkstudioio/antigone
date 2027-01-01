@@ -161,9 +161,9 @@ disposed, never installed. Incoming funds refresh the queries
 - **Merchant settings** (first setup, no stored merchant): the payout address is the wallet's address
   and the display name is the username; saving is one signed click. Never over something the merchant
   typed, and a stored merchant keeps its signed values.
-- **Checkout refund address**: there is none to enter. The checkout registers the buyer key's own
+- **Checkout refund address**: optional. Left empty, the checkout registers the buyer key's own
   wallet address as the refund script (`walletAddressForKey`); the browser checks that the contract
-  uses exactly it ([checkout.md](checkout.md)).
+  uses exactly it, or the address the buyer entered ([checkout.md](checkout.md#the-refund-address)).
 
 ## Coin expiry
 
@@ -180,15 +180,19 @@ until the next batch settles it; a lost key is a lost wallet (the seed phrase is
 
 ## Refund wallet on the pay page (buyer)
 
-The buyer's key derives from the receipt code, and on a code-born payment the refund script is the
+The buyer's key derives from the receipt code, and on a code-born payment where the buyer entered no
+[refund address](checkout.md#the-refund-address) the refund script is the
 default Arkade address of that key (`walletAddressForKey`, `refundsToBuyerKey`,
 `src/lib/refund-wallet.ts`), so the receipt code is also the key to the refunded money.
 `ReceiptRefundWalletCard` (`src/components/receipt-refund-wallet-card.tsx`, mounted by `PaymentPage`
-once the contract is **verified**) renders only when that holds, and only then does
-`useRefundWallet` (`src/hooks/refund-wallet.ts`) start: an SDK `Wallet` of the unlocked key with
+once the contract is **verified**) then starts
+`useRefundWallet` (`src/hooks/refund-wallet.ts`): an SDK `Wallet` of the unlocked key with
 **in-memory repositories** (only the covenants of its Lightning swaps are stored, in localStorage:
 [checkout/lightning.md](checkout/lightning.md#storage-and-reload)), separate from the global
 wallet store, disposed when the key is locked, the card unmounts or the key changes.
+
+With a refund address of the buyer's own, no refund comes here and none is awaited: the card ("Your payment
+wallet") is drawn only for money of a Lightning payment that was not sent on, or a stored Lightning send.
 
 The card ("Your refund") is drawn only when the balance is above 0, the payment is `refunded`,
 `resolved` or `disputed`, or (with Lightning enabled) this browser stored a Lightning send of the
