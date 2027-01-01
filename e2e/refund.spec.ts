@@ -1,13 +1,21 @@
 import type { Page } from "@playwright/test";
-import { openFromMenu } from "./account";
+import { generateMnemonic, mnemonicToPrivateKey } from "@/lib/utils";
+import { openTestWallet } from "../scripts/lib/test-wallet";
+import { createMerchant, openFromMenu } from "./account";
 import {
   acceptRefund,
   createPaidPayment,
+  createPaymentLink,
   expectRefunded,
   hasFaucetToken,
   offerRefund,
+  openReceipt,
   openRefundOffer,
+  openSoldPayment,
+  pay,
+  paymentIdOf,
   PAYING_TIMEOUT_MS,
+  receiptCodeOf,
   refundEverything,
   settles,
 } from "./payment";
@@ -44,6 +52,49 @@ test("a merchant refunds the whole payment", async ({ page, customerPage, wallet
   await customerPage.reload();
   await expectRefunded(customerPage, "2,000 sats");
   await expectMerchantSees(page, "Refunded", /^2,000 sats went back to the customer/);
+});
+
+test("a refund goes to the wallet the customer entered, with the page closed", async ({
+  page,
+  customerPage,
+  openBrowser,
+  wallet,
+}) => {
+  test.setTimeout(PAYING_TIMEOUT_MS);
+  const own = await openTestWallet(mnemonicToPrivateKey(generateMnemonic(), ""));
+  try {
+    await createMerchant(page);
+    const link = await createPaymentLink(page, PAYMENT);
+    await customerPage.goto(link);
+    await customerPage.getByRole("button", { name: /^Send refunds to my wallet/ }).click();
+    const field = customerPage.getByLabel("Refund address");
+    const payButton = customerPage.getByRole("button", { name: /^Pay / });
+    await field.fill("tark1nobody");
+    await expect(customerPage.getByText(/not valid on this network/)).toBeVisible();
+    await expect(payButton).toBeDisabled();
+    await field.fill(own.address);
+    await expect(payButton).toBeEnabled();
+    await pay(customerPage, wallet, PAYMENT.sats);
+    await expect(customerPage.getByText(/^Refunds go to the wallet you chose/)).toBeVisible();
+    const code = await receiptCodeOf(customerPage, paymentIdOf(link));
+    await customerPage.close();
+
+    await openSoldPayment(page, link);
+    await refundEverything(page, PAYMENT.sats);
+    await expect.poll(own.balance, settles).toBe(PAYMENT.sats);
+
+    // A device with only the receipt code accepts that address because the customer signed it.
+    const other = await openBrowser();
+    await other.goto(link);
+    await openReceipt(other, code);
+    await expect(other.getByRole("heading", { level: 1, name: "Refunded" })).toBeVisible(settles);
+    await other.getByRole("button", { name: "Checked on this device" }).click();
+    await expect(other.getByText(/against what you signed/)).toBeVisible();
+    await expect(other.getByText(own.address)).toBeVisible();
+    await expect(other.getByText("Your refund", { exact: true })).toBeHidden();
+  } finally {
+    await own.close();
+  }
 });
 
 test("a merchant offers part of the payment back and the customer accepts", async ({

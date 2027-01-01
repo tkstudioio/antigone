@@ -4,7 +4,9 @@ import { RestIndexerProvider } from "@arkade-os/sdk";
 import type { Page } from "@playwright/test";
 import { OPERATOR_URL } from "@/lib/ark/operator";
 import { invoiceSats } from "@/lib/lightning/guards";
+import { generateMnemonic, mnemonicToPrivateKey } from "@/lib/utils";
 import { FaucetError, payInvoice } from "../../scripts/lib/faucet";
+import { openTestWallet } from "../../scripts/lib/test-wallet";
 import { createMerchant, openFromMenu } from "../account";
 import {
   createPaidPayment,
@@ -98,6 +100,53 @@ test("a customer pays with Lightning", async ({ page, customerPage }) => {
   // The customer's browser collects the sats and pays the merchant's contract with them, by itself.
   await expectReceipt(customerPage);
   await openSoldPayment(page, link);
+});
+
+test("a refund goes to the Arkade address behind the customer's Lightning address", async ({
+  page,
+  customerPage,
+}) => {
+  test.setTimeout(PAYING_TIMEOUT_MS);
+  const own = await openTestWallet(mnemonicToPrivateKey(generateMnemonic(), ""));
+  try {
+    // Stands in for a provider: ann's address publishes an Arkade one, bob's does not.
+    await customerPage.route("https://wallet.example/**", (route) => {
+      const url = new URL(route.request().url());
+      const options = url.pathname.endsWith("/ann") ? [{ id: "arkade", type: "arkade" }] : [];
+      return route.fulfill({
+        headers: { "access-control-allow-origin": "*" },
+        json:
+          url.pathname === "/callback"
+            ? { status: "OK", paymentOption: "arkade", paymentDestination: own.address }
+            : {
+                tag: "payRequest",
+                callback: "https://wallet.example/callback",
+                minSendable: 1_000,
+                maxSendable: 100_000_000,
+                paymentOptions: options,
+              },
+      });
+    });
+    await createMerchant(page);
+    const link = await createPaymentLink(page, PAYMENT);
+    await customerPage.goto(link);
+    await customerPage.getByRole("button", { name: /^Send refunds to my wallet/ }).click();
+    const field = customerPage.getByLabel("Refund address");
+    await field.fill("bob@wallet.example");
+    await expect(customerPage.getByText(/cannot receive refunds by itself/)).toBeVisible();
+    await field.fill("ann@wallet.example");
+    await expect(customerPage.getByText(own.address)).toBeVisible();
+
+    await payFromOutside(await startLightningPayment(customerPage, PAYMENT.sats));
+    await expectReceipt(customerPage);
+    await customerPage.close();
+
+    await openSoldPayment(page, link);
+    await refundEverything(page, PAYMENT.sats);
+    await expect.poll(own.balance, settles).toBe(PAYMENT.sats);
+  } finally {
+    await own.close();
+  }
 });
 
 test("a customer reloads the page before paying the invoice", async ({ page, customerPage }) => {
