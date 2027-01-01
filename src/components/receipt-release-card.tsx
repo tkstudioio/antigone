@@ -6,7 +6,7 @@ import { ChevronDown, CircleCheck, Coins, RefreshCw, Unlink } from "lucide-react
 import { ClaimNowButton } from "@/components/claim-now-button";
 import { CopyButton } from "@/components/common/copy-button";
 import { TicketSection } from "@/components/common/ticket";
-import { KEEP_RECEIPT_NOTE } from "@/components/receipt-code-card";
+import { KEEP_RECEIPT_NOTE, KEEP_RECEIPT_WALLET_NOTE } from "@/components/receipt-code-card";
 import { ReceiptDisputeDialog } from "@/components/receipt-dispute-dialog";
 import { SaveReceiptButton } from "@/components/save-receipt-button";
 import { RenewNowButton } from "@/components/renew-now-button";
@@ -34,6 +34,7 @@ import { formatPrice } from "@/lib/utils";
  */
 export function ReceiptOrderSection({
   pdfData,
+  refundsToWallet,
   view,
   verified,
   privateKey,
@@ -47,6 +48,8 @@ export function ReceiptOrderSection({
   nowMs: number;
   /** The PDF's content, when this device holds the receipt code. */
   pdfData: ReceiptPdfData | null;
+  /** Refunds go to an address the buyer entered, not to the receipt's own wallet. */
+  refundsToWallet: boolean;
 }) {
   const coins = useReceiptCoin(verified, view.coinOutpoint);
   const claimAt = verified.params.claimAt * 1000;
@@ -67,6 +70,11 @@ export function ReceiptOrderSection({
           size="lg"
           className="w-full"
         />
+      )}
+      {pdfData && (
+        <p className="text-center text-sm text-pretty">
+          {refundsToWallet ? KEEP_RECEIPT_WALLET_NOTE : KEEP_RECEIPT_NOTE}
+        </p>
       )}
       {showActions && (
         <>
@@ -89,15 +97,12 @@ export function ReceiptOrderSection({
           </div>
         </>
       )}
-      <p className="text-center text-xs text-pretty text-muted-foreground">
-        {showActions && (
-          <>
-            You can report a problem until {formatWhen(claimAt)}. After that {merchant} is paid
-            automatically.{" "}
-          </>
-        )}
-        {pdfData && KEEP_RECEIPT_NOTE}
-      </p>
+      {showActions && (
+        <p className="text-center text-xs text-pretty text-muted-foreground">
+          You can report a problem until {formatWhen(claimAt)}. After that {merchant} is paid
+          automatically.
+        </p>
+      )}
     </TicketSection>
   );
 }

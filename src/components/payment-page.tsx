@@ -7,6 +7,7 @@ import { match } from "ts-pattern";
 
 import { AmountUnitSwitch } from "@/components/amount-unit-switch";
 import { CheckoutPayStep } from "@/components/checkout-pay-step";
+import { CheckoutRefundField } from "@/components/checkout-refund-field";
 import {
   CheckoutAlreadyPaid,
   CheckoutAltered,
@@ -60,14 +61,17 @@ import {
 } from "@/hooks/checkout";
 import { useLightningPayment } from "@/hooks/lightning";
 import { useCurrentRate } from "@/hooks/rates";
+import { useRefundField } from "@/hooks/refund-destination";
 import { useRefundWallet } from "@/hooks/refund-wallet";
 import { amountText, useAmountUnit, type AmountUnit } from "@/lib/amount-unit";
 import type { OperatorInfo } from "@/lib/ark/operator";
 import { samePubkey } from "@/lib/auth/verify-signed-action";
 import {
   findCheckoutKey,
+  pendingAttempt,
   pinnedAttempt,
   recordPrivateKey,
+  refundChoiceOf,
   type CheckoutKeyRecord,
 } from "@/lib/checkout-key";
 import { contractBackup } from "@/lib/contract-backup";
@@ -88,7 +92,8 @@ import { shownStatus, type PaymentStatus, type SeenCoin } from "@/lib/payment-st
 import { codeHex } from "@/lib/receipt-code";
 import { receiptContract, showsDisputeChat } from "@/lib/receipt-contract";
 import { receiptCodeCardData } from "@/lib/receipt-pdf";
-import { refundsToBuyerKey } from "@/lib/refund-wallet";
+import { signedRefundAddress } from "@/lib/refund-destination";
+import { refundsToBuyerKey, walletAddressForKey } from "@/lib/refund-wallet";
 import { formatPrice } from "@/lib/utils";
 
 function withPaymentId(url: string, id: string): string {
@@ -149,25 +154,37 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
   const ours = Boolean(key && contract && samePubkey(key.pubkey, contract.buyerPubkey));
   const stored = key ? findCheckoutKey(local.records, key.pubkey) : null;
 
+  // With the receipt code alone, where refunds go is what the buyer signed when they registered.
+  const registration = contract?.registration ?? null;
+  const signedRefund = useMemo(
+    () => (ours && key && !stored ? signedRefundAddress(registration, id, key.pubkey) : null),
+    [ours, key, stored, registration, id]
+  );
+
   const record = useMemo((): CheckoutKeyRecord | null => {
-    if (!ours || !key || !contract || !gateway.data) return null;
+    if (!ours || !key || !contract || !gateway.data || !operator.data) return null;
     if (stored) return stored;
     const claimAt = contract.claimAt ? Math.floor(Date.parse(contract.claimAt) / 1000) : null;
     if (claimAt === null) return null;
     return {
       pubkey: key.pubkey,
-      refundAddress: contract.buyerRefundAddress,
+      refundAddress: signedRefund ?? contract.buyerRefundAddress,
+      ...(signedRefund &&
+        signedRefund !== walletAddressForKey(key.pubkey, operator.data) && {
+          refundTo: "external" as const,
+        }),
       registeredAt: claimAt - gateway.data.config.timing.disputeWindowSec,
     };
-  }, [ours, key, contract, gateway.data, stored]);
+  }, [ours, key, contract, gateway.data, operator.data, stored, signedRefund]);
 
   const verification = useContractVerification({
     view: v,
     gateway: gateway.data,
     operator: operator.data,
     record,
-    // A code-derived key's refund address is its own wallet (`verifyPaymentContract` checks it).
-    refundToBuyerKey: unlock.source === "code" || stored?.kind === "code",
+    // A code-derived key's refund address is its own wallet (`verifyPaymentContract` checks it), unless
+    // the buyer entered one: this browser kept it, or their signature says so.
+    refundToBuyerKey: (unlock.source === "code" || stored?.kind === "code") && !record?.refundTo,
   });
   // The contract this browser verified and kept is THE contract here, whatever the gateway shows now.
   const pinned = useMemo(() => pinnedAttempt(local.records), [local.records]);
@@ -221,7 +238,15 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
               : { kind: "error" };
 
   const timing = gateway.data?.config.timing;
-  const startPayment = useStartPayment(id, { operator: operator.data });
+  const chosenRefund = refundChoiceOf(pendingAttempt(local.records));
+  const refundField = useRefundField(
+    operator.data,
+    chosenRefund.address ?? chosenRefund.lightning ?? ""
+  );
+  const startPayment = useStartPayment(id, {
+    operator: operator.data,
+    refund: refundField.destination ?? {},
+  });
 
   // A priced payment's rate, checked apart from the contract: bad, no money is asked for and nothing is
   // sent on, and everything that acts on money already there stays.
@@ -249,14 +274,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     seen === null &&
     !coins?.everFunded;
   const lnKey =
-    LIGHTNING_ENABLED &&
-    key &&
-    verified &&
-    operator.data &&
-    unpaid &&
-    refundsToBuyerKey(verified.params, operator.data)
-      ? key.privateKey
-      : null;
+    LIGHTNING_ENABLED && key && verified && operator.data && unpaid ? key.privateKey : null;
   const lnWallet = useRefundWallet(lnKey, id);
   const lightning = useLightningPayment({
     paymentId: id,
@@ -436,7 +454,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           size="lg"
           className="w-full"
           onClick={startPayment.start}
-          disabled={!operator.data}
+          disabled={!operator.data || refundField.destination === null}
         >
           {price
             ? `Pay ${amountText({ price, amount: null, unit: "currency" })}`
@@ -450,6 +468,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
         <p className="text-center text-sm text-muted-foreground">
           You will have {linkTtlLabel(Math.round((timing?.payWindowSec ?? 0) / 60))} to pay.
         </p>
+        <CheckoutRefundField field={refundField} />
       </div>
     ))
     .with({ kind: "registering" }, () => <CheckoutWorking>Preparing your payment…</CheckoutWorking>)
@@ -543,6 +562,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
                 <CheckoutPayStep
                   verified={verified}
                   refundAddress={contract.buyerRefundAddress}
+                  ownAddress={record?.refundTo === "external"}
                   priced={price !== null}
                 />
               }
@@ -642,6 +662,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           >
             <ReceiptOrderSection
               pdfData={codeCard?.pdfData ?? null}
+              refundsToWallet={!refundsToBuyerKey(verified.params, operator.data)}
               view={v}
               verified={verified}
               privateKey={key.privateKey}
@@ -668,6 +689,7 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
           <ReceiptCheckedNote
             refundAddress={contract.buyerRefundAddress}
             startedHere={stored !== null}
+            refundSigned={signedRefund !== null}
           />
         </div>
       ) : (
@@ -743,7 +765,13 @@ export function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
               nowMs={nowMs}
             />
           )}
-          {codeCard && <ReceiptCodeCard code={codeCard.code} pdfData={codeCard.pdfData} />}
+          {codeCard && (
+            <ReceiptCodeCard
+              code={codeCard.code}
+              pdfData={codeCard.pdfData}
+              refundsToWallet={record?.refundTo === "external"}
+            />
+          )}
         </>
       )
     )

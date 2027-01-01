@@ -4,6 +4,7 @@ import { contractBackupSchema, type ContractBackup } from "@/lib/contract-backup
 import { samePubkey } from "@/lib/auth/verify-signed-action";
 import { formatPaymentLink, parsePaymentLink, type PaymentLink } from "@/lib/link-pin";
 import { codeFromHex, receiptKeyFromCode } from "@/lib/receipt-code";
+import type { RefundDestination } from "@/lib/refund-destination";
 import { derivePubkey } from "@/lib/utils";
 
 /**
@@ -40,6 +41,13 @@ export type CheckoutKeyRecord = {
    * buyer saved the code. Absent on legacy records (random key, typed refund address).
    */
   kind?: "code";
+  /**
+   * `"external"`: `refundAddress` is an address the buyer entered, not the key's own wallet. Absent on
+   * legacy records, whose address was always typed.
+   */
+  refundTo?: "external";
+  /** A Lightning address to offer when a refund is in the key's wallet. Never sent to the gateway. */
+  refundLightning?: string;
   /**
    * The contract as this browser VERIFIED it: with the key above, all that is needed to dispute or
    * recover the payment when the gateway is gone. Absent until the verification succeeded, then
@@ -113,6 +121,8 @@ function parseRecord(value: unknown, paymentId: string): CheckoutKeyRecord | nul
   }
   // A code record written before `kind` existed is still code-born.
   if (v.kind === "code" || record.code) record.kind = "code";
+  if (v.refundTo === "external") record.refundTo = "external";
+  if (typeof v.refundLightning === "string") record.refundLightning = v.refundLightning;
   // A damaged backup, or one of another payment or key, drops only itself: the key still works.
   const backup = contractBackupSchema.safeParse(v.contract);
   if (
@@ -329,6 +339,12 @@ export function pendingAttempt(records: CheckoutKeyRecord[]): CheckoutKeyRecord 
     if (records[i].code || records[i].privateKey) return records[i];
   }
   return null;
+}
+
+/** What the buyer chose for refunds with this attempt. */
+export function refundChoiceOf(record: CheckoutKeyRecord | null): RefundDestination {
+  if (record?.refundTo === "external") return { address: record.refundAddress };
+  return record?.refundLightning ? { lightning: record.refundLightning } : {};
 }
 
 export type ReceiptKeySource = "local" | "code";

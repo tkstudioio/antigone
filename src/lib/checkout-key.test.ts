@@ -13,6 +13,7 @@ import {
   recordPrivateKey,
   pendingAttempt,
   pickReceiptKey,
+  refundChoiceOf,
   type CheckoutStorage,
 } from "@/lib/checkout-key";
 import { codeFromHex, codeHex, newReceiptCode, receiptKeyFromCode } from "@/lib/receipt-code";
@@ -162,6 +163,21 @@ describe("buyer checkout key with a receipt code", () => {
     const other = codeAttempt("pay_" + "cd".repeat(16));
     storage.setItem(`pay:${ID}`, JSON.stringify({ keys: [other, { ...other, code: "zz" }] }));
     expect(readCheckoutKeys(ID, storage)).toEqual([]);
+  });
+
+  it("keeps what the buyer chose for refunds", () => {
+    const storage = memoryStorage();
+    const external = { ...codeAttempt(ID, 7), refundTo: "external" as const };
+    const lightning = { ...codeAttempt(ID, 8), refundLightning: "ann@example.com" };
+    addCheckoutAttempt(ID, external, storage);
+    addCheckoutAttempt(ID, lightning, storage);
+    const read = readCheckoutKeys(ID, storage);
+    expect(read).toEqual([external, lightning]);
+    expect(read.map(refundChoiceOf)).toEqual([
+      { address: external.refundAddress },
+      { lightning: "ann@example.com" },
+    ]);
+    expect(refundChoiceOf(codeAttempt(ID, 9))).toEqual({});
   });
 
   it("marks a code record written before `kind` existed as code-born", () => {

@@ -19,7 +19,11 @@ import {
   type PaymentItem,
 } from "@/lib/payment-items";
 import { getSettingsRow, publicFeeAction } from "@/lib/backend/query-settings";
-import { SIGNED_ACTION_SELECT, toSignedActionRecord } from "@/lib/backend/signed-action-record";
+import {
+  SIGNED_ACTION_SELECT,
+  actionOf,
+  toSignedActionRecord,
+} from "@/lib/backend/signed-action-record";
 import { config } from "@/lib/config";
 import {
   PAYMENT_TERMS_SELECT,
@@ -136,6 +140,11 @@ export type CheckoutView = {
     address: string;
     buyerPubkey: string;
     buyerRefundAddress: string;
+    /**
+     * The buyer's signed registration, the proof of `buyerRefundAddress` for a device that has only the
+     * receipt code (`signedRefundAddress`). Null when it cannot be read.
+     */
+    registration: SignedActionRecord | null;
     claimAt: string | null;
     arbitrateBy: string | null;
   } | null;
@@ -197,6 +206,7 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
       disputeActionId: true,
       feeAction: { select: SIGNED_ACTION_SELECT },
       payoutAction: { select: SIGNED_ACTION_SELECT },
+      buyerAction: { select: SIGNED_ACTION_SELECT },
       merchant: {
         select: {
           pubkey: true,
@@ -260,6 +270,11 @@ export async function getCheckoutView(id: string): Promise<CheckoutView | null> 
           address: row.contractAddress!,
           buyerPubkey: row.buyerPubkey!,
           buyerRefundAddress: row.buyerRefundAddress!,
+          registration: actionOf(toSignedActionRecord(row.buyerAction), {
+            pubkey: row.buyerPubkey!,
+            method: "POST",
+            path: `/api/pay/${row.id}/contract`,
+          }),
           claimAt: row.claimAt?.toISOString() ?? null,
           arbitrateBy: row.arbitrateBy?.toISOString() ?? null,
         }

@@ -126,10 +126,13 @@ export function ReceiptTicket({
 export function ReceiptCheckedNote({
   refundAddress,
   startedHere,
+  refundSigned,
 }: {
   refundAddress: string;
   /** This browser registered the payment (its own record of the refund address and time). */
   startedHere: boolean;
+  /** It did not, but the refund address is in what the buyer's key signed. */
+  refundSigned: boolean;
 }) {
   return (
     <Collapsible>
@@ -142,7 +145,9 @@ export function ReceiptCheckedNote({
         <p>
           {startedHere
             ? "This device checked the payment terms, the amounts and the refund address against what it saved when you started to pay."
-            : "This device checked the payment terms and amounts against your receipt code. It did not start this payment, so the protection date and the refund address below are as reported by Antigone Pay."}
+            : refundSigned
+              ? "This device checked the payment terms and amounts against your receipt code, and the refund address against what you signed when you started to pay. It did not start this payment, so the protection date is as reported by Antigone Pay."
+              : "This device checked the payment terms and amounts against your receipt code. It did not start this payment, so the protection date and the refund address below are as reported by Antigone Pay."}
         </p>
         <p className="break-all">
           Refunds can only go to <span className="font-mono text-xs">{refundAddress}</span>

@@ -20,6 +20,8 @@ type Props = {
   /** The VERIFIED contract: every value shown here was checked in this browser. */
   verified: VerifiedPayment;
   refundAddress: string;
+  /** The buyer entered `refundAddress`: it is said openly, as the last chance to spot a mistake. */
+  ownAddress?: boolean;
   /** Priced in a currency: the total above leads with it, so the sats to type are said again. */
   priced?: boolean;
 };
@@ -63,7 +65,12 @@ export function QrBox({ value, title }: { value: string; title: string }) {
  * the "Open in wallet" button carry the same request, amount included; "address only" is a small
  * secondary choice.
  */
-export function CheckoutPayStep({ verified, refundAddress, priced = false }: Props) {
+export function CheckoutPayStep({
+  verified,
+  refundAddress,
+  ownAddress = false,
+  priced = false,
+}: Props) {
   const [addressOnly, setAddressOnly] = useState(false);
   const { params, address } = verified;
   const request = `bitcoin:?ark=${address}&amount=${satsToBtc(params.amount)}`;
@@ -105,6 +112,12 @@ export function CheckoutPayStep({ verified, refundAddress, priced = false }: Pro
           </Button>
         </div>
       </div>
+
+      {ownAddress && (
+        <p className="text-center text-xs text-muted-foreground">
+          Refunds go to your wallet: <span className="font-mono break-all">{refundAddress}</span>
+        </p>
+      )}
 
       <Collapsible className="border-t border-dashed border-input pt-4">
         <CollapsibleTrigger className="group flex w-full items-center justify-between gap-2 text-left text-sm">

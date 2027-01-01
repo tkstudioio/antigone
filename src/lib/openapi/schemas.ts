@@ -337,6 +337,10 @@ export const checkoutViewSchema = z
         address: z.string(),
         buyerPubkey: z.string(),
         buyerRefundAddress: z.string(),
+        registration: signedActionSchema.nullable().meta({
+          description:
+            "The buyer's signed registration: proof of the refund address for a device that holds only the receipt code.",
+        }),
         claimAt: z.string().nullable(),
         arbitrateBy: z.string().nullable(),
       })

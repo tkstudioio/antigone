@@ -28,6 +28,7 @@ import {
 } from "@tkstudio/design-system";
 import { useLightningSend, type LightningSendPlan } from "@/hooks/lightning";
 import type { useRefundWallet } from "@/hooks/refund-wallet";
+import { pinnedAttempt, readCheckoutKeys } from "@/lib/checkout-key";
 import { maxInvoiceSats, sendStatus, type SendSwap } from "@/lib/lightning/send";
 import { formatPrice } from "@/lib/utils";
 
@@ -52,7 +53,10 @@ export function LightningSend({
   const balance = wallet.balance.data?.available ?? 0;
   const lightning = useLightningSend({ paymentId, wallet: wallet.wallet, balance });
   const { review, send } = lightning;
-  const [text, setText] = useState("");
+  // The Lightning address the buyer gave before paying, if it could not receive refunds by itself.
+  const [text, setText] = useState(
+    () => pinnedAttempt(readCheckoutKeys(paymentId))?.refundLightning ?? ""
+  );
   const [plan, setPlan] = useState<LightningSendPlan | null>(null);
 
   if (!lightning.enabled) return null;

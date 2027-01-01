@@ -16,7 +16,7 @@ type WalletState = { wallet: Wallet | null; error: boolean };
  * code. Its coins and history stay in memory; only the covenants of the payment's Lightning swaps are
  * stored (`SwapContractRepository`), so that a reload can still follow them. The wallet is
  * disposed as soon as the key goes away, the component unmounts or the key changes. It is not the
- * global wallet store. Pass `null` while the contract is unverified or does not refund to this key:
+ * global wallet store. Pass `null` while the contract is unverified:
  * nothing is started then.
  */
 export function useRefundWallet(privateKey: string | null, paymentId: string) {

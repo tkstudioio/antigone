@@ -47,7 +47,8 @@ const REFUND_EXPECTED = new Set(["refunded", "resolved", "disputed"]);
 /**
  * The buyer's refund wallet: refunds of this payment arrive at the default Arkade address of the
  * receipt key, so the receipt code is also the key to that money. Shown only for a VERIFIED
- * contract whose refund script is that address; the wallet starts only then and lives in memory.
+ * contract; the wallet starts only then and lives in memory. When the buyer entered a refund address of
+ * their own, no refund comes here: only money of a Lightning payment that was not sent on.
  * It stays out of the way (renders nothing) until it holds money, or the payment is refunded,
  * resolved or under review, or this browser sent some of it over Lightning.
  */
@@ -64,12 +65,13 @@ export function ReceiptRefundWalletCard({
   privateKey: string;
   status: string;
 }) {
-  if (!refundsToBuyerKey(verified.params, operator)) return null;
+  const refundsHere = refundsToBuyerKey(verified.params, operator);
   return (
     <OwnRefundWallet
       paymentId={paymentId}
       privateKey={privateKey}
-      expected={REFUND_EXPECTED.has(status)}
+      expected={refundsHere && REFUND_EXPECTED.has(status)}
+      held={!refundsHere}
     />
   );
 }
@@ -78,16 +80,19 @@ function OwnRefundWallet({
   paymentId,
   privateKey,
   expected,
+  held,
 }: {
   paymentId: string;
   privateKey: string;
   expected: boolean;
+  held: boolean;
 }) {
   return (
     <RefundWalletBody
       paymentId={paymentId}
       wallet={useRefundWallet(privateKey, paymentId)}
       expected={expected}
+      held={held}
     />
   );
 }

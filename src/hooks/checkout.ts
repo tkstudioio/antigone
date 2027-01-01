@@ -36,6 +36,7 @@ import {
   touchAttempt,
   retryAction,
   recordPrivateKey,
+  refundChoiceOf,
   isStorageWritable,
   parseCheckoutKeys,
   parseStoredLink,
@@ -57,6 +58,7 @@ import {
   strandedOf,
 } from "@/lib/contract/history";
 import { contractBackup, restoreContract, type ContractBackup } from "@/lib/contract-backup";
+import type { RefundDestination } from "@/lib/refund-destination";
 import { walletAddressForKey } from "@/lib/refund-wallet";
 import type { PaymentParams } from "@/lib/contract/params";
 import {
@@ -319,9 +321,10 @@ type RegisterResponse = { params: PaymentParams; address: string; nonce: string 
 const registering = new Set<string>();
 
 /**
- * Register the buyer. A pending attempt of this browser (it still holds its code) is reused: its
- * key signs and its stored refund address is sent, so a reload never mints a second key. Only
- * without one is a FRESH receipt code drawn, and the attempt (code, refund address, time) is
+ * Register the buyer. A pending attempt of this browser (it still holds its code) with the same refund
+ * destination is reused: its key signs and its stored refund address is sent, so a reload never mints a
+ * second key. Without one, or when the buyer changed the destination (a key signs for one address
+ * only), a FRESH receipt code is drawn, and the attempt (code, refund address, time) is
  * stored under `pay:<id>` BEFORE anything is sent and never rewritten. The contract is read back
  * from the view and verified against the attempt whose key it names.
  *
@@ -333,22 +336,33 @@ function useRegisterBuyer(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: ["checkout", id, "register"],
-    mutationFn: async ({ operator }: { operator: OperatorInfo }) => {
+    mutationFn: async ({
+      operator,
+      refund,
+    }: {
+      operator: OperatorInfo;
+      refund: RefundDestination;
+    }) => {
       const pending = pendingAttempt(readCheckoutKeys(id));
       const pendingKey = pending ? recordPrivateKey(pending, id) : null;
       let pubkey: string;
       let privateKey: string;
       let refundAddress: string;
+      let action: ReturnType<typeof retryAction> = "post";
       if (pending && pendingKey) {
         // The earlier request may have committed (lost response): then the view names our key.
         const view = await queryClient
           .fetchQuery({ queryKey: viewKey(id), queryFn: () => fetchView(id), staleTime: 0 })
           .catch(() => null);
-        const action = retryAction(contractOf(view), readCheckoutKeys(id));
+        action = retryAction(contractOf(view), readCheckoutKeys(id));
         if (action === "resolve") return;
         if (action === "refuse") {
           throw new Error("This browser already started this payment: it is not started again");
         }
+      }
+      const chosen = refundChoiceOf(pending);
+      const sameRefund = chosen.address === refund.address && chosen.lightning === refund.lightning;
+      if (pending && pendingKey && sameRefund) {
         // Never accepted: the server sets claimAt at this retry, so the record's time moves with it.
         if (action === "touch") {
           touchAttempt(id, pending.pubkey, Math.floor(Date.now() / 1000));
@@ -358,18 +372,20 @@ function useRegisterBuyer(id: string) {
         privateKey = pendingKey;
         refundAddress = pending.refundAddress;
       } else {
-        // A fresh receipt code; the key and the refund address (the key's own wallet) derive
-        // from it, so the buyer enters nothing.
+        // A fresh receipt code; the key derives from it, and so does the refund address (the key's
+        // own wallet) unless the buyer entered one.
         const code = newReceiptCode();
         const key = receiptKeyFromCode(code, id);
         pubkey = key.pubkey;
         privateKey = key.privateKey;
-        refundAddress = walletAddressForKey(key.pubkey, operator);
+        refundAddress = refund.address ?? walletAddressForKey(key.pubkey, operator);
         const record = {
           pubkey,
           code: codeHex(code),
           kind: "code" as const,
           refundAddress,
+          ...(refund.address && { refundTo: "external" as const }),
+          ...(refund.lightning && { refundLightning: refund.lightning }),
           registeredAt: Math.floor(Date.now() / 1000),
         };
         if (!addCheckoutAttempt(id, record)) {
@@ -408,7 +424,7 @@ function useRegisterBuyer(id: string) {
  */
 export function useStartPayment(
   id: string,
-  input: { operator: OperatorInfo | undefined }
+  input: { operator: OperatorInfo | undefined; refund: RefundDestination }
 ): {
   start(): void;
   started: boolean;
@@ -418,16 +434,16 @@ export function useStartPayment(
   retry(): void;
 } {
   const { mutate, reset, status, error } = useRegisterBuyer(id);
-  const operatorRef = useRef(input.operator);
+  const inputRef = useRef(input);
   useEffect(() => {
-    operatorRef.current = input.operator;
+    inputRef.current = input;
   });
 
   const start = useCallback(() => {
-    const op = operatorRef.current;
-    if (!op || registering.has(id)) return;
+    const { operator, refund } = inputRef.current;
+    if (!operator || registering.has(id)) return;
     registering.add(id);
-    mutate({ operator: op });
+    mutate({ operator, refund });
   }, [id, mutate]);
 
   const retry = useCallback(() => {
@@ -451,12 +467,13 @@ export function useContractVerification(params: {
   record: CheckoutKeyRecord | null;
   /**
    * The refund address is the buyer key's own wallet; defaults to "the record was born from a
-   * receipt code" (`kind`, kept after the code is saved, so the query does not re-run then).
+   * receipt code" (`kind`, kept after the code is saved, so the query does not re-run then) and the
+   * buyer entered no address of their own.
    */
   refundToBuyerKey?: boolean;
 }) {
   const { view, gateway, operator, record } = params;
-  const refundToBuyerKey = params.refundToBuyerKey ?? record?.kind === "code";
+  const refundToBuyerKey = params.refundToBuyerKey ?? (record?.kind === "code" && !record.refundTo);
   const contract = view?.contract ?? null;
   return useQuery<VerifyPaymentResult>({
     queryKey: [

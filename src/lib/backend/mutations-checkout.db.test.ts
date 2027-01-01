@@ -20,6 +20,7 @@ import {
 } from "@/lib/link-pin";
 import { paymentAccessToken } from "@/lib/crypto/payment-seal";
 import { MERCHANT_SETTINGS_PATH } from "@/lib/merchant/settings";
+import { signedRefundAddress } from "@/lib/refund-destination";
 import { signedRequest, testKey } from "@/test/sign-request";
 import { TEST_RATE_PUBKEY, diaFetch, testQuote } from "@/test/dia-oracle";
 import { RateUnavailableError, fixRate } from "@/lib/backend/rates";
@@ -295,6 +296,9 @@ describe("POST /api/pay/[id]/contract (registerBuyer)", () => {
     expect(row.status).toBe("awaiting_payment");
     expect(row.buyerPubkey).toBe(buyer.pubkey);
     expect(row.buyerRefundAddress).toBe(refundAddress);
+    // The buyer's own signature says where refunds go, to a device that has only the receipt code.
+    const shown = (await view(id)).body.contract as CheckoutView["contract"];
+    expect(signedRefundAddress(shown!.registration, id, buyer.pubkey)).toBe(refundAddress);
     expect(row.contractAddress).toBe(body.address);
     expect(JSON.parse(row.contractParams!)).toEqual(body.params);
     expect(row.claimAt!.getTime()).toBe(body.params.claimAt * 1000);
